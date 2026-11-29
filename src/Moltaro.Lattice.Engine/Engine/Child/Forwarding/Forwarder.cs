@@ -202,11 +202,8 @@ internal sealed class Forwarder
     // Memory, with nothing reserved, when the budget cannot hold it.
     private long Reserve(EntityTable table, UpdateInput? update)
     {
-        var estimate = BatchInputCharge.PerUnitBytes + BatchInputCharge.PerMemberBytes;
-        if (update is not null)
-        {
-            estimate += UpdateCommands.Length(table.Layout.Structure, update.Commands);
-        }
+        var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
+        var estimate = BatchInputCharge.WriteBytes(commands);
 
         if (!_budget.TryReserve(estimate))
         {

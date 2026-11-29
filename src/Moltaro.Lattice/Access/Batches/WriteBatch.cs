@@ -184,7 +184,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
         _identities.EnsureCapacity(Count + 1);
 
-        var estimate = length + BatchInputCharge.PerMemberBytes + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.PerUnitBytes : 0);
+        var estimate = length + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.UnitBytes(1) : BatchInputCharge.PerMemberBytes);
         if (!_charge.TryAdd(estimate))
         {
             ObjectDisposedException.ThrowIf(_executor.IsClosed, _executor);

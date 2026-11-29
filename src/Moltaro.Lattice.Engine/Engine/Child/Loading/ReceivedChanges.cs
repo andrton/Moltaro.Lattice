@@ -452,7 +452,7 @@ internal sealed class ReceivedChanges
     // One attempt with its estimate (see the class).
     private LatticeLimitEnum? ApplyAttempt(ulong sequence, ReadOnlySequence<byte> effects, uint effectCount, bool topsUp)
     {
-        var estimate = BatchInputCharge.PerUnitBytes + (effectCount * BatchInputCharge.PerMemberBytes);
+        var estimate = BatchInputCharge.UnitBytes(effectCount);
         if (!_arena.Budget.TryReserve(estimate))
         {
             return LatticeLimitEnum.Memory;

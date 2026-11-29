@@ -40,6 +40,14 @@ internal sealed class BatchInputCharge : IDisposable
     // largest window).
     public const long PerUnitBytes = 2_048;
 
+    // The estimate of a write unit of the members given, beside what their lengths add: PerUnitBytes and
+    // PerMemberBytes for each member.
+    public static long UnitBytes(long members) => PerUnitBytes + (members * PerMemberBytes);
+
+    // The estimate of a single write: a write unit of one member, with the length its member adds, the
+    // encoded commands of a partial update or 0.
+    public static long WriteBytes(long length) => UnitBytes(1) + length;
+
     private readonly IWriteBatchExecutor _executor;
 
     private long _bytes;

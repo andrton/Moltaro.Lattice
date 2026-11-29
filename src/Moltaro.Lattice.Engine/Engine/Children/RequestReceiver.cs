@@ -164,8 +164,7 @@ internal sealed class RequestReceiver : IDisposable
         var key = table.Keys.ReadKey(ref reader);
         var update = UpdateOf(table, request.Kind, ref reader);
 
-        var estimate = BatchInputCharge.PerUnitBytes + BatchInputCharge.PerMemberBytes +
-            (update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands));
+        var estimate = BatchInputCharge.WriteBytes(update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands));
         if (!TryReserve(correlationId, estimate, ref charged))
         {
             return;
@@ -215,7 +214,7 @@ internal sealed class RequestReceiver : IDisposable
 
         // The estimate of the members when the handling starts; the encoded commands of the updates are
         // added as each is read, before the root of the next member is checked.
-        if (!TryReserve(correlationId, BatchInputCharge.PerUnitBytes + (count * BatchInputCharge.PerMemberBytes), ref charged))
+        if (!TryReserve(correlationId, BatchInputCharge.UnitBytes(count), ref charged))
         {
             return;
         }

@@ -260,6 +260,9 @@ internal sealed class WriteCoordinator
 
     private readonly RetiredMemory _retired;
 
+    // The budget of the instance, which the estimates of ordinary writes are reserved in.
+    private readonly MemoryBudget _budget;
+
     private readonly ReadEpochs _epochs;
 
     // The tail of the transactions for the children, whose senders are woken after a hold that appended.
@@ -339,6 +342,7 @@ internal sealed class WriteCoordinator
         _group = new CommitGroup();
         _changes = changes;
         _retired = retired;
+        _budget = retired.Budget;
         _epochs = epochs;
         _delivery = delivery;
         _persistence = persistence;
@@ -1031,13 +1035,9 @@ internal sealed class WriteCoordinator
             return true;
         }
 
-        var estimate = BatchInputCharge.PerUnitBytes + BatchInputCharge.PerMemberBytes;
-        if (write.Update is { } update)
-        {
-            estimate += UpdateCommands.Length(write.Table.Layout.Structure, update.Commands);
-        }
-
-        if (!_retired.Budget.TryReserve(estimate))
+        var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
+        var estimate = BatchInputCharge.WriteBytes(commands);
+        if (!_budget.TryReserve(estimate))
         {
             return false;
         }
@@ -1800,7 +1800,7 @@ internal sealed class WriteCoordinator
 
         if (write.Estimate != 0)
         {
-            _retired.Budget.Release(write.Estimate);
+            _budget.Release(write.Estimate);
             write.Estimate = 0;
         }
 
