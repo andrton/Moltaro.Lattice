@@ -90,6 +90,24 @@ in the meantime.
 | **Until answered** | Taken by the coordinator of S24B: the three refusals are replied at once, as since the first round of review of S24B |
 | **Decides** | The planner, with the contract of the memory gate (S25) |
 
+### Q68. A growth refused while a child loads, before the drain
+
+| | |
+| --- | --- |
+| **Found** | 29 November 2026, the architect's review after S24B, Epic 1 |
+| **Question** | Before Ready, `ReceivedChanges.Place` tries a root the arena refused once more after a drain. A growth that the budget refuses inside the same preparation — the child's key set, the list of prepared roots, a page of the root table (`Child/Loading/ReceivedChanges.cs:623,646,654`) — throws `BudgetRefusedException`, and the open ends at once with `Unavailable` (`Child/Loading/ChildLoad.cs:54`), without the drain that could release replaced directories and empty segments. After Ready, `ApplyAttempt` treats both refusals alike. Should `Place` drain and try again after a refused growth as well? |
+| **Until answered** | Taken by the coordinator of S24BR: the code does what it does at `7127e778`; a refactoring sprint changes no behavior |
+| **Decides** | The planner, with the contract of the memory gate (S25) |
+
+### Q69. What the counter of the text table reports
+
+| | |
+| --- | --- |
+| **Found** | 29 November 2026, the architect's review after S24B, Epic 1 |
+| **Question** | The text table is still sized by the per-class field formulas of S24: 29 uses of `FieldBytes` and `ObjectBytes` in `Storage/Text`, for example `TextTable.cs:36,40`, `TextLocator.cs:27-38` and `TextPages.cs:24-29`. They feed `EngineCounters.TextTableBytes` and `TextTable.MeasureCapacity`, which the tests of the text metadata read, beside the charge of the same arrays by structure and their `ReportHeld`. Should the counter report what is charged, and the formulas and the measurement-only members of the text table go? That changes the counter and assertions of those tests. `TextLocator.HeldByOneRead`, which the headroom uses, stays either way |
+| **Until answered** | Taken by the coordinator of S24BR: the formulas, the counter and the measurement-only members stay as they are at `7127e778` |
+| **Decides** | The planner, with the memory gate (S25) |
+
 ## Answered
 
 ### Q54. What the binding of an index value does where the documents do not say
