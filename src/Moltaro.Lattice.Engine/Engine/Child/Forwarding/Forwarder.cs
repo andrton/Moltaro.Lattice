@@ -129,7 +129,7 @@ internal sealed class Forwarder
             var request = BatchRequest(members, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
             {
-                throw BudgetRefusedException.WriteRejected(LatticeLimitEnum.Memory);
+                throw WriteRejection.Of(LatticeLimitEnum.Memory);
             }
 
             estimate = request.BodyLength;

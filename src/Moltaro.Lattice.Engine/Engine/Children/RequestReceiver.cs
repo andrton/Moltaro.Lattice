@@ -174,7 +174,7 @@ internal sealed class RequestReceiver : IDisposable
 
     // The reply of a request the budget of the master cannot hold.
     private void Refuse(ulong correlationId, LatticeLimitEnum limit) =>
-        _replies.Refuse(correlationId, BudgetRefusedException.WriteRejected(limit), indexId: null);
+        _replies.Refuse(correlationId, WriteRejection.Of(limit), indexId: null);
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.

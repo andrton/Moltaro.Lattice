@@ -821,7 +821,7 @@ internal sealed class WriteCoordinator
         catch (BudgetRefusedException exception)
         {
             prepared = null;
-            refusal = BudgetRefusedException.WriteRejected(exception.Limit);
+            refusal = WriteRejection.Of(exception.Limit);
             return PreparationEnum.RefusedForMemory;
         }
     }
