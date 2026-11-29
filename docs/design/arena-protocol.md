@@ -226,6 +226,57 @@ wire slices and temporary scratch. That check uses its own cursor and leaves the
 arena unchanged.
 The caller publishes the prepared root when the write or load is ready.
 
+### Writing a root
+
+A root of a write is made by the root writer (`Storage/Roots/RootWriter.cs`), field by
+field, in the private blocks of a write that is not published yet.
+
+**The blocks of a root.** Every block the writer allocates belongs to the root that its
+handle names: its header carries that handle (`BlockHeader.Root`) and the layout version of
+the layout (`RootLayout.LayoutVersion`), and it names the block that holds its descriptor by
+`Parent` and `DescriptorOffset`, the offset counted from the start of that block, its header
+included. The root block has no parent and the offset 0; `RootLayout` says which block is
+the parent of which.
+
+**The image.** The fixed part and the inline values are collected in an image of the root
+block, a byte array: for a writer in an arena, the arena's one root image, charged to its
+budget and grown when a wider image is needed (`Arena.RootImage`), so that a write whose
+image fits allocates none; for a forwarded write, an array rented from
+`ArrayPool<byte>.Shared` when the writer starts and returned when it ends. The bytes of the
+last root stay in the array until its next user overwrites them. They are bytes and
+reference nothing, so they keep no memory alive, and clearing them would protect nothing.
+The size of the root block is known only when every value is placed, so `Complete`
+allocates the root block, copies the canonical image and encodes its descriptors in the
+native format.
+
+**The values.** A value too long to lie inline is copied into native memory at its `Set…`
+member, into its value block or its chunks, because the span it comes in lives only for that
+call. A value is stored whole or not at all (`ValueBlocks.TryStore`), so a descriptor in the
+image names a whole value or nothing, and everything the writer holds is reachable from the
+image, where `Complete` or `Abandon` frees it; the blocks of the records of a List name, in
+their turn, what the records hold. Once the arena refused a block, the writer allocates
+nothing more: `Complete` refuses the entity anyway. Every String, Binary and packed List is
+placed by the one placement of `ValueHolder`, at every depth, the image of the root being
+the holder of the values of its fixed part.
+
+**A root for a forwarded write.** A child forwards the root of a write to its master in the
+load format (`Replication.Forwarding.ForwardEncoding`), and writes it without its arena: a
+writer made with `ExportedValues` places the fixed part and the values inline in its image
+as always, keeps each value that does not lie inline in managed memory instead of blocks,
+with the descriptor of the blocks it would take and the location 0, as
+`Replication.Load.BlockExport` writes a stored root, a List of records as the blocks of its
+records with the values of their descriptors, at every depth, and writes the whole root in
+that form with `Export` instead of `Complete`. It allocates nothing in an arena and needs no
+lock: what it holds is its own. Every check of a value is the same, so the root is the one a
+master would store for the values.
+
+**What it allocated.** `SlotBytes` counts the bytes of the slots of every block the writer
+allocated and still holds, as it allocates them: the slot of the root block, and for every
+value stored in blocks the slots of its value block, or of its directory and its chunks, by
+the length the value has. A write of the database takes it as its encoded size
+(`Engine.Writes.PreparedWrite.EncodedSize`), so that nothing walks the blocks of a root to
+count them afterwards.
+
 ## Lock and lifetime order
 
 1. Under the short catalog gate, look up a root and claim its entry lifetime.

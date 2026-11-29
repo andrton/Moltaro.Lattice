@@ -15,14 +15,8 @@ namespace Moltaro.Lattice.Storage.Roots;
 // that neither a class nor a record has to box its scalar values; an owned value and a List are
 // set whole, each with the tree beneath it (SetOwned, SetList), placed by NestedValues: the fields
 // of an owned value in the fixed part of its holder, the records of a List inline, in one block or
-// in chunks. The blocks are the private blocks of a
-// write that is not published yet (arena protocol, "Read and mutation paths").
-//
-// Every block the writer allocates belongs to the root that the handle root names: its header
-// carries that handle (BlockHeader.Root) and the layout version of the layout
-// (RootLayout.LayoutVersion), and it names the block that holds its descriptor by Parent and
-// DescriptorOffset, the offset counted from the start of that block, its header included. The
-// root block has no parent and the offset 0; RootLayout says which block is the parent of which.
+// in chunks. docs/design/arena-protocol.md, "Writing a root", says whose blocks it allocates, how
+// the image and the values are made, how a root for a forwarded write is made, and what it counts.
 //
 // Every Set… member sets one field, of the entity type of the layout and of the field type the
 // member serves; SetNull serves every field. A field of another type, or of another entity type,
@@ -35,15 +29,10 @@ namespace Moltaro.Lattice.Storage.Roots;
 // An entity has no size limit of its own: only the memory of the arena bounds it
 // (docs/decisions/write-admission.md, "Configurable root-object size limit"). Only Complete reports
 // the memory of the arena, with WriteRejected: no Set… member fails for it. One String or Binary
-// value is bounded by the storage format: one directory block holds ValueBlocks.MostChunks chunks
-// of ChunkPayload bytes, so a value takes at most 268,173,376 bytes of its encoding,
-// ValueBlocks.MostValueBytes. A larger value is refused by its Set… member with
-// LatticeException, ValidationFailed, with the field named, as every other validation of a value,
-// before anything is allocated for it: a fixed rule of the format, the same on every node, and not
-// a WriteRejected of Complete. As the refusal of text that is not well-formed, this refusal is the
-// guard of the stored form, for whoever calls the writer inside the engine, and not a second
-// validation of the contract: the validation of the core refuses such a value before a write
-// reaches the engine, by the same number (Access.Values.ValueBound).
+// value is bounded by the storage format (ValueBlocks.MostValueBytes): a larger value is refused by
+// its Set… member with LatticeException, ValidationFailed, with the field named, before anything is
+// allocated for it. As the refusal of text that is not well-formed, it is the guard of the stored
+// form, for whoever calls the writer inside the engine, and not a second validation of the contract.
 //
 // An OutOfMemoryException of the native allocator passes through whichever member meets it. Met
 // inside Complete, it is a failed Complete: everything is freed before it passes. Met inside a Set…
@@ -51,57 +40,20 @@ namespace Moltaro.Lattice.Storage.Roots;
 // not set, as after any refused call, and the writer stays usable, so the caller may set the field
 // again, complete or abandon.
 //
-// The blocks are prepared (Arena.TryAllocatePrepared), as the blocks of a write of the database are: they
-// count as prepared until the write is published with RootStorage.Publish.
-//
 // A writer ends in one of two ways. Complete checks the root as a whole and returns the address of
-// its root block; the root then belongs to the caller, who publishes it and frees it later with
+// its root block; the root then belongs to the caller, who publishes it with RootStorage.Publish,
+// until which its blocks count as prepared (Arena.TryAllocatePrepared), and frees it later with
 // RootStorage.Free. Abandon frees everything the writer allocated. After Complete, whether it
 // returned or failed, and after Abandon, every Set… member, SetNull and Complete are
 // InvalidOperationException, and so is Abandon after a Complete that returned. Abandon after a
 // failed Complete, and a second Abandon, do nothing.
 //
-// How it works. The fixed part and the inline values are collected in an image of the root block, a
-// byte array: for a writer in an arena, the arena's one root image, charged to its budget and grown
-// when a wider image is needed (Arena.RootImage), so that a write whose image fits allocates none;
-// for a forwarded write, an array rented from ArrayPool<byte>.Shared when the writer starts and
-// returned when it ends. The bytes of the last root stay in the array until its next user overwrites
-// them. They are bytes and reference nothing, so they keep no memory alive, and clearing them would
-// protect nothing. The size of the root block is known only when every value
-// is placed, so Complete allocates the root block, copies the canonical image and encodes its
-// descriptors in the native format. A
-// value too long to lie inline is copied into native memory at its Set… member, into its value
-// block or its chunks, because the span it comes in lives only for that call. A value is stored
-// whole or not at all (ValueBlocks.TryStore), so a descriptor in the image names a whole value or
-// nothing, and everything the writer holds is reachable from the image, where Complete or Abandon
-// frees it; the blocks of a List's records name, in their turn, what the records hold. Once the arena
-// refused a block, the writer allocates nothing more: Complete refuses the entity anyway. Every String,
-// Binary and packed List is placed by the one placement of ValueHolder, at every depth, the image of the
-// root being the holder of the values of its fixed part.
-//
 // As a ref struct it lives on the stack of the method that writes the root: it cannot be kept on
 // the heap or across an await. It is passed by reference and never copied: a copy would share the
-// image and the blocks of the original, and ending both would free them twice.
-//
-// The arena takes no lock and has one changing thread at a time: a writer of the database runs under
-// the lock of the writes (Engine.Writes.WriteCoordinator), and a writer of the tests is the only
-// thread that changes its arena.
-//
-// A root for a forwarded write. A child forwards the root of a write to its master in the load format
-// (Replication.Forwarding.ForwardEncoding), and writes it without its arena: a writer made with
-// ExportedValues places the fixed part and the values inline in its image as always, keeps each value
-// that does not lie inline in managed memory instead of blocks, with the descriptor of the blocks it
-// would take and the location 0, as Replication.Load.BlockExport writes a stored root, a List of records
-// as the blocks of its records with the values of their descriptors, at every depth, and writes the
-// whole root in that form with Export instead of Complete. It allocates nothing in an arena and needs
-// no lock: what it holds is its own. Every check of a value is the same, so the root is the one a
-// master would store for the values.
-//
-// What it allocated. SlotBytes counts the bytes of the slots of every block the writer allocated and
-// still holds, as it allocates them: the slot of the root block, and for every value stored in blocks
-// the slots of its value block, or of its directory and its chunks, by the length the value has. A
-// write of the database takes it as its encoded size (Engine.Writes.PreparedWrite.EncodedSize), so
-// that nothing walks the blocks of a root to count them afterwards.
+// image and the blocks of the original, and ending both would free them twice. The arena takes no
+// lock and has one changing thread at a time: a writer of the database runs under the lock of the
+// writes (Engine.Writes.WriteCoordinator), and a writer of the tests is the only thread that changes
+// its arena; a writer for a forwarded write uses no arena.
 internal ref struct RootWriter
 {
     private readonly RootLayout _layout;
@@ -124,8 +76,9 @@ internal ref struct RootWriter
 
     private WriterStateEnum _state;
 
-    // The bytes of the slots of the blocks the writer allocated and holds (see the class): after a
-    // Complete that returned, those of the whole root; 0 after Abandon or a failed Complete.
+    // The bytes of the slots of the blocks the writer allocated and holds (docs/design/arena-protocol.md,
+    // "Writing a root"): after a Complete that returned, those of the whole root; 0 after Abandon or a failed
+    // Complete.
     public readonly long SlotBytes => _values.SlotBytes;
 
     // Starts a root of the entity type of the layout, in the arena, for the root that the handle
@@ -141,8 +94,9 @@ internal ref struct RootWriter
         Start();
     }
 
-    // Starts a root of the entity type of the layout for a forwarded write (see the class), whose values
-    // out of line the given store keeps. Refuses a null layout or store with ArgumentNullException.
+    // Starts a root of the entity type of the layout for a forwarded write (docs/design/arena-protocol.md,
+    // "Writing a root"), whose values out of line the given store keeps. Refuses a null layout or store with
+    // ArgumentNullException.
     public RootWriter(RootLayout layout, ExportedValues exported)
     {
         ArgumentNullException.ThrowIfNull(layout);
@@ -466,11 +420,11 @@ internal ref struct RootWriter
     // The bytes Export writes for a root for a forwarded write, once its values are set.
     public readonly long ExportLength => sizeof(uint) + (_values.InlineEnd - BlockHeader.Size) + _values.Exported!.Length;
 
-    // Ends a root for a forwarded write (see the class) and writes it into the output as BlockExport writes
-    // a stored one: the layout version (UInt32, little-endian), the root payload, and each value out of
-    // line in the order of its descriptor, a List of records as each block of its records followed by the
-    // values of its records. Refuses with ValidationFailed, as Complete does, a field that is
-    // not nullable and was not set; the writer has ended either way.
+    // Ends a root for a forwarded write (docs/design/arena-protocol.md, "Writing a root") and writes it into
+    // the output as BlockExport writes a stored one: the layout version (UInt32, little-endian), the root
+    // payload, and each value out of line in the order of its descriptor, a List of records as each block of
+    // its records followed by the values of its records. Refuses with ValidationFailed, as Complete does, a
+    // field that is not nullable and was not set; the writer has ended either way.
     public void Export(IBufferWriter<byte> output)
     {
         ThrowIfEnded();

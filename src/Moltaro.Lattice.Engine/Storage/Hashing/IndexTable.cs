@@ -11,95 +11,43 @@ namespace Moltaro.Lattice.Storage.Hashing;
 // One table from a hash of 32 bits to slots: of a primary index (Engine.Indexes.PrimaryIndex), whose
 // slots are those of root entries, and of the text table (Storage.Text.TextTable), whose slots are those
 // of text entries and which only writes use: one type for both, not a second bucket table written for
-// the text. What follows speaks of the primary index, the user that has readers; the text table is
-// changed and searched under the lock of the writes alone and never read by a read, so for it the
-// stores with release semantics order nothing anyone needs, and it replaces a full table by a grown
-// one without retiring the old one.
-//
-// A main table of buckets of one cache line, 64 bytes, each of eight
-// words, and the overflow buckets of the same form that its chains link to (OverflowBuckets). The
-// first seven words of a bucket are entries; the eighth links to an overflow bucket by its address,
-// or is 0. An entry is one machine word, read and written whole, so a reader sees it as it was before
-// a change or after it, never half written:
-//
-//   bits 63..32: the hash of the key, 32 bits     bits 31..0: the slot of its root entry, plus one
-//
-// and 0 is an empty word. The index holds no key: a lookup compares the hash first and then the key
-// the root stores, which the caller reads through the slot (Engine.Entities.EntityTable). The table holds
-// no reference either, so the collector has nothing to trace in it.
-//
-// What is taken from Tsavorite: the bucket of 64 bytes with seven entries and a link; the entry of
-// one word; a lookup that selects the bucket by the hash, compares a part of the hash stored in the
-// entry, then the key where the record lives, and follows the link; the array allocated pinned and
-// its first bucket aligned to the line, as Tsavorite allocates its table in managed memory; overflow
-// buckets from an allocator of their own, apart from the main table. What differs, for a table that only
-// the thread holding the lock of the writes changes, and for the root entries of this engine:
-// - The entry holds the slot of the root entry, not an address: the entry is the stable control
-//   entry of a root (docs/decisions/physical-storage.md, "Stable control entry per root"), and an
-//   address changes when a root is replaced or moved.
-// - It holds the whole 32-bit hash instead of a 15-bit tag beside a 48-bit address, so that a growth
-//   places every entry from the word alone, without reading a root.
-// - No tentative bit, no compare-and-swap and no latch: only the thread that holds the lock of the
-//   writes changes the table, and it writes a word whole with a store that publishes it. Several entries
-//   of one bucket may have the same hash; Tsavorite keeps one entry for each tag and chains the records
-//   in its log, which roots do not do.
-// - A delete clears its word, in the main table or in an overflow bucket. An overflow bucket stays
-//   linked until the table is replaced.
-// - The bucket is taken from the high bits of the hash multiplied by 2^64 divided by the golden ratio
-//   (Fibonacci hashing), so that keys whose hashes differ only in high bits spread as well. Bucket b
-//   of a table goes to buckets 2b and 2b + 1 of the table twice its size; Tsavorite splits bucket i
-//   into i and i plus the old size.
+// the text. A main table of buckets of one cache line, each of seven entries and a link to an overflow
+// bucket (OverflowBuckets); an entry is one machine word, read and written whole, the hash of the key in
+// its high half and the slot plus one in its low half, 0 for an empty word. The table holds no key and no
+// reference. docs/design/milestone-1-engine-contract.md, "The hash table of the primary index", says what
+// is taken from Tsavorite and what differs, and how a reader reaches each word.
 //
 // The capacity policy. The main table of B buckets grows by the number of entries alone: once it
 // holds 4B entries (MostEntriesPerBucket), the next insert makes a table of 2B. The chains grow by
 // overflow alone: an entry that finds no empty word in its bucket and the overflow buckets linked to
 // it takes a new overflow bucket, and the overflow adds a page when it has none left
 // (OverflowBuckets). So keys of one hash, which no larger main table separates, cost their overflow
-// and no more. With hashes spread evenly, at most 4 entries per bucket on average leave about 5% of
-// the buckets with an overflow, and an index takes 17 to 34 bytes an entry whatever its key type,
-// against 28 to 56 for an Int64 key and 36 to 72 for a Guid or String key in the map of
-// Arc.Collections that the primary index used before this table.
-//
-// Memory. The main array and the arrays of the overflow are charged to the budget the table is made
-// with before they are allocated, and released when the table is let go of (ReleaseBacking): by its
-// index at once when no reader can hold it, otherwise when its retirement is freed
-// (docs/design/storage-and-maintenance.md, the memory budget). A test that makes a table alone gives
-// it an unlimited budget.
-//
-// The largest main table has 2^27 buckets (MostBucketBits): its 2^30 words are the largest array of
-// longs below Array.MaxLength, and 4 entries a bucket make 2^29 entries. Beyond, the main table no
-// longer grows and the chains take the further entries through overflow, so the index refuses no
-// insert of its own: the count of the root table of a database, below 2^31, bounds the entries first.
-// Lookups get slower as the chains lengthen.
+// and no more. Beyond the largest main table (MostBucketBits) the chains take the further entries, so
+// the index refuses no insert of its own.
 //
 // Who reads and writes. Only the thread that holds the lock of the writes changes a table, and it
 // calls Reserve before the publication of every insert, so that Add finds room without allocating;
 // Add checks the room all the same and refuses before it writes. A reader inside the protection of
-// reads (Engine.Protection.ReadEpochs) reads the table at the same time, and every way it can reach a word
-// goes through a load with acquire semantics of a store with release semantics that comes after what
-// it makes reachable (the .NET memory model, not that of x64):
-// - the table itself: the primary index publishes a grown table by one store, after every word, page and
-//   count of it was written, and a reader loads it with acquire semantics (PrimaryIndex.Find,
-//   TableAndVersion); its version is written by the constructor, before that store, and never
-//   changes;
-// - an entry: Add writes it by a store with release semantics after the insert wrote the root entry
-//   and published the root (Engine.Entities.ChangePublisher), into the main table and into an overflow bucket
-//   alike, and ReadMain and ReadOverflow load it with acquire semantics, so a reader that sees an
-//   entry sees the root entry and the root it names;
-// - an overflow bucket by key: the link to it, stored with release semantics after the bucket's first
-//   entry, which a lookup loads with acquire semantics (IndexProbe);
-// - an overflow bucket by an enumeration step: Taken, which OverflowBuckets.Take advances with release
-//   semantics after the page that holds the bucket was added (TryFindNext);
-// - a page of overflow buckets: the directory, published by a store with release semantics when it
-//   grows, and otherwise a place of it that no reader reads before one of the two loads above
-//   (OverflowBuckets.AddPage).
-// The count of entries (Count, IsFull) is the writer's alone; no read loads it.
+// reads (Engine.Protection.ReadEpochs) reads the table at the same time, and every way it can reach a
+// word goes through a load with acquire semantics of a store with release semantics that comes after
+// what it makes reachable (the .NET memory model, not that of x64). The count of entries (Count,
+// IsFull) is the writer's alone; no read loads it. The text table is never read by a read, so for it
+// those stores order nothing anyone needs, and it replaces a full table by a grown one without
+// retiring the old one. The arrays of a table are charged as docs/design/storage-and-maintenance.md,
+// "The memory budget", says (ReleaseBacking).
 internal sealed class IndexTable
 {
-    // On average at most this many entries per main bucket; see the class.
+    // On average at most this many entries per main bucket (see the class, "The capacity policy"). With
+    // hashes spread evenly, 4 leave about 5% of the buckets with an overflow, and an index takes 17 to 34
+    // bytes an entry whatever its key type, against 28 to 56 for an Int64 key and 36 to 72 for a Guid or
+    // String key in the map of Arc.Collections that the primary index used before this table.
     public const int MostEntriesPerBucket = 4;
 
-    // The most main buckets, as a power of two; see the class.
+    // The most main buckets, as a power of two: 2^27 buckets are 2^30 words, the largest array of longs
+    // below Array.MaxLength, and 4 entries a bucket make 2^29 entries. Beyond, the main table no longer
+    // grows and the chains take the further entries through overflow, so the index refuses no insert of
+    // its own: the count of the root table of a database, below 2^31, bounds the entries first. Lookups
+    // get slower as the chains lengthen.
     public const int MostBucketBits = 27;
 
     // The words of a bucket: seven entries, then the link.

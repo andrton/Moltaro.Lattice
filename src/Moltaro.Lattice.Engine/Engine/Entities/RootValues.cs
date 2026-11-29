@@ -224,7 +224,7 @@ internal static class RootValues
     }
 
     // The root of the values in the load format, after its envelope, written without the arena as a child
-    // writes the root of a write it forwards (Storage.Roots.RootWriter, "A root for a forwarded write"),
+    // writes the root of a write it forwards (docs/design/arena-protocol.md, "Writing a root"),
     // for a member of a write batch, which keeps it from its Add to its commit, when the write path places
     // it as it places a forwarded root (Writes.WriteExecutor). A root that fits one piece of a transfer is
     // one array of its exact length; a larger one is held in pieces (Replication.Load.TransferBuffer), so

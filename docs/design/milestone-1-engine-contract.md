@@ -351,6 +351,115 @@ of equal keys; the set of primary keys covers what the pairs cannot, a key moved
 walk and an entity created again. Internal continuation adds no public sort-key tie breaker or
 keyset-paging contract.
 
+### The hash table of the primary index
+
+How the primary index (`Engine/Indexes/PrimaryIndex.cs`), its table
+(`Storage/Hashing/IndexTable.cs`) and the overflow buckets of the table
+(`Storage/Hashing/OverflowBuckets.cs`) are built, for a reader of the code. The text table
+uses the same table for its text entries, under the lock of the writes alone; what follows
+speaks of the primary index, the user that has readers.
+
+**The table.** A main table of buckets of one cache line, 64 bytes, each of eight words, and
+the overflow buckets of the same form that its chains link to. The first seven words of a
+bucket are entries; the eighth links to an overflow bucket by its address, or is 0. An entry
+is one machine word, read and written whole, so a reader sees it as it was before a change
+or after it, never half written: the hash of the key in bits 63 to 32, the slot of its root
+entry plus one in bits 31 to 0, and 0 for an empty word. The index holds no key: a lookup
+compares the hash first and then the key the root stores, which the caller reads through the
+slot (`Engine.Entities.EntityTable`). The table holds no reference either, so the collector
+has nothing to trace in it.
+
+**What is taken from Tsavorite** (`HashBucket.cs`, `HashBucketEntry.cs` and the walk of
+`FindTag` in `TsavoriteBase.cs`): the bucket of 64 bytes with seven entries and a link; the
+entry of one word; a lookup that selects the bucket by the hash, compares a part of the hash
+stored in the entry, then the key where the record lives, and follows the link; the array
+allocated pinned and its first bucket aligned to the line, as Tsavorite allocates its table
+in managed memory; overflow buckets from an allocator of their own, apart from the main
+table. What differs, for a table that only the thread holding the lock of the writes
+changes, and for the root entries of this engine:
+
+- The entry holds the slot of the root entry, not an address: the entry is the stable
+  control entry of a root ([physical storage](../decisions/physical-storage.md), "Stable
+  control entry per root"), and an address changes when a root is replaced or moved.
+- It holds the whole 32-bit hash instead of a 15-bit tag beside a 48-bit address, so that a
+  growth places every entry from the word alone, without reading a root.
+- No tentative bit, no compare-and-swap and no latch: only the thread that holds the lock of
+  the writes changes the table, and it writes a word whole with a store that publishes it.
+  Several entries of one bucket may have the same hash; Tsavorite keeps one entry for each
+  tag and chains the records in its log, which roots do not do.
+- A delete clears its word, in the main table or in an overflow bucket. An overflow bucket
+  stays linked until the table is replaced.
+- The bucket is taken from the high bits of the hash multiplied by 2^64 divided by the
+  golden ratio (Fibonacci hashing), so that keys whose hashes differ only in high bits spread
+  as well. Bucket b of a table goes to buckets 2b and 2b + 1 of the table twice its size;
+  Tsavorite splits bucket i into i and i plus the old size.
+
+**Growth.** The main table grows by the count of entries alone, the chains by overflow
+alone (`IndexTable`, "The capacity policy"). When the table is full, the writer builds a
+table with twice the main buckets from the words of the current one, while readers go on
+with the current one, which nobody changes meanwhile because only the writer changes a
+table; it publishes the new table by one store and retires the old one by the epoch of the
+reads, which lets go of it once the readers that could hold it have left. Tsavorite grows in
+phases (`SplitAllBuckets` in `SplitIndex.cs`), with chunks of the table split by the threads
+that meet them, because many threads change its index; here the publishing thread builds the
+whole table within the write that needs the room, as the decision on index structures
+selected ("serialize index mutations during the copy; readers may continue using the old
+map").
+
+**The version of a table.** Each table holds its version, which it is made with and which
+never changes: the first table has 0, and a growth makes the next table with the version
+after the current one's (`IndexTable.Version`). An enumeration keeps the version of the
+table its position belongs to, and a step that loads the current table finds its version in
+it, with no second load to frame, so the table and the version a step takes are always one
+pair, and a step never applies a position of the old table to the new one. An insert or a
+delete changes entries of the current table, which a step reads as they change, and not its
+version ([arena protocol](arena-protocol.md#an-enumeration) says why a walk stays correct
+through both).
+
+**The overflow buckets.** They grow by themselves because keys of one hash cannot be told
+apart by a larger main table: a main table that doubled until its overflow held every chain
+took 139 bytes an entry for composite keys whose hashes collided. What is taken from
+`MallocFixedPageSize` of Tsavorite: buckets in pages of a fixed number, a page being a pinned
+array whose first record starts on a line; an address of a bucket that is its page and its
+place in the page; the address 0 kept for none; a counter of the buckets given out, from
+which the next one is taken, and a new page added when the pages are used up. What differs:
+
+- Pages are added by the writer before it publishes the writes that need them (`Reserve`,
+  for as many buckets as the inserts prepared and not published yet may take), never on the
+  path of a read, and `Take` refuses when `Reserve` has not made room. Tsavorite allocates
+  the next page ahead and takes addresses with an interlocked add, because many threads take
+  them.
+- The number of buckets in a page is a sixteenth of the main buckets of the table, at least
+  one, so that the overflow of a small table is small and that of a large one grows by large
+  steps. Tsavorite's pages hold 2^16 records.
+- The directory of pages grows by a copy that holds the same pages, published by one store;
+  Tsavorite allocates its whole directory at once.
+- A bucket is not freed alone: an emptied overflow bucket stays linked to its chain, whose
+  next entries reuse it, and is let go of with its table when the table is replaced.
+  Tsavorite has a free list.
+
+**How a reader reaches a word.** Every way goes through a load with acquire semantics of a
+store with release semantics that comes after what it makes reachable (the .NET memory
+model, not that of x64):
+
+- the table itself: the primary index publishes a grown table by one store, after every
+  word, page and count of it was written, and a reader loads it with acquire semantics
+  (`PrimaryIndex.Find`, `TableAndVersion`); its version is written by the constructor,
+  before that store, and never changes;
+- an entry: `Add` writes it by a store with release semantics after the insert wrote the
+  root entry and published the root (`Engine.Entities.ChangePublisher`), into the main table
+  and into an overflow bucket alike, and `ReadMain` and `ReadOverflow` load it with acquire
+  semantics, so a reader that sees an entry sees the root entry and the root it names;
+- an overflow bucket by key: the link to it, stored with release semantics after the first
+  entry of the bucket, which a lookup loads with acquire semantics (`IndexProbe`);
+- an overflow bucket by an enumeration step: `Taken`, the count of the buckets given out,
+  which `OverflowBuckets.Take` advances with release semantics after the page that holds the
+  bucket was added (`TryFindNext`; `Reserve` comes before `Take`);
+- a page of overflow buckets: the directory, published by a store with release semantics
+  when it grows, and otherwise a place of it that no reader reads before one of the two loads
+  above (`OverflowBuckets.AddPage`). The reader reads the directory after that load, by
+  `Read`, and finds the page in it.
+
 ## Write coordinator and revision semantics
 
 Durable operation admission follows the [retry protocol](operation-retry-protocol.md).
@@ -923,8 +1032,8 @@ A call, in its order:
 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
    expected revision, the position of the session, the key, and for an insert, a replace
    or an upsert the root of the entity in the load format, which the root writer writes
-   without the arena of the child (Storage.Roots.RootWriter, "A root for a forwarded
-   write"). No timeout travels.
+   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). No
+   timeout travels.
 3. The queue of the sender of the connection (ChildSender), unless the child has no
    connection to its master: then Unavailable, not executed. The sender is looked for
    before the request is encoded, and a call it refuses to queue leaves no registration on

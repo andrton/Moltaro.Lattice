@@ -13,35 +13,19 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // The primary index of one entity type: from the hash of a key to the slot of the root entry of its
 // live root (docs/decisions/index-structures.md: a hash table of the engine's own after the hash index
 // of Garnet/Tsavorite). It holds its current table (IndexTable), which a lookup reads while the thread
-// that holds the lock of the writes inserts, deletes or grows it.
+// that holds the lock of the writes inserts, deletes or grows it. docs/design/milestone-1-engine-contract.md,
+// "The hash table of the primary index", says how it grows and why a step of an enumeration always
+// takes a table and its version as one pair.
 //
-// Growth. Before an insert is published, Reserve makes sure the table has room for its entry, beside
-// the entries of the other inserts prepared and not published yet, so that no publication allocates
-// (milestone contract, "Index preparation and traversal"). The main table grows by the count, with
-// those entries, alone (IndexTable, "The capacity policy"): when it is full, the writer
-// builds a table with twice the main buckets from the words of the current one,
-// while readers go on with the current one, which nobody changes meanwhile because only the writer
-// changes a table; it publishes the new table by one store and retires the old one by the epoch of
-// the reads (Protection.RetiredMemory), which lets go of it once the readers that could hold it have
-// left. Until then both are counted: the new one in Bytes, the old one in RetiredMemory.IndexBytes,
-// and while the new one is built in ReplacementBytes. The arrays of every table are charged to the
-// budget of the instance before they are allocated, and released when the table is dropped or its
-// retirement is freed, so both generations are charged while a reader may hold the old one; a table
-// that grew for a write that is refused or cancelled stays (docs/design/storage-and-maintenance.md,
-// the memory budget). Tsavorite grows in phases, with chunks of the
-// table split by the threads that meet them, because many threads change its index; here the
-// publishing thread builds the whole table within the write that needs the room, as the decision on
-// index structures selected ("serialize index mutations during the copy; readers may continue using
-// the old map").
-//
-// The version of a table. Each table holds its version, which it is made with and which never changes:
-// the first table has 0, and a growth makes the next table with the version after the current one's
-// (IndexTable.Version). An enumeration keeps the version of the table its position belongs to, and a
-// step that loads the current table finds its version in it, with no second load to frame, so the
-// table and the version a step takes are always one pair, and a step never applies a position of the
-// old table to the new one. An insert or a delete changes entries of the current table, which a step
-// reads as they change, and not its version (docs/design/arena-protocol.md, "An enumeration", says why
-// a walk stays correct through both).
+// What it guarantees. Reserve makes room for an insert before it is published, beside the entries of
+// the other inserts prepared and not published yet, so that no publication allocates (milestone
+// contract, "Index preparation and traversal"). A growth builds the new table while readers go on with
+// the current one, publishes it by one store and retires the old one by the epoch of the reads
+// (Protection.RetiredMemory), so no reader meets a table that changes under it or is freed. Until then
+// both are counted: the new one in Bytes, the old one in RetiredMemory.IndexBytes, and while the new
+// one is built in ReplacementBytes. Both generations are charged as
+// docs/design/storage-and-maintenance.md, "The memory budget", says, and a table that grew for a write
+// that is refused or cancelled stays.
 //
 // Who calls what. Find and TableAndVersion from reads, inside the protection of reads; Find also from a
 // write being prepared, under the lock of the writes and outside the protection of reads, which is
@@ -100,9 +84,10 @@ internal sealed class PrimaryIndex
     // pairs with the release of the store that published it (Grow).
     public IndexProbe Find(uint hash) => new(Volatile.Read(ref _table), hash);
 
-    // For a step of an enumeration: the current table and its version (see the class). The table is
-    // read with acquire semantics, as by Find, which pairs with the release of the store that published
-    // it, so its version is the one it was made with.
+    // For a step of an enumeration: the current table and its version
+    // (docs/design/milestone-1-engine-contract.md, "The hash table of the primary index"). The table is read
+    // with acquire semantics, as by Find, which pairs with the release of the store that published it, so its
+    // version is the one it was made with.
     public IndexTable TableAndVersion(out int version)
     {
         var table = Volatile.Read(ref _table);

@@ -3,8 +3,8 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Storage.Roots;
 
-// The values of a root for a forwarded write that do not lie inline (RootWriter, "A root for a forwarded
-// write"), kept in managed memory as the wire carries them until the writer exports the root, each by the
+// The values of a root for a forwarded write that do not lie inline (docs/design/arena-protocol.md,
+// "Writing a root"), kept in managed memory as the wire carries them until the writer exports the root, each by the
 // descriptor that names it, and written in the order of the descriptors, as a stored root travels
 // (Replication.Load.BlockExport):
 // - a String, a Binary or a packed List: the bytes it would have in its blocks, kept in pieces of the payload
