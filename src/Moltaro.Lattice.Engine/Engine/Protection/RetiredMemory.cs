@@ -507,10 +507,7 @@ internal sealed class RetiredMemory
     // drain after it frees everything retired up to now.
     public long ReadsToWaitFor()
     {
-        if (Budget.TagAfterReads(_epochs.Current))
-        {
-            _newest = _epochs.Current;
-        }
+        TagReplacedDirectories();
 
         if (_items.Count == 0 && !Budget.HasAfterReads)
         {
@@ -589,12 +586,19 @@ internal sealed class RetiredMemory
     // and those no read inside can still hold are released (see the class).
     private void ReleaseReplacedDirectories()
     {
+        TagReplacedDirectories();
+
+        Budget.ReleaseAfterReadsUpTo(_epochs.Advance());
+    }
+
+    // Tags the replaced directories handed over since the last look with the current epoch, so that they
+    // wait for the reads of that epoch, and notes it as the newest retirement when there were any.
+    private void TagReplacedDirectories()
+    {
         if (Budget.TagAfterReads(_epochs.Current))
         {
             _newest = _epochs.Current;
         }
-
-        Budget.ReleaseAfterReadsUpTo(_epochs.Advance());
     }
 
     private void Free(in RetiredItem item)
