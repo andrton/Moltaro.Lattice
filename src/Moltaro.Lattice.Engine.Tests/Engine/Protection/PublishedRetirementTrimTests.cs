@@ -1,4 +1,4 @@
-using System.Numerics;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -66,7 +66,7 @@ public sealed class PublishedRetirementTrimTests
 
         // Each replacement retires one root. Cross the retained capacity threshold
         // and stop one write before the next synchronous look at the protected queue.
-        var epochSlots = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, 2 * Environment.ProcessorCount));
+        var epochSlots = ReadEpochs.HostSlotCount();
         var highWater = 64 * epochSlots;
         var replacements = highWater + epochSlots - 1;
         var replacement = PieceSchema.Of(2, name: 8);
