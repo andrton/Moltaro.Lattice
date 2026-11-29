@@ -136,6 +136,11 @@ internal sealed class RequestReceiver : IDisposable
                 {
                     Submit(correlationId, body, ref charged);
                 }
+                catch (BudgetRefusedException exception)
+                {
+                    // A root of the request that the budget cannot hold (RootOf).
+                    Refuse(correlationId, exception.Limit);
+                }
                 finally
                 {
                     // A request that did not reach its record, refused or not valid, keeps no charge.
@@ -170,16 +175,7 @@ internal sealed class RequestReceiver : IDisposable
             return;
         }
 
-        ReadOnlySequence<byte> root;
-        try
-        {
-            root = update is null ? RootOf(table, request, key, ref reader) : default;
-        }
-        catch (BudgetRefusedException exception)
-        {
-            Refuse(correlationId, exception);
-            return;
-        }
+        var root = update is null ? RootOf(table, request, key, ref reader) : default;
 
         ForwardEncoding.ExpectEnd(reader);
 
@@ -194,7 +190,7 @@ internal sealed class RequestReceiver : IDisposable
     {
         if (!_writes.Budget.TryReserve(estimate))
         {
-            Refuse(correlationId, new BudgetRefusedException(LatticeLimitEnum.Memory));
+            Refuse(correlationId, LatticeLimitEnum.Memory);
             return false;
         }
 
@@ -203,8 +199,8 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // The reply of a request the budget of the master cannot hold.
-    private void Refuse(ulong correlationId, BudgetRefusedException refusal) =>
-        _replies.Refuse(correlationId, refusal.WriteRejected(), indexId: null);
+    private void Refuse(ulong correlationId, LatticeLimitEnum limit) =>
+        _replies.Refuse(correlationId, BudgetRefusedException.WriteRejected(limit), indexId: null);
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.
@@ -240,15 +236,7 @@ internal sealed class RequestReceiver : IDisposable
             }
             else
             {
-                try
-                {
-                    root = RootOf(table, member, key, ref reader);
-                }
-                catch (BudgetRefusedException exception)
-                {
-                    Refuse(correlationId, exception);
-                    return;
-                }
+                root = RootOf(table, member, key, ref reader);
             }
 
             commands += update?.Commands.Length ?? 0;

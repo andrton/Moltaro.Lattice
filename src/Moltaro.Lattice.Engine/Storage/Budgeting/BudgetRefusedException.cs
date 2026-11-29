@@ -5,12 +5,13 @@ internal sealed class BudgetRefusedException(LatticeLimitEnum limit) : Exception
 {
     public LatticeLimitEnum Limit { get; } = limit;
 
-    public LatticeException WriteRejected() => new(
+    // The outcome of a write the limit refused, as its caller reports it.
+    public static LatticeException WriteRejected(LatticeLimitEnum limit) => new(
         LatticeErrorEnum.WriteRejected,
-        Limit == LatticeLimitEnum.RootSlots
+        limit == LatticeLimitEnum.RootSlots
             ? "The write needs another root slot, and none is available."
             : "The write needs more memory than the instance can hold.")
     {
-        Limit = Limit,
+        Limit = limit,
     };
 }

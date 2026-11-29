@@ -335,16 +335,12 @@ internal sealed class Follower
                 throw Protocol.Invalid($"The master sent a {frame.Kind} frame where the stream of its transactions comes.");
             }
 
-            var complete = false;
-            LatticeLimitEnum? refused;
-            try
+            var refused = _assembler.Accept(frame, out var complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
+                received, _applied + 1);
+            if (refused is { } beforeReady && !acknowledges)
             {
-                complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
-                refused = null;
-            }
-            catch (BudgetRefusedException exception) when (acknowledges)
-            {
-                refused = exception.Limit;
+                // Before Ready a frame the child cannot hold ends the open Unavailable (ChildLoad.OpenFailure).
+                throw new BudgetRefusedException(beforeReady);
             }
 
             // Once Ready, a frame the child cannot hold waits for memory (see the class).
@@ -357,12 +353,8 @@ internal sealed class Follower
                 {
                     try
                     {
-                        complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
-                        refused = null;
-                    }
-                    catch (BudgetRefusedException exception)
-                    {
-                        refused = exception.Limit;
+                        refused = _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
+                            received, _applied + 1);
                     }
                     finally
                     {
@@ -372,15 +364,8 @@ internal sealed class Follower
                     if (refused is not null)
                     {
                         await WaitForFreeAsync(ticket, ref framePause, cancellationToken).ConfigureAwait(false);
-                        try
-                        {
-                            complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
-                            refused = null;
-                        }
-                        catch (BudgetRefusedException exception)
-                        {
-                            refused = exception.Limit;
-                        }
+                        refused = _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
+                            received, _applied + 1);
                     }
                 }
                 finally
