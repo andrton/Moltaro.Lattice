@@ -5,7 +5,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -176,7 +175,7 @@ public sealed class BatchAdditionBudgetTests
         try
         {
             var first = pieces.InsertAsync(PieceSchema.Of(2, 9)).AsTask();
-            await persistence.NextAsync(Bound);
+            await persistence.NextAsync();
             var prepared = node.Counters.Arena.PreparedBytes;
             var inserts = node.CreateWriteBatch();
             var replacement = PieceSchema.Of(2, 10, data: LongValue);

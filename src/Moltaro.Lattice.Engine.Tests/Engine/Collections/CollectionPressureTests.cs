@@ -2,8 +2,8 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
@@ -198,7 +198,7 @@ public sealed class CollectionPressureTests
         try
         {
             growing = ResizeAsync(items, Small, Full);
-            _ = await persistence.NextAsync(Bound);
+            _ = await persistence.NextAsync();
             var borrowed = ExpectLeaseState(node, original, borrowed: true);
             Assert.All(borrowed, entry => Assert.False(entry.Slot.Parent.IsNull));
             Assert.Equal(7, allocator.Outstanding);

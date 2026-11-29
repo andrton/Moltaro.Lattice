@@ -7,9 +7,9 @@ using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -434,7 +434,7 @@ public sealed class OwnedValueRelocationTests
             var update = items.CreateUpdate(target.Key);
             update.Assign("Code", ChangedCode);
             var writing = update.CommitAsync(revision).AsTask();
-            await persistence.NextAsync(Bound);
+            await persistence.NextAsync();
             Assert.False(writing.IsCompleted);
 
             var initial = master.Counters;

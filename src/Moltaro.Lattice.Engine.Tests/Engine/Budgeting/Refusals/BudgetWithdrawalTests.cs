@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -79,7 +78,7 @@ public sealed class BudgetWithdrawalTests
         try
         {
             var first = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             // The first write waits for its commit with its estimate.
             var before = ExpectInFlight(node, allocator, UnitEstimate(1));
             var written = node.Position;

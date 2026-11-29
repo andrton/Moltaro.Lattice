@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
@@ -108,7 +107,7 @@ public sealed class TallyTests
             // replaces and inserts to texts the database holds and to texts it does not.
             var heldWrite = Prepared(churn, new TextSchema.Place { Id = 0, Region = "held in the storage step", Zone = "North", Label = "label" });
             var held = places.ReplaceAsync(heldWrite).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var queued = new List<(TextSchema.Place Values, Task<LatticeWriteResult> Write)>();
             using var cancellation = new CancellationTokenSource();

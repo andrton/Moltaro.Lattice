@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
@@ -47,7 +46,7 @@ public sealed class SurvivingWriterTests
                 // A write of another value in the persistence step, so that the insert that claims the value
                 // waits prepared in the queue, where its token can withdraw it.
                 held = accounts.InsertAsync(UniqueSchema.Of(100, "x")).AsTask();
-                await storage.NextAsync(Bound);
+                await storage.NextAsync();
                 claim = accounts.InsertAsync(UniqueSchema.Of(1, "v"), cancellations[Waiters].Token).AsTask();
             }
             else
@@ -56,7 +55,7 @@ public sealed class SurvivingWriterTests
                 storage.Hold();
 
                 held = accounts.DeleteAsync(1L).AsTask();
-                await storage.NextAsync(Bound);
+                await storage.NextAsync();
             }
 
             var waiters = new List<Task<LatticeWriteResult>>();
@@ -132,7 +131,7 @@ public sealed class SurvivingWriterTests
             storage.Hold();
 
             var held = accounts.InsertAsync(UniqueSchema.Of(100, "x")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var delete = accounts.DeleteAsync(1L, cancellation.Token).AsTask();
             var waiters = new[] { accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask(), accounts.ReplaceAsync(UniqueSchema.Of(100, "v")).AsTask() };
@@ -174,7 +173,7 @@ public sealed class SurvivingWriterTests
         try
         {
             var held = accounts.InsertAsync(UniqueSchema.Of(100, "x")).AsTask();
-            var commit = await storage.NextAsync(Bound);
+            var commit = await storage.NextAsync();
 
             var claimOfV = accounts.InsertAsync(UniqueSchema.Of(1, "v")).AsTask();
             var claimOfW = accounts.InsertAsync(UniqueSchema.Of(2, "w"), cancellation.Token).AsTask();
@@ -198,7 +197,7 @@ public sealed class SurvivingWriterTests
             Assert.True((await held.WaitAsync(Bound)).Changed);
 
             // The claim of v and the first waiter of w are the next group, held in its turn.
-            var next = await storage.NextAsync(Bound);
+            var next = await storage.NextAsync();
 
             Assert.Equal(2, next.Count);
             Assert.DoesNotContain(new[] { firstOfV, secondOfV, secondOfW }, write => write.IsCompleted);

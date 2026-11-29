@@ -1,5 +1,5 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Measurements.Persistence;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -32,7 +32,7 @@ public sealed class MasterCloseTests
 
             storage.Hold();
             var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
-            var held = await storage.NextAsync(Bound);
+            var held = await storage.NextAsync();
             var closing = master.CloseAsync().AsTask();
 
             storage.ReleaseAll();
@@ -68,7 +68,7 @@ public sealed class MasterCloseTests
 
             storage.Hold();
             var dispatched = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var closing = master.CloseAsync().AsTask();
 
             var exception = await Assert.ThrowsAsync<LatticeException>(async () => await pieces.InsertAsync(PieceSchema.Of(2, name: 8)).AsTask().WaitAsync(Bound));
@@ -113,7 +113,7 @@ public sealed class MasterCloseTests
 
                 storage.Hold();
                 var first = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
-                await storage.NextAsync(Bound);
+                await storage.NextAsync();
                 var second = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
                 await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == 2, "The master did not admit the second insert behind the first.");
 

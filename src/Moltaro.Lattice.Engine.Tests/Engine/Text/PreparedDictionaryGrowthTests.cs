@@ -8,7 +8,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -56,7 +55,7 @@ public sealed class PreparedDictionaryGrowthTests
         try
         {
             var blocker = local.DeleteAsync(-1L).AsTask();
-            await persistence.NextAsync(Bound);
+            await persistence.NextAsync();
             using var stop = new CancellationTokenSource();
             var batch = node.CreateWriteBatch();
             var estimates = UnitEstimate(1) + BuilderEstimate;
@@ -343,7 +342,7 @@ public sealed class PreparedDictionaryGrowthTests
         try
         {
             var blocker = rows.DeleteAsync(-1L).AsTask();
-            await persistence.NextAsync(Bound);
+            await persistence.NextAsync();
             using var cancel = new CancellationTokenSource();
             Task<LatticeWriteResult>? predecessor = null;
             if (withdraw)

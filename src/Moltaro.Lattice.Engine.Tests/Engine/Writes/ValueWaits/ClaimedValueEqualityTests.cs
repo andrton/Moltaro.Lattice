@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -34,7 +33,7 @@ public sealed class ClaimedValueEqualityTests
                 Write(claimed, 1, ("Folded", "Ada")),
             };
 
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             claims.Add(Write(claimed, 2, ("Long", longText)));
             claims.Add(Write(claimed, 3, ("Real", double.NaN)));
@@ -117,7 +116,7 @@ public sealed class ClaimedValueEqualityTests
             storage.Hold();
 
             var replace = Replace(claimed, 1, ("A", "a"), ("B", null), ("Folded", "ADA"));
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var freed = Write(claimed, 2, ("A", "a"), ("B", 1));
 

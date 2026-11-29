@@ -2,7 +2,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Text;
@@ -72,7 +71,7 @@ public sealed class ForwardedTextSizeTests
 
             storage.Hold();
             var firstWrite = master.Set<TextSchema.Place>().InsertAsync(first).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var forwardedWrite = child.Set<TextSchema.Place>().InsertAsync(forwarded).AsTask();
             await CountersWait.PreparedAsync(master, EncodedSizeOf("Utf8", first) + EncodedSizeOf("Utf8", forwarded));

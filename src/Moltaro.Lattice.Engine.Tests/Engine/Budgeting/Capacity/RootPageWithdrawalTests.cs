@@ -2,8 +2,8 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -27,7 +27,7 @@ public sealed class RootPageWithdrawalTests
         try
         {
             var predecessor = pieces.DeleteAsync(99L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             using var stop = new CancellationTokenSource();
             var withdrawing = pieces.InsertAsync(PieceSchema.Of(2, 8), stop.Token).AsTask();
             var keeping = pieces.InsertAsync(PieceSchema.Of(1, 16)).AsTask();
@@ -96,7 +96,7 @@ public sealed class RootPageWithdrawalTests
             var oldView = HoldPieceView(master, view);
             await view.EnteredAsync(oldView);
             var predecessor = pieces.DeleteAsync(99_999L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             using var stop = new CancellationTokenSource();
             var withdrawing = pieces.InsertAsync(PieceSchema.Of(cancelled, 20), stop.Token).AsTask();
 

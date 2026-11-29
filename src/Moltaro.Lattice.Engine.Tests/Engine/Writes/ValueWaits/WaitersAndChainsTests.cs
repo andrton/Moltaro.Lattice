@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits.HeldMaster;
@@ -41,7 +40,7 @@ public sealed class WaitersAndChainsTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             // The move of entity 5 frees w; the insert of entity 2 waits for the delete, and its replace onto w
             // waits behind it in the chain of entity 2; the insert of entity 3 waits for the move.
@@ -98,7 +97,7 @@ public sealed class WaitersAndChainsTests
             storage.Hold();
 
             var away = accounts.ReplaceAsync(UniqueSchema.Of(1, "y")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var back = accounts.ReplaceAsync(UniqueSchema.Of(1, "v")).AsTask();
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
@@ -153,7 +152,7 @@ public sealed class WaitersAndChainsTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
             var refusedWaits = RefusedWriteWait.Begins(database);
@@ -203,7 +202,7 @@ public sealed class WaitersAndChainsTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v", data: 4 * Mebibyte)).AsTask();
 

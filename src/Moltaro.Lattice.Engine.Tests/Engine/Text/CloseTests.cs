@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -120,7 +119,7 @@ public sealed class CloseTests
             // The write that faults brings a new text; a write prepared behind it brings another, and
             // ends in Unavailable without being published.
             var faulted = places.ReplaceAsync(new TextSchema.Place { Id = 1, Number = 1, Region = "faulted", Zone = "North", Label = "label" }).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var behind = places.InsertAsync(new TextSchema.Place { Id = 2, Region = "behind", Zone = new string('b', 100_000), Label = "label" }).AsTask();
 
             await CountersWait.UntilAsync(database, counters => counters.QueuedWrites == 2, "both writes are admitted");

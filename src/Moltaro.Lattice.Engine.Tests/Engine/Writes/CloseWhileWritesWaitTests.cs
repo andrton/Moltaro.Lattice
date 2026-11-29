@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -38,7 +37,7 @@ public sealed class CloseWhileWritesWaitTests
 
             var held = PieceSchema.Of(1, name: 26);
             var heldWrite = pieces.ReplaceAsync(held).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var chained = PieceSchema.Of(1, name: 42);
             var chainedWrite = pieces.ReplaceAsync(chained).AsTask();

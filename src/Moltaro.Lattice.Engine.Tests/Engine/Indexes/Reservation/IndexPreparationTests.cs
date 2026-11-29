@@ -2,7 +2,6 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -239,7 +238,7 @@ public sealed class IndexPreparationTests
 
             storage.Hold();
             var first = uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = 2 }).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var alone = (await CountersWait.UntilAsync(database, counters => counters.QueuedWrites == 1, "the first write is admitted")).Arena.PreparedBytes;
 
             // The insert is the first write of ByNumber, whose pool holds nothing yet: the nodes it reserves
@@ -301,7 +300,7 @@ public sealed class IndexPreparationTests
 
             storage.Hold();
             var first = uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = 2 }).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             await CountersWait.UntilAsync(database, counters => counters.QueuedWrites == 1, "the first write is admitted");
 
             // The same insert is cancelled while it is prepared twice, and the state it is compared with is
@@ -394,7 +393,7 @@ public sealed class IndexPreparationTests
 
         var first = database.Set<IndexSchema.Uncounted>().ReplaceAsync(new IndexSchema.Uncounted { Id = Existing, Number = -1 }).AsTask();
 
-        await storage.NextAsync(Bound);
+        await storage.NextAsync();
 
         Task[] pending = [first, .. writes()];
 

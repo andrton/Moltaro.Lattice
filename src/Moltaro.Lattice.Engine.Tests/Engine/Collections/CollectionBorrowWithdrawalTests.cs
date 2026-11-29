@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Collections.CollectionShrinkPair;
@@ -47,7 +46,7 @@ public sealed class CollectionBorrowWithdrawalTests
         try
         {
             var blocker = set.DeleteAsync(-1).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var update = set.CreateUpdate(Key);
             for (var entry = Small; entry < Full; entry++)
             {

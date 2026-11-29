@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
@@ -53,7 +52,7 @@ public sealed class PreparedInsertsTests
             storage.Hold();
 
             var held = clashes.ReplaceAsync(new ClashSchema.Clash { Id = keys[0], Number = -1 }).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             // Every fifth insert has a token, and is withdrawn.
             var tokens = new List<CancellationTokenSource>();

@@ -2,7 +2,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -69,7 +68,7 @@ public sealed class FaultedGroupTests
             // prepared; then those three form one group, which the storage holds.
             var opening = StateOf(1, name: 26);
             var openingWrite = pieces.ReplaceAsync(opening).AsTask();
-            var openingCommit = await storage.NextAsync(Bound);
+            var openingCommit = await storage.NextAsync();
             PieceSchema.Piece[] grouped = [StateOf(2, name: 26), StateOf(3, name: 26), StateOf(4, name: 26)];
             var groupWrites = grouped.Select(piece => pieces.ReplaceAsync(piece).AsTask()).ToArray();
 
@@ -77,7 +76,7 @@ public sealed class FaultedGroupTests
             openingCommit.Release();
             Assert.True((await openingWrite.WaitAsync(Bound)).Changed);
 
-            var group = await storage.NextAsync(Bound);
+            var group = await storage.NextAsync();
 
             Assert.Equal(3, group.Count);
 
@@ -164,7 +163,7 @@ public sealed class FaultedGroupTests
             storage.Hold();
 
             var grouped = pieces.ReplaceAsync(PieceSchema.Of(1, name: 26)).AsTask();
-            var heldCommit = await storage.NextAsync(Bound);
+            var heldCommit = await storage.NextAsync();
 
             using var held = HeldPreparation.Arm(allocator);
             var prepared = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: 5 * Mebibyte)).AsTask());

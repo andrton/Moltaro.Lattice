@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits.HeldMaster;
@@ -36,7 +35,7 @@ public sealed class WaiterTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             using var cancellation = new CancellationTokenSource();
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v"), cancellation.Token).AsTask();
@@ -80,7 +79,7 @@ public sealed class WaiterTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
             var first = accounts.ReplaceAsync(UniqueSchema.Of(2, "v", note: "first")).AsTask();
@@ -135,7 +134,7 @@ public sealed class WaiterTests
             storage.Hold();
 
             var held = accounts.InsertAsync(UniqueSchema.Of(3, "x")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var refusedWaits = RefusedWriteWait.Begins(database);
             var refused = accounts.InsertAsync(UniqueSchema.Of(4, "r", data: 5 * Mebibyte)).AsTask();
@@ -182,7 +181,7 @@ public sealed class WaiterTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            var commit = await storage.NextAsync(Bound);
+            var commit = await storage.NextAsync();
             var move = accounts.ReplaceAsync(UniqueSchema.Of(5, "x")).AsTask();
             var waiters = new List<Task<LatticeWriteResult>>
             {

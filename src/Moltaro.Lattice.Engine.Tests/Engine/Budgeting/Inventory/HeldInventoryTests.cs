@@ -9,7 +9,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Measurements;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -211,7 +210,7 @@ public sealed class HeldInventoryTests
         try
         {
             var blocker = pieces.DeleteAsync(-1L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             using var stop = new CancellationTokenSource();
             var cancelled = pieces.InsertAsync(PieceSchema.Of(6, 8, data: 256 * 1024), stop.Token).AsTask();
             await CountersWait.UntilAsync(node, counters => counters.QueuedWrites == 2, "the later write is prepared behind the commit");

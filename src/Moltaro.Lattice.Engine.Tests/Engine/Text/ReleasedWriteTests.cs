@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -40,7 +39,7 @@ public sealed class ReleasedWriteTests
 
             var first = new TextSchema.Place { Id = 1, Number = 1, Region = "North", Label = "label" };
             var firstWrite = places.ReplaceAsync(first).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             tally.Prepared(first);
 
             using var cancellation = new CancellationTokenSource();
@@ -101,7 +100,7 @@ public sealed class ReleasedWriteTests
 
             var earlier = new TextSchema.Place { Id = 2, Region = "North", Label = "label" };
             var earlierWrite = places.InsertAsync(earlier).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             tally.Prepared(earlier);
 
             using var cancellation = new CancellationTokenSource();

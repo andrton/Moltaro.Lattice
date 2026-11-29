@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
@@ -43,7 +42,7 @@ public sealed class CancelledAfterReservationTests
 
             storage.Hold();
             var first = uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = 2 }).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             await CountersWait.UntilAsync(database, counters => counters.QueuedWrites == 1, "the first write is admitted");
 
             await PrepareAndCancelAsync(database, moved, deleted.Id);

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.TestSupport.Positions;
@@ -293,7 +292,7 @@ public sealed class RefusalResolutionTests
             // While the delete of entity 1 is held, neither insert fits beside it; once it is published
             // either fits alone, and not both.
             var delete = pieces.DeleteAsync(1L).AsTask();
-            var heldDelete = await storage.NextAsync(Bound);
+            var heldDelete = await storage.NextAsync();
 
             // The first is refused and waits before the second is made, so the second is admitted after
             // it and is refused while the first waits.
@@ -348,7 +347,7 @@ public sealed class RefusalResolutionTests
             storage.Hold();
 
             var delete = pieces.DeleteAsync(1L).AsTask();
-            var heldDelete = await storage.NextAsync(Bound);
+            var heldDelete = await storage.NextAsync();
 
             var waits = RefusedWriteWait.Begins(database);
             var insert = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: (9 * Mebibyte) / 2)).AsTask());
@@ -432,7 +431,7 @@ public sealed class RefusalResolutionTests
             storage.Hold();
 
             var delete = pieces.DeleteAsync(1L).AsTask();
-            var heldDelete = await storage.NextAsync(Bound);
+            var heldDelete = await storage.NextAsync();
 
             // Refused beside entity 1, it waits for the delete admitted before it, at the head of the
             // chain of entity 2; a write of entity 2 waits behind it.
@@ -578,7 +577,7 @@ public sealed class RefusalResolutionTests
             // and B, a delete of the absent entity 5, prepared; then Y and B form the next group, held.
             var first = PieceSchema.Of(9, name: 26);
             var firstWrite = pieces.ReplaceAsync(first).AsTask();
-            var heldFirst = await storage.NextAsync(Bound);
+            var heldFirst = await storage.NextAsync();
             var y = PieceSchema.Of(1, name: 26, data: Medium);
             var yWrite = pieces.ReplaceAsync(y).AsTask();
             var bWrite = pieces.DeleteAsync(5L).AsTask();
@@ -587,7 +586,7 @@ public sealed class RefusalResolutionTests
             heldFirst.Release();
             Assert.True((await firstWrite.WaitAsync(Bound)).Changed);
 
-            var heldYB = await storage.NextAsync(Bound);
+            var heldYB = await storage.NextAsync();
 
             Assert.Equal(2, heldYB.Count);
 
@@ -621,7 +620,7 @@ public sealed class RefusalResolutionTests
             });
             heldYB.Release();
 
-            var heldX = await storage.NextAsync(Bound);
+            var heldX = await storage.NextAsync();
 
             Assert.True(Volatile.Read(ref grown), "The insert of entity 5 did not grow the primary index.");
             Assert.Equal(new[] { PieceTally.SlotBytesOf(x) }, heldX.Sizes);
@@ -690,7 +689,7 @@ public sealed class RefusalResolutionTests
 
             // A replace of the other caller held in the persistence step, which the refused write waits for.
             storage.Hold();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waits = RefusedWriteWait.Begins(database);
             var refused = Task.Run(() => pieces.InsertAsync(never).AsTask());
@@ -743,7 +742,7 @@ public sealed class RefusalResolutionTests
         storage.Hold();
 
         var delete = pieces.DeleteAsync(2L).AsTask();
-        var heldDelete = await storage.NextAsync(Bound);
+        var heldDelete = await storage.NextAsync();
         var insert = pieces.InsertAsync(inserted, insertToken).AsTask();
         var replace = pieces.ReplaceAsync(replaced).AsTask();
 
@@ -754,7 +753,7 @@ public sealed class RefusalResolutionTests
         heldDelete.Release();
         Assert.False((await delete.WaitAsync(Bound)).Changed);
 
-        var heldReplace = await storage.NextAsync(Bound);
+        var heldReplace = await storage.NextAsync();
 
         await Task.WhenAny(waits, insert).WaitAsync(Bound);
 

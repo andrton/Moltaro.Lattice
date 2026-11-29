@@ -1,7 +1,7 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -36,7 +36,7 @@ public sealed class SharedEntityWaitTests
             storage.Hold();
 
             var first = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "first")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var batch = database.CreateWriteBatch();
             batch.Insert(UniqueSchema.Of(2, "b"));
@@ -77,7 +77,7 @@ public sealed class SharedEntityWaitTests
             storage.Hold();
 
             var held = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "one")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var queued = accounts.ReplaceAsync(UniqueSchema.Of(2, "b", note: "two")).AsTask();
 
             var batch = database.CreateWriteBatch();
@@ -116,7 +116,7 @@ public sealed class SharedEntityWaitTests
             storage.Hold();
 
             var held = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "held")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             using var cancellation = new CancellationTokenSource();
             var batch = database.CreateWriteBatch();
@@ -158,7 +158,7 @@ public sealed class SharedEntityWaitTests
             database.ArmFault(EngineFaultPointEnum.BeforePublication);
 
             var held = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "held")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waiting = new List<Task<LatticeWriteResult>>();
 
@@ -205,7 +205,7 @@ public sealed class SharedEntityWaitTests
             storage.Hold();
 
             var first = accounts.InsertAsync(UniqueSchema.Of(1, "first")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var batch = database.CreateWriteBatch();
 

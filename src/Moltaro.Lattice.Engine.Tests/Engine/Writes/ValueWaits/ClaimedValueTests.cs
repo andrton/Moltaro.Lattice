@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits.HeldMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -24,7 +23,7 @@ public sealed class ClaimedValueTests
         try
         {
             var holder = accounts.InsertAsync(UniqueSchema.Of(1, "v")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
             var counters = database.Counters;
@@ -61,7 +60,7 @@ public sealed class ClaimedValueTests
         {
             // A write of another value in the persistence step, so that the holder waits in the queue.
             var first = accounts.InsertAsync(UniqueSchema.Of(10, "x")).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
 
             using var cancellation = new CancellationTokenSource();
             var holder = accounts.InsertAsync(UniqueSchema.Of(1, "v"), cancellation.Token).AsTask();
@@ -116,7 +115,7 @@ public sealed class ClaimedValueTests
 
             using var cancellation = new CancellationTokenSource();
             var delete = accounts.DeleteAsync(9L).AsTask();
-            await storage.NextAsync(Bound);
+            await storage.NextAsync();
             var insert = accounts.InsertAsync(UniqueSchema.Of(9, "a9")).AsTask();
             var holder = accounts.ReplaceAsync(UniqueSchema.Of(1, "v"), cancellation.Token).AsTask();
             var waiter = accounts.ReplaceAsync(UniqueSchema.Of(2, "v")).AsTask();
