@@ -1,7 +1,6 @@
-using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Access.Updates;
+namespace Moltaro.Lattice.Access.Binding;
 
 // Binding information needed when an update takes the class form of a value.
 // ClassBinder makes this with the existing property accessors and collection types.
