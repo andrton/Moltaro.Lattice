@@ -777,7 +777,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         try
         {
-            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs?.ObserveMasterRequestFrame,
+                _testInputs?.BeforeMasterReplyDrain);
         }
         catch (SocketException exception)
         {
@@ -872,7 +873,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var pending = new PendingRequests(parts.Clock.History, _budget);
             var sender = new ChildSender(master, pending);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options.OpenTimeout, _testInputs);
+                _options.OpenTimeout, _testInputs?.BeforeChildTransactionFrame, _testInputs?.ObserveChildPressure,
+                _testInputs?.ChildRetryPause);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 

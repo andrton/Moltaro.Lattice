@@ -92,15 +92,20 @@ internal sealed class ChildConnection
     // Set by the sender when it adds the frame Closed; the receiver drops every request from then on.
     private volatile bool _closed;
 
-    private readonly EngineTestInputs? _testInputs;
+    // The hooks of the tests of the engine (EngineTestInputs): the observation of each request frame and the
+    // step before the replies are drained; null for every other instance.
+    private readonly Action<RequestReceiver>? _observeRequestFrame;
+
+    private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        EngineTestInputs? testInputs)
+        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
     {
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _testInputs = testInputs;
+        _observeRequestFrame = observeRequestFrame;
+        _beforeReplyDrain = beforeReplyDrain;
         _connection = new FrameConnection(socket, writes.Budget);
         _replies = new RecordedReplies(capture.Tail);
     }
@@ -166,7 +171,7 @@ internal sealed class ChildConnection
 
             // The receiver of forwarded requests, with its charged buffers, exists from before the load,
             // so that the child cannot be Ready before the master holds it.
-            _requests = new RequestReceiver(_writes, _replies, _testInputs?.ObserveMasterRequestFrame);
+            _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
             cursor = start.Cursor;
             _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
             SchemaTransfer.Add(_connection, _capture.SavedSchema, start.Counts);
@@ -389,7 +394,7 @@ internal sealed class ChildConnection
     // Adds every reply recorded, each whole, and sends whenever a frame's worth is waiting.
     private async ValueTask AddRepliesAsync(CancellationToken cancellationToken)
     {
-        if (_replies.HasReplies && _testInputs?.BeforeMasterReplyDrain is { } beforeDrain)
+        if (_replies.HasReplies && _beforeReplyDrain is { } beforeDrain)
         {
             await beforeDrain(cancellationToken).ConfigureAwait(false);
         }

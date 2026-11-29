@@ -113,9 +113,13 @@ internal sealed class Follower
 
     private readonly MemoryBudget _budget;
 
-    // The test inputs of the instance: the pause between two attempts at memory, the observation of a
-    // pause and of each attempt at a frame; null for every other instance.
-    private readonly EngineTestInputs? _testInputs;
+    // The hooks of the tests of the engine (EngineTestInputs): the observation of each attempt at a frame
+    // and of a pause, and the pause between two attempts at memory; null for every other instance.
+    private readonly Action<ulong, int>? _beforeTransactionFrame;
+
+    private readonly Action<ChildPressureSample>? _observePressure;
+
+    private readonly TimeSpan? _retryPause;
 
     // Guards the count of the suspensions and the task their end completes.
     private readonly Lock _suspensions = new();
@@ -132,7 +136,8 @@ internal sealed class Follower
     // it sends, which are made beside the forwarder the sender serves (EngineDatabase), and which this
     // follower attaches, runs and ends.
     public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
-        ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, EngineTestInputs? testInputs)
+        ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, Action<ulong, int>? beforeTransactionFrame,
+        Action<ChildPressureSample>? observePressure, TimeSpan? retryPause)
     {
         _link = link;
         _forwarder = forwarder;
@@ -143,7 +148,9 @@ internal sealed class Follower
         _assembler = new TransactionAssembler(budget.Limit, budget);
         _openTimeout = openTimeout;
         _budget = budget;
-        _testInputs = testInputs;
+        _beforeTransactionFrame = beforeTransactionFrame;
+        _observePressure = observePressure;
+        _retryPause = retryPause;
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: what the
@@ -332,7 +339,7 @@ internal sealed class Follower
             LatticeLimitEnum? refused;
             try
             {
-                complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _testInputs?.BeforeChildTransactionFrame, received, _applied + 1);
+                complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
                 refused = null;
             }
             catch (BudgetRefusedException exception) when (acknowledges)
@@ -344,13 +351,13 @@ internal sealed class Follower
             var framePause = default(RetryPause);
             while (refused is { } limit)
             {
-                _testInputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
+                _observePressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
                 var ticket = _budget.BeginRetry();
                 try
                 {
                     try
                     {
-                        complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _testInputs?.BeforeChildTransactionFrame, received, _applied + 1);
+                        complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
                         refused = null;
                     }
                     catch (BudgetRefusedException exception)
@@ -367,7 +374,7 @@ internal sealed class Follower
                         await WaitForFreeAsync(ticket, ref framePause, cancellationToken).ConfigureAwait(false);
                         try
                         {
-                            complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _testInputs?.BeforeChildTransactionFrame, received, _applied + 1);
+                            complete = _assembler.Accept(frame, out sequence, out effectCount, out effects, _beforeTransactionFrame, received, _applied + 1);
                             refused = null;
                         }
                         catch (BudgetRefusedException exception)
@@ -403,7 +410,7 @@ internal sealed class Follower
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {
-            _testInputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
+            _observePressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
             var ticket = _budget.BeginRetry();
             try
             {
@@ -439,7 +446,7 @@ internal sealed class Follower
     // input when it is given, otherwise the paced pause of the transport (Replication.RetryPause).
     private Task WaitForFreeAsync(long ticket, ref RetryPause pause, CancellationToken cancellationToken)
     {
-        var pace = _testInputs?.ChildRetryPause ?? pause.Next();
+        var pace = _retryPause ?? pause.Next();
         return WaitForFreeAsync(_budget.WhenFreedAfter(ticket), pace, cancellationToken);
     }
 

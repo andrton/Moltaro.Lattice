@@ -49,7 +49,11 @@ internal sealed class ChildListener
     private readonly ForwardedWrites _writes;
 
     private readonly TimeSpan _helloTimeout;
-    private readonly EngineTestInputs? _testInputs;
+    // The hooks of the tests of the engine that each connection takes (ChildConnection); null for every other
+    // instance.
+    private readonly Action<RequestReceiver>? _observeRequestFrame;
+
+    private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     private readonly CancellationTokenSource _closing = new();
 
@@ -63,13 +67,14 @@ internal sealed class ChildListener
     private Task _accepting = Task.CompletedTask;
 
     private ChildListener(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout, Uri address,
-        EngineTestInputs? testInputs)
+        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
     {
         _socket = socket;
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _testInputs = testInputs;
+        _observeRequestFrame = observeRequestFrame;
+        _beforeReplyDrain = beforeReplyDrain;
         Address = address;
     }
 
@@ -81,7 +86,7 @@ internal sealed class ChildListener
     // use for one or a name that resolves to no address, is the SocketException the system reports, and
     // nothing is left open.
     public static ChildListener Start(Uri listenUri, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        EngineTestInputs? testInputs)
+        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
     {
         var host = listenUri.DnsSafeHost;
         var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(host);
@@ -96,7 +101,7 @@ internal sealed class ChildListener
             var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
 
             listener = new ChildListener(socket, capture, writes, helloTimeout,
-                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, testInputs);
+                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, observeRequestFrame, beforeReplyDrain);
         }
         catch
         {
@@ -224,7 +229,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _testInputs);
+            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _observeRequestFrame, _beforeReplyDrain);
         }
         catch (Exception)
         {
