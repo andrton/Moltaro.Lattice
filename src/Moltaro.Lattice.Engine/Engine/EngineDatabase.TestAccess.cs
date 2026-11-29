@@ -376,7 +376,7 @@ internal sealed partial class EngineDatabase
     // knows it has to wait and before it waits, so that a test can tell that the write waits instead of
     // giving it a window of time. A refused write is resolved alone: while it holds back the preparation
     // of later writes it waits for the writes prepared and not published yet, then for the reads that
-    // hold retired memory (WriteCoordinator, "The refusal"); the switch runs at the first of these waits
+    // hold retired memory (docs/design/write-path.md, "The refusal"); the switch runs at the first of these waits
     // that the write has to make. On a child, which admits no write, the switch runs for the next
     // transaction its arena refused twice, once its applier knows it waits for the reads that hold
     // retired memory and before it waits (Child.Loading.ReceivedChanges.Apply). When the action returns the

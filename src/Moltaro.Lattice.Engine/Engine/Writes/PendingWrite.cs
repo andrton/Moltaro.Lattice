@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 //
 // One record serves one write at a time, from Begin to its outcome. A record whose write was prepared
 // and published in the hold of its call, which no other thread and no registration ever saw and whose
-// task was never given out, serves the next write (WriteCoordinator, "What a write allocates"):
+// task was never given out, serves the next write (docs/design/write-path.md, "What a write allocates"):
 // ResetAfterItsCall clears what that write set, and Begin sets the inputs of the next. Every other
 // record is left to the collector once its write has its outcome, since its task, its registration or
 // another thread may still read it; it lets go of the inputs of its write before it gives the outcome
@@ -29,7 +29,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // completion, which is set once for each write, outside every lock; its continuations run on the
 // thread pool, never on the thread that completes it, so that no code of the application runs on a
 // thread of the engine (RunContinuationsAsynchronously). A write a child forwarded has no caller: its
-// outcome is its reply, and its completion is never set (WriteCoordinator, "Forwarded writes").
+// outcome is its reply, and its completion is never set (docs/design/write-path.md, "Forwarded writes").
 //
 // It is a work item of the thread pool, so that its withdrawal after a cancellation, and the end of
 // its resolution after a refusal of the arena, run on a thread of the pool without another allocation
@@ -105,7 +105,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // The writes admitted just before and just after it among those that waited, of every entity, and
     // whether it is in that list: a write enters it when its call leaves the lock with the write not
     // completed, so the list holds the writes admitted and not completed that ever waited, in the order
-    // of their admission (WriteCoordinator, "The refusal").
+    // of their admission (docs/design/write-path.md, "The refusal").
     public PendingWrite? Older { get; set; }
 
     public PendingWrite? Newer { get; set; }
@@ -262,7 +262,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // Ends a write that was prepared and published in the hold of its call, for the next write: it lets
     // go of its inputs (LetGoOfInputs), and clears the rest of what the write set, its token, its session,
     // its origin, its state, its outcome and the hash of its key; no list, chain, registration or task was
-    // ever given it, so its links are null and its value source was never read (WriteCoordinator, "What a
+    // ever given it, so its links are null and its value source was never read (docs/design/write-path.md, "What a
     // write allocates").
     public void ResetAfterItsCall()
     {

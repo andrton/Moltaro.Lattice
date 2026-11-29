@@ -1047,7 +1047,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // A publication failed (WriteCoordinator, "A fault"; on a child Child.Loading.ReceivedChanges): the
+    // A publication failed (docs/design/write-path.md, "A fault"; on a child Child.Loading.ReceivedChanges): the
     // instance is Faulted unless a close came first. The mark makes the fault visible to reads and to
     // State at once. Then the stored state changes and the waits for a position end. Called after the
     // lock of the writes, since it takes the lock of the state. A child marks the fault under the lock

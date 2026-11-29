@@ -6,7 +6,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
 
-// A close and a fault while writes wait for the holder of a value of a unique index (WriteCoordinator, "A
+// A close and a fault while writes wait for the holder of a value of a unique index (docs/design/write-path.md, "A
 // fault"; exception X6, the waits of the close):
 // - a close waits for every write admitted before it, those that wait for a value and the writes chained
 //   behind them included; a waiter cancelled meanwhile ends cancelled; once the persistence step completes

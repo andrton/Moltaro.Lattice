@@ -16,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // What a master does with the writes one child forwards: it puts each request together from its frames,
 // checks it, and submits it to its write path, in the order the requests arrive and without awaiting one
-// before it submits the next (Writes.WriteCoordinator, "Forwarded writes"). Every frame of the child goes
+// before it submits the next (docs/design/write-path.md, "Forwarded writes"). Every frame of the child goes
 // through the receiver of its connection (ChildConnection), and so do the requests, one at a time.
 //
 // What is checked, before anything of a request is used. The correlation id of each request is the one
@@ -28,7 +28,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // is the key of the request, the text of a String key code unit for code unit. A write batch (ForwardEncoding,
 // from the wire format 5) is checked member by member in the same way, and as a whole: a count of members its
 // body can hold, no entity named by two members (Entities.BatchEntities), nothing after its last member; it
-// is submitted as one write once every member has passed (Writes.WriteCoordinator, "A write batch"). That and
+// is submitted as one write once every member has passed (docs/design/write-path.md, "A write batch"). That and
 // the conditions of the write path are everything the master checks again: the values of the root were
 // validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
 // master's in a load (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database").
@@ -41,7 +41,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // received, never with the length announced.
 //
 // The answers. The write path records the outcome of every forwarded write as its reply before the write
-// leaves the barrier of the close (Writes.WriteCoordinator, "Forwarded writes"): a success by the hold that
+// leaves the barrier of the close (docs/design/write-path.md, "Forwarded writes"): a success by the hold that
 // publishes it, before its transaction (Writes.WriteExecutor), a refusal where its outcome is given
 // (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the connection sends
 // them (Delivery.RecordedReplies). A request received whole is a submitted write: it runs although the
@@ -50,7 +50,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // One thread at a time uses a receiver: the task that receives on the connection. The submit holds the
 // lock of the writes for as long as one write takes in memory, and waits for nothing else, except on one
 // path: a forwarded write the arena refused twice with nothing admitted before it to wait for is resolved
-// on the thread of its call, this task (Writes.WriteCoordinator, "The refusal", step 3), which waits there
+// on the thread of its call, this task (docs/design/write-path.md, "The refusal", step 3), which waits there
 // without a token for the reads that hold retired memory; a read leaves within one step (exception X6).
 // Until then the Applied and the later requests of that child wait as well. So they wait while a batch is
 // checked, every root of it on this task, and prepared and published in one hold of the lock of the writes.

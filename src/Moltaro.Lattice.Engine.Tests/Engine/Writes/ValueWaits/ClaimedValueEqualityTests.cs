@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
 
 // A value that a prepared, unpublished insert claims is compared with the value a later write wants by the
 // comparison of every part, as a value of the published tree is (decision on unique indexes, "Equality
-// follows every component's schema comparator"; WriteCoordinator, "A value of a unique index"): a text
+// follows every component's schema comparator"; docs/design/write-path.md, "A value of a unique index"): a text
 // without case in another case, also one longer than a piece of the comparison with a letter of a
 // supplementary plane where the piece ends, stored in the Dictionary; a NaN of other bits and the other zero;
 // a Decimal of another scale; a composite key equal in every part. Such a write waits for the claim and is

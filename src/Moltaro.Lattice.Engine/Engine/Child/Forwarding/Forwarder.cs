@@ -167,7 +167,7 @@ internal sealed class Forwarder
     }
 
     // A write batch of the child (see the class): its members, in their order, as one request, which its master
-    // executes as one write (Writes.WriteCoordinator, "A write batch"), with the roots the batch of the core
+    // executes as one write (docs/design/write-path.md, "A write batch"), with the roots the batch of the core
     // encoded when they were added. The members are not kept once the request is written, so their roots are
     // held only until then. Every refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, BatchInputCharge charge, LatticeSession? session,

@@ -16,80 +16,29 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// What a write does to the engine: its preparation and its publication, for the write coordinator,
-// which decides when each runs and calls every member of this class under the lock of the writes
-// (WriteCoordinator). Insert, replace, upsert and delete, with or without an expected revision
-// (docs/decisions/mutation-commands.md).
+// What a write does to the engine: its preparation (TryPrepare, TryPrepareBatch) and its publication
+// (Publish), for the write coordinator, which decides when each runs and calls every member of this class
+// under the lock of the writes (WriteCoordinator). Insert, replace, upsert and delete, with or without an
+// expected revision (docs/decisions/mutation-commands.md). docs/design/write-path.md, "What the executor
+// does", walks through the steps, a forwarded write and the composition of a revision.
 //
 // The arena, the table of root entries, the primary indexes, the position clock and the retired list
-// take no lock and have one changing thread at a time: the holder of the lock of the writes. Reads
-// take no lock: they are protected by epochs, and what a read could still reach is retired, not freed
+// take no lock and have one changing thread at a time: the holder of the lock of the writes, which
+// therefore reads an index and the roots of its entries without the protection of reads. Reads take no
+// lock: they are protected by epochs, and what a read could still reach is retired, not freed
 // (Protection).
 //
-// A preparation (TryPrepare), in its order, in the hold of the lock that checks its condition
-// (docs/design/milestone-1-engine-contract.md, "Write coordinator and revision semantics"). Before it the set
-// has checked the arguments and the core has validated the entity against the schema, text that is not
-// well-formed and the bound of one value included.
-// 1. It looks the key up. Only the holder of the lock changes an index and the roots of its entries,
-//    so it reads them without the protection of reads. It checks the condition against
-//    what it finds: an expected revision, then that an insert finds no entity and a replace finds one.
-//    What it finds is the state every earlier write of the entity left: no write of that entity is
-//    prepared and unpublished when a write of it is prepared (WriteCoordinator). A failed condition
-//    changes nothing. A replace through another spelling of a key compared without case keeps the
-//    stored one.
-// 2. It prepares what it publishes: an insert takes a new root entry; the values are encoded into
-//    prepared blocks (Storage.Roots.RootWriter), whose slots the writer counts as it allocates them,
-//    which is the encoded size of the write; then what its publication uses is reserved
-//    (Entities.ChangePublisher.TryReserve): the nodes of the secondary indexes it changes, room in the
-//    primary index for an insert, which may grow it, and for a replace or a delete a place in the
-//    retired list, beside what the writes prepared before it and not published yet reserved; before any of
-//    it, the values the write sets or moves in unique indexes are checked against the published state. A
-//    failure frees all of it, so nothing of a failed write is left in any counter. An entity has no size
-//    limit of its own; only the memory of the arena, the memory budget of the database, refuses one or the
-//    nodes of its indexes (docs/decisions/write-admission.md, "Configurable root-object size limit"):
-//    then TryPrepare returns RefusedForMemory with everything freed, and the coordinator decides what the
-//    write waits for before it tries again (WriteCoordinator, "The refusal"). A value of a unique index
-//    that a published root of another entity holds ends it as KeyTaken, with everything freed and the
-//    index and the root given back to the caller (Entities.TakenValue), and the coordinator decides
-//    whether the write is refused or waits (WriteCoordinator, "A value of a unique index").
-// A preparation never publishes, and nothing it does is seen by a read.
-//
-// A write a child forwarded brings the root the child wrote, in the load format, instead of values
-// (ForwardedOrigin). Its preparation places that root as a child places a root of its load
-// (Replication.Load.BlockImport), for the lifetime it goes to; the receiver checked it as a child checks one,
-// and that the key in it is the key of the request (Children.ChildConnection), so the check that placing
-// repeats cannot fail. Its last mutation is the sequence the write is published at, as for every write. One
-// case writes the root again from its values: a replace through another spelling of a String key compared
-// without case, which keeps the spelling the entity was created with, as KeepStoredKey does for a write of
-// values.
-//
-// A publication (Publish), of the writes of a group in its order, after the persistence step: it only
-// installs what was prepared. The change of each write is published at the sequence of the write, with
-// the stores before the position, the position and the stores after it (Entities.ChangePublisher;
-// docs/design/write-path.md, "How a publication is made"); a delete of an absent key changes no entity and
-// publishes only its sequence. After each write RetiredMemory frees what no read can reach any more, once
-// enough was retired since its last look, a write that retired nothing counting as one thing from a look
-// that left something behind until a look leaves nothing (RetiredMemory.AfterWrite). A publication fails
-// only at a fault point a test armed (ReachFaultPoint), for a defect, or when the managed heap cannot hold a
-// block of the tail of the children (below); the write that failed and those after it stay unpublished,
-// and the coordinator faults the database.
-//
-// The children. While a child or a capture is registered (Delivery.DeliveryTail.Retains), each write is
-// encoded for the children before its stores, from what it publishes — the root it prepared, the key it
-// deletes, or only its position — and appended to the tail after them, in the order of the sequences; the
-// senders of the children are woken once the lock is released (DeliveryTail.Wake). The copy is written into
-// the blocks of the tail, under the lock, which allocates only when the tail takes a block it has no spare
-// for. With no child and no capture nothing is encoded.
-//
-// Every write that passes its condition and its preparation and is committed is published at a position of
-// its own, also a delete of an absent key, which changes no entity, and a write batch, whose members share
-// its position. A revision is the history, the root entry's LastMutationSequence and the number of the member
-// of the batch that made it (Entities.EntityTable.RevisionOf; BatchMember.NumberOf): 0 for a single write and
-// for a batch of one member, and for each member of a larger batch its place from 1. A position changes one
-// entity, or the members of one batch, each with its own number, so the revision of one entity never
-// satisfies a condition on another, and a recreated entity has a new one. LatticeRevision is two opaque
-// 64-bit values, so this composition is internal and can change (docs/design/milestone-1-engine-contract.md,
-// "Write coordinator and revision semantics").
+// What it guarantees. A preparation checks the condition of a write against the state every earlier
+// write of its entity left, since no write of that entity is prepared and unpublished when a write of it
+// is prepared (WriteCoordinator). It never publishes, nothing it does is seen by a read, and a failure,
+// a refusal for memory included, frees all of it, so nothing of a failed write is left in any counter.
+// A publication only installs what was prepared, in the order of the group, at the sequence of each
+// write; every write committed is published at a position of its own, also a delete of an absent key,
+// which changes no entity. It fails only at a fault point a test armed (ReachFaultPoint), for a defect,
+// or when the managed heap cannot hold a block of the tail of the children; the write that failed and
+// those after it stay unpublished, and the coordinator faults the database. While a child or a capture
+// is registered (Delivery.DeliveryTail.Retains) each write is appended to the tail of the children in
+// the hold that publishes it, in the order of the sequences; with none nothing is encoded.
 internal sealed class WriteExecutor
 {
     private readonly Arena _arena;
@@ -133,13 +82,13 @@ internal sealed class WriteExecutor
         _delivery = delivery;
     }
 
-    // Prepares the write (see the class): Reserved with what its publication installs; RefusedForMemory,
-    // with the refusal of the arena and with everything the write took freed, when the memory of the arena
-    // cannot hold the entity now; KeyTaken, with everything freed, when a published root of another entity
-    // holds a value the write sets or moves in a unique index, which taken says. Refusals:
-    // RevisionConflict, DuplicateKey and NotFound for its condition; ValidationFailed for text that is not
-    // well-formed or a value above the bound of one value comes from the guard of the root writer, only for
-    // values that the validation of the core did not check; an OutOfMemoryException of the native
+    // Prepares the write (docs/design/write-path.md, "What the executor does"): Reserved with what its
+    // publication installs; RefusedForMemory, with the refusal of the arena and with everything the write took
+    // freed, when the memory of the arena cannot hold the entity now; KeyTaken, with everything freed, when a
+    // published root of another entity holds a value the write sets or moves in a unique index, which taken
+    // says. Refusals: RevisionConflict, DuplicateKey and NotFound for its condition; ValidationFailed for text
+    // that is not well-formed or a value above the bound of one value comes from the guard of the root writer,
+    // only for values that the validation of the core did not check; an OutOfMemoryException of the native
     // allocator passes through. Each leaves nothing of the write behind.
     public ReservationEnum TryPrepare(PendingWrite write, out PreparedWrite? prepared, out LatticeException? refusal, out TakenValue taken)
     {
@@ -309,10 +258,10 @@ internal sealed class WriteExecutor
         }
     }
 
-    // Publishes the writes of the group in its order, the first at the sequence given and each next at
-    // the next one (see the class), and returns how many were published: all of them, or those before
-    // the one whose publication failed, with the failure. The caller wakes the waits for a position
-    // once it has released the lock (PositionClock.Wake).
+    // Publishes the writes of the group in its order, the first at the sequence given and each next at the next
+    // one (docs/design/write-path.md, "What the executor does"), and returns how many were published: all of
+    // them, or those before the one whose publication failed, with the failure. The caller wakes the waits for
+    // a position once it has released the lock (PositionClock.Wake).
     public int Publish(CommitGroup group, ulong firstSequence, out Exception? failure)
     {
         var writes = group.Writes;
@@ -358,9 +307,10 @@ internal sealed class WriteExecutor
         _timesToLetThrough = timesToLetThrough;
     }
 
-    // The condition of a write, or of the member of a batch at the place given, against what its lookup
-    // found (see the class): an expected revision, then that an insert finds no entity and a replace finds
-    // one. Inlined into each preparation, so that a single write makes the calls it made before batches.
+    // The condition of a write, or of the member of a batch at the place given, against what its lookup found
+    // (docs/design/write-path.md, "What the executor does"): an expected revision, then that an insert finds no
+    // entity and a replace finds one. Inlined into each preparation, so that a single write makes the calls it
+    // made before batches.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void CheckCondition(EntityTable table, WriteKindEnum kind, in EntityKey key, LatticeRevision? expectedRevision, bool exists, RootHandle handle, int? operation)
     {
@@ -590,7 +540,7 @@ internal sealed class WriteExecutor
     }
 
     // Places the root a child forwarded, or a member of a write batch brings, for the lifetime the handle
-    // names (see the class), in prepared blocks, with the bytes of the slots it takes as the import counts them: the root block, every block
+    // names (docs/design/write-path.md, "What the executor does"), in prepared blocks, with the bytes of the slots it takes as the import counts them: the root block, every block
     // of its values out of line and every entry of the text table it adds, as Encode counts them for the
     // same write of values. For a replace, a key of another spelling than the stored one is written again
     // with the stored spelling (Respell), and the size is then what Encode counts for that root, not what
@@ -669,9 +619,9 @@ internal sealed class WriteExecutor
         return RootValues.Place(_arena, table.Layout, handle, values, out size, out refusal);
     }
 
-    // The publication of one write (see the class), with the fault points of the tests, and its
-    // transaction for the children while one is registered: encoded before the stores, so that a failure
-    // to hold it leaves the write unpublished, and appended after them.
+    // The publication of one write (docs/design/write-path.md, "What the executor does"), with the fault points
+    // of the tests, and its transaction for the children while one is registered: encoded before the stores, so
+    // that a failure to hold it leaves the write unpublished, and appended after them.
     private void PublishOne(PreparedWrite prepared, ulong sequence)
     {
         ReachFaultPoint(EngineFaultPointEnum.BeforePublication);
