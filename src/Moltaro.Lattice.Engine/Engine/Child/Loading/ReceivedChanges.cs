@@ -244,11 +244,7 @@ internal sealed class ReceivedChanges
                 return;
             }
 
-            lock (_writes)
-            {
-                _retired.Drain();
-                _publisher.GiveBackReserves();
-            }
+            FreeRetiredAndGiveBackReserves();
 
             if (TryPlace(table, lastMutation, member, rest, topsUp: false))
             {
@@ -365,8 +361,6 @@ internal sealed class ReceivedChanges
                 return null;
             }
 
-            long epoch;
-
             lock (_writes)
             {
                 _retired.Drain();
@@ -377,22 +371,13 @@ internal sealed class ReceivedChanges
                 return null;
             }
 
-            lock (_writes)
-            {
-                epoch = _retired.ReadsToWaitFor();
-            }
-
+            var epoch = EpochToWaitFor();
             if (epoch != 0)
             {
-                _retired.RunWaitSwitch();
                 _epochs.WaitForReadsBefore(epoch, cancellationToken);
             }
 
-            lock (_writes)
-            {
-                _retired.Drain();
-                _publisher.GiveBackReserves();
-            }
+            FreeRetiredAndGiveBackReserves();
 
             if (ApplyAttempt(sequence, effects, effectCount, topsUp: false) is null)
             {
@@ -424,29 +409,46 @@ internal sealed class ReceivedChanges
     {
         if (retry)
         {
-            lock (_writes)
-            {
-                _retired.Drain();
-                _publisher.GiveBackReserves();
-            }
+            FreeRetiredAndGiveBackReserves();
         }
 
         var pressure = ApplyAttempt(sequence, effects, effectCount, topsUp: !retry);
         if (pressure is not null)
         {
-            long epoch;
-            lock (_writes)
-            {
-                epoch = _retired.ReadsToWaitFor();
-            }
-
-            if (epoch != 0)
-            {
-                _retired.RunWaitSwitch();
-            }
+            EpochToWaitFor();
         }
 
         return pressure;
+    }
+
+    // Under the lock of the writes: frees what is retired and gives back the reserves, before an attempt
+    // that tops nothing up.
+    private void FreeRetiredAndGiveBackReserves()
+    {
+        lock (_writes)
+        {
+            _retired.Drain();
+            _publisher.GiveBackReserves();
+        }
+    }
+
+    // The epoch below which the reads still inside could reach retired memory, taken under the lock of the
+    // writes, or 0 when none can; when there is one, the wait switch of the tests runs first, outside the
+    // lock.
+    private long EpochToWaitFor()
+    {
+        long epoch;
+        lock (_writes)
+        {
+            epoch = _retired.ReadsToWaitFor();
+        }
+
+        if (epoch != 0)
+        {
+            _retired.RunWaitSwitch();
+        }
+
+        return epoch;
     }
 
     // One attempt with its estimate (see the class).
