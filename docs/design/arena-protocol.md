@@ -295,6 +295,39 @@ within one window of writes of any kind. Without such a look a write that retire
 counts nothing, so a load without a held read looks as often as it did without that
 trigger. What waits between two looks is bounded by those two thresholds beside what
 reads hold.
+
+The two thresholds are derived from the epoch table and the arena, not options: as many
+retired items as the table has slots, or as many bytes as one segment. A look moves the
+epoch on and reads every slot, so it costs about what reading the slots costs, measured at
+50 to 850 ns a look; made once for as many retired items as there are slots, it costs
+about one read of a slot for each. The bytes bound what one look can leave unfreed to one
+segment's worth beside what reads hold, whatever the size of the roots. A look sets both
+counts to zero. Beside the looks after a publication, a write or a transaction of a
+child or a root of a load, the retired items are drained by the periodic maintenance
+worker, which frees a bounded prefix that no read can reach; by `DrainRetired`, which a
+test calls before it counts, and by the close after it waited for the reads; and by a
+write the arena refused, which drains, waits outside the lock for the reads that hold
+what is retired, and drains again before it is refused (`Writes.WriteCoordinator`, "The
+refusal").
+A write that will retire something reserves its place in the list while it is prepared,
+beside the places of the writes prepared before it and not published yet, so that
+retiring it after its publication allocates nothing; the place is taken when it retires
+and given back when the write is withdrawn. The tree of a secondary index reserves as
+many places as it reserves nodes ([ordered index](ordered-index.md), "The reservation").
+A retired node of a secondary index counts its slot and the slots of the text entries its
+shared keys name, by the same rule as a root. The list differs from that of
+`LightEpoch` in two ways: `LightEpoch` has 16 places and a thread that finds them full
+waits until an action runs, while this list grows, so a write never waits for a read to
+free a place; and its actions run on whichever thread drains, while here only the thread
+that holds the lock of the writes drains.
+
+A directory that grows by a larger copy — the table of segments of the arena, the
+directory of pages of the table of root entries, the directory of the overflow pages of
+a primary index — may be read in its old form by a read that has not seen the new one.
+Its structure hands the old array to the memory budget, which keeps it charged; it takes
+no place in the retirement list. Every look, drain and maintenance step tags the arrays
+handed over since the last one with the current epoch and releases those no read inside
+can still hold, and the close releases what is left.
 The bytes of a retired root are the slots of its
 own blocks and those of the entry of every Dictionary text it names: an entry whose last
 reference lies in retired roots stays live until the drain frees them and is freed with

@@ -23,66 +23,16 @@ namespace Moltaro.Lattice.Engine.Protection;
 // (docs/design/ordered-index.md, "The retired node"). Until then a retired root or node counts in
 // ArenaCounters.RetiredBytes, a retired entry in RootTable.Count, and a retired table in IndexBytes.
 //
-// Who calls it, and when. Only the thread that holds the lock of the writes (Writes.WriteExecutor),
-// because the arena, the table of root entries and the indexes take no lock and only that thread
-// changes them. A read never frees. The periodic maintenance worker drains a bounded safe prefix
-// even when there are no further writes. Synchronous drains still happen in these operations:
-// - after every publication of a position, a write on a master or a transaction on a child, and of a
-//   root of a load, the writer looks once enough was counted since its last look (AfterWrite):
-//   as many things as ReadEpochs has slots, or as many bytes as one segment of the arena. Each look
-//   moves the epoch on and reads every slot, which costs about what reading the slots costs, so the
-//   look is made once for as many retired things as there are slots: about one read of a slot for
-//   each, measured at 50 to 850 ns a look. The bytes bound what one look can leave unfreed to one
-//   segment's worth beside what reads hold, whatever the size of the roots.
-//   They are derived from the table and the arena, not options.
-//   A look sets both counts to zero.
-//   What a look could not free, because a read could still reach it, stays retired: in RetiredBytes
-//   and in the list. A later look frees it, once that read has left.
-//   A look that leaves retired things behind arms a second trigger: until a look leaves nothing
-//   behind, a published write that retires nothing counts as one thing. Whether a publication retired
-//   nothing is noted here, not told by the writer: anything retired since the publication before it
-//   counts, so an insert whose reservation grew a primary index, and retired its old table, is a write
-//   that retired something.
-//   Without such a look a write that retires nothing counts nothing, also while something retired
-//   waits below the thresholds, so a load without a held read looks as often as it would without
-//   that trigger, and a load that retires nothing never looks.
-//   So after a look that left something behind, the next look comes within one window of writes of
-//   any kind, and what waits between two looks is what reads held at the last look and at most one
-//   window more: bounded by the two thresholds beside what reads hold (docs/design/arena-protocol.md,
-//   "Deferred reclamation").
-//   What a look could not free does not count toward the next look: under a read held long, it would
-//   keep the counts at the thresholds, and every write would look.
-//   The bytes of a retired root are the slots of its own blocks and those of the entry of every
-//   Dictionary text it names: an entry whose last reference lies in retired roots stays live until the
-//   drain frees them, and is freed with them, so it waits for the same look. A text that other roots
-//   share is counted for each root that names it; that only makes a look come earlier, and a look
-//   frees nothing a read can still reach. A retired node counts its slot and the slots of the text
-//   entries its shared keys name, by the same rule.
-// - EngineDatabase.DrainRetired, which a test calls before it counts and the close after it waited
-//   for the reads.
-// - a write that the arena refused, which drains, and in its resolution waits, outside the lock, for
-//   the reads that hold what is retired (ReadsToWaitFor) and drains again, before it is refused
-//   (Writes.WriteCoordinator, "The refusal").
-//
-// Room. A write that will retire something reserves a place for it while it is prepared (Reserve),
-// beside the places the writes prepared before it and not published yet reserved, so that retiring it
-// after its publication allocates nothing; the place is taken when it retires and given back when the
-// write is withdrawn (Release). The tree of a secondary index reserves as many places as it reserves
-// nodes (docs/design/ordered-index.md, "The reservation"). The places are those of the ring of the
-// queue (RetiredQueue), charged to the budget of the arena when it grows; a retired table of a primary
-// index keeps its charge until it is freed here (docs/design/storage-and-maintenance.md, the memory
-// budget).
-//
-// Replaced directories. The table of segments of the arena, the directory of pages of the table of root
-// entries and the directory of the overflow pages of a primary index grow by a larger copy, which a read
-// may not have seen yet; each structure hands the old array to the budget, which keeps it charged
-// (MemoryBudget.ReleaseAfterReads). They take no place in the queue: every look, drain and maintenance
-// step tags those handed over since the last one with the current epoch and releases those no read
-// inside can still hold, and the close releases what is left.
-//
-// What LightEpoch does and this does not: its list has 16 places and a thread that finds it full
-// waits until an action runs; here the list grows, so a write never waits for a read to free a
-// place. Its actions run on whichever thread drains; here the thread must hold the writes lock.
+// Only the thread that holds the lock of the writes calls it (Writes.WriteExecutor), because the arena,
+// the table of root entries and the indexes take no lock and only that thread changes them; a read never
+// frees. That thread looks at the reads after a publication once enough was retired since its last look
+// (AfterWrite), and drains in DrainRetired, at the close and for a write the arena refused; the periodic
+// maintenance worker drains a bounded safe prefix. When it looks, and what that bounds, is in the arena
+// protocol. A write that will retire something reserves its place in the queue while it is prepared
+// (Reserve), so that retiring it after its publication allocates nothing; the places are charged as the
+// memory budget says (docs/design/storage-and-maintenance.md, "The memory budget"). A directory a
+// structure replaced by a larger copy waits in the budget for the reads of the epoch of the look that
+// tags it, not in the queue (MemoryBudget.ReleaseAfterReads).
 internal sealed class RetiredMemory
 {
     // A bounded first allocation for maintenance. A nonempty queue is never copied by a step.
