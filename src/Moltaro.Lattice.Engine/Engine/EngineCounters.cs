@@ -2,10 +2,9 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine;
 
-// What the engine of one database holds, as one value taken at one moment, for the tests and
-// later for diagnostics (S39). Later sprints add members. After a write that failed validation
-// or was refused, nothing of it is left in any counter (brief of S06, the planner's answer to
-// Q30).
+// What the engine of one database holds, as one value taken at one moment, for the tests and,
+// once the engine has them, for diagnostics. After a write that failed validation or was refused,
+// nothing of it is left in any counter, so that a refusal is seen to have no effect.
 //
 // Memory that a read could still reach when a write replaced or removed it is retired, not freed,
 // and is freed once the reads that could reach it have left (arena protocol, "Deferred reclamation,
@@ -28,15 +27,13 @@ namespace Moltaro.Lattice.Engine;
 //
 // RootEntries: the count of the table of root entries, the slots that hold a lifetime
 // (RootTable.Count); the entry of a deleted root is counted until it is released. After the deletes
-// have returned and a drain with no read in progress, it holds no entry of a deleted entity (the
-// planner's answer to Q32, as amended on 16 November 2026).
+// have returned and a drain with no read in progress, it holds no entry of a deleted entity.
 //
 // PublishedSequence: the sequence of the last published position, 0 for a database without a
 // write and 1 after the first. The public API shows positions only; a test of the engine reads
-// the number here (the planner's answer to Q38).
+// the number here.
 //
-// The members of the write coordinator (brief of Epic 1, sprint S09, "Types and members of S09" and
-// "What is counted"; Writes.WriteCoordinator). What waits is counted in the memory budget as the
+// The members of the write coordinator (Writes.WriteCoordinator). What waits is counted in the memory budget as the
 // prepared capacity of the arena, Arena.PreparedBytes; there is no second figure of queued bytes. They
 // are written under the lock of the writes, under which the counters are read.
 //
@@ -46,7 +43,7 @@ namespace Moltaro.Lattice.Engine;
 // returned. In MemoryOnly, whose persistence step completes at once, a write is published in the hold of
 // its call, in a group of one; the exception is the end of the resolution of a write the arena refused
 // twice, after which the writes it held back are prepared in one hold and published as one group, so
-// LargestCommitGroup can be above 1 there too (brief of S09, part 2, "Counters").
+// LargestCommitGroup can be above 1 there too.
 //
 // LargestCommitGroup: the most writes one commit group held since the open, at most
 // CommitGroup.MaxOperations.
@@ -62,8 +59,7 @@ namespace Moltaro.Lattice.Engine;
 // the test's limit applies to the instance. Physical segment capacity, retained managed
 // backing and work in progress are governed by the same admission limit.
 //
-// The members of the children of a master (brief of Epic 1, sprint S11, "Types and members of S11"; the
-// planner's decision of 17 November 2026 after the study, points 2 to 5; Delivery.DeliveryTail), written
+// The members of the children of a master (Delivery.DeliveryTail), written
 // and read under the lock of the writes. Both are 0 on a master that no child is connected to or loads
 // from, and on a child.
 //
@@ -76,8 +72,7 @@ namespace Moltaro.Lattice.Engine;
 // child has applied everything, and with no child. The blocks themselves are managed memory outside the
 // admission budget of the instance. The physical delivery capacity is measured independently.
 //
-// The members of the text table (brief of Epic 1, sprint S13, the planner's decision after the study,
-// points 3, 7 and 9; Storage.Text.TextTable), written and read under the lock of the writes. The bytes of
+// The members of the text table (Storage.Text.TextTable), written and read under the lock of the writes. The bytes of
 // the entries themselves are bytes of the arena, in its counters above: an entry is live, or prepared
 // while no published block refers to it yet, and never retired on its own.
 //

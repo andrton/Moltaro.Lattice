@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Storage;
 // The arena owns every segment it holds, in use or reserved. It obtains their native memory through
 // its NativeAllocator and returns each segment's memory there exactly once, in one of two places:
 // in Free, when a segment is left empty and the reserve has no room for it, and in Dispose, for
-// everything still held. Whoever owns the arena disposes it; from S06 on that is the database, when
+// everything still held. Whoever owns the arena disposes it: the database, when
 // it closes and no read is in progress any more. The arena has no finalizer, so an arena that is
 // never disposed keeps its native memory until the process ends.
 //
@@ -34,7 +34,7 @@ namespace Moltaro.Lattice.Storage;
 // block from its owner while reads may still reach it: a write that replaced or deleted its root
 // retires the blocks of the old root, and frees them once the reads that could reach them have left
 // (arena protocol, "Deferred reclamation, 16 November 2026"). Every kind is valid from its
-// allocation until Free (brief of S06, the planner's answer to Q30). A block is counted in exactly
+// allocation until Free. A block is counted in exactly
 // one place: a prepared block with its whole slot in PreparedBytes, a live one with its header and
 // payload in LiveBytes and the rest of its slot in ClassSlackBytes, a retired one with its whole
 // slot in RetiredBytes.
@@ -571,8 +571,8 @@ internal sealed unsafe class Arena : IDisposable
     // keeps no length of its own. A header whose length exceeds the capacity of the slot is refused
     // with InvalidOperationException, as Payload refuses it, and the block stays allocated. A length
     // within the slot that differs from the one given at allocation shifts bytes between the two
-    // counters, and their sum stays right; a caller does not write the length through the header,
-    // and S20 brings the member that changes it. A prepared block, one of a write that was
+    // counters, and their sum stays right; a caller does not write the length through the header.
+    // A prepared block, one of a write that was
     // abandoned, makes PreparedBytes lose its whole slot, and a retired block RetiredBytes.
     public void Free(ArenaAddress address)
     {

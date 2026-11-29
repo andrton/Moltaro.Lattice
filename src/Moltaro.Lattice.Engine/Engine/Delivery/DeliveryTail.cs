@@ -5,21 +5,20 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// The committed transactions a master holds for its children (brief of Epic 1, sprint S11; the planner's
-// decision of 17 November 2026 after the study, points 2 and 5; milestone contract, "Replication
-// transport and initial loading"): one shared tail, appended to in the order of the sequences, with one
+// The committed transactions a master holds for its children (milestone contract, "Replication transport
+// and initial loading"): one shared tail, appended to in the order of the sequences, with one
 // cursor for each child, from the registration of its capture until its connection ends.
 //
 // Blocks. The bytes of the transactions (Replication.Transactions.TransactionFormat) are written one
 // after another into blocks of BlockSize bytes (DeliveryBlock), the form of the replication buffer of
-// Valkey that the study of S11 read: a transaction is written into the current block and continued in
+// Valkey: a transaction is written into the current block and continued in
 // the next one when it does not fit, except that one a block holds whole begins a block of its own when
 // the rest of the current one cannot hold it, so that it travels in as few frames as it would alone. A
 // block is in the large object heap, so the bytes waiting for an Applied are never copied by a
 // collection of the young generation, and a write allocates nothing for the tail while a released block
 // is there to be refilled: the tail keeps one spare, under the lock of the writes; any other block it
 // releases is let go of. A tail of one array for each transaction allocated two objects a write and had
-// its transactions copied by the collector (the measurements of 17 and 18 November 2026).
+// its transactions copied by the collector, as measured on a master with children.
 //
 // Appending. A write that is published while a cursor is registered (Retains) is encoded in the hold of
 // the lock of the writes that publishes it, before its stores (Begin, then the bytes through this
@@ -42,7 +41,7 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // forward, to the block the one it names links. So a block let go of is one no sender reads or will
 // read, and it is emptied then, its link to the next block included, so that it keeps no later block
 // reachable; that is why the spare can be refilled. A child that has gone takes its cursor with it
-// (Unsubscribe). Until S33 the tail has no bound: a child that applies nothing makes it grow, and a write
+// (Unsubscribe). The tail has no bound yet: a child that applies nothing makes it grow, and a write
 // of the master is never refused or delayed because of it. The tail is managed memory outside the budget
 // of the instance.
 //
@@ -54,8 +53,8 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
 {
     // The bytes of a block: above the 85,000 bytes from which an array is in the large object heap, and
     // more than the largest span a transaction asks for at once, the payload of one block of the arena
-    // with the envelopes before it. Chosen by measurement against 256 KiB (following-children and
-    // readers-beside-child, 18 November 2026): with blocks of 256 KiB a master with children allocated
+    // with the envelopes before it. Chosen by measurement against 256 KiB (the scenarios following-children
+    // and readers-beside-child): with blocks of 256 KiB a master with children allocated
     // 184 to 285 bytes a write for 16 callers against 171 to 205 with 1 MiB, and beside 16 readers its
     // collections of gen1 rose to 135 to 177 a window against 0 to 3, as the tail took blocks it had no
     // spare for more often.

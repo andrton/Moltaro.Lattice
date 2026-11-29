@@ -1,7 +1,6 @@
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
-// The one task that sends on the connection of a Ready child to its master (brief of Epic 1, sprint S12,
-// the planner's decisions after the study, points 3 and 7): the writes the child forwards, in the order of
+// The one task that sends on the connection of a Ready child to its master: the writes the child forwards, in the order of
 // their calls, and what the child has applied. The follower receives on the same connection meanwhile
 // (Following.Follower); the two sides share nothing but the socket (Replication.FrameConnection).
 //
@@ -10,11 +9,11 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // sends the request a frame at a time, and before each frame the newest sequence the follower has applied,
 // when it has not sent that one yet. Woken with no request to send, it sends that sequence alone. So the
 // frames of one request are never interleaved with those of another, an Applied may pass between them, and
-// a child under a long request still tells its master what it has applied (S11, the acknowledgment rule,
-// reworded by point 3). The follower publishes its applied sequence only from R on, so no Applied before R
+// a child under a long request still tells its master what it has applied, so that the master can release
+// the history the child no longer needs. The follower publishes its applied sequence only from R on, so no Applied before R
 // is ever sent.
 //
-// The two moments of "sent" (point 7). A request is taken when its first frame begins: its token no longer
+// The two moments of "sent". A request is taken when its first frame begins: its token no longer
 // withdraws it. It is sent whole once the socket has accepted its last frame (ForwardedCall.MarkSent):
 // from then on the master may execute it. A connection that ends before gives Unavailable, not executed;
 // the master never executes a request whose last frame it did not receive.
@@ -26,8 +25,8 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 //
 // The waits, and how each ends: for something to send, until a call or the follower wakes it, or the
 // connection ends; a send, until the master has taken the bytes, which it does as long as it serves the
-// child — a master that vanishes without ending the connection keeps it waiting until S34 (exception X6)
-// —, and the end of the connection ends it. The lock guards the queue and whether the sender has ended;
+// child — a master that vanishes without ending the connection keeps it waiting, since the engine does not
+// reconnect yet (exception X6) —, and the end of the connection ends it. The lock guards the queue and whether the sender has ended;
 // it is taken alone, for a few instructions, and never across a send.
 internal sealed class ChildSender
 {

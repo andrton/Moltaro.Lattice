@@ -1,7 +1,6 @@
 namespace Moltaro.Lattice.Replication;
 
-// Why a master refuses a peer in the handshake (brief of Epic 1, sprint S10; HelloCheck says which
-// difference gives which reason).
+// Why a master refuses a peer in the handshake (HelloCheck says which difference gives which reason).
 internal enum RefuseReasonEnum : ushort
 {
     // The peer holds another database.

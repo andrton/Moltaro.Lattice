@@ -5,8 +5,7 @@ using Moltaro.Lattice.Replication.Forwarding;
 namespace Moltaro.Lattice.Engine.Delivery;
 
 // The replies a master owes one child for the writes it forwarded, recorded until the sender of that
-// child's connection sends them (brief of Epic 1, sprint S12, the planner's decision after the study,
-// point 2; Children.ChildConnection). Each connection has its own.
+// child's connection sends them (Children.ChildConnection). Each connection has its own.
 //
 // The order that matters. The success of a forwarded write is recorded in the hold of the lock of the
 // writes that publishes it, before its transaction is appended to the tail (Writes.WriteExecutor), and the

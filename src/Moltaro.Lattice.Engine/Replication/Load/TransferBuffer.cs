@@ -3,8 +3,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
 
-// The bytes of one root outside the arena, on either side of a load (the planner's block of 15 November
-// 2026, "A root larger than a frame"; block of 17 November, point 9): on the master the copy of a root
+// The bytes of one root outside the arena, on either side of a load, so that a root larger than a frame
+// travels in pieces: on the master the copy of a root
 // that the capture takes under the protection of reads and sends after it has left it; on a child the
 // bytes of a root or of a transaction whose frames are still arriving.
 //

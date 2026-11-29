@@ -6,8 +6,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Replication;
 
 // One connection of the replication transport over a connected TCP socket: the frames a node sends and
-// the frames it receives, whole (FrameCodec), numbered in their order on each side (brief of Epic 1,
-// sprint S10; milestone contract, "Replication transport and initial loading"). The connection owns its
+// the frames it receives, whole (FrameCodec), numbered in their order on each side (milestone contract,
+// "Replication transport and initial loading"). The connection owns its
 // socket and closes it when it is disposed.
 //
 // Sending. Add writes a frame, with the next stream sequence of this side, into the buffer of the frames
@@ -29,7 +29,8 @@ namespace Moltaro.Lattice.Replication;
 // across any of these calls: the connection takes none.
 //
 // The waits. A send waits until the peer has taken the bytes, which it may never do; the token of the
-// call ends the wait, and the close of the node cancels it (exception X6 until S33). A receive waits for
+// call ends the wait, and the close of the node cancels it; a send has no deadline of its own yet
+// (exception X6). A receive waits for
 // the next whole frame at most for the time given, and fails with TimeoutException when it passes; null
 // waits until the peer sends, ends the connection, or the token ends the wait.
 //
