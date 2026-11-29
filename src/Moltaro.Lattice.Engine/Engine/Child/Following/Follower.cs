@@ -14,77 +14,23 @@ namespace Moltaro.Lattice.Engine.Child.Following;
 // puts each together whole (Replication.Transactions.TransactionAssembler), applies it under its own lock of
 // the writes by the one rule of ReceivedChanges, and tells the master what it has applied
 // (docs/decisions/replication-and-hosting.md, "Initial capture and readiness handoff").
+// docs/design/milestone-1-engine-contract.md, "Following the master", walks through the catch-up, the
+// acknowledgments, the replies, what a transaction has to be, the pause for memory, how following stops, the
+// frame Closed and the waits.
 //
-// Before Ready (CatchUpAsync). The transactions of (S, R] are applied in their order, each received within
-// OpenTimeout, as every part of a load is: the open of the child waits for them. At R,
-// ReceivedChanges checks that committed Deletes resolved all missing update targets and checks
-// the unique indexes. Then the child becomes Ready at R. Before R the mixed state of the copy
-// and the stream is private to the load, so nothing has been acknowledged.
+// One task follows. It does not send: the sender of the child (Forwarding.ChildSender) alone sends on the
+// connection, and the follower publishes its applied sequence to it and wakes it. Reads go on meanwhile,
+// protected by epochs, and never wait for an application. Every application passes the barrier of the close
+// (ReceivedChanges.Apply), so a close frees the arena only once no application is in progress. The lock that
+// guards the suspensions of the tests (Suspend) is taken alone, for a few instructions, and no lock of the
+// writes is held while the follower waits.
 //
-// After Ready (FollowAsync). The child acknowledges R, then applies every transaction as it comes and,
-// whenever no more of the stream has arrived whole and it is about to read more, acknowledges the last one
-// it applied (Applied(sequence), once for each burst it received, within a transaction of several frames
-// as well; ApplyNextAsync). It does not send the Applied itself: one task sends on the connection, the
-// sender of the child (Forwarding.ChildSender), which also sends the writes the child forwards; the
-// follower publishes its applied sequence to it and wakes it, and the sender sends the newest one. Reads
-// go on meanwhile: they are protected by epochs, as on a master, and never wait for an application.
-// Retired memory is freed by the applying thread (ReceivedChanges.Publish).
-//
-// Replies. The master answers a write the child forwarded with a WriteReply, which may come anywhere in its
-// stream, also between the frames of a transaction; the follower hands each frame of one to the table of the
-// pending requests (Forwarding.PendingRequests), which completes the call once the reply is whole, and goes
-// on. A reply that is not valid is a frame of the master that is not valid.
-//
-// What a transaction has to be. Its sequence follows the one before; it is checked by its frames and its
-// announced length (TransactionAssembler). A Write carries a root stamped with the transaction sequence.
-// A Delete names a key, an Update carries the effective commands for its predecessor, and Unchanged
-// advances only the position. An invalid transaction is refused whole. Before Ready this fails the
-// open with Unavailable. After Ready a malformed stream ends following at the prior position. A fully
-// checked Update that contradicts the live predecessor faults the child at that position.
-//
-// Capacity. Before Ready, a controlled refusal to hold a frame or apply a transaction fails the open
-// with Unavailable. Once Ready, the follower keeps the refused frame or complete transaction on the
-// live connection and pauses at it: it marks itself as the waiter of the budget and tries once more,
-// and refused again it waits until memory is freed after that mark, or at most the retry pause, and
-// tries again (MemoryBudget.BeginRetry, WhenFreedAfter). Memory freed before the mark is seen by the
-// attempt that follows it; memory freed after it wakes the wait. The attempt's own rollback does not.
-// It holds no writes lock while it waits. Reads continue at the applied position and no later frame or
-// acknowledgement passes the blocked work. Closing ends the wait, and closing or an observed connection
-// end releases the backing.
-//
-// Stopping. A child that stops following — a frame that is not valid, a connection that ended,
-// the end of the master's stream, the frame Closed, a send of the sender that
-// failed, the close of the child — ends its connection. A Ready child continues serving reads at the
-// last applied position. A faulted or closed child refuses reads. Nothing of a transaction it was
-// putting together is applied. It marks itself without a master (Forwarding.Forwarder.LoseMaster), so that a
-// write through it is Unavailable and a wait for a position it has not reached ends at once; it ends its side
-// of the connection and the sender; and every write it had sent whole and that has no reply ends in
-// IndeterminateOutcome (PendingRequests.Close): the master may have executed it. FollowAsync says at its
-// lines why they come in this order.
-//
-// The frame Closed. A master that closes in order sends it after every reply it owes and every transaction of
-// its tail: every request not answered before it was not executed and will not be (Children.ChildConnection).
-// The child marks itself without a master, ends every write it sent and has no reply for in Unavailable, not
-// executed (PendingRequests.EndNotExecuted), and stops following as above; it reads nothing after it, so a
-// frame after Closed changes nothing. A Closed with a correlation id is a frame that is not valid, and one
-// with a body the codec refuses (Replication.Protocol.MaxBodyOf), and one that arrives while a transaction or
-// a reply is being put together, since a master sends it only after whole ones: the child stops following
-// without it, and its writes sent whole stay IndeterminateOutcome. So does every other end of the connection:
-// an end of the stream in order alone is no statement about what the master executed. A Closed before Ready
-// fails the open.
-//
-// Suspension. A test holds back the application with Suspend (EngineDatabase.SuspendApplying): a
-// transaction that is complete waits, before it is applied, until no suspension is left. The lock that
-// guards the suspensions is taken alone, for a few instructions.
-//
-// The waits, and how each ends: the next frame, before Ready within OpenTimeout, after it until the master
-// sends one or ends the connection — an idle master is not a lost one —, and the close of the child ends
-// it, and so does the end of the sender; a suspension, until it is disposed or the child closes; the paced
-// wait for capacity, until the budget changes, the next attempt is due or the follower ends; at
-// the end, the end of the sender, which the end of the connection brings at once. The sends are the
-// sender's (Forwarding.ChildSender). Every
-// application passes the barrier of the close (ReceivedChanges.Apply), so that a close frees the arena only once no application is
-// in progress; one after the close is refused, and the child stops.
+// What it guarantees. Nothing is acknowledged before R, and an Applied names only what the child has applied.
+// A transaction is applied whole, in the order of the sequences, and nothing of one it was putting together
+// when it stopped is applied. Once Ready, a frame or a transaction the child cannot hold pauses the follower
+// at it on the live connection, and no later frame or acknowledgement passes it; reads continue at the
+// applied position. A child that stops following marks itself without a master, and every write it sent whole
+// and has no reply for ends in IndeterminateOutcome, or in Unavailable, not executed, after the frame Closed.
 internal sealed class Follower
 {
     private readonly MasterLink _link;
@@ -162,8 +108,9 @@ internal sealed class Follower
         _pending.ReportHeld(held);
     }
 
-    // Applies the transactions after S up to R, which LoadEnd announced (see the class), and reports what
-    // it applied. A failure passes through, and the open of the child fails.
+    // Applies the transactions after S up to R, which LoadEnd announced
+    // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. A
+    // failure passes through, and the open of the child fails.
     public async Task<CatchUpReport> CatchUpAsync(LoadEndBody end, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -201,8 +148,9 @@ internal sealed class Follower
     }
 
     // Follows the master once the child is Ready, and forwards the writes of the child through its sender,
-    // until the child stops following or closes (see the class). The task ends with the connection.
-    // The child keeps its applied position, and a checked live divergence faults it.
+    // until the child stops following or closes (docs/design/milestone-1-engine-contract.md, "Following the
+    // master"). The task ends with the connection. The child keeps its applied position, and a checked live
+    // divergence faults it.
     public async Task FollowAsync(CancellationToken closing)
     {
         // The end of either side of the connection ends the other: the sender cancels it when it ends.
@@ -220,15 +168,16 @@ internal sealed class Follower
                 following = await ApplyNextAsync(timeout: null, acknowledges: true, ending.Token).ConfigureAwait(false);
             }
 
-            // The master closed in order (see the class, "The frame Closed"). The child is marked without a
-            // master first, so that no write is queued once the writes it sent are ended as not executed.
+            // The master closed in order (docs/design/milestone-1-engine-contract.md, "Following the master",
+            // "The frame Closed"). The child is marked without a master first, so that no write is queued once
+            // the writes it sent are ended as not executed.
             _forwarder.LoseMaster();
             _pending.EndNotExecuted();
         }
         catch (Exception)
         {
-            // The child stops following, whatever ended it (see the class, "Stopping"): it keeps what it
-            // applied.
+            // The child stops following, whatever ended it (docs/design/milestone-1-engine-contract.md,
+            // "Following the master", "Stopping"): it keeps what it applied.
         }
         finally
         {
@@ -283,13 +232,13 @@ internal sealed class Follower
     }
 
     // Receives the next transaction whole and applies it; false, with nothing applied, when the master sent
-    // Closed (see the class). After Ready it acknowledges what it has applied whenever no more of the
-    // stream waits and the next frame has to be read from the socket, within a transaction as well as
-    // between two, so that a child under a stream that never pauses sends Applied at least once for each
-    // fill of its receive buffer: between two Applied it applies no more than the transactions whose last
-    // frames one fill of the buffer holds (Replication.FrameConnection). An Applied sent only at the end of
-    // a transaction would wait as long as each transaction ended with a whole frame of the next one
-    // already received, which a stream of transactions of several frames can keep up.
+    // Closed (docs/design/milestone-1-engine-contract.md, "Following the master"). After Ready it acknowledges
+    // what it has applied whenever no more of the stream waits and the next frame has to be read from the
+    // socket, within a transaction as well as between two, so that a child under a stream that never pauses
+    // sends Applied at least once for each fill of its receive buffer: between two Applied it applies no more
+    // than the transactions whose last frames one fill of the buffer holds (Replication.FrameConnection). An
+    // Applied sent only at the end of a transaction would wait as long as each transaction ended with a whole
+    // frame of the next one already received, which a stream of transactions of several frames can keep up.
     private async Task<bool> ApplyNextAsync(TimeSpan? timeout, bool acknowledges, CancellationToken cancellationToken)
     {
         ulong sequence = 0;
@@ -343,7 +292,8 @@ internal sealed class Follower
                 throw new BudgetRefusedException(beforeReady);
             }
 
-            // Once Ready, a frame the child cannot hold waits for memory (see the class).
+            // Once Ready, a frame the child cannot hold waits for memory
+            // (docs/design/milestone-1-engine-contract.md, "Following the master").
             var framePause = default(RetryPause);
             while (refused is { } limit)
             {
@@ -390,8 +340,9 @@ internal sealed class Follower
         await WhileSuspendedAsync(cancellationToken).ConfigureAwait(false);
         var pressure = _changes.Apply(sequence, effects, effectCount, ready: acknowledges, retry: false, cancellationToken);
 
-        // Once Ready, a transaction the child cannot hold waits for memory (see the class). The pressure is
-        // observed after the refused attempt gave back what it prepared, before the follower marks itself.
+        // Once Ready, a transaction the child cannot hold waits for memory
+        // (docs/design/milestone-1-engine-contract.md, "Following the master"). The pressure is observed after
+        // the refused attempt gave back what it prepared, before the follower marks itself.
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {

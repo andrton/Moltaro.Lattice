@@ -9,69 +9,24 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Children;
 
 // One connection that a master accepted, and the node at its other end, from its Hello to the end of the
-// connection (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). In
-// its order:
-// 1. The Hello. The peer has the OpenTimeout of the master to send a valid one; a peer that sends nothing,
-//    a frame that is not valid or not a Hello is disconnected, and nothing is sent to it.
-// 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse with the
-//    reason and nothing else, and the connection is closed. Nothing has been registered for it.
-// 3. The registration of its capture (Capture.Register), under the lock of the writes: its start S, its
-//    fence and its cursor in the tail. The master goes on writing.
-// 4. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd with S, R and the
-//    number of roots sent (Capture.End gives R). The capture copies one root at a time under the
-//    protection of reads into the buffer of the connection and the frames are sent after it has left the
-//    protection; no lock and no slot of the epoch table is held while bytes are sent.
-// 5. The stream, as long as the child is connected (DeliverAsync): every transaction of the tail after S,
-//    in their order, the first ones those the child applies before it is Ready, cut into Transaction
-//    frames, and the replies to the writes the child forwards; and, beside it, what the child sends
-//    (ReceiveAsync): what it has applied, which lets the tail release what every child has applied, and the
-//    writes it forwards, which the receiver submits to the write path (RequestReceiver). The two run as two
-//    tasks, one sending and one receiving on the connection; the end of either ends both, but for the
-//    close of the master.
-// Every end of the connection ends the registration, whatever the step and whatever the reason: the
-// child closed or vanished, a send or a receive failed, a frame was not valid, the child acknowledged what
-// it cannot have applied or forwarded a write that is not valid, or the master closes.
+// connection (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): the
+// Hello and its check, the registration of its capture, the load, then the stream and what the child sends
+// beside it. "A connection on the master" there walks through the steps, the replies, the close of the
+// master, the waits and how the connection ends.
 //
-// Replies. The sender sends every reply recorded for the connection before it frames its next transaction,
-// and between the frames of a transaction, since a reply has priority there; a refusal as soon as it is
-// recorded. So the child never receives the transaction of a write it forwarded before that write's reply
-// (Delivery.RecordedReplies, "The order that matters"). A reply is sent whole: the frames of one reply are
-// not interleaved with those of another.
+// Two tasks run on the connection, one sending (DeliverAsync) and one receiving (ReceiveAsync); the end of
+// either ends both, but for the close of the master. The capture copies one root at a time under the
+// protection of reads, and no lock and no slot of the epoch table is held while bytes are sent. Every end of
+// the connection ends the registration, whatever the step and whatever the reason.
 //
-// The close of the master. The listener tells each connection to finish (Finish) once its barrier has
-// closed and the admitted writes have ended, each with its reply recorded (Writes.WriteCoordinator,
-// "Forwarded writes"). A connection in its stream has its sender do its ordinary work to the end — the
-// replies recorded, then what the tail holds for the child, which no write changes any more — and then add
-// one frame Closed: the master closed in order, and every request of the connection not answered before it
-// was not executed and will not be. Then it ends its sending side in order, which the child reads as the
-// end of the stream; the receiver goes on until the child ends its side, and from Closed on it reads every
-// frame of a request and drops it, with no reply. A connection before its stream ends at once. The
-// listener waits for every connection together, at most a fixed time, and then resets those still open
-// (ChildListener).
-//
-// Why Closed is true when it is sent. It is sent after the barrier of the close has drained: every write
-// that entered it, forwarded ones included, had its reply recorded before it left, and the sender has
-// sent every reply recorded before it read the close (DeliverAsync). A request that did not enter the
-// barrier was not executed, and none is executed after the drain. A reply the receiver records itself
-// after the sender has sent its last one, the refusal of a request that came too late, is not sent; its
-// request was not executed. The same holds for a master that faulted: its fault ended every write
-// admitted with its reply recorded, IndeterminateOutcome for those the persistence step took and
-// Unavailable for the others, and refuses every write after it before it is executed, so it sends Closed
-// as well.
-//
-// The waits, and how each ends. The Hello: within OpenTimeout, or the close of the master. A send: until
-// the child has taken the bytes, which a child that does not read never does; it has no deadline yet, and
-// the close of the master ends it (exception X6). The next transaction of the tail or reply: until
-// a write of the master is published or a forwarded one refused, which may never be; the close of the
-// master, the end of the other task of the connection end it. The next frame of the child: until the
-// child sends one, closes or vanishes, which a child that applies and forwards nothing or is idle may take
-// any time; the close of the master and the end of the other task end it. A connection whose child stopped
-// reading thus holds the tail for it: a deadline of a send to a slow child is not built yet.
-//
-// How the connection ends. In order, when the master refuses the peer, when the child ended it, and at the
-// close of the master when the child ended its side within the time the listener gives: what was sent
-// arrives, then the end. By a reset otherwise, so that the end of the connection leaves nothing waiting on
-// the side of the master and its port is free once the close has completed.
+// What it guarantees. The child never receives the transaction of a write it forwarded before the reply of
+// that write: the sender sends every reply recorded before it frames its next transaction, and between the
+// frames of one (Delivery.RecordedReplies, "The order that matters"); a reply is sent whole. A master that
+// closes in order sends one frame Closed after the replies and the tail it owes, and Closed is true when it
+// is sent: every request of the connection not answered before it was not executed and will not be. The end
+// of the connection leaves nothing waiting on the side of the master, and its port is free once the close
+// has completed. A send to a child that does not read has no deadline yet (exception X6), so such a child
+// holds the tail.
 internal sealed class ChildConnection
 {
     private readonly FrameConnection _connection;
@@ -133,12 +88,14 @@ internal sealed class ChildConnection
         _requests?.ReportHeld(held);
     }
 
-    // The master closes, and its admitted writes have ended (see the class): the connection sends what it
-    // owes the child, then Closed, and ends its sending side in order.
+    // The master closes, and its admitted writes have ended (docs/design/milestone-1-engine-contract.md, "A
+    // connection on the master"): the connection sends what it owes the child, then Closed, and ends its
+    // sending side in order.
     public void Finish() => _finishing.Cancel();
 
-    // Serves the peer until the connection ends (see the class). It never fails: a connection has no
-    // caller to report to, and its end is the whole of what a failure does to it.
+    // Serves the peer until the connection ends (docs/design/milestone-1-engine-contract.md, "A connection on
+    // the master"). It never fails: a connection has no caller to report to, and its end is the whole of what a
+    // failure does to it.
     public async Task RunAsync()
     {
         DeliveryCursor? cursor = null;
@@ -182,9 +139,9 @@ internal sealed class ChildConnection
         }
         catch (Exception)
         {
-            // The connection ends, whatever ended it (see the class): a peer that is gone, a frame that
-            // is not valid, the close of the master, or the database refusing to be read after a close
-            // or a fault. Nothing else depends on it.
+            // The connection ends, whatever ended it (docs/design/milestone-1-engine-contract.md, "A connection
+            // on the master"): a peer that is gone, a frame that is not valid, the close of the master, or the
+            // database refusing to be read after a close or a fault. Nothing else depends on it.
         }
         finally
         {
@@ -274,11 +231,12 @@ internal sealed class ChildConnection
         return childEndedInOrder;
     }
 
-    // Sends the child every transaction of the tail after its start, as they come, and the replies owed to
-    // it (see the class). It collects the frames of transactions that are there already and sends them
-    // together, up to a frame's worth at a time, so that a small transaction does not cost a send of its
-    // own while others wait. At the close of the master, once nothing is left, it sends Closed, ends its
-    // sending side and returns. The wait for more ends with waitEnds, the sends with the token.
+    // Sends the child every transaction of the tail after its start, as they come, and the replies owed to it
+    // (docs/design/milestone-1-engine-contract.md, "A connection on the master"). It collects the frames of
+    // transactions that are there already and sends them together, up to a frame's worth at a time, so that a
+    // small transaction does not cost a send of its own while others wait. At the close of the master, once
+    // nothing is left, it sends Closed, ends its sending side and returns. The wait for more ends with
+    // waitEnds, the sends with the token.
     private async Task DeliverAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
         var reader = new DeliveryReader(cursor);
@@ -322,8 +280,8 @@ internal sealed class ChildConnection
         }
     }
 
-    // The frame Closed (see the class): no payload, the correlation id 0. From here on the receiver drops
-    // every request.
+    // The frame Closed (docs/design/milestone-1-engine-contract.md, "A connection on the master"): no payload,
+    // the correlation id 0. From here on the receiver drops every request.
     private void AddClosed()
     {
         _closed = true;
@@ -472,9 +430,10 @@ internal sealed class ChildConnection
         }
     }
 
-    // Receives what the child sends, until the connection ends (see the class): Applied and the frames of
-    // the writes it forwards, which it drops once Closed is added. Any other frame, an Applied before R or
-    // one the child cannot have applied, and a forwarded write that is not valid end it.
+    // Receives what the child sends, until the connection ends (docs/design/milestone-1-engine-contract.md, "A
+    // connection on the master"): Applied and the frames of the writes it forwards, which it drops once Closed
+    // is added. Any other frame, an Applied before R or one the child cannot have applied, and a forwarded
+    // write that is not valid end it.
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;

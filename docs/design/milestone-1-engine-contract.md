@@ -693,6 +693,465 @@ Related requests carry an opaque minimum history/position. Waits have a fixed ta
 and finite timeout. Explicit WaitForPosition is available; subsequent requests
 retain the dependency and recheck lifecycle/history. No all-child barrier or snapshot.
 
+## Replication inside the engine
+
+How the types of the engine make the transport and the loading above, for a reader of the
+code. The head of each type keeps what it is for, what it guarantees and what protects its
+state; this section walks through it.
+
+### A connection on the master
+
+`Engine/Children/ChildConnection.cs`: one connection that a master accepted, and the node
+at its other end, from its Hello to the end of the connection. In its order:
+
+1. The Hello. The peer has the OpenTimeout of the master to send a valid one; a peer that
+   sends nothing, a frame that is not valid or not a Hello is disconnected, and nothing is
+   sent to it.
+2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
+   with the reason and nothing else, and the connection is closed. Nothing has been
+   registered for it.
+3. The registration of its capture (Capture.Register), under the lock of the writes: its
+   start S, its fence and its cursor in the tail. The master goes on writing.
+4. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
+   with S, R and the number of roots sent (Capture.End gives R). The capture copies one
+   root at a time under the protection of reads into the buffer of the connection and the
+   frames are sent after it has left the protection; no lock and no slot of the epoch
+   table is held while bytes are sent.
+5. The stream, as long as the child is connected (DeliverAsync): every transaction of the
+   tail after S, in their order, the first ones those the child applies before it is
+   Ready, cut into Transaction frames, and the replies to the writes the child forwards;
+   and, beside it, what the child sends (ReceiveAsync): what it has applied, which lets
+   the tail release what every child has applied, and the writes it forwards, which the
+   receiver submits to the write path (RequestReceiver). The two run as two tasks, one
+   sending and one receiving on the connection; the end of either ends both, but for the
+   close of the master.
+
+Every end of the connection ends the registration, whatever the step and whatever the
+reason: the child closed or vanished, a send or a receive failed, a frame was not valid,
+the child acknowledged what it cannot have applied or forwarded a write that is not valid,
+or the master closes.
+
+**Replies.** The sender sends every reply recorded for the connection before it frames its
+next transaction, and between the frames of a transaction, since a reply has priority
+there; a refusal as soon as it is recorded. So the child never receives the transaction of
+a write it forwarded before that write's reply (Delivery.RecordedReplies, "The order that
+matters"). A reply is sent whole: the frames of one reply are not interleaved with those
+of another.
+
+**The close of the master.** The listener tells each connection to finish (Finish) once its
+barrier has closed and the admitted writes have ended, each with its reply recorded
+([write path](write-path.md#forwarded-writes)). A connection in its stream has its sender
+do its ordinary work to the end — the replies recorded, then what the tail holds for the
+child, which no write changes any more — and then add one frame Closed: the master closed
+in order, and every request of the connection not answered before it was not executed and
+will not be. Then it ends its sending side in order, which the child reads as the end of
+the stream; the receiver goes on until the child ends its side, and from Closed on it
+reads every frame of a request and drops it, with no reply. A connection before its stream
+ends at once. The listener waits for every connection together, at most a fixed time, and
+then resets those still open (ChildListener).
+
+**Why Closed is true when it is sent.** It is sent after the barrier of the close has drained:
+every write that entered it, forwarded ones included, had its reply recorded before it
+left, and the sender has sent every reply recorded before it read the close
+(DeliverAsync). A request that did not enter the barrier was not executed, and none is
+executed after the drain. A reply the receiver records itself after the sender has sent
+its last one, the refusal of a request that came too late, is not sent; its request was
+not executed. The same holds for a master that faulted: its fault ended every write
+admitted with its reply recorded, IndeterminateOutcome for those the persistence step took
+and Unavailable for the others, and refuses every write after it before it is executed, so
+it sends Closed as well.
+
+**The waits, and how each ends.** The Hello: within OpenTimeout, or the close of the master. A
+send: until the child has taken the bytes, which a child that does not read never does; it
+has no deadline yet, and the close of the master ends it (exception X6). The next
+transaction of the tail or reply: until a write of the master is published or a forwarded
+one refused, which may never be; the close of the master, the end of the other task of the
+connection end it. The next frame of the child: until the child sends one, closes or
+vanishes, which a child that applies and forwards nothing or is idle may take any time;
+the close of the master and the end of the other task end it. A connection whose child
+stopped reading thus holds the tail for it: a deadline of a send to a slow child is not
+built yet.
+
+**How the connection ends.** In order, when the master refuses the peer, when the child ended
+it, and at the close of the master when the child ended its side within the time the
+listener gives: what was sent arrives, then the end. By a reset otherwise, so that the end
+of the connection leaves nothing waiting on the side of the master and its port is free
+once the close has completed.
+
+### The requests of a child on the master
+
+`Engine/Children/RequestReceiver.cs` puts each request a child forwards together from its
+frames, checks it and submits it to the write path.
+
+**What is checked, before anything of a request is used.** The correlation id of each request
+is the one after the id of the request before, from 1: 0 stays the load and the stream,
+and an id given again would be one still in flight. The frames of a request
+(MessageAssembler). Its body (ForwardEncoding): a kind of write, no expected revision for
+an insert, an entity type the engine stores, a key of that type, and for an insert, a
+replace or an upsert a root of its entity type and a last mutation of 0, which passes the
+check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and
+whose key is the key of the request, the text of a String key code unit for code unit. A
+write batch (ForwardEncoding, from the wire format 5) is checked member by member in the
+same way, and as a whole: a count of members its body can hold, no entity named by two
+members (Entities.BatchEntities), nothing after its last member; it is submitted as one
+write once every member has passed ([write path](write-path.md#a-write-batch)). That and
+the conditions of the write path are everything the master checks again: the values of the
+root were validated by the child, which is the same engine with the schema the handshake
+agreed, as a child trusts a master's in a load ([trust between the nodes of one
+database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database)).
+A request that fails a check is a defect of the peer: nothing of it is executed, and the
+connection ends (ValidationFailed).
+
+**The one answer without a check of the body:** a request announced longer than the memory
+limit of the master is refused at its first frame with WriteRejected and Limit Memory, its
+other frames are dropped as they come, and the connection goes on. For every other request
+the bytes taken grow with the bytes received, never with the length announced.
+
+**The answers.** The write path records the outcome of every forwarded write as its reply
+before the write leaves the barrier of the close ([write
+path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
+its transaction (Writes.WriteExecutor), a refusal where its outcome is given
+(Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the
+connection sends them (Delivery.RecordedReplies). A request received whole is a submitted
+write: it runs although the connection ends, and its reply is dropped then; an incomplete
+request is dropped.
+
+One thread at a time uses a receiver: the task that receives on the connection. The submit
+holds the lock of the writes for as long as one write takes in memory, and waits for
+nothing else, except on one path: a forwarded write the arena refused twice with nothing
+admitted before it to wait for is resolved on the thread of its call, the receiving task
+([write path](write-path.md#the-refusal), step 3), which waits there without a token for
+the reads that hold retired memory; a read leaves within one step (exception X6). Until
+then the Applied and the later requests of that child wait as well. So they wait while a
+batch is checked, every root of it on the receiving task, and prepared and published in
+one hold of the lock of the writes.
+
+**Memory.** The pieces a request is received in and the import that checks its roots are
+buffers of the connection, charged to the budget of the master (MessageAssembler,
+Replication.Load.BlockImport). A whole request reserves its estimate when its handling
+starts, before its roots are checked: PerUnitBytes, the base of a write unit,
+PerMemberBytes for each member and the encoded length of the commands of each update. A
+request the budget cannot hold, its estimate or anything its check takes, is refused with
+WriteRejected and Memory as its reply, and the connection goes on. The charge of its
+pieces and its estimate pass to its record (Writes.ForwardedOrigin), which releases them
+when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
+
+### The tail of the children
+
+`Engine/Delivery/DeliveryTail.cs`: one shared tail of the committed transactions, appended
+to in the order of the sequences, with one cursor for each child.
+
+**Blocks.** The bytes of the transactions (Replication.Transactions.TransactionFormat) are
+written one after another into blocks of BlockSize bytes (DeliveryBlock), the form of the
+replication buffer of Valkey: a transaction is written into the current block and
+continued in the next one when it does not fit, except that one a block holds whole begins
+a block of its own when the rest of the current one cannot hold it, so that it travels in
+as few frames as it would alone. A block is in the large object heap, so the bytes waiting
+for an Applied are never copied by a collection of the young generation, and a write
+allocates nothing for the tail while a released block is there to be refilled: the tail
+keeps one spare, under the lock of the writes; any other block it releases is let go of. A
+tail of one array for each transaction allocated two objects a write and had its
+transactions copied by the collector, as measured on a master with children.
+
+**Appending.** A write that is published while a cursor is registered (Retains) is encoded in
+the hold of the lock of the writes that publishes it, before its stores (Begin, then the
+bytes through the IBufferWriter of the tail), and appended after them (Commit), so the
+tail has the order of the positions with no other mechanism, and a capture registered in a
+hold of that lock (Subscribe) has every transaction after its start in the tail, none
+before. Until Commit nothing of the transaction is visible: the end of the current block
+and the link to a block taken for it are stored at Commit; a write that fails before
+leaves bytes beyond the end, which the next transaction writes over. With no cursor
+registered nothing is encoded or retained.
+
+**Releasing.** Every transaction up to the lowest position the cursors have acknowledged
+(Acknowledge) — where a capture that has not ended counts at its start — is released: its
+bytes leave PendingBytes, which is what was appended less what was released, so it counts
+the bytes of the transactions some child has not applied, 0 once every child has applied
+everything and 0 with no child. The tail finds them by whole blocks, each of which records
+the last transaction that ends in it, and by their headers only inside the block that
+holds the lowest position, so that a release costs a step for each block it passes and at
+most a block's worth of headers, however far a child lagged. A block is let go of once
+every transaction with bytes in it is released and the sender of every cursor has moved
+past it (DeliveryCursor.Block): a sender reads a block only while its cursor names it, and
+moves on only forward, to the block the one it names links. So a block let go of is one no
+sender reads or will read, and it is emptied then, its link to the next block included, so
+that it keeps no later block reachable; that is why the spare can be refilled. A child
+that has gone takes its cursor with it (Unsubscribe). The tail has no bound yet: a child
+that applies nothing makes it grow, and a write of the master is never refused or delayed
+because of it. The tail is managed memory outside the budget of the instance.
+
+### A write through a child
+
+`Engine/Child/Forwarding/Forwarder.cs`: each write of a child is forwarded to its master
+over the one connection of the child, and the call returns once the master has executed it
+and this child has applied it.
+
+End to end, across the two nodes:
+
+1. The set of the child (Sets.SetOperations) calls WriteAsync, which checks the write,
+   encodes its request and queues it (steps 1 to 3 of a call, below).
+2. The sender of the child's connection (ChildSender) registers the call (PendingRequests)
+   and sends the frames of the request (Child.MasterLink).
+3. On the master, the receiver of the connection (Children.ChildConnection,
+   Children.RequestReceiver) puts the request together
+   (Replication.Forwarding.MessageAssembler), checks it and its root
+   (Replication.Load.BlockImport) and submits it to the write path
+   (Writes.WriteCoordinator.Forward).
+4. The write path prepares it, placing the root it brought (Writes.WriteExecutor), and
+   publishes it as any write of the master; its reply is recorded for the connection
+   (Delivery.RecordedReplies) before its transaction is appended to the tail of the
+   children.
+5. The sender of that connection sends the reply, then the transaction.
+6. On the child, the follower hands the reply to the table of the pending requests, which
+   completes the call (Following.Follower, PendingRequests), and applies the transaction
+   (Loading.ReceivedChanges).
+7. WriteAsync waits until the clock of the child has the position of the write, moves the
+   session to it, and returns (step 4 of a call).
+
+A call, in its order:
+
+1. The checks that need no master. The set has checked the arguments and validated the
+   entity against the schema, before it calls. The session is bound to the history of the
+   child, which is its master's, before anything is queued (Positions.PositionClock.Bind):
+   an empty one is bound, and one of another history, also one another database bound
+   first, is HistoryMismatch, since no node can order a write after it ([session
+   consistency](../decisions/session-consistency.md#facade-handoff)); the master checks it
+   again. So the session of a write the master committed always moves to its position
+   (step 4). A token cancelled already ends the call. The child does not wait for the
+   position of the session: the master orders the write after it ([session
+   consistency](../decisions/session-consistency.md#facade-handoff)).
+2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
+   expected revision, the position of the session, the key, and for an insert, a replace
+   or an upsert the root of the entity in the load format, which the root writer writes
+   without the arena of the child (Storage.Roots.RootWriter, "A root for a forwarded
+   write"). No timeout travels.
+3. The queue of the sender of the connection (ChildSender), unless the child has no
+   connection to its master: then Unavailable, not executed. The sender is looked for
+   before the request is encoded, and a call it refuses to queue leaves no registration on
+   the token, so that a refused write keeps nothing reachable. Until the sender takes it,
+   the token withdraws the call; then the call waits for the real outcome.
+4. The reply. A refusal of the master is thrown as the master gave it. A result is waited
+   for until this child has applied its position, on the clock of the child, bounded by
+   the SynchronizationTimeout of the session when it sets one, otherwise by the option;
+   then the session moves to the position, and the call returns. The reply comes before
+   the transaction of the write (Children.ChildConnection), so the wait begins before the
+   child can have applied it.
+
+A write batch is one call (WriteBatchAsync): its request carries its members in their
+order, each with the root the batch of the core encoded when it was added, after the head
+that carries the position of the session (Replication.Forwarding.ForwardEncoding); the
+rest of the call is that of one write. The child applies the transaction of the batch at
+its one position (Loading.ReceivedChanges), so once its clock has that position every
+member is visible, and it acknowledges no part of it.
+
+The wait for the application ends otherwise: at the timeout, or at once when the child
+lost its master or faulted, in SynchronizationTimeout with the committed position, since
+the write is committed and must not be repeated, and an application retries on
+Unavailable; at the close of the child, with the result, since a closed child serves no
+read. The session moves to the committed position in each of these.
+
+What the end of the connection does to a call is the sender's and the table's
+(ChildSender, PendingRequests): not sent whole, Unavailable; sent whole and not answered,
+IndeterminateOutcome, unless the master sent the frame Closed before the end, which ends
+every call it did not answer in Unavailable, not executed (Following.Follower, "The frame
+Closed").
+
+### Following the master
+
+`Engine/Child/Following/Follower.cs`: how a child receives the transactions after
+`LoadEnd`, applies them and tells the master what it has applied.
+
+**Before Ready (CatchUpAsync).** The transactions of (S, R] are applied in their order, each
+received within OpenTimeout, as every part of a load is: the open of the child waits for
+them. At R, ReceivedChanges checks that committed Deletes resolved all missing update
+targets and checks the unique indexes. Then the child becomes Ready at R. Before R the
+mixed state of the copy and the stream is private to the load, so nothing has been
+acknowledged.
+
+**After Ready (FollowAsync).** The child acknowledges R, then applies every transaction as it
+comes and, whenever no more of the stream has arrived whole and it is about to read more,
+acknowledges the last one it applied (Applied(sequence), once for each burst it received,
+within a transaction of several frames as well; ApplyNextAsync). It does not send the
+Applied itself: one task sends on the connection, the sender of the child
+(Forwarding.ChildSender), which also sends the writes the child forwards; the follower
+publishes its applied sequence to it and wakes it, and the sender sends the newest one.
+Reads go on meanwhile: they are protected by epochs, as on a master, and never wait for an
+application. Retired memory is freed by the applying thread (ReceivedChanges.Publish).
+
+**Replies.** The master answers a write the child forwarded with a WriteReply, which may come
+anywhere in its stream, also between the frames of a transaction; the follower hands each
+frame of one to the table of the pending requests (Forwarding.PendingRequests), which
+completes the call once the reply is whole, and goes on. A reply that is not valid is a
+frame of the master that is not valid.
+
+**What a transaction has to be.** Its sequence follows the one before; it is checked by its
+frames and its announced length (TransactionAssembler). A Write carries a root stamped
+with the transaction sequence. A Delete names a key, an Update carries the effective
+commands for its predecessor, and Unchanged advances only the position. An invalid
+transaction is refused whole. Before Ready this fails the open with Unavailable. After
+Ready a malformed stream ends following at the prior position. A fully checked Update that
+contradicts the live predecessor faults the child at that position.
+
+**Capacity.** Before Ready, a controlled refusal to hold a frame or apply a transaction fails
+the open with Unavailable. Once Ready, the follower keeps the refused frame or complete
+transaction on the live connection and pauses at it: it marks itself as the waiter of the
+budget and tries once more, and refused again it waits until memory is freed after that
+mark, or at most the retry pause, and tries again (MemoryBudget.BeginRetry,
+WhenFreedAfter). Memory freed before the mark is seen by the attempt that follows it;
+memory freed after it wakes the wait. The attempt's own rollback does not. It holds no
+writes lock while it waits. Reads continue at the applied position and no later frame or
+acknowledgement passes the blocked work. Closing ends the wait, and closing or an observed
+connection end releases the backing.
+
+**Stopping.** A child that stops following — a frame that is not valid, a connection that
+ended, the end of the master's stream, the frame Closed, a send of the sender that failed,
+the close of the child — ends its connection. A Ready child continues serving reads at the
+last applied position. A faulted or closed child refuses reads. Nothing of a transaction
+it was putting together is applied. It marks itself without a master
+(Forwarding.Forwarder.LoseMaster), so that a write through it is Unavailable and a wait
+for a position it has not reached ends at once; it ends its side of the connection and the
+sender; and every write it had sent whole and that has no reply ends in
+IndeterminateOutcome (PendingRequests.Close): the master may have executed it. FollowAsync
+says beside its code why they come in this order.
+
+**The frame Closed.** A master that closes in order sends it after every reply it owes and
+every transaction of its tail: every request not answered before it was not executed and
+will not be (Children.ChildConnection). The child marks itself without a master, ends
+every write it sent and has no reply for in Unavailable, not executed
+(PendingRequests.EndNotExecuted), and stops following as above; it reads nothing after it,
+so a frame after Closed changes nothing. A Closed with a correlation id is a frame that is
+not valid, and one with a body the codec refuses (Replication.Protocol.MaxBodyOf), and one
+that arrives while a transaction or a reply is being put together, since a master sends it
+only after whole ones: the child stops following without it, and its writes sent whole
+stay IndeterminateOutcome. So does every other end of the connection: an end of the stream
+in order alone is no statement about what the master executed. A Closed before Ready fails
+the open.
+
+**Suspension.** A test holds back the application with Suspend
+(EngineDatabase.SuspendApplying): a transaction that is complete waits, before it is
+applied, until no suspension is left. The lock that guards the suspensions is taken alone,
+for a few instructions.
+
+**The waits, and how each ends:** the next frame, before Ready within OpenTimeout, after it
+until the master sends one or ends the connection — an idle master is not a lost one —,
+and the close of the child ends it, and so does the end of the sender; a suspension, until
+it is disposed or the child closes; the paced wait for capacity, until the budget changes,
+the next attempt is due or the follower ends; at the end, the end of the sender, which the
+end of the connection brings at once. The sends are the sender's (Forwarding.ChildSender).
+Every application passes the barrier of the close (ReceivedChanges.Apply), so that a close
+frees the arena only once no application is in progress; one after the close is refused,
+and the child stops.
+
+### Applying what a child receives
+
+`Engine/Child/Loading/ReceivedChanges.cs` applies the roots of a load and the effects of
+the transactions of the stream by the one rule above.
+
+The child addresses an entity by the key in the root, never by a slot of the master, so a
+key copied twice in a load, from two slots, a key the capture copied after a write the
+stream carries, and a slot the master gave to another key, are all resolved by the rule.
+Why the rule ends every key at its state at the readiness position R, given that every
+copy is applied before every transaction after the capture start S, and that a copy is a
+state of its key between S and R:
+
+- A key no transaction of (S, R] touches has its state of S in every copy of it, or no
+  copy when it held none.
+- A key one touches ends with the state of the last of them, which the rule applies or
+  finds already held, since no copy is later than R.
+- A delete removes what it finds older than itself, and no copy can come after it to bring
+  the key back.
+
+So the capture needs no mark of a deletion and no slot kept from reuse.
+
+**How.** Under the lock of the writes, as a write on a master is: each change is checked and
+prepared first — the root placed in prepared blocks for the lifetime it goes to —, then
+what the publication of all of them needs is reserved together
+(Entities.ChangePublisher.TryReserve): the nodes of the secondary indexes they change,
+each index once, room in the primary index for each insert and a place in the retired list
+for each replace or delete; the publisher keeps the secondary indexes, which a child
+builds while it loads and keeps while it follows, as a master does. Nothing is published
+until every change of the transaction is prepared and reserved (Publish); a change that is
+not valid, a reservation that is refused, and an arena that refuses a root give back every
+change prepared since (GiveBack), so a transaction is applied whole or not at all. Then
+everything prepared is published at once by the publisher of the write path
+(Entities.ChangePublisher), with the sequence of the master as its stamp, so the revision
+of every entity on the child is its revision on the master. The key of a root is read from
+the checked bytes before anything is taken for it (Replication.Load.BlockImport), so a
+skipped state takes nothing of the arena, the root table, the index or the retired list;
+for a String key its text is decoded into a string first, the one allocation a skipped
+state makes beside a growth of the set of the keys a transaction names. A replaced root is
+placed for the lifetime of the entity it replaces.
+
+**Each key once.** A transaction names each key once: two changes of one key would be prepared
+against the same state. The keys its effects name, prepared or skipped, are one set of
+(table, key) by the comparison of the entity type (TransactionKeys), as the keys of a
+batch are on the master, so the check costs one look into the set for each effect. The
+list of the prepared changes and that set serve every transaction, charged to the budget
+of the child by their arrays when they grow ([the memory
+budget](storage-and-maintenance.md#the-memory-budget)); after a published one that named
+more keys than ChangePublisher.KeptRoom both are let go, so a child does not keep the room
+of the largest transaction it applied, while an attempt that was refused keeps the room it
+grew for the next.
+
+**Publication.** A transaction at sequence s is published in the three steps of every
+publication: each change makes its stores before the position, the position of the child
+becomes s once, then each change makes its stores after it, so a read never returns a
+state at a position at which the master did not have it ([write
+path](write-path.md#how-a-publication-is-made)). A root of the load is published without a
+position: the end of the load publishes the capture start (EndLoad). Once the first step
+has begun nothing can fail: every store goes to what the preparation took and reserved,
+and nothing allocates. Should one fail anyway, a defect, the reads are marked faulted at
+once, under the lock (ReadEpochs.Fault, which takes no lock), so that a read that backs
+off on a mark gives up with Unavailable instead of waiting for a stamp that will never
+come, as on a master; once it has left the lock it faults the rest of the instance, its
+state and its clock (the action given to the constructor; EngineDatabase, the order of the
+locks).
+
+**Unique indexes.** During the load and the catch-up nothing is checked: copied roots may
+reflect different published positions ([replication and
+hosting](../decisions/replication-and-hosting.md)), so two of them may hold one value of a
+unique index for a while, and the tree, ordered by key and identity, holds both. At the
+position the child becomes ready at, before it is ready, each unique index is walked once,
+and a value held twice is a protocol failure that fails the open (ValidateUniqueIndexes).
+From then on a transaction received is checked on the state it leaves, as the master
+checks the changes of one write (Entities.ChangePublisher.TryReserve): its changes may
+exchange values or take one another of them frees, and one that would give a value a
+second owner gives back what the transaction prepared and stops the child as a protocol
+failure does, before anything of it is published, and nothing is repaired: the master
+cannot have sent it, so the stream contradicts what the child holds.
+
+**Memory.** A root or a transaction the arena refuses follows the rule of a write refused for
+memory: what is retired is freed and it is tried once more, each try and each drain in a
+hold of the lock of its own (TryPlace, TryApply), and the wait for the reads outside it.
+Between those holds nothing takes memory of the arena: during the load no other thread
+takes the lock, since the members that take it refuse a child that is not Ready and the
+close takes it only after the barrier, and later only a drain or a count of the counters
+can. A try that prepares everything tops the standing reserves of the indexes up before it
+publishes, and the last try before a refusal is made after every index gave back what it
+holds above the bound of the changes waiting, with no top-up, so that the reserves are
+never the reason of a refusal ([ordered index](ordered-index.md#the-reservation), "The
+standing reserve"); a reservation that is refused takes nothing, and what the transaction
+prepared is given back (GiveBack). For a root of the load the second try is the last:
+before the child is Ready no read can hold retired memory, so there is nothing else to
+wait for, and a root refused again cannot be held: the open of the child ends with
+Unavailable and the reason. A transaction refused again waits for the reads that hold
+retired memory, what they held is freed, and it is tried a last time; refused then, it
+cannot be held: Apply ends with Unavailable, which fails the open of a child that is not
+Ready yet. A Ready child tries a transaction once for each call instead, and returns the
+limit that refused it, after it gave back what the attempt prepared; its follower pauses
+and tries it again when memory is freed (Following.Follower). A retry first frees what is
+retired and gives back the reserves of the indexes.
+
+**The estimate of a transaction.** A transaction is a write unit: each attempt reserves
+PerUnitBytes, the base of a write unit, and PerMemberBytes for each effect before it
+prepares the first, and releases it once the attempt ends, published or given back ([the
+memory budget](storage-and-maintenance.md#the-memory-budget)). The number of the effects
+is the one the header of the transaction states
+(Replication.Transactions.TransactionFormat), so nothing is read twice; the attempt checks
+it against the effects it reads, and a transaction whose number disagrees is malformed. An
+estimate the budget cannot hold refuses the attempt as the arena does, so a Ready child
+pauses at the transaction with the same wait.
+
 ## Schema identity, migration and facade integration
 
 The JSON/compiler catalog owns stable positive UInt32 type, field and index identities;

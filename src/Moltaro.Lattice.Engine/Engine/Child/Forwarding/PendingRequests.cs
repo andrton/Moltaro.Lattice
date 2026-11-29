@@ -18,7 +18,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // (Children.ChildConnection). When the connection has ended, nothing more arrives: Close empties the table, every
 // call in it was sent whole and is not answered, and the table refuses every registration afterwards. The
 // frame Closed of a master that closed in order empties it before that, each call not executed
-// (EndNotExecuted; Following.Follower, "The frame Closed").
+// (EndNotExecuted; docs/design/milestone-1-engine-contract.md, "Following the master", "The frame Closed").
 //
 // Who calls what. The sender registers and removes, the receiver of the follower receives replies, and
 // the end of the following closes; the lock guards the table and is taken alone, for a few instructions.

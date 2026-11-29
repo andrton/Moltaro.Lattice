@@ -19,82 +19,26 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // The writes of a child: each is forwarded to its master over the one connection of the child, and the
 // call returns once the master has executed it and this child has applied it
 // (docs/decisions/replication-and-hosting.md, "Completion of a write forwarded through a child";
-// docs/decisions/session-consistency.md).
+// docs/decisions/session-consistency.md). docs/design/milestone-1-engine-contract.md, "A write through a
+// child", walks through the path across the two nodes, the steps of a call, a write batch and how a call
+// ends.
 //
-// A write through a child, end to end, across the two nodes:
-// 1. The set of the child (Sets.SetOperations) calls WriteAsync, which checks the write, encodes its
-//    request and queues it (steps 1 to 3 of a call, below).
-// 2. The sender of the child's connection (ChildSender) registers the call (PendingRequests) and sends
-//    the frames of the request (Child.MasterLink).
-// 3. On the master, the receiver of the connection (Children.ChildConnection, Children.RequestReceiver)
-//    puts the request together (Replication.Forwarding.MessageAssembler), checks it and its root
-//    (Replication.Load.BlockImport) and submits it to the write path (Writes.WriteCoordinator.Forward).
-// 4. The write path prepares it, placing the root it brought (Writes.WriteExecutor), and publishes it as
-//    any write of the master; its reply is recorded for the connection (Delivery.RecordedReplies) before
-//    its transaction is appended to the tail of the children.
-// 5. The sender of that connection sends the reply, then the transaction.
-// 6. On the child, the follower hands the reply to the table of the pending requests, which completes the
-//    call (Following.Follower, PendingRequests), and applies the transaction (Loading.ReceivedChanges).
-// 7. WriteAsync waits until the clock of the child has the position of the write, moves the session to
-//    it, and returns (step 4 of a call).
-//
-// A call, in its order:
-// 1. The checks that need no master. The set has checked the arguments and validated the entity against
-//    the schema, before it calls.
-//    The session is bound to the history of the child, which is its master's, before anything is
-//    queued (Positions.PositionClock.Bind): an empty one is bound, and one of another history, also one
-//    another database bound first, is HistoryMismatch, since no node can order a write after it
-//    (docs/decisions/session-consistency.md, "Facade handoff"); the master checks it again. So the session
-//    of a write the master committed always moves to its position (step 4). A token cancelled already ends
-//    the call. The child does not wait for the position of the session: the master orders the write after
-//    it (docs/decisions/session-consistency.md, "Facade handoff").
-// 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the expected
-//    revision, the position of the session, the key, and for an insert, a replace or an upsert the root of
-//    the entity in the load format, which the root writer writes without the arena of the child
-//    (Storage.Roots.RootWriter, "A root for a forwarded write"). No timeout travels.
-// 3. The queue of the sender of the connection (ChildSender), unless the child has no connection to its
-//    master: then Unavailable, not executed. The sender is looked for before the request is encoded, and a
-//    call it refuses to queue leaves no registration on the token, so that a refused write keeps nothing
-//    reachable. Until the sender takes it, the token withdraws the call; then the call waits for the real
-//    outcome.
-// 4. The reply. A refusal of the master is thrown as the master gave it. A result is waited for until this
-//    child has applied its position, on the clock of the child, bounded by the SynchronizationTimeout of
-//    the session when it sets one, otherwise by the option; then the session moves to the position, and
-//    the call returns. The reply comes before the transaction of the write (Children.ChildConnection), so
-//    the wait begins before the child can have applied it.
-//
-// A write batch is one call (WriteBatchAsync): its request carries its members in their order, each with the
-// root the batch of the core encoded when it was added, after the head that carries the position of the
-// session (Replication.Forwarding.ForwardEncoding); the rest of the call is that of one write. The child
-// applies the transaction of the batch at its one position (Loading.ReceivedChanges), so once its clock has
-// that position every member is visible, and it acknowledges no part of it.
-//
-// Memory. A write of the child reserves its estimate in the budget of the child in two steps: before its
-// request is encoded, BatchInputCharge.PerUnitBytes and BatchInputCharge.PerMemberBytes, and for a partial
-// update the encoded length of its commands; once its request is encoded and before it is queued, the
-// encoded length of the request, which holds the root once more. A batch is charged by its builder and
-// reserves here the encoded length of its request alone, which copies the roots of its members once more.
-// Both are released once the reply has come or the call has ended without one, and the charge of the
-// builder at the same point, before the wait for the application of the batch, since nothing of its input
-// is needed any more (docs/design/storage-and-maintenance.md, the memory budget). A write the budget cannot
-// hold is WriteRejected with Memory: its request is dropped, and nothing is sent. The registration of a
-// call and its reply are working objects under the base of the unit.
-//
-// The wait for the application ends otherwise: at the timeout, or at once when the child lost its master
-// or faulted, in SynchronizationTimeout with the committed position, since the write is committed and must
-// not be repeated, and an application retries on Unavailable; at the close of the child, with the result,
-// since a closed child serves no read. The session moves to the committed position in each of these.
-//
-// What the end of the connection does to a call is the sender's and the table's (ChildSender,
-// PendingRequests): not sent whole, Unavailable; sent whole and not answered, IndeterminateOutcome, unless
-// the master sent the frame Closed before the end, which ends every call it did not answer in
-// Unavailable, not executed (Following.Follower, "The frame Closed").
+// What it guarantees. The session is bound to the history of the child before anything is queued, so the
+// session of a write the master committed always moves to its position. Until the sender of the connection
+// (ChildSender) takes a call its token withdraws it, and a call refused before it is queued leaves nothing
+// reachable; from then on the call waits for the real outcome. A wait for the application of a committed
+// write that ends early ends in SynchronizationTimeout with the committed position, never as not executed,
+// since the write must not be repeated. A write batch is one call and one request, applied at its one
+// position, and no part of it is acknowledged. A write reserves the estimate of a write unit before its
+// request is encoded and the encoded length of the request before it is queued, released at the reply, as
+// docs/design/storage-and-maintenance.md, "The memory budget", says; a write the budget cannot hold is
+// WriteRejected with Memory, and nothing is sent.
 //
 // The waits, and how each ends. The wait for the reply has no timeout and no token, once the sender has
 // taken the call, as a write of a master after its dispatch: it ends with the reply, with the end of the
 // connection, and with the close of the child, which ends the connection; a master that vanishes without
 // ending the connection keeps it waiting, since reconnection is not built yet (exception X6). The wait for
-// the application has the timeout of the call and ends as the class says.
+// the application has the timeout of the call, and the loss of the master, a fault and the close end it.
 internal sealed class Forwarder
 {
     private readonly PositionClock _clock;
@@ -128,8 +72,9 @@ internal sealed class Forwarder
         _clock.Lose();
     }
 
-    // A write of the child (see the class). The values are those of a complete entity for an insert, a
-    // replace and an upsert, and null for a delete. Every refusal comes through the task.
+    // A write of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"). The values
+    // are those of a complete entity for an insert, a replace and an upsert, and null for a delete. Every
+    // refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteAsync(
         EntityTable table,
         WriteKindEnum kind,
@@ -166,10 +111,11 @@ internal sealed class Forwarder
         return ForwardAsync(sender, call, session, estimate, charge: null, cancellationToken);
     }
 
-    // A write batch of the child (see the class): its members, in their order, as one request, which its master
-    // executes as one write (docs/design/write-path.md, "A write batch"), with the roots the batch of the core
-    // encoded when they were added. The members are not kept once the request is written, so their roots are
-    // held only until then. Every refusal comes through the task.
+    // A write batch of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"): its
+    // members, in their order, as one request, which its master executes as one write
+    // (docs/design/write-path.md, "A write batch"), with the roots the batch of the core encoded when they were
+    // added. The members are not kept once the request is written, so their roots are held only until then.
+    // Every refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, BatchInputCharge charge, LatticeSession? session,
         CancellationToken cancellationToken)
     {
@@ -198,8 +144,9 @@ internal sealed class Forwarder
         return ForwardAsync(sender, call, session, estimate, charge, cancellationToken);
     }
 
-    // Reserves the estimate of a write of the child (see the class) and returns it; WriteRejected with
-    // Memory, with nothing reserved, when the budget cannot hold it.
+    // Reserves the estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write
+    // through a child") and returns it; WriteRejected with Memory, with nothing reserved, when the budget
+    // cannot hold it.
     private long Reserve(EntityTable table, UpdateInput? update)
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
@@ -230,9 +177,9 @@ internal sealed class Forwarder
             ? ValueTask.FromCanceled<LatticeWriteResult>(cancellationToken)
             : ValueTask.FromException<LatticeWriteResult>(exception);
 
-    // The checks of step 1 of a call (see the class): the token, the close
-    // and the fault, the session bound before anything is queued, and the sender of the connection, which
-    // is looked for before the request is encoded.
+    // The checks of step 1 of a call (docs/design/milestone-1-engine-contract.md, "A write through a child"):
+    // the token, the close and the fault, the session bound before anything is queued, and the sender of the
+    // connection, which is looked for before the request is encoded.
     private ChildSender Begin(LatticeSession? session, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -252,10 +199,10 @@ internal sealed class Forwarder
         return _sender ?? throw NoMaster();
     }
 
-    // Steps 3 and 4 of a call (see the class): the queue of the sender, the reply, and the wait until this child
-    // has applied the position of a write its master committed.
-    // The estimate of the write, the length of its request included, and the charge of a batch, are released
-    // once its reply has come or its call has ended.
+    // Steps 3 and 4 of a call (docs/design/milestone-1-engine-contract.md, "A write through a child"): the
+    // queue of the sender, the reply, and the wait until this child has applied the position of a write its
+    // master committed. The estimate of the write, the length of its request included, and the charge of a
+    // batch, are released once its reply has come or its call has ended.
     private async ValueTask<LatticeWriteResult> ForwardAsync(ChildSender sender, ForwardedCall call, LatticeSession? session, long estimate,
         BatchInputCharge? charge, CancellationToken cancellationToken)
     {
@@ -302,7 +249,8 @@ internal sealed class Forwarder
         return result;
     }
 
-    // The request of the write (see the class, step 2).
+    // The request of the write (docs/design/milestone-1-engine-contract.md, "A write through a child", step 2
+    // of a call).
     private static OutgoingMessage Request(EntityTable table, WriteKindEnum kind, in EntityKey key, object?[]? values,
         UpdateInput? update, LatticeRevision? expectedRevision, LatticePosition? minimumPosition)
     {
@@ -400,7 +348,8 @@ internal sealed class Forwarder
         return entityTypes;
     }
 
-    // Waits until this child has applied the position of a write its master committed (see the class).
+    // Waits until this child has applied the position of a write its master committed
+    // (docs/design/milestone-1-engine-contract.md, "A write through a child").
     private async ValueTask WaitForApplicationAsync(LatticePosition committed, TimeSpan timeout)
     {
         try

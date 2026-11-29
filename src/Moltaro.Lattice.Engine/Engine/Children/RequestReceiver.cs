@@ -18,50 +18,23 @@ namespace Moltaro.Lattice.Engine.Children;
 // checks it, and submits it to its write path, in the order the requests arrive and without awaiting one
 // before it submits the next (docs/design/write-path.md, "Forwarded writes"). Every frame of the child goes
 // through the receiver of its connection (ChildConnection), and so do the requests, one at a time.
+// docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is checked,
+// how a request is answered and what it charges.
 //
-// What is checked, before anything of a request is used. The correlation id of each request is the one
-// after the id of the request before, from 1: 0 stays the load and the stream, and an id given again would
-// be one still in flight. The frames of a request (MessageAssembler). Its body (ForwardEncoding): a kind
-// of write, no expected revision for an insert, an entity type the engine stores, a key of that type, and
-// for an insert, a replace or an upsert a root of its entity type and a last mutation of 0, which passes
-// the check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and whose key
-// is the key of the request, the text of a String key code unit for code unit. A write batch (ForwardEncoding,
-// from the wire format 5) is checked member by member in the same way, and as a whole: a count of members its
-// body can hold, no entity named by two members (Entities.BatchEntities), nothing after its last member; it
-// is submitted as one write once every member has passed (docs/design/write-path.md, "A write batch"). That and
-// the conditions of the write path are everything the master checks again: the values of the root were
-// validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
-// master's in a load (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database").
-// A request that fails a check is a defect of the peer: nothing of it is executed, and the connection ends
-// (ValidationFailed).
+// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
+// of the writes for as long as one write takes in memory and waits for nothing else, except a forwarded write
+// the arena refused twice with nothing admitted before it, whose wait for the reads that hold retired memory
+// runs on this task without a token (docs/design/write-path.md, "The refusal", step 3; exception X6); the
+// later frames of that child wait meanwhile.
 //
-// The one answer without a check of the body: a request announced longer than the memory limit of the
-// master is refused at its first frame with WriteRejected and Limit Memory, its other frames are dropped
-// as they come, and the connection goes on. For every other request the bytes taken grow with the bytes
-// received, never with the length announced.
-//
-// The answers. The write path records the outcome of every forwarded write as its reply before the write
-// leaves the barrier of the close (docs/design/write-path.md, "Forwarded writes"): a success by the hold that
-// publishes it, before its transaction (Writes.WriteExecutor), a refusal where its outcome is given
-// (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the connection sends
-// them (Delivery.RecordedReplies). A request received whole is a submitted write: it runs although the
-// connection ends, and its reply is dropped then; an incomplete request is dropped.
-//
-// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the
-// lock of the writes for as long as one write takes in memory, and waits for nothing else, except on one
-// path: a forwarded write the arena refused twice with nothing admitted before it to wait for is resolved
-// on the thread of its call, this task (docs/design/write-path.md, "The refusal", step 3), which waits there
-// without a token for the reads that hold retired memory; a read leaves within one step (exception X6).
-// Until then the Applied and the later requests of that child wait as well. So they wait while a batch is
-// checked, every root of it on this task, and prepared and published in one hold of the lock of the writes.
-//
-// Memory. The pieces a request is received in and the import that checks its roots are buffers of the
-// connection, charged to the budget of the master (MessageAssembler, Replication.Load.BlockImport). A whole
-// request reserves its estimate when its handling starts, before its roots are checked: PerUnitBytes, the
-// base of a write unit, PerMemberBytes for each member and the encoded length of the commands of each
-// update. A request the budget cannot hold, its estimate or anything its check takes, is refused with
-// WriteRejected and Memory as its reply, and the connection goes on. The charge of its pieces and its estimate pass to its record (Writes.ForwardedOrigin),
-// which releases them when the write ends (docs/design/storage-and-maintenance.md, the memory budget).
+// What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
+// a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
+// root are not validated again (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one
+// database"). The bytes taken for a request grow with the bytes received, never with the length announced. A
+// request received whole is a submitted write: it runs although the connection ends. Its pieces and its
+// estimate are charged as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge
+// passes to its record (Writes.ForwardedOrigin), which releases it when the write ends; a request the budget
+// cannot hold is refused with WriteRejected and Memory as its reply, and the connection goes on.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -101,7 +74,8 @@ internal sealed class RequestReceiver : IDisposable
         _import.Dispose();
     }
 
-    // Takes one WriteRequest frame (see the class). ValidationFailed for a request that is not valid.
+    // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
+    // master"). ValidationFailed for a request that is not valid.
     public void Accept(in ReceivedFrame frame)
     {
         if (!_requests.InProgress)
@@ -151,8 +125,8 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
-    // Checks the request and submits it (see the class). The charge given passes to the record of the
-    // write, and is 0 then.
+    // Checks the request and submits it (docs/design/milestone-1-engine-contract.md, "The requests of a child
+    // on the master"). The charge given passes to the record of the write, and is 0 then.
     private void Submit(ulong correlationId, ReadOnlySequence<byte> body, ref long charged)
     {
         var reader = new SequenceReader<byte>(body);
