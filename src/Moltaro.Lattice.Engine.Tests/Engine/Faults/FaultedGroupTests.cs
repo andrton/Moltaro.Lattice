@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;

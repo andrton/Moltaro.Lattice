@@ -11,8 +11,8 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 

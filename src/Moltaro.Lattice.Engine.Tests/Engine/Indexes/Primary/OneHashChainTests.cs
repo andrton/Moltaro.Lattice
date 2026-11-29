@@ -1,8 +1,8 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
-using InstanceMemoryBudget = Moltaro.Lattice.Storage.Budgeting.MemoryBudget;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
@@ -92,10 +92,10 @@ public sealed class OneHashChainTests
         Assert.True(oneHash.Bytes <= 2 * spread.Bytes, $"The index of {Count} entries of one hash takes {oneHash.Bytes} bytes, more than twice the {spread.Bytes} of as many of different hashes.");
     }
 
-    private static Arena Arena() => new(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new InstanceMemoryBudget());
+    private static Arena Arena() => new(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
 
     private static PrimaryIndex IndexOf(Arena arena) =>
-        new(new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new InstanceMemoryBudget(), pageLimit: null)));
+        new(new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new MemoryBudget(), pageLimit: null)));
 
     private static List<uint> Found(PrimaryIndex index, uint hash)
     {
