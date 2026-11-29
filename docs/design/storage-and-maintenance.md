@@ -239,7 +239,12 @@ a test has an unlimited one.
   replaced table of a primary index or a directory replaced by a larger copy — the segments
   of the arena, the pages of the root table, the overflow pages of a primary index —, when
   its retirement is freed. A growth therefore holds both arrays for a moment, and a
-  structure keeps the capacity it reached.
+  structure keeps the capacity it reached: a page, a leaf or an array that grew for a
+  write that is then refused or cancelled stays with its structure, charged and empty, for
+  the next write, until the maintenance of that structure, if it has one, trims it. The
+  objects that own those arrays are not charged by themselves; the headroom covers them.
+  This is the one rule of accounting; the comments of the engine say what each structure
+  charges and point here.
 - *The root image of an ordinary write*: one workspace of the arena, charged at its size
   and grown under the writes lock when a wider root is written. A write whose image fits
   allocates none.
@@ -282,7 +287,7 @@ a test has an unlimited one.
 
 Not charged: the owner objects of the structures (their arrays are), the working objects
 of a write under its estimate — edits, claims, decoded commands and keys, the key set of a
-batch, replies —
+batch, replies, the registration of a forwarded call —
 application memory and garbage awaiting collection, the workspace of an enumeration,
 which the read budget bounds, and the delivery tail of a master, which is reported as its
 own figure until its retention policy is built.

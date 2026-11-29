@@ -19,9 +19,8 @@ namespace Moltaro.Lattice.Storage.Hashing;
 // (Reserve), never on the path of a read, and Take refuses when Reserve has not made room: no path
 // writes outside the pages. A bucket is not freed alone: an emptied overflow bucket stays linked to its
 // chain and is let go of with its table. Each page and the directory are charged as
-// docs/design/storage-and-maintenance.md, "The memory budget", says; a page added for a write that is
-// refused or cancelled stays with the table, and a directory replaced by a larger copy keeps its charge
-// until the reads that could hold it have left (MemoryBudget.ReleaseAfterReads).
+// docs/design/storage-and-maintenance.md, "The memory budget", says, a directory replaced by a larger
+// copy through MemoryBudget.ReleaseAfterReads.
 //
 // Who reads and writes. Only the thread that holds the lock of the writes (Engine.Writes.WriteExecutor)
 // takes buckets and adds pages. A reader inside the protection of reads reaches a bucket by key, through

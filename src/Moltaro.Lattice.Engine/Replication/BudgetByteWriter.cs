@@ -3,11 +3,10 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication;
 
-// A contiguous byte buffer whose array is charged to the budget given: reserved before the array is
-// allocated, the replacement charged beside the old array while the written bytes are copied, and the
-// old one released then; the last array is released by Dispose (docs/design/storage-and-maintenance.md,
-// the memory budget). The owner serializes the writes and disposes it only after the last borrower of
-// its memory has left.
+// A contiguous byte buffer whose array is charged to the budget given, as
+// docs/design/storage-and-maintenance.md, "The memory budget", says for an array that grows; the last
+// array is released by Dispose. The owner serializes the writes and disposes it only after the last
+// borrower of its memory has left.
 internal sealed class BudgetByteWriter(MemoryBudget budget, int capacity) : IBufferWriter<byte>, IDisposable
 {
     private byte[] _buffer = budget.Allocate<byte>(capacity);

@@ -6,10 +6,8 @@ namespace Moltaro.Lattice.Storage.Text;
 
 // Dense writer entries. Keep one empty trailing page available for
 // the next write until bounded maintenance returns it. The extra cells
-// keep mutable counts off the neighboring lines. Each page is charged to
-// the budget before it is made and released when it is dropped; the pages
-// emptied by a preparation that was refused or cancelled stay, for the next
-// write (docs/design/storage-and-maintenance.md, the memory budget).
+// keep mutable counts off the neighboring lines. Each page is charged as
+// docs/design/storage-and-maintenance.md, "The memory budget", says.
 internal sealed class TextWriterSlots(MemoryBudget budget)
 {
     private const int Padding = 2;

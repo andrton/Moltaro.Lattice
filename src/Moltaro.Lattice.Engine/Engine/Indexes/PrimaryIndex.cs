@@ -24,8 +24,7 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // (Protection.RetiredMemory), so no reader meets a table that changes under it or is freed. Until then
 // both are counted: the new one in Bytes, the old one in RetiredMemory.IndexBytes, and while the new
 // one is built in ReplacementBytes. Both generations are charged as
-// docs/design/storage-and-maintenance.md, "The memory budget", says, and a table that grew for a write
-// that is refused or cancelled stays.
+// docs/design/storage-and-maintenance.md, "The memory budget", says.
 //
 // Who calls what. Find and TableAndVersion from reads, inside the protection of reads; Find also from a
 // write being prepared, under the lock of the writes and outside the protection of reads, which is

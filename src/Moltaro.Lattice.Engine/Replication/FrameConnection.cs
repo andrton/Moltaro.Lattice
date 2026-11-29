@@ -36,7 +36,7 @@ namespace Moltaro.Lattice.Replication;
 //
 // Memory. The buffer of the received bytes and that of the frames to send are charged to the budget of
 // the node from the moment the connection is made until its owner releases them (ReleaseBacking), once
-// both loops are done with their memory (docs/design/storage-and-maintenance.md, the memory budget).
+// both loops are done with their memory (docs/design/storage-and-maintenance.md, "The memory budget").
 internal sealed class FrameConnection : IDisposable
 {
     private readonly Socket _socket;

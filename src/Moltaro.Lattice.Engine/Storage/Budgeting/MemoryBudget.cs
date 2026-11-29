@@ -6,11 +6,9 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // milestone contract, "Initial bounded settings"). Every instance has one, never null; a structure
 // made alone in a test takes an unlimited one.
 //
-// What it charges. A native segment at its grant with its managed metadata, from before the grant
-// to its return. A managed array that grows with the data, by its bytes, reserved before the array
-// is allocated and released when the array is dropped or, for a generation a reader may still hold,
-// when its retirement is freed. Small fixed bookkeeping by one headroom, reserved once and reported
-// as its own figure. The input of a batch and of a write unit by an estimate.
+// What it charges, and when, is the rule of docs/design/storage-and-maintenance.md, "The memory
+// budget": native segments with their metadata, the arrays that grow with the data, one headroom and
+// the estimates of the write units.
 //
 // The arrays released after the reads. A directory that a read may hold, replaced by a larger copy,
 // is handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
@@ -24,7 +22,7 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // never passes the limit, a release subtracts, and close replaces the counter by a closed mark, so
 // that neither changes it after close. The lock is taken only by the waiting child and by a release
 // that finds the child's flag set, and it protects the count of frees and the signal of the wait. No
-// lock is held across an allocation, I/O or a wait. The narrative is in docs/design/storage-and-maintenance.md, "The memory budget".
+// lock is held across an allocation, I/O or a wait.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
 {
     // The header of an array on a 64-bit runtime: the object header, the method table and the

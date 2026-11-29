@@ -24,7 +24,7 @@ namespace Moltaro.Lattice.Storage;
 // Memory. The arena charges the budget of its instance (Budget): a segment at its grant, with its
 // object and its metadata arrays, before the native memory is obtained, until it is returned; the
 // arrays of the segment table and the one root image of the ordinary writes (RootImage) by their
-// bytes when they grow (docs/design/storage-and-maintenance.md, the memory budget). An arena made
+// bytes when they grow (docs/design/storage-and-maintenance.md, "The memory budget"). An arena made
 // alone, in a test, has an unlimited budget of its own. Free and the release of a root slot tell the
 // budget when space becomes reusable, which wakes a child that waits for memory.
 //

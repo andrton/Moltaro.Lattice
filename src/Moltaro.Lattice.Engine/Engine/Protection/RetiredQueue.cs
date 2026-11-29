@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Engine.Protection;
 
 // The retirement queue of RetiredMemory on a ring of its own: retired items in the order they were
 // retired, taken from the head once the reads that could reach them have left. The ring is charged
-// by its bytes when it grows (docs/design/storage-and-maintenance.md, the memory budget); room
+// by its bytes when it grows (docs/design/storage-and-maintenance.md, "The memory budget"); room
 // ensured before a publication lets the publication enqueue without allocating. Only the thread
 // that holds the lock of the writes uses it; it takes no lock.
 //

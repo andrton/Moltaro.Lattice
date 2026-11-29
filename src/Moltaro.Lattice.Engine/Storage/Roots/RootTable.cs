@@ -14,11 +14,9 @@ namespace Moltaro.Lattice.Storage.Roots;
 // The table holds at most MostPages pages, 2^31 - 4,096 slots, because Count and the slot numbers
 // are counted in an int, or fewer when a test of the engine bounds it. Add that would need one more
 // page than that is refused with BudgetRefusedException and the limit RootSlots, and the table stays
-// as it was. Each page and the directory are charged to the budget of the instance before they are
-// allocated (docs/design/storage-and-maintenance.md, the memory budget): a refusal by memory leaves
-// the table as it was, and a page added for a write that is refused or cancelled stays, its slots free.
-// A directory replaced by a larger copy keeps its charge until the reads that could hold it have left
-// (MemoryBudget.ReleaseAfterReads).
+// as it was. Its pages and its directory are charged as docs/design/storage-and-maintenance.md, "The
+// memory budget", says, a directory replaced by a larger copy through MemoryBudget.ReleaseAfterReads;
+// a refusal by memory leaves the table as it was.
 //
 // The table takes no lock; its owner says who may call what at the same time. In the database Add
 // and Release, which change the list of free slots, are called only by the thread that holds the

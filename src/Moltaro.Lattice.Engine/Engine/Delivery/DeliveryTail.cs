@@ -92,8 +92,8 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
     public long PendingBytes => _appendedBytes - _releasedBytes;
 
     // The physical capacity of the tail: the arrays of the blocks it holds, the spare included. It is
-    // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md, the memory
-    // budget).
+    // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md,
+    // "The memory budget").
     public long CapacityBytes => Volatile.Read(ref _capacityBytes);
 
     // For the tests of the engine: the first block of the chain, the block taken for the transaction being

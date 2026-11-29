@@ -29,8 +29,8 @@ namespace Moltaro.Lattice.Replication.Load;
 // transfer."
 //
 // Its scratch arrays are charged to the budget of the arena from its construction until Dispose, and
-// the starts of the descriptors when they grow (docs/design/storage-and-maintenance.md, the memory
-// budget).
+// the starts of the descriptors when they grow (docs/design/storage-and-maintenance.md,
+// "The memory budget").
 internal sealed class BlockImport : IDisposable
 {
     private const int PayloadLength = Arena.MaxBlockSize - BlockHeader.Size;

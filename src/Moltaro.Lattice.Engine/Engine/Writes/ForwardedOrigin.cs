@@ -16,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // request's own memory and lives as long as this record.
 //
 // Memory. The record owns what the request charged to the budget of the master: the pieces its body was
-// received in and the estimate of the request (docs/design/storage-and-maintenance.md, the memory budget),
+// received in and the estimate of the request (docs/design/storage-and-maintenance.md, "The memory budget"),
 // one figure, released once when the write ends (ReleaseInput): by the publication of a write that
 // succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused.
 //

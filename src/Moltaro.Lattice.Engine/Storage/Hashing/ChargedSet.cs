@@ -4,15 +4,14 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Storage.Hashing;
 
 // The one hash set the engine owns: an open-addressing set on its own array, charged by the bytes
-// of that array when it grows (docs/design/storage-and-maintenance.md, the memory budget). The key
+// of that array when it grows (docs/design/storage-and-maintenance.md, "The memory budget"). The key
 // set of a child's publication keys, which it keeps between its transactions, and the index of the
 // collection tails by root handle use it. Only the thread that holds the lock of the writes uses
 // it; it takes no lock.
 //
 // The array has a power of two places and is at most half full, so a probe ends at an empty place.
 // The probe is linear, and a removal moves the later elements of its chain back, so that no
-// tombstone is left and every element stays reachable from its home place. A growth reserves the
-// new array while the old one is still charged, and releases the old one once the elements moved.
+// tombstone is left and every element stays reachable from its home place.
 internal sealed class ChargedSet<T>(IEqualityComparer<T> comparer, MemoryBudget budget)
 {
     private Entry[] _entries = [];

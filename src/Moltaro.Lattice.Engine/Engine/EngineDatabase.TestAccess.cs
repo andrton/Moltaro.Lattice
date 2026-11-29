@@ -21,7 +21,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine and the measurement program: the charge of the budget beside what the
     // structures hold, taken under the lock of the writes, which a test hook that already holds it takes
     // again. A test reads it at a point of rest, with no write unit in flight, and sizes each array itself
-    // (docs/design/storage-and-maintenance.md, the memory budget). The connections are read under the lock
+    // (docs/design/storage-and-maintenance.md, "The memory budget"). The connections are read under the lock
     // of the listener, which no thread holds while it takes the lock of the writes.
     internal HeldMemory InspectHeld() => InTestWriteLock(parts =>
     {

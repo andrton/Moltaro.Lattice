@@ -13,10 +13,10 @@ namespace Moltaro.Lattice.Replication.Load;
 // nothing when it grows, takes nothing from the heap for large objects, and holds a root of any size,
 // beyond what one array can. Its bytes are read as a sequence of the pieces (Sequence).
 //
-// The bytes of each piece and the list of the pieces are charged to the budget given before they are
-// allocated, and released when the buffer is disposed (docs/design/storage-and-maintenance.md, the memory
-// budget); the piece objects are bookkeeping of the headroom. A buffer made without a budget holds the
-// snapshot of a member of a write batch (Engine.Entities.RootValues.Export), and charges nothing of its own.
+// The bytes of each piece and the list of the pieces are charged to the budget given until the buffer
+// is disposed (docs/design/storage-and-maintenance.md, "The memory budget"). A buffer made without a
+// budget holds the snapshot of a member of a write batch (Engine.Entities.RootValues.Export), and
+// charges nothing of its own.
 //
 // One thread at a time uses a buffer: the task of the connection that owns it.
 internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>, IDisposable
@@ -37,7 +37,7 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
     // The buffer of the snapshot of a member of a write batch, its one use: the builder of the batch charges
     // the snapshot by its encoded length when the member is added (the input of a batch,
-    // docs/design/storage-and-maintenance.md, the memory budget). Its pieces keep the snapshot off the large
+    // docs/design/storage-and-maintenance.md, "The memory budget"). Its pieces keep the snapshot off the large
     // object heap and hold a root of any size, so it charges an unlimited budget of its own: charging the
     // instance as well would count the member twice.
     public TransferBuffer()

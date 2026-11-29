@@ -135,7 +135,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private readonly CancellationTokenSource _closing = new();
 
     // The memory budget of the instance, which every structure of its parts charges
-    // (docs/design/storage-and-maintenance.md, the memory budget); its limit is set at the open, and the
+    // (docs/design/storage-and-maintenance.md, "The memory budget"); its limit is set at the open, and the
     // close clears it.
     private readonly MemoryBudget _budget = new();
 

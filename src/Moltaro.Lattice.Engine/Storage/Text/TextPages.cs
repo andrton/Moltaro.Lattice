@@ -6,10 +6,8 @@ namespace Moltaro.Lattice.Storage.Text;
 // Page zero can be held directly. A larger index adds only the radix
 // height it needs, published as part of the branch reference. Writers
 // change branches under Writes. Readers acquire each published child.
-// The array of each branch is charged to the budget before the branches a
-// change adds are made, and released when a branch is dropped
-// (docs/design/storage-and-maintenance.md, the memory budget); the branch
-// object itself is bookkeeping of the headroom.
+// The array of each branch is charged as docs/design/storage-and-maintenance.md,
+// "The memory budget", says, and released when the branch is dropped.
 internal sealed class TextPages<T>(MemoryBudget budget) where T : class
 {
     private const int Stride = 32;

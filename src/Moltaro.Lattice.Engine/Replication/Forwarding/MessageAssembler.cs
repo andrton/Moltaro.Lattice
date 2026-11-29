@@ -26,7 +26,7 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // that may wait (Engine.Children).
 //
 // The bytes of every piece are charged to the budget given before the piece is made, as buffers of the
-// connection (docs/design/storage-and-maintenance.md, the memory budget); a piece the budget cannot hold
+// connection (docs/design/storage-and-maintenance.md, "The memory budget"); a piece the budget cannot hold
 // refuses the message, which is then dropped as one announced too large. The charge of a whole body passes
 // to the caller with TakeCharge, which the caller makes before the next frame, and releases when it is
 // done with the body.

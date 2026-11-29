@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Storage;
 // membership, age and native allocation hold Writes.
 //
 // The tails are records in one array, charged to the budget of the arena when
-// it grows (docs/design/storage-and-maintenance.md, the memory budget): the
+// it grows (docs/design/storage-and-maintenance.md, "The memory budget"): the
 // records of one root are linked from the root's entry in a charged set, and
 // the records maintenance works on are linked in a list of their own. A record
 // is given back to the free records once no root lists it, maintenance has no
