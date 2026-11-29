@@ -1,7 +1,7 @@
 using System.Buffers;
 using Moltaro.Lattice.Storage.Budgeting;
 
-namespace Moltaro.Lattice.Storage;
+namespace Moltaro.Lattice.Replication;
 
 // A contiguous byte buffer whose array is charged to the budget given: reserved before the array is
 // allocated, the replacement charged beside the old array while the written bytes are copied, and the

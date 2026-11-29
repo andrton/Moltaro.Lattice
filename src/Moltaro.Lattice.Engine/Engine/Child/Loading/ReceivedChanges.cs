@@ -62,7 +62,7 @@ namespace Moltaro.Lattice.Engine.Child.Loading;
 //
 // Each key once. A transaction names each key once: two changes of one key would be prepared against the
 // same state. The keys its effects name, prepared or skipped, are one set of (table, key) by the comparison
-// of the entity type (Entities.PublicationKeys), as the keys of a batch are on the master, so the check costs
+// of the entity type (TransactionKeys), as the keys of a batch are on the master, so the check costs
 // one look into the set for each effect. The list of the prepared changes and that set serve every
 // transaction, charged to the budget of the child by their arrays when they grow (docs/design/storage-and-
 // maintenance.md, the memory budget); after a published one that named more keys than
@@ -152,15 +152,15 @@ internal sealed class ReceivedChanges
     private List<PreparedChange>? _prepared = [];
 
     // The keys the effects named since the last Publish, prepared or skipped (see the class, "Each key once"),
-    // as the comparison of their entity types tells them apart (Entities.PublicationKeys.Comparer). Both
+    // as the comparison of their entity types tells them apart (Entities.EntityComparer). Both
     // scratch fields are null between attempts after oversized scratch was discarded.
-    private PublicationKeys? _keys;
+    private TransactionKeys? _keys;
 
     // For the tests of the engine: the two scratch fields, null between attempts after oversized scratch was
     // discarded.
     internal List<PreparedChange>? Prepared => _prepared;
 
-    internal PublicationKeys? Keys => _keys;
+    internal TransactionKeys? Keys => _keys;
 
     // The states the rule skipped since the last Publish.
     private int _skipped;
@@ -213,7 +213,7 @@ internal sealed class ReceivedChanges
         _beforeScratchAllocation = beforeScratchAllocation;
         _beforePreparationMember = beforePreparationMember;
         _import = new BlockImport(arena);
-        _keys = new PublicationKeys(0, arena.Budget);
+        _keys = new TransactionKeys(0, arena.Budget);
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: the list of
@@ -858,7 +858,7 @@ internal sealed class ReceivedChanges
 
         _beforeScratchAllocation?.Invoke();
         var prepared = new List<PreparedChange>();
-        var keys = new PublicationKeys(0, _arena.Budget);
+        var keys = new TransactionKeys(0, _arena.Budget);
         _prepared = prepared;
         _keys = keys;
     }

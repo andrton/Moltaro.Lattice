@@ -173,7 +173,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // path of a forwarded write, each root placed from the bytes the batch of the core encoded when the member was
 // added, or the child sent, and reserved and checked together on the state they leave (WriteExecutor.TryPrepareBatch); a failing member refuses the whole
 // batch with its place, and a batch the arena cannot hold is resolved and refused as a whole, as any write.
-// A group never splits it. The entities of a batch are one set (Entities.PublicationKeys). A batch waits for
+// A group never splits it. The entities of a batch are one set (Entities.BatchEntities). A batch waits for
 // the latest earlier write that has not completed and shares an entity with it, whatever that write is, and
 // a single write whose latest earlier write of its entity is a batch waits for that batch, by the one wait
 // for another write (below); two single writes keep the chain of their entity. A value of a unique index a
@@ -208,7 +208,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // value source of its task, and the collector takes it once nothing holds its task; a token that can be
 // cancelled adds its registration. A persistence step that does not complete at once adds the task of its
 // completion. A write batch adds, for its call, the array of its members (BatchMember[]), which holds the
-// roots encoded when they were added, and the set of its entities (Entities.PublicationKeys), outside the
+// roots encoded when they were added, and the set of its entities (Entities.BatchEntities), outside the
 // lock; for its preparation, once for the batch and used again by each try, the array of its changes
 // (PreparedWrite.BatchChanges); and, only when a later write asks it while it is prepared, its sorted claims
 // (Entities.UniqueClaims). A record lets go of all of them, and of the values of a single write, at the
@@ -415,7 +415,7 @@ internal sealed class WriteCoordinator
     // call when two members are of one entity, which the batch of the core never submits.
     public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, LatticeSession? session, CancellationToken cancellationToken)
     {
-        var keys = PublicationKeys.OfBatch(members.Length);
+        var keys = new BatchEntities(members.Length);
 
         foreach (ref readonly var member in members.AsSpan())
         {
@@ -440,7 +440,7 @@ internal sealed class WriteCoordinator
     // root, and the set of their entities, which names none twice (Children.RequestReceiver): one write, as a
     // batch of SubmitBatchAsync is (see the class, "A write batch"), whose outcome is its reply as for one
     // forwarded write, with the refusals of SubmitBatchAsync.
-    public void Forward(BatchMember[] members, HashSet<(EntityTable Table, EntityKey Key)> keys, ForwardedOrigin forwarded, LatticeSession? session) =>
+    public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
         SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
 
     // A forwarded write or batch enters the barrier of the close and is admitted, once the position of its

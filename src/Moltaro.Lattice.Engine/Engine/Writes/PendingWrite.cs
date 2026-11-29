@@ -65,7 +65,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // The members of a write batch, in their order, and their entities as one set; null for a single write.
     public BatchMember[]? Members { get; private set; }
 
-    public HashSet<(EntityTable Table, EntityKey Key)>? Keys { get; private set; }
+    public BatchEntities? Keys { get; private set; }
 
     // The values of a complete entity for an insert, a replace and an upsert; null for a delete, and for
     // a write a child forwarded, which brings its root instead (Forwarded).
@@ -173,7 +173,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // For a write batch, after Begin: its members and their entities. Apart from Begin, so that a single write,
     // whose record holds none (ResetAfterItsCall), stores nothing for them (JIT listing at full optimization:
     // a store of a reference that is not a constant is a call of the write barrier).
-    public void BeginBatch(BatchMember[] members, HashSet<(EntityTable Table, EntityKey Key)> keys)
+    public void BeginBatch(BatchMember[] members, BatchEntities keys)
     {
         Members = members;
         Keys = keys;
@@ -194,7 +194,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // Whether the other write changes an entity this one changes: for two single writes, whether they are
     // of the same entity, of the same entity type and with a key that the schema compares equal, so that
     // two spellings of a String key compared without case are one entity (Entities.PrimaryKeys.KeysEqual);
-    // for a write batch, by the set of its entities (Entities.PublicationKeys).
+    // for a write batch, by the set of its entities (Entities.BatchEntities).
     public bool SharesEntityWith(PendingWrite other)
     {
         if (Keys is { } keys)

@@ -27,7 +27,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // the check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and whose key
 // is the key of the request, the text of a String key code unit for code unit. A write batch (ForwardEncoding,
 // from the wire format 5) is checked member by member in the same way, and as a whole: a count of members its
-// body can hold, no entity named by two members (Entities.PublicationKeys), nothing after its last member; it
+// body can hold, no entity named by two members (Entities.BatchEntities), nothing after its last member; it
 // is submitted as one write once every member has passed (Writes.WriteCoordinator, "A write batch"). That and
 // the conditions of the write path are everything the master checks again: the values of the root were
 // validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
@@ -222,7 +222,7 @@ internal sealed class RequestReceiver : IDisposable
 
         var members = new BatchMember[count];
         var entityTypes = new LatticeEntityType[count];
-        var keys = PublicationKeys.OfBatch(count);
+        var keys = new BatchEntities(count);
         var commands = 0L;
 
         for (var place = 0; place < count; place++)
