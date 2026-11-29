@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Boundaries;
 

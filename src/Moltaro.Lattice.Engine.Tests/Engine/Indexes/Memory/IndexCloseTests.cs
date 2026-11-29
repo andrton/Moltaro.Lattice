@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -111,7 +112,7 @@ public sealed class IndexCloseTests
             // The write that faults moves an entity in every index; the insert behind it has reserved
             // the nodes of its own, and ends in Unavailable without being published.
             var faulted = ranked.ReplaceAsync(StateOf(1, 1)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var behind = ranked.InsertAsync(StateOf(101, 0)).AsTask();
 
             await CountersWait.UntilAsync(database, counters => counters.QueuedWrites == 2, "both writes are admitted");

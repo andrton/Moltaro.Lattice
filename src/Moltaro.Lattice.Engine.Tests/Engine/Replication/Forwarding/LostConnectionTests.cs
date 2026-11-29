@@ -1,6 +1,6 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -60,7 +60,7 @@ public sealed class LostConnectionTests
 
             storage.Hold();
             var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             link.Cut();
 
             var exception = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
@@ -94,7 +94,7 @@ public sealed class LostConnectionTests
 
             storage.Hold();
             var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             link.EndToChildInOrder();
 
             var exception = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));

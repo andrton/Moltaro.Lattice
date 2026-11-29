@@ -13,6 +13,7 @@ using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Updates;
 

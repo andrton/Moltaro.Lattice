@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
+namespace Moltaro.Lattice.Measurements.Persistence;
 
 // One call of HeldPersistence.CommitAsync: the group the commit stage handed to the persistence step,
 // as the storage saw it when the call came, with the positions the storage assigned to it. The commit

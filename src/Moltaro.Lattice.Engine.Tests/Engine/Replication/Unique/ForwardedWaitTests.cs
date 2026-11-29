@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Unique;
@@ -32,7 +33,7 @@ public sealed class ForwardedWaitTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            var commit = await storage.NextAsync();
+            var commit = await storage.NextAsync(Bound);
             var freed = copies.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
 
             await CountersWait.UntilAsync(master, counters => counters.QueuedWrites == 2, "the forwarded insert waits for the delete");
@@ -42,7 +43,7 @@ public sealed class ForwardedWaitTests
             Assert.True((await delete.WaitAsync(Bound)).Changed);
 
             // The forwarded insert is the next group, held: it claims the value while a second one wants it.
-            var claim = await storage.NextAsync();
+            var claim = await storage.NextAsync(Bound);
             var claimed = copies.InsertAsync(UniqueSchema.Of(3, "v")).AsTask();
 
             await CountersWait.UntilAsync(master, counters => counters.QueuedWrites == 2, "the second forwarded insert waits for the claim");
@@ -82,7 +83,7 @@ public sealed class ForwardedWaitTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var waiter = copies.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
 
             await CountersWait.UntilAsync(master, counters => counters.QueuedWrites == 2, "the forwarded insert waits for the delete");

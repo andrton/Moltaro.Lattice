@@ -1,8 +1,9 @@
 using System.Buffers.Binary;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Values;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
@@ -74,7 +75,7 @@ public sealed class MalformedRequestTests
 
             storage.Hold();
             await child.SendRequestAsync(1, child.UpsertOfCode());
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             await child.SendRequestAsync(1, LoadedPeer.DeleteOfCode());
 
             Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));

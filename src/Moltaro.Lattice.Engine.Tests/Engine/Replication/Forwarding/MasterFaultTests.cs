@@ -1,8 +1,8 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
@@ -60,7 +60,7 @@ public sealed class MasterFaultTests
 
             storage.Hold();
             var dispatched = pieces.InsertAsync(Pieces.Versioned(1, version: 1, dataBytes: 16)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             Task<LatticeWriteResult>[] writes =
             [
                 dispatched,

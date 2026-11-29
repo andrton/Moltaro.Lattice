@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -61,7 +62,7 @@ public sealed class CommitGroupTests
         {
             var first = PieceSchema.Of(0, name: 10);
             var firstWrite = pieces.InsertAsync(first).AsTask();
-            var held = await storage.NextAsync();
+            var held = await storage.NextAsync(Bound);
 
             PieceSchema.Piece[] later = [.. Enumerable.Range(1, 3).Select(SmallOf)];
             var writes = later.Select(piece => pieces.InsertAsync(piece).AsTask()).ToArray();
@@ -97,7 +98,7 @@ public sealed class CommitGroupTests
         {
             var first = PieceSchema.Of(0, name: 10);
             var firstWrite = pieces.InsertAsync(first).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             PieceSchema.Piece[] later = [.. Enumerable.Range(1, 40).Select(SmallOf)];
             var writes = later.Select(piece => pieces.InsertAsync(piece).AsTask()).ToArray();
@@ -148,7 +149,7 @@ public sealed class CommitGroupTests
         {
             var first = PieceSchema.Of(0, name: 10);
             var firstWrite = pieces.InsertAsync(first).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             // Three writes of 3 MiB, of which two fit a group and three do not, an entity of 32 MiB, and
             // small writes between them.
@@ -236,7 +237,7 @@ public sealed class CommitGroupTests
 
         async Task ExpectNothingObtainedAsync(string write, Task<LatticeWriteResult> submitted)
         {
-            var commit = await storage.NextAsync();
+            var commit = await storage.NextAsync(Bound);
             var before = database.Counters;
 
             commit.Release();
@@ -265,7 +266,7 @@ public sealed class CommitGroupTests
             // The group of the first write is in the persistence step; its call has returned its task.
             var first = PieceSchema.Of(0, name: 10);
             var firstWrite = pieces.InsertAsync(first).AsTask();
-            var held = await storage.NextAsync();
+            var held = await storage.NextAsync(Bound);
 
             // Prepared while the persistence step holds that group; each call returns its task.
             PieceSchema.Piece[] later = [.. Enumerable.Range(1, 8).Select(SmallOf)];
@@ -282,7 +283,7 @@ public sealed class CommitGroupTests
 
             Assert.True((await firstWrite.WaitAsync(Bound)).Changed);
 
-            var next = await storage.NextAsync();
+            var next = await storage.NextAsync(Bound);
 
             Assert.Equal(later.Select(PieceTally.SlotBytesOf).Order(), next.Sizes.Order());
             Assert.DoesNotContain(writes, write => write.IsCompleted);

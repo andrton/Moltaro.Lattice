@@ -1,18 +1,18 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 
 // The inventory of what an instance holds beside the charge of its budget (EngineDatabase.InspectHeld): the
 // native grants the ledger counts with their segment objects, and the arrays the structures report, each
-// sized here by the layout of a 64-bit runtime, grouped by the structure that reports them. Between two
+// sized by the layout of a 64-bit runtime (RuntimeLayout), grouped by the structure that reports them. Between two
 // writes the charge is exactly that inventory and the headroom.
 internal sealed class BudgetInventory
 {
-    // The object header and method table of a segment, and its five references and three counters.
-    private static readonly long SegmentObjectBytes = Align(2L * IntPtr.Size + 5L * IntPtr.Size + 3 * sizeof(int));
+    private static readonly long SegmentObjectBytes = RuntimeLayout.ObjectBytes(typeof(ArenaSegment));
 
     public Snapshot Read(string boundary, int frames, EngineDatabase database, ChurnLedger ledger, long limit)
     {
@@ -32,7 +32,7 @@ internal sealed class BudgetInventory
             foreach (var array in held.Arrays)
             {
                 var owner = owners.GetValueOrDefault(array.Owner);
-                owners[array.Owner] = new Owner(owner.Objects + 1, owner.Bytes + BytesOf(array), 0);
+                owners[array.Owner] = new Owner(owner.Objects + 1, owner.Bytes + RuntimeLayout.ArrayBytes(array.ElementType, array.Length), 0);
             }
 
             var grants = native + held.GrantedSegments * SegmentObjectBytes;
@@ -58,15 +58,6 @@ internal sealed class BudgetInventory
 
         throw new InvalidOperationException("The independent inventory did not land between allocator events.");
     }
-
-    // An array is its header of three words and its elements, rounded up to a word.
-    public static long BytesOf(HeldArray array)
-    {
-        var element = array.ElementType.IsValueType ? RuntimeHelpers.SizeOf(array.ElementType.TypeHandle) : IntPtr.Size;
-        return Align(3L * IntPtr.Size + (long)array.Length * element);
-    }
-
-    private static long Align(long bytes) => (bytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
 
     internal readonly record struct Owner(long Objects, long Bytes, double BudgetShare);
 

@@ -19,6 +19,7 @@ using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 

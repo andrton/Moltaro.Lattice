@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -26,7 +27,7 @@ public sealed class EntityIdentityTests
         try
         {
             var first = records.InsertAsync(KeySchema.RecordOf(records, "abcdef", "first")).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var one = database.Counters.Arena.PreparedBytes;
             var spelling = records.InsertAsync(KeySchema.RecordOf(records, "ABCDEF", "second")).AsTask();

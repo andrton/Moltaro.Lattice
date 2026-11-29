@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -32,7 +32,7 @@ public sealed class OverlappingBatchTests
             storage.Hold();
 
             var held = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "held")).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var forward = database.CreateWriteBatch();
             forward.Replace(UniqueSchema.Of(1, "a", note: "forward"));

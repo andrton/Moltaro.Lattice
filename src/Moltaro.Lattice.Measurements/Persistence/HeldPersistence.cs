@@ -1,16 +1,16 @@
 using System.Threading.Channels;
 using Moltaro.Lattice.Engine.Writes;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
+namespace Moltaro.Lattice.Measurements.Persistence;
 
-// The persistence step of a test (IPersistence), given to an instance through
-// EngineTestInputs.Persistence (exception X3). While it holds, a commit completes only when the test
-// releases it, so that a test decides when the commit stage is free again: meanwhile later writes are
-// admitted and prepared and wait for it, and a test can count them, cancel one before its dispatch and
-// form groups of a size it knows. A test takes each commit it holds from NextAsync; one that came while
-// the persistence did not hold completed at once and is not given there. Every call is recorded
-// (HeldCommit), so that a test can state what each group held.
+// The persistence step of a test of the engine or of a scenario (IPersistence), given to an instance
+// through EngineTestInputs.Persistence (exception X3). While it holds, a commit completes only when its
+// user releases it, so that the user decides when the commit stage is free again: meanwhile later writes
+// are admitted and prepared and wait for it, and a test can count them, cancel one before its dispatch and
+// form groups of a size it knows, and a scenario can count what a write that stays prepared and unpublished
+// reserved or time the writes prepared beside it. A test takes each commit it holds from NextAsync; one
+// that came while the persistence did not hold completed at once and is not given there. Every call is
+// recorded (HeldCommit), so that a test can state what each group held.
 //
 // Its call only takes the group, as the persistence step has to (IPersistence.CommitAsync): it records
 // the group and returns a task, and never blocks or waits inside the call. A held commit completes as a
@@ -31,7 +31,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 // A held commit completes only when the test releases it, never by itself: a test that waits for what
 // a held commit holds back fails at the bound of its own wait, and cannot pass because the commit was
 // let go behind its back. Every test releases every commit when it ends (ReleaseAll), so that its
-// database can close. NextAsync fails when no commit comes within the bound.
+// database can close. NextAsync fails when no commit comes within the bound its caller gives.
 internal sealed class HeldPersistence : IPersistence
 {
     private readonly Lock _lock = new();
@@ -62,6 +62,18 @@ internal sealed class HeldPersistence : IPersistence
             lock (_lock)
             {
                 return [.. _commits];
+            }
+        }
+    }
+
+    // How many commits are held now.
+    public int Held
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _commits.Count(commit => !commit.Released.IsCompleted);
             }
         }
     }
@@ -123,6 +135,6 @@ internal sealed class HeldPersistence : IPersistence
     }
 
     // The next commit the storage holds after the last one this returned, within the bound.
-    public async Task<HeldCommit> NextAsync() =>
-        await _arrived.Reader.ReadAsync().AsTask().WaitAsync(Bound);
+    public async Task<HeldCommit> NextAsync(TimeSpan bound) =>
+        await _arrived.Reader.ReadAsync().AsTask().WaitAsync(bound);
 }

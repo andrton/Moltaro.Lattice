@@ -3,8 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
@@ -98,7 +98,7 @@ public sealed class KeptBatchTests
 
         var held = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", note: "held")).AsTask();
 
-        await storage.NextAsync();
+        await storage.NextAsync(Bound);
 
         return held;
     }

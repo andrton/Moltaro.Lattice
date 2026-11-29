@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits.HeldMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -26,7 +27,7 @@ public sealed class FreedValueTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
             var counters = database.Counters;
 
@@ -61,7 +62,7 @@ public sealed class FreedValueTests
             storage.Hold();
 
             var move = accounts.ReplaceAsync(UniqueSchema.Of(1, "w")).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var waiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
 
             Assert.False(waiter.IsCompleted);
@@ -94,7 +95,7 @@ public sealed class FreedValueTests
             storage.Hold();
 
             var keeps = accounts.ReplaceAsync(UniqueSchema.Of(1, "v", note: "kept")).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             // Refused while the persistence step still holds the owner's replace.
             await UniqueSchema.ExpectTakenAsync("ByLogin", accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask());
@@ -128,7 +129,7 @@ public sealed class FreedValueTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var waiters = new List<Task<LatticeWriteResult>>();
 

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -28,7 +29,7 @@ public sealed class SessionHistoryTests
         {
             // Admitted and executed; its commit waits in the persistence step.
             var committing = first.Set<StampSchema.Stamp>().InsertAsync(StampSchema.StampOf(1, 1), session).AsTask();
-            var commit = await storage.NextAsync();
+            var commit = await storage.NextAsync(Bound);
 
             var refused = await Assert.ThrowsAsync<LatticeException>(async () => await other.Set<StampSchema.Stamp>().InsertAsync(StampSchema.StampOf(2, 1), session));
 

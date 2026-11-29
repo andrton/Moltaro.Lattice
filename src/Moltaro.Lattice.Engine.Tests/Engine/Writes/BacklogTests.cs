@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -36,7 +37,7 @@ public sealed class BacklogTests
             storage.Hold();
 
             var first = pieces.InsertAsync(PieceSchema.Of(0, name: 10)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var writes = new Task<LatticeWriteResult>[Rounds, Entities];
 

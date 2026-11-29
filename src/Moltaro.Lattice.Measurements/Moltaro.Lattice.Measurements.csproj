@@ -12,6 +12,11 @@
     <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- What the program shares with the tests of the engine: the size of an array and of an object
+         by the layout of a 64-bit runtime (Memory.RuntimeLayout). -->
+    <ProjectReference Include="..\Moltaro.Lattice.TestSupport\Moltaro.Lattice.TestSupport.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The manifests are committed files that a run names; the program reads them next to itself. -->
     <None Include="Manifests\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
@@ -34,7 +35,7 @@ public sealed class CloseAndFaultWhileWaitingTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var claim = accounts.InsertAsync(UniqueSchema.Of(6, "c")).AsTask();
             var freedWaiter = accounts.InsertAsync(UniqueSchema.Of(2, "v")).AsTask();
@@ -88,7 +89,7 @@ public sealed class CloseAndFaultWhileWaitingTests
             storage.Hold();
 
             var delete = accounts.DeleteAsync(1L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var claim = accounts.InsertAsync(UniqueSchema.Of(6, "c")).AsTask();
             var ended = new[]

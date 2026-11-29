@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Binding;
@@ -10,12 +8,13 @@ using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 
 // The independent inventory of what an instance holds, beside the charge of its budget: the native
 // grants with their segment objects, which the allocator counts, and the arrays that the structures
-// report, each sized here by the layout of a 64-bit runtime and never by the budget. At a point of
+// report, each sized by the layout of a 64-bit runtime (RuntimeLayout) and never by the budget. At a point of
 // rest — no write, no child transaction, no forwarded request and no batch builder alive — the
 // charge is exactly that inventory and the headroom. While a builder or a write is alive, the charge
 // lies between the inventory with the headroom and that sum with the estimates in flight.
@@ -34,37 +33,11 @@ internal static class HeldInventory
         "HeldBudgetBacking",
     ];
 
-    // An array is an object header and a method table, 8 bytes each, and its length, padded to 8
-    // bytes; its elements follow and the whole is rounded up to 8 bytes.
-    public const int ArrayHeaderBytes = 24;
-
     // What the first addition to a batch reserves beside its member: the objects of its builder and the base
     // of the write unit the batch becomes (BatchInputCharge).
     public const long BuilderEstimate = BatchInputCharge.PerBuilderBytes + BatchInputCharge.PerUnitBytes;
 
-    public static long ArrayBytes(Type element, int length) => Align(ArrayHeaderBytes + (long)length * ElementBytes(element));
-
-    public static long ArrayBytes(HeldArray array) => ArrayBytes(array.ElementType, array.Length);
-
-    // A reference or a pointer takes 8 bytes; a value type takes its own size.
-    public static long ElementBytes(Type element) =>
-        element.IsValueType && !element.IsPointer ? RuntimeHelpers.SizeOf(element.TypeHandle) : IntPtr.Size;
-
-    // An object of a class is its header and method table and its instance fields, rounded up to
-    // 8 bytes; the runtime orders the fields by size, so they leave no gap between them.
-    public static long ObjectBytes(Type type)
-    {
-        var fields = 0L;
-        for (var level = type; level is not null; level = level.BaseType)
-        {
-            foreach (var field in level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                fields += field.FieldType.IsPointer ? IntPtr.Size : ElementBytes(field.FieldType);
-            }
-        }
-
-        return Align(2L * IntPtr.Size + fields);
-    }
+    public static long ArrayBytes(HeldArray array) => RuntimeLayout.ArrayBytes(array.ElementType, array.Length);
 
     // The arrays of a table of a primary index of 2^bucketBits buckets (IndexTable): a main array of
     // eight words a bucket and seven words of alignment, and one overflow page of a sixteenth of the
@@ -73,18 +46,18 @@ internal static class HeldInventory
     {
         var mainWords = (IndexTable.WordsPerBucket << bucketBits) + 7;
         var pageWords = (IndexTable.WordsPerBucket << Math.Max(0, bucketBits - 4)) + 7;
-        return ArrayBytes(typeof(long), mainWords) + ArrayBytes(typeof(OverflowPage), 1) + ArrayBytes(typeof(long), pageWords);
+        return RuntimeLayout.ArrayBytes(typeof(long), mainWords) + RuntimeLayout.ArrayBytes(typeof(OverflowPage), 1) + RuntimeLayout.ArrayBytes(typeof(long), pageWords);
     }
 
     // One native grant: its bytes and its segment object. Its metadata arrays are among the arrays.
-    public static long GrantBytes(int segmentBytes) => segmentBytes + ObjectBytes(typeof(ArenaSegment));
+    public static long GrantBytes(int segmentBytes) => segmentBytes + RuntimeLayout.ObjectBytes(typeof(ArenaSegment));
 
     // The metadata arrays of one segment of the given size: the regions and the three bitmaps of
     // their slots.
     public static long SegmentMetadataBytes(int segmentBytes)
     {
         var regions = segmentBytes / ArenaSegment.RegionSize;
-        return ArrayBytes(typeof(ArenaRegion), regions) + 3 * ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
+        return RuntimeLayout.ArrayBytes(typeof(ArenaRegion), regions) + 3 * RuntimeLayout.ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
     }
 
     // The native bytes the allocator granted, the reserve included.
@@ -122,7 +95,7 @@ internal static class HeldInventory
     {
         var limit = node.Counters.MemoryLimit;
         var array = (limit - node.InspectHeld().Charged - room) / 8 * 8;
-        var held = node.HoldBudgetBacking(checked((int)(array - ArrayHeaderBytes)));
+        var held = node.HoldBudgetBacking(checked((int)(array - RuntimeLayout.ArrayHeaderBytes)));
         left = limit - node.InspectHeld().Charged;
         Assert.InRange(left, room, room + 7);
         return held;
@@ -184,6 +157,4 @@ internal static class HeldInventory
 
     private static long Encoded(EngineDatabase node, Schema.LatticeEntityType type, object?[] values) =>
         RootValues.Export(RootLayout.Compile(type, node.Schema), type, values).Length;
-
-    private static long Align(long bytes) => (bytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
 }

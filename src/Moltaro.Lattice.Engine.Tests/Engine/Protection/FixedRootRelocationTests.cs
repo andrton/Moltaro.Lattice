@@ -6,8 +6,8 @@ using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
@@ -295,7 +295,7 @@ public sealed class FixedRootRelocationTests
         try
         {
             var replacing = items.ReplaceAsync(Record(items.EntityType, replaced.Key, CheckOf(replaced.Key) + 1)).AsTask();
-            await persistence.NextAsync();
+            await persistence.NextAsync(Bound);
             Assert.False(replacing.IsCompleted);
             Assert.Equal(before, ExpectRecord(items, replaced.Key));
             Assert.Equal(original, ExpectRecord(items, source.Key));

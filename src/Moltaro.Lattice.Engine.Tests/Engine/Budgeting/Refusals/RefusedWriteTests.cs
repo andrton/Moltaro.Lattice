@@ -1,5 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -138,7 +138,7 @@ public sealed class RefusedWriteTests
             // The replace is prepared and held by the persistence step: the arena holds its new state and
             // the live one, and the insert fits only once the live one is retired and freed.
             var replace = pieces.ReplaceAsync(PieceSchema.Of(1, name: 11, data: Large)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var waits = RefusedWriteWait.Begins(database);
             var insert = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: Large)).AsTask());
 
@@ -170,7 +170,7 @@ public sealed class RefusedWriteTests
             storage.Hold();
 
             var replace = pieces.ReplaceAsync(PieceSchema.Of(1, name: 11, data: Large)).AsTask();
-            var held = await storage.NextAsync();
+            var held = await storage.NextAsync(Bound);
 
             using var cancellation = new CancellationTokenSource();
             var waits = RefusedWriteWait.Begins(database);

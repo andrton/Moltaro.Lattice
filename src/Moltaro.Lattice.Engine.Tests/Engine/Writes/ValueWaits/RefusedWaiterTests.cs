@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
@@ -41,7 +42,7 @@ public sealed class RefusedWaiterTests
             storage.Hold();
 
             var claim = accounts.InsertAsync(UniqueSchema.Of(1, taken)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var waiters = withWaiters
                 ? new[]

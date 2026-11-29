@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
@@ -219,7 +220,7 @@ public sealed class OwnershipAfterChurnTests
         storage.Hold();
 
         var held = items.DeleteAsync((long)random.Next(Keys)).AsTask();
-        var commit = await storage.NextAsync();
+        var commit = await storage.NextAsync(Bound);
 
         using var cancellation = new CancellationTokenSource();
         var withdrawn = items.UpsertAsync(TreeSchema.RecordOf(items, random.Next(Keys), 1, round), cancellation.Token).AsTask();

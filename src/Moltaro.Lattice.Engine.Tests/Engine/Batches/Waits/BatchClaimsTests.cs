@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Waits;
@@ -41,7 +41,7 @@ public sealed class BatchClaimsTests
             }
 
             var batched = batch.CommitAsync().AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             var claimed = new[] { 1L, Members / 2, Members }
                 .Select(id => accounts.InsertAsync(UniqueSchema.Of(1_000 + id, $"new {id:D3}")).AsTask())

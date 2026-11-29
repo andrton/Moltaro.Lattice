@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -68,7 +68,7 @@ public sealed class ConnectionEndTests
 
             storage.Hold();
             await child.SendRequestAsync(1, child.UpsertOfCode());
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var closing = master.CloseAsync().AsTask();
             storage.ReleaseAll();
 

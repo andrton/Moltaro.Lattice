@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
+using Moltaro.Lattice.Measurements.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Waits;
@@ -52,7 +52,7 @@ public sealed class ValueHolderTests
             if (end == "withdrawn")
             {
                 first = accounts.InsertAsync(UniqueSchema.Of(10, "first")).AsTask();
-                await storage.NextAsync();
+                await storage.NextAsync(Bound);
             }
 
             using var cancellation = new CancellationTokenSource();
@@ -60,7 +60,7 @@ public sealed class ValueHolderTests
 
             if (end == "published")
             {
-                await storage.NextAsync();
+                await storage.NextAsync(Bound);
             }
 
             var waiting = Submit(database, waiter, UniqueSchema.Of(3, "v"), CancellationToken.None);

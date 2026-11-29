@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -71,7 +71,7 @@ public sealed class RefusedBatchTests
             storage.Hold();
 
             var first = accounts.InsertAsync(UniqueSchema.Of(10, "first")).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var before = database.Counters;
             var entries = IndexContents.Of(database, "Account", "ByLogin").Entries;
 
@@ -135,7 +135,7 @@ public sealed class RefusedBatchTests
 
             storage.Hold();
             var holder = accounts.InsertAsync(UniqueSchema.Of(2, "b", data: 10 * Mebibyte)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var batched = batch.CommitAsync().AsTask();
 
             Assert.False(batched.IsCompleted);
@@ -183,7 +183,7 @@ public sealed class RefusedBatchTests
             storage.Hold();
 
             var replace = accounts.ReplaceAsync(UniqueSchema.Of(1, "a", data: 3 * Mebibyte)).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var waits = RefusedWriteWait.Begins(database);
 
             using var cancellation = new CancellationTokenSource();

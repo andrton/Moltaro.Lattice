@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -29,7 +29,7 @@ public sealed class OrderThroughAChildTests
             var first = pieces.UpsertAsync(Pieces.Versioned(1, version: 1, dataBytes: 16)).AsTask();
             var second = pieces.UpsertAsync(Pieces.Versioned(1, version: 2, dataBytes: 16)).AsTask();
 
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == 2, "The master did not take the second write while the first was in its storage step.");
             storage.ReleaseAll();
 

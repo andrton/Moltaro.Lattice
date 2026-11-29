@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -62,7 +63,7 @@ public sealed class DispatchTests
         {
             var first = PieceSchema.Of(1, name: 10);
             var firstWrite = pieces.InsertAsync(first).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             // Prepared, and waiting for the commit stage.
             using var cancellation = new CancellationTokenSource();
@@ -116,7 +117,7 @@ public sealed class DispatchTests
             // the write with the token, prepared and in the queue, whose call has returned its task.
             var first = PieceSchema.Of(1, name: 26);
             var firstWrite = pieces.ReplaceAsync(first).AsTask();
-            var held = await storage.NextAsync();
+            var held = await storage.NextAsync(Bound);
             var behind = PieceSchema.Of(1, name: 42, data: 5 * 1024 * 1024);
             var behindWrite = pieces.ReplaceAsync(behind).AsTask();
             using var cancellation = new CancellationTokenSource();
@@ -134,7 +135,7 @@ public sealed class DispatchTests
             cancellation.Cancel();
             preparation.Release();
 
-            var next = await storage.NextAsync();
+            var next = await storage.NextAsync(Bound);
 
             Assert.DoesNotContain(next.Sizes, size => size == PieceTally.SlotBytesOf(withdrawn));
 
@@ -172,7 +173,7 @@ public sealed class DispatchTests
             // replace of entity 1 without one behind it.
             using var cancellation = new CancellationTokenSource();
             var deleteWrite = pieces.DeleteAsync(5L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var insertWrite = pieces.InsertAsync(PieceSchema.Of(5, name: 10), cancellation.Token).AsTask();
             var withdrawn = PieceSchema.Of(1, name: 26);
             var withdrawnWrite = pieces.ReplaceAsync(withdrawn, cancellation.Token).AsTask();
@@ -225,7 +226,7 @@ public sealed class DispatchTests
             // would find no entity 5 and be NotFound.
             using var cancellation = new CancellationTokenSource();
             var deleteWrite = pieces.DeleteAsync(5L).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             var insertWrite = pieces.InsertAsync(PieceSchema.Of(5, name: 10), cancellation.Token).AsTask();
             var replaceWrite = pieces.ReplaceAsync(PieceSchema.Of(5, name: 26), cancellation.Token).AsTask();
 
@@ -262,7 +263,7 @@ public sealed class DispatchTests
             using var cancellation = new CancellationTokenSource();
             var piece = PieceSchema.Of(1, name: 10, data: 70_000);
             var write = pieces.InsertAsync(piece, cancellation.Token).AsTask();
-            var held = await storage.NextAsync();
+            var held = await storage.NextAsync(Bound);
 
             await cancellation.CancelAsync();
             held.Release();
@@ -301,7 +302,7 @@ public sealed class DispatchTests
             var replaces = new Task<LatticeWriteResult>[states.Length];
 
             replaces[0] = pieces.ReplaceAsync(states[0]).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
             replaces[1] = pieces.ReplaceAsync(states[1], cancellation.Token).AsTask();
             replaces[2] = pieces.ReplaceAsync(states[2]).AsTask();
             replaces[3] = pieces.ReplaceAsync(states[3]).AsTask();
@@ -357,7 +358,7 @@ public sealed class DispatchTests
 
             var first = PieceSchema.Of(1, name: 26);
             var firstWrite = pieces.ReplaceAsync(first).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             using var cancellation = new CancellationTokenSource();
             var withdrawn = PieceSchema.Of(2, name: 10, note: 300, data: 70_000);
@@ -406,7 +407,7 @@ public sealed class DispatchTests
 
             var earlier = PieceSchema.Of(2, name: 10);
             var earlierWrite = pieces.InsertAsync(earlier).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             using var cancellation = new CancellationTokenSource();
             using var held = HeldPreparation.Arm(allocator);
@@ -460,7 +461,7 @@ public sealed class DispatchTests
             // An earlier replace, prepared into the second segment and held in the persistence step.
             var earlier = PieceSchema.Of(1, name: 11, data: Large);
             var earlierWrite = pieces.ReplaceAsync(earlier).AsTask();
-            await storage.NextAsync();
+            await storage.NextAsync(Bound);
 
             // An insert of 7 MiB, which needs the third segment, and which the arena refuses beside the
             // two states of entity 1.

@@ -3,6 +3,7 @@ using System.Globalization;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Fixture;
+using Moltaro.Lattice.Measurements.Persistence;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Ordered;
 
@@ -89,8 +90,8 @@ internal static class BatchWritesScenario
     {
         foreach (var pattern in new[] { "random", "ascending" })
         {
-            var held = new HeldPersistence();
-            var bareHeld = new HeldPersistence();
+            var held = new HeldPersistence(holding: false);
+            var bareHeld = new HeldPersistence(holding: false);
 
             using var items = Even(1, unique: false, held);
             using var bare = Even(0, unique: false, bareHeld);
@@ -118,8 +119,8 @@ internal static class BatchWritesScenario
 
     private static void UserReservations(List<string> lines)
     {
-        var held = new HeldPersistence();
-        var bareHeld = new HeldPersistence();
+        var held = new HeldPersistence(holding: false);
+        var bareHeld = new HeldPersistence(holding: false);
 
         using var users = UserDatabase.Load(inputs: new EngineTestInputs { Persistence = held });
         using var bare = UserDatabase.Load(withoutIndexes: true, inputs: new EngineTestInputs { Persistence = bareHeld });
@@ -202,7 +203,7 @@ internal static class BatchWritesScenario
 
     private static void BesideAnUnpublishedWrite(List<string> lines, int[] places)
     {
-        var held = new HeldPersistence();
+        var held = new HeldPersistence(holding: false);
 
         using var items = Even(1, unique: true, held);
 
@@ -290,7 +291,7 @@ internal static class BatchWritesScenario
 
     private static void SecondPreparations(List<string> lines, int[] places)
     {
-        var held = new HeldPersistence();
+        var held = new HeldPersistence(holding: false);
 
         using var items = Even(1, unique: true, held);
 
