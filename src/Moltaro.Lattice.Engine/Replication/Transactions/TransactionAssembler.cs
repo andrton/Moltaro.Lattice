@@ -121,6 +121,9 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
     // Adds the pieces of the buffer of transactions of several frames.
     public void ReportHeld(List<HeldArray> held) => _large.ReportHeld(held);
 
+    // For the tests of the engine: the buffer of transactions of several frames.
+    internal TransferBuffer Large => _large;
+
     // Releases the pieces, when the connection has ended.
     public void Dispose() => _large.Dispose();
 }

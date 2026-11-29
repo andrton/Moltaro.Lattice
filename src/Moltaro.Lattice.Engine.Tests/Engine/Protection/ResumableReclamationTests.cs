@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
@@ -95,11 +94,11 @@ public sealed class ResumableReclamationTests
         var freed = 0;
         for (var turn = 0; turn < 3; turn++)
         {
-            var beforeTurn = EpochsOf(database).Current;
+            var beforeTurn = database.Epochs.Current;
             var work = Step(database, WorkLimit);
             var released = roots.Where(root => !IsAllocated(root.Arena, root.Address)).ToArray();
 
-            Assert.InRange(EpochsOf(database).Current - beforeTurn, turn == 0 ? 1 : 0, 1);
+            Assert.InRange(database.Epochs.Current - beforeTurn, turn == 0 ? 1 : 0, 1);
             Assert.InRange(work, 1, WorkLimit);
             Assert.InRange(released.Length - freed, turn == 0 ? 1 : 0, work);
             Assert.Equal(roots.Take(released.Length), released);
@@ -128,7 +127,7 @@ public sealed class ResumableReclamationTests
         var position = database.Position;
         var previous = root.Slots.Length;
         var totalWork = 0;
-        var firstEpoch = EpochsOf(database).Current;
+        var firstEpoch = database.Epochs.Current;
 
         var turns = 0;
         while (database.Counters.RootEntries != 0)
@@ -137,7 +136,7 @@ public sealed class ResumableReclamationTests
             var work = Step(database, workLimit);
             var remaining = Remaining(root);
 
-            Assert.Equal(firstEpoch + 1, EpochsOf(database).Current);
+            Assert.Equal(firstEpoch + 1, database.Epochs.Current);
             Assert.InRange(work, 1, workLimit);
             Assert.InRange(previous - remaining.Length, 0, work);
             ExpectPostOrder(root, remaining);
@@ -228,12 +227,12 @@ public sealed class ResumableReclamationTests
         using var pause = new ViewerPause();
         var holding = HoldStamp(items, pause, oldBlob);
         await pause.EnteredAsync(holding);
-        var beforePublication = EpochsOf(database).Current;
+        var beforePublication = database.Epochs.Current;
         await items.DeleteAsync(1L);
 
         // The real delete filled the byte window. Its normal look advanced the
         // epoch and left the whole root behind because the view was still open.
-        Assert.Equal(beforePublication + 1, EpochsOf(database).Current);
+        Assert.Equal(beforePublication + 1, database.Epochs.Current);
         Assert.Equal(root.Slots.Sum(slot => slot.SlotBytes), database.Counters.Arena.RetiredBytes);
         pause.Release();
         Assert.Equal(1, await holding.WaitAsync(Bound));
@@ -251,7 +250,7 @@ public sealed class ResumableReclamationTests
         Assert.False((await items.DeleteAsync(404L)).Changed);
         Assert.Equal(partial, Remaining(root));
 
-        var window = EpochsOf(database).SlotCount;
+        var window = database.Epochs.SlotCount;
         for (var published = 1; published < window && database.Counters.Arena.RetiredBytes != 0; published++)
         {
             Assert.False((await items.DeleteAsync(404L)).Changed);
@@ -393,9 +392,9 @@ public sealed class ResumableReclamationTests
         }));
 
         Assert.Equal(Tables, database.Counters.RetiredIndexBytes);
-        var initial = EpochsOf(database).Current;
+        var initial = database.Epochs.Current;
         Assert.InRange(Step(database, 64), 1, 64);
-        Assert.Equal(initial + 1, EpochsOf(database).Current);
+        Assert.Equal(initial + 1, database.Epochs.Current);
         Assert.InRange(database.Counters.RetiredIndexBytes, 0, Tables - 2);
 
         database.DrainRetired();
@@ -482,9 +481,6 @@ public sealed class ResumableReclamationTests
         Assert.True(database.TryRunMaintenanceStep(parts => current = parts.Roots.IsCurrent(handle)));
         return current;
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_epochs")]
-    private static extern ref ReadEpochs EpochsOf(EngineDatabase database);
 
     private static (ArenaAddress FirstChunk, ArenaAddress Sentinel, int EmptyRecords) CheckFullPrefix(RootImage root, StructureLayout element)
     {

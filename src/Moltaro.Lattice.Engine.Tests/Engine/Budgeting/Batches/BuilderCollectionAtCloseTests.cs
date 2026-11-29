@@ -25,7 +25,7 @@ public sealed class BuilderCollectionAtCloseTests
             var node = await OpenAsync(Limit, allocator);
             await node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
             Abandon(node);
-            var budget = Backing<MemoryBudget>(node, "_budget");
+            var budget = node.Budget;
             var collecting = Task.Factory.StartNew(() =>
             {
                 GC.Collect();

@@ -149,12 +149,12 @@ public sealed class ChildReceiveBudgetTests
             var ownedTail = await MaintenanceStep.RunAfterAdmissionAsync(master, parts =>
             {
                 var owners = new HashSet<DeliveryBlock>(ReferenceEqualityComparer.Instance);
-                for (var block = Backing<DeliveryBlock?>(parts.Delivery, "_first"); block is not null; block = block.Next)
+                for (var block = parts.Delivery.FirstBlock; block is not null; block = block.Next)
                 {
                     Assert.True(owners.Add(block));
                 }
 
-                if (Backing<DeliveryBlock?>(parts.Delivery, "_spare") is { } spare)
+                if (parts.Delivery.SpareBlock is { } spare)
                 {
                     Assert.True(owners.Add(spare));
                 }
@@ -207,7 +207,7 @@ public sealed class ChildReceiveBudgetTests
             if (end == "disconnect")
             {
                 var beforeEnd = child.InspectHeld();
-                var followingTask = Backing<Task>(child, "_following");
+                var followingTask = child.FollowingTask!;
                 relay.Cut();
                 // The sender observes the broken connection independently of the held receive body.
                 // The contract allows idle receive to notice a disconnect only when it next reads.
@@ -428,18 +428,11 @@ public sealed class ChildReceiveBudgetTests
 
     internal static (byte[] Receive, byte[][] Pieces, byte[] Prefix) ReceiveBackings(EngineDatabase child)
     {
-        var follower = Backing<Follower>(child, "_follower");
-        var connection = Backing<object>(Backing<object>(follower, "_link"), "_connection");
-        var receive = Backing<byte[]>(connection, "_received");
-        var pieces = PiecesOf(child).Cast<TransferPiece>().ToArray();
+        var receive = child.Follower!.Link.Connection.ReceiveArray;
+        var pieces = PiecesOf(child);
         return (receive, pieces.Select(piece => piece.Bytes).ToArray(),
             pieces.SelectMany(piece => piece.Bytes.Take(piece.Used)).ToArray());
     }
 
-    private static object[] PiecesOf(EngineDatabase child)
-    {
-        var follower = Backing<Follower>(child, "_follower");
-        var transfer = Backing<object>(Backing<object>(follower, "_assembler"), "_large");
-        return Backing<System.Collections.IList>(transfer, "_pieces").Cast<object>().ToArray();
-    }
+    private static TransferPiece[] PiecesOf(EngineDatabase child) => [.. child.Follower!.Assembler.Large.Pieces];
 }

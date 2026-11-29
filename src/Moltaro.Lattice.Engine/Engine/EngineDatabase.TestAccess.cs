@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -56,6 +57,20 @@ internal sealed partial class EngineDatabase
     });
 
     internal void ResetBudgetPeak() => _budget.ResetPeak();
+
+    // For the tests of the engine: the parts of the instance, null before the open and after the close, its
+    // budget, its read epochs, its close barrier, and on a child the follower and the task that follows.
+    internal DatabaseParts? Parts => _parts;
+
+    internal MemoryBudget Budget => _budget;
+
+    internal ReadEpochs Epochs => _epochs;
+
+    internal CloseBarrier Barrier => _barrier;
+
+    internal Follower? Follower => _follower;
+
+    internal Task? FollowingTask => _following;
 
     // A test can hold a charged array of the length given until it disposes it, to leave the room it needs.
     internal IDisposable HoldBudgetBacking(int length)

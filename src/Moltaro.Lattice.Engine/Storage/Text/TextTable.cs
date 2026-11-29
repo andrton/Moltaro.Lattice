@@ -32,6 +32,11 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     private TextBucketSet? _old;
     private int _bucketCursor;
 
+    // For the tests of the engine: the slots of the writers and the active set of buckets.
+    internal TextWriterSlots WriterSlots => _slots;
+
+    internal TextBucketSet ActiveBuckets => _active;
+
     // The fields above: six references, the seed and the cursor.
     private static readonly int FieldBytes = 6 * IntPtr.Size + sizeof(ulong) + sizeof(int);
 

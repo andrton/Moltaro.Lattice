@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Indexes;
@@ -55,17 +54,6 @@ internal sealed class StandingReserveInventory
 
             var roots = parts.Roots;
             Record(RootMetadata, "Roots", roots);
-            var directoryField = roots.GetType().GetField("_smallerDirectories", BindingFlags.Instance | BindingFlags.NonPublic);
-            var smallerDirectories = (Array?)directoryField?.GetValue(roots);
-            Record(RootMetadata, "Roots._smallerDirectories", smallerDirectories);
-            if (directoryField is not null)
-            {
-                ChurnAudit.Require(smallerDirectories is not null && (int)Field(roots, "_smallerDirectoryCount")! == 0 &&
-                    smallerDirectories.Cast<object?>().All(directory => directory is null) &&
-                    Field(roots, "_generations") is null && (uint)Field(roots, "_generation")! == 0,
-                    "The reserve sample still retains a previous root directory or separate generation history.");
-            }
-
             var rootPages = (Array)Field(roots, "_pages")!;
             Record(RootPages, "_pages", rootPages);
             for (int page = 0; page < rootPages.Length; page++)
@@ -79,8 +67,6 @@ internal sealed class StandingReserveInventory
                 var primary = Field(entity, "_index")!;
                 var table = Field(primary, "_table")!;
                 var overflow = Field(table, "_overflow")!;
-                ChurnAudit.Require(AddedField(primary, "_previous") is null && AddedField(overflow, "_smaller") is null,
-                    "A quiescent reserve sample still has earlier primary backing.");
                 Record(PrimaryTables, tableField, table);
                 Record(PrimaryTables, $"{tableField}._words", Field(table, "_words"));
                 Record(PrimaryTables, $"{tableField}._overflow", overflow);
@@ -103,23 +89,14 @@ internal sealed class StandingReserveInventory
                 Record(OrderedArrays, $"Pool.{field}", Field(pool, field));
             }
 
-            Record(RetirementQueue, "_items._ring", Field(Field(parts.Retired, "_items")!, "_ring"));
-            foreach (string field in new[] { "_tablesOf", "_claims", "_freed" })
-            {
-                Record(PublicationWorkspace, field, Field(parts.Publisher, field));
-            }
-
-            foreach (string field in new[] { "_tableWorkspace", "_claimWorkspace", "_freedWorkspace" })
-            {
-                var current = AddedField(parts.Publisher, field);
-                ChurnAudit.Require(current is null || AddedField(current, "_earlier") is null,
-                    "A quiescent reserve sample still has an earlier publication workspace.");
-            }
+            Record(RetirementQueue, "_items._ring", Field(parts.Retired.Items, "_ring"));
+            Record(PublicationWorkspace, "_tablesOf", Field(parts.Publisher, "_tablesOf"));
+            Record(PublicationWorkspace, "_claims", parts.Publisher.ClaimScratch);
+            Record(PublicationWorkspace, "_freed", parts.Publisher.FreedScratch);
 
             Record(CommitGroup, "_group._writes._items", Field(Field(Field(parts.Coordinator, "_group")!, "_writes")!, "_items"));
             Record(AllocatorMetadata, "_segments", segments, includesEmpty: true);
             Record(AllocatorMetadata, "_regionsWithFreeSlot", Field(arena, "_regionsWithFreeSlot"));
-            ChurnAudit.Require(AddedField(arena, "_smallerDirectory") is null, "A quiescent reserve sample still has an earlier arena directory.");
             Record(AllocatorMetadata, "_freedSegmentSlots", SegmentDirectory(Field(arena, "_freedSegmentSlots")!));
             Record(AllocatorMetadata, "_reservedSegments", SegmentDirectory(Field(arena, "_reservedSegments")!));
             for (int slot = 0; slot < segments.Length; slot++)
@@ -139,9 +116,9 @@ internal sealed class StandingReserveInventory
             var texts = arena.Texts;
             Record(TextMetadata, "Texts", texts);
             ChurnAudit.Require(Field(texts, "_old") is null, "A quiescent reserve sample still has an old text bucket generation.");
-            foreach (string name in new[] { "_locator", "_slots", "_active" })
+            foreach (var (name, owner) in new (string, object)[] { ("_locator", Field(texts, "_locator")!), ("_slots", texts.WriterSlots),
+                ("_active", texts.ActiveBuckets) })
             {
-                var owner = Field(texts, name)!;
                 string field = $"Texts.{name}";
                 Record(TextMetadata, field, owner);
                 var pages = Field(owner, "_pages")!;
@@ -152,7 +129,6 @@ internal sealed class StandingReserveInventory
                 Record(TextMetadata, pageField, page);
                 if (name == "_locator" && page is not null)
                 {
-                    ChurnAudit.Require(AddedField(page, "Earlier") is null, "A quiescent reserve sample still has earlier locator backing.");
                     Record(TextMetadata, $"{pageField}.Addresses", Field(page, "Addresses"));
                     Record(TextMetadata, $"{pageField}.Ordinals", Field(page, "Ordinals"));
                 }
@@ -161,9 +137,6 @@ internal sealed class StandingReserveInventory
                     Record(TextMetadata, $"{pageField}.Heads", Field(page, "Heads"));
                 }
             }
-
-            ChurnAudit.Require(AddedField(Field(texts, "_slots")!, "_earlierFirst") is null,
-                "A quiescent reserve sample still has earlier text writer backing.");
 
             var textCapacity = texts.MeasureCapacity();
             long previousTextBytes = new[] { textCapacity.LocatorDirectory, textCapacity.LocatorLeaves, textCapacity.WriterMetadata,
@@ -206,10 +179,6 @@ internal sealed class StandingReserveInventory
     }
 
     private static long Align(long bytes) => (bytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
-
-    // The older engine has no field for these rollback owners.
-    private static object? AddedField(object owner, string name) =>
-        owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(owner);
 
     internal sealed record Snapshot(ChurnLedger.Totals Native, ArenaCounters Arena, long EffectiveLimit, int RootCount, int LiveIndexNodes,
         long StandingTarget, ulong[] Pool, Region[] Regions, IReadOnlyDictionary<string, long> ManagedBackingBytes,

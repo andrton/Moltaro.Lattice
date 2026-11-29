@@ -169,7 +169,7 @@ public sealed class ChildApplyBudgetTests
 
             if (end == "disconnect")
             {
-                var followingTask = Backing<Task>(child, "_following");
+                var followingTask = child.FollowingTask!;
                 relay.Cut();
                 // The sender has room to start this short request and observes the
                 // broken socket even though the follower still holds the transaction.

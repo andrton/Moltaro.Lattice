@@ -103,6 +103,14 @@ internal sealed class Follower
 
     private readonly TimeSpan _openTimeout;
 
+    // For the tests of the engine: the link to the master, the changes being applied and the assembler of
+    // transactions.
+    internal MasterLink Link => _link;
+
+    internal ReceivedChanges Changes => _changes;
+
+    internal TransactionAssembler Assembler => _assembler;
+
     private readonly MemoryBudget _budget;
 
     // The test inputs of the instance: the pause between two attempts at memory, the observation of a

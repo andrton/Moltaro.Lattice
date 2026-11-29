@@ -29,6 +29,9 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
     private readonly List<TransferPiece> _pieces = [];
 
+    // For the tests of the engine: the pieces the buffer holds, in their order.
+    internal IReadOnlyList<TransferPiece> Pieces => _pieces;
+
     // The piece being written; its index in _pieces. -1 while the buffer is empty.
     private int _current = -1;
 

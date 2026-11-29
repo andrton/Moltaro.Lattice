@@ -42,7 +42,7 @@ internal sealed class RootTable
     public const int EntriesPerPage = 4096;
 
     // The most pages the table holds: as many whole pages as an int can count slots of.
-    private const int MostPages = int.MaxValue / EntriesPerPage;
+    internal const int MostPages = int.MaxValue / EntriesPerPage;
 
     private readonly MemoryBudget _budget;
 

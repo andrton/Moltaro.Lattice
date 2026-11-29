@@ -47,6 +47,9 @@ internal sealed class PublicationKeys
 
     public void ReportHeld(List<HeldArray> held) => _keys.ReportHeld(held);
 
+    // For the tests of the engine: the charged set that holds the keys.
+    internal ChargedSet<(EntityTable Table, EntityKey Key)> Set => _keys;
+
     // The set of the entities of a batch with room for capacity entities (see the class).
     public static HashSet<(EntityTable Table, EntityKey Key)> OfBatch(int capacity) => new(capacity, Comparer.Instance);
 

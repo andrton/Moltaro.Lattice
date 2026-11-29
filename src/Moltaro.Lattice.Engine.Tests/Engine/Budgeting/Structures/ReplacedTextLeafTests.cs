@@ -1,4 +1,3 @@
-using System.Reflection;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
@@ -43,9 +42,9 @@ public sealed class ReplacedTextLeafTests
 
         // The headroom, from the slot count and the layouts as the tests size them: the measured parts, the
         // slots, and one largest leaf with one branch for each slot.
-        var largestLeaf = ObjectBytes(typeof(TextLocator).GetNestedType("Leaf", BindingFlags.NonPublic)!) +
+        var largestLeaf = ObjectBytes(typeof(TextLocator.Leaf)) +
             ArrayBytes(typeof(long), IdsPerLeaf) + ArrayBytes(typeof(int), IdsPerLeaf);
-        var branch = ObjectBytes(typeof(TextPages<>).GetNestedType("Branch", BindingFlags.NonPublic)!) + ArrayBytes(typeof(object), BranchChildren);
+        var branch = ObjectBytes(typeof(TextPages<>.Branch)) + ArrayBytes(typeof(object), BranchChildren);
         var types = schema.EntityTypes.Count;
         var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
         var parts = Headroom.InstanceBytes + types * Headroom.EntityTypeBytes + indexes * Headroom.IndexBytes;

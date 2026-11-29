@@ -1,4 +1,3 @@
-using System.Reflection;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -69,7 +68,4 @@ internal static class InstanceBudget
             }, out var value));
             return value;
         });
-
-    public static T Backing<T>(object owner, string field) =>
-        (T)owner.GetType().GetField(field, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(owner)!;
 }

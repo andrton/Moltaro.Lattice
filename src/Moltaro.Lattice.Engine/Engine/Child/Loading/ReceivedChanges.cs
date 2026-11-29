@@ -156,6 +156,12 @@ internal sealed class ReceivedChanges
     // scratch fields are null between attempts after oversized scratch was discarded.
     private PublicationKeys? _keys;
 
+    // For the tests of the engine: the two scratch fields, null between attempts after oversized scratch was
+    // discarded.
+    internal List<PreparedChange>? Prepared => _prepared;
+
+    internal PublicationKeys? Keys => _keys;
+
     // The states the rule skipped since the last Publish.
     private int _skipped;
 

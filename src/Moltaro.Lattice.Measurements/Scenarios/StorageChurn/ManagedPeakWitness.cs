@@ -198,7 +198,7 @@ internal static class ManagedPeakWitness
             index = (PrimaryIndex)Field(parts.Tables.Stored(1), "_index")!;
             parts.Retired.Reserve(8);
             parts.Retired.Release(7);
-            queue = (Array)Field(Field(parts.Retired, "_items")!, "_ring")!;
+            queue = (Array)Field(parts.Retired.Items, "_ring")!;
         }) && queue is { Length: >= 8 }, "Could not keep an independently observed retirement array.");
         return (index!, queue!);
     }

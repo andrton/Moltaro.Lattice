@@ -46,6 +46,9 @@ internal sealed class FrameConnection : IDisposable
     // Received bytes: the unread ones lie from _start to _end.
     private byte[] _received;
 
+    // For the tests of the engine: the array the bytes are received into.
+    internal byte[] ReceiveArray => _received;
+
     private int _start;
 
     private int _end;

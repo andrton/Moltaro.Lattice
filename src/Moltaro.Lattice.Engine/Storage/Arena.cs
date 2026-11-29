@@ -97,6 +97,12 @@ internal sealed unsafe class Arena : IDisposable
     // are linked through ArenaRegion.Previous and Next, so they take no memory of their own.
     private readonly long[] _regionsWithFreeSlot;
 
+    // For the tests of the engine: the table of segments, slot 0 unused, and the first region with a free
+    // slot of each size class.
+    internal ReadOnlySpan<ArenaSegment?> Segments => _segments;
+
+    internal ReadOnlySpan<long> RegionsWithFreeSlot => _regionsWithFreeSlot;
+
     // The counters, the first of the free regions (the regions of the segments in use that serve no
     // class, linked in the same way), how many free regions and segments there are, the reserved ones
     // included, and the lowest slot of the table never given to a segment: what allocations and frees

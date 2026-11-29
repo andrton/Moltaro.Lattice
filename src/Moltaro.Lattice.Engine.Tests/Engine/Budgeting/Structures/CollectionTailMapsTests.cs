@@ -3,7 +3,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Collections;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
-using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
@@ -78,8 +77,9 @@ public sealed class CollectionTailMapsTests
         var first = new Dictionary<int, int> { [0] = 0 }.EnsureCapacity(0);
         CollectionTails tails = null!;
         Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => tails = parts.Arena.CollectionTails!), Bound));
-        Assert.InRange(Backing<Dictionary<ArenaAddress, Dictionary<int, CollectionTailEdit>?>>(tails, "_preparations").EnsureCapacity(0), 0, first);
-        Assert.InRange(Backing<Dictionary<ArenaAddress, int>>(tails, "_borrowed").EnsureCapacity(0), 0, first);
+        var capacities = tails.MapCapacities();
+        Assert.InRange(capacities.Preparations, 0, first);
+        Assert.InRange(capacities.Borrowed, 0, first);
     }
 
     private static LatticeUpdate Resize(ILatticeSet items, int key, int before, int after)

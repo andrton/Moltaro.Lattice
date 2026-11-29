@@ -135,6 +135,11 @@ internal sealed class RetiredMemory
     // (Writes.WriteCoordinator).
     private int _reserved;
 
+    // For the tests of the engine: the queue of what was retired and the places reserved in it.
+    internal RetiredQueue Items => _items;
+
+    internal int ReservedPlaces => _reserved;
+
     // What the next write the arena refused runs at the first wait of its resolution, and on a child what
     // the next transaction its arena refused twice runs before its applier waits for the reads, for the
     // tests of the engine (EngineDatabase.ArmWaitSwitch); null when no test armed it, and only

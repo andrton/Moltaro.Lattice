@@ -1,4 +1,3 @@
-using System.Reflection;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
@@ -19,8 +18,7 @@ public sealed class RootSlotBudgetTests
     [Fact]
     public void The_production_geometry_has_524287_pages_of_4096_slots()
     {
-        var pages = Assert.IsType<int>(typeof(RootTable).GetField("MostPages", BindingFlags.NonPublic | BindingFlags.Static)!
-            .GetRawConstantValue());
+        var pages = RootTable.MostPages;
         Assert.Equal(524_287, pages);
         Assert.Equal(PageSlots, RootTable.EntriesPerPage);
         Assert.Equal(2_147_479_552, pages * RootTable.EntriesPerPage);

@@ -315,7 +315,7 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
         return false;
     }
 
-    private sealed class Branch(int shift)
+    internal sealed class Branch(int shift)
     {
         public readonly object?[] Children = new object?[Stride];
         public uint Full;

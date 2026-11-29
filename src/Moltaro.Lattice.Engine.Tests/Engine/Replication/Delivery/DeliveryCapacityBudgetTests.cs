@@ -33,7 +33,7 @@ public sealed class DeliveryCapacityBudgetTests
         {
             var writing = Measure();
             during = (writing.Blocks.Length, writing.Bytes, writing.Logical);
-            Assert.NotNull(Backing<DeliveryBlock?>(tail, "_taken"));
+            Assert.NotNull(tail.TakenBlock);
             Assert.All(writing.Blocks, block => Assert.Equal(blockCapacity, block.Bytes.Length));
         });
         var source = master.Set<PieceSchema.Piece>();
@@ -55,7 +55,7 @@ public sealed class DeliveryCapacityBudgetTests
         await Eventually.HoldsAsync(() =>
         {
             var count = -1;
-            _ = master.TryRunMaintenanceStep(parts => count = Backing<List<DeliveryCursor>>(parts.Delivery, "_cursors").Count);
+            _ = master.TryRunMaintenanceStep(parts => count = parts.Delivery.CursorCount);
             return count == 1;
         }, "The closed connection kept its delivery cursor.");
         var oneChild = Measure();
@@ -68,7 +68,7 @@ public sealed class DeliveryCapacityBudgetTests
         Assert.Equal(2 * blockCapacity + 200_000, second.Set<PieceSchema.Piece>().Get(1L)?.Data?.Length);
         var acknowledged = Measure();
         Assert.True(acknowledged.Bytes > 0);
-        Assert.NotNull(Backing<DeliveryBlock?>(tail, "_spare"));
+        Assert.NotNull(tail.SpareBlock);
         Assert.DoesNotContain(acknowledged.Blocks, block => block.Bytes.Length != blockCapacity);
 
         await second.CloseAsync().AsTask().WaitAsync(Bound);
@@ -87,9 +87,9 @@ public sealed class DeliveryCapacityBudgetTests
             {
                 held = master.InspectHeld();
                 var observed = new HashSet<DeliveryBlock>(ReferenceEqualityComparer.Instance);
-                TakeChain(Backing<DeliveryBlock?>(tail, "_first"));
-                TakeChain(Backing<DeliveryBlock?>(tail, "_taken"));
-                TakeChain(Backing<DeliveryBlock?>(tail, "_spare"));
+                TakeChain(tail.FirstBlock);
+                TakeChain(tail.TakenBlock);
+                TakeChain(tail.SpareBlock);
                 blocks = [.. observed];
                 logical = tail.PendingBytes;
 

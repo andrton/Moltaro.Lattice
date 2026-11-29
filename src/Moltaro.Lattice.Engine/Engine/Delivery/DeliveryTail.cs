@@ -124,6 +124,16 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
     // budget).
     public long CapacityBytes => Volatile.Read(ref _capacityBytes);
 
+    // For the tests of the engine: the first block of the chain, the block taken for the transaction being
+    // written, the spare block, and the number of the registered cursors.
+    internal DeliveryBlock? FirstBlock => _first;
+
+    internal DeliveryBlock? TakenBlock => _taken;
+
+    internal DeliveryBlock? SpareBlock => _spare;
+
+    internal int CursorCount => _cursors.Count;
+
     // Begins the transaction of the sequence, whose effects take the bytes given: its bytes are written
     // through GetSpan and Advance, its header first, and appended by Commit.
     public void Begin(ulong sequence, long effectsLength)

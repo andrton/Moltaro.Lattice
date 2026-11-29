@@ -20,6 +20,9 @@ internal sealed class CloseBarrier
 
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // For the tests of the engine: completes when the close has stopped waiting for counted operations.
+    internal Task Drained => _drained.Task;
+
     private int _word;
 
     public CloseBarrier(object owner)

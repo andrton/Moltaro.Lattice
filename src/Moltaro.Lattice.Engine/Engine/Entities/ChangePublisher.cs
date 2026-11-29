@@ -81,6 +81,11 @@ internal sealed class ChangePublisher
 
     private ulong[] _freed = [];
 
+    // For the tests of the engine: the scratch of the claims and of the freed values of a publication.
+    internal (int Place, ArenaAddress Root)[] ClaimScratch => _claims;
+
+    internal ulong[] FreedScratch => _freed;
+
     // What a test of the engine runs at the place of the next publication that passes it
     // (ArmPublicationSwitch), and the place; null when no test armed it, which is all a publication pays:
     // one load of a field nothing else writes, at each place.

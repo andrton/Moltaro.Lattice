@@ -283,7 +283,7 @@ internal sealed class TextLocator(MemoryBudget budget)
 
     private static ulong Bit(uint id) => 1UL << (int)(id & 63);
 
-    private sealed class Leaf(ulong allocated, ulong taken, int capacity)
+    internal sealed class Leaf(ulong allocated, ulong taken, int capacity)
     {
         public readonly long[] Addresses = new long[capacity];
         public readonly int[] Ordinals = new int[capacity];

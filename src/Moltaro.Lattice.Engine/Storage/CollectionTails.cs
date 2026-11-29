@@ -51,6 +51,10 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
 
     private readonly Dictionary<ArenaAddress, int> _borrowed = [];
 
+    // For the tests of the engine: the capacities of the maps of the preparations and of the borrowed
+    // tails, as Dictionary.EnsureCapacity(0) returns them.
+    internal (int Preparations, int Borrowed) MapCapacities() => (_preparations.EnsureCapacity(0), _borrowed.EnsureCapacity(0));
+
     public bool HasOwner(RootHandle handle) => _roots.Contains(new RootTails(handle, 0));
 
     public bool HasSlots(RootHandle handle, int offset) => Find(handle, offset) is var tail && tail >= 0 && _records[tail].ReadySlots > 0;
