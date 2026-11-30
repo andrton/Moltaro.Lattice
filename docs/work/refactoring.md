@@ -306,6 +306,42 @@ its old array to the budget untagged, the retirement tags it with an epoch at it
 look as a side effect, and a scan beside the queue releases it: three folders and two
 retirement lists to hold in mind to see why its charge is not released early.
 
+### S24BR verification
+
+Every taken entry is done on `refactor/s24br`, one commit an entry, the code before the
+comments; the [record of S24BR](epic-1/sprints/s24br.md) has the checks, the review and the
+closing measurement. What changed in the doing:
+
+- **A refusal by memory reported one way.** The filter `when (acknowledges)` could not
+  stay, because `TransactionAssembler.Accept` no longer throws: the follower throws
+  `BudgetRefusedException` itself when `acknowledges` is false, and `ChildLoad.OpenFailure`
+  turns it into the same `Unavailable`. `acknowledges` is false only before Ready and true
+  after it; on both paths the outcome, the exception and its limit, and the order of the
+  steps are as before. A test hook `beforeAttempt` that threw `BudgetRefusedException`
+  was caught by the old filter and is not by the new form; no test does that. The outcome
+  of a refused write is made by `WriteRejection.Of(limit)`, so that a `throw` at its call
+  sites reads as what it throws.
+- **Engine-aware test code kept twice.** The layout rule is once, in
+  `Moltaro.Lattice.TestSupport/Memory/RuntimeLayout`, used by both inventories. The two
+  persistence doubles stay apart, *refused*: the tests' double records every commit —
+  about 100,000 for a database of the scenario batch-writes, five allocations each inside
+  the commit stage — and its release walks them inside a timed region of that scenario,
+  4 to 6 % of its figure; a measurement must not change what it measures.
+- **No cycle between folders.** The direction test reads the signatures of the types of a
+  folder, not their method bodies, and its names say so.
+- **Calls on a measured path.** The FullOpts listings of the first form showed a wrapper
+  around `TransferBuffer.PrepareAppend` in `TransactionAssembler.Accept` (one call more on
+  every frame of a transaction that spans frames) and the tagging of replaced directories
+  out of line; both are gone.
+- **Comments.** The comments of the test projects, TestSupport and the measurement
+  program that cited a sprint, a brief or a review were rewritten as those of the engine
+  were.
+- **Retained memory.** `WriteCoordinator`, `ChildConnection` and `ChildListener` hold 8
+  bytes more and `Follower` 24, the budget and the hooks as fields; no charge changes, and
+  the constants of the headroom keep their margin.
+
+Q68 and Q69 are the planner's, decided with S25 together with Q67.
+
 ## Order
 
 Gone through by the planner and the coordinator on 18 November 2026.
