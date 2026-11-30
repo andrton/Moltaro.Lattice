@@ -55,11 +55,15 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             effectCount = _effectCount;
             var finished = progress.Continue(frame, payload.Length, "transaction", sequence);
             beforeAttempt?.Invoke(sequence, receivedFrames);
-            if (Prepare(payload.Length, fromStart: false) is { } refusedContinuation)
+            try
+            {
+                _large.PrepareAppend(payload.Length);
+            }
+            catch (BudgetRefusedException exception)
             {
                 complete = false;
                 effects = default;
-                return refusedContinuation;
+                return exception.Limit;
             }
 
             _large.Write(payload.Span);
@@ -110,10 +114,14 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             return null;
         }
 
-        if (Prepare(bytes.Length, fromStart: true) is { } refusedStart)
+        try
+        {
+            _large.PrepareAppend(bytes.Length, fromStart: true);
+        }
+        catch (BudgetRefusedException exception)
         {
             effects = default;
-            return refusedStart;
+            return exception.Limit;
         }
 
         _large.Clear();
@@ -122,22 +130,6 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
         _effectCount = effectCount;
         _effects = progress;
         effects = default;
-        return null;
-    }
-
-    // Takes the pieces the bytes of a frame need before any of them is accepted; the limit that refused
-    // them, or null.
-    private LatticeLimitEnum? Prepare(int length, bool fromStart)
-    {
-        try
-        {
-            _large.PrepareAppend(length, fromStart);
-        }
-        catch (BudgetRefusedException exception)
-        {
-            return exception.Limit;
-        }
-
         return null;
     }
 
