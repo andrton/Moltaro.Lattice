@@ -51,9 +51,9 @@ agents were:
 - the narrow reviewer, at high;
 - the investigator of three intermittent tests, at xhigh.
 
-**Tests.** A test file changed only how it reaches a value. Over the sprint the test
-projects and TestSupport changed in 336 files, and the measurement program in 55. The
-changes:
+**Tests.** A test file changed only how it reaches a value. The refactoring, `db4f841d` to
+`032d56f0`, changed 336 files of the test projects and TestSupport, and 55 of the
+measurement program. The changes:
 
 - the folder `Budgeting`;
 - named inspection members instead of fields read by name, so that `RootSlotBudgetTests`
@@ -82,6 +82,9 @@ The format check passed on all three revisions, and the samples passed on the fi
 | 1 | `663f6c7c` | 0 | 1 | 5 | `50ea3696` to `bc235822` |
 | 2 | `bc235822` | 0 | 1 | 1 | `1ad8b519`, `032d56f0` |
 | 3 | `032d56f0` | 0 | 0 | 0 | — |
+| Test fix | `dc567e21` | 0 | 0 | 0 | — |
+| Record 1 | `3493370d` | 0 | 0 | 7 | `94d0a399` |
+| Record 2 | `94d0a399` | 0 | 0 | 0 | One P4, closed in the commit after it |
 
 - **Round 1.** Its P2 was the shared persistence double: it walked about 100,000 recorded
   commits inside a timed region of the batch-writes scenario. The two doubles were kept
