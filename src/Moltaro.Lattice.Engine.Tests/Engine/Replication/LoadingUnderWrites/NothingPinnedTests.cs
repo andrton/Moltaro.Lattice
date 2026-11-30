@@ -2,12 +2,13 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 
-// No payload is pinned for the length of a load (brief of Epic 1, sprint S11, Acceptance): the capture
-// copies one root at a time inside the protection of reads and sends it after it has left the protection
-// (decided after the study, point 3), so a capture that waits in a send, for as long as its child does
-// not read, keeps nothing of the arena of the master from being freed. While a child is held in the
-// middle of its load (HeldLoad), the master replaces and deletes large pieces, copied and not copied yet,
-// and a drain then frees everything those writes retired while the child is still Loading.
+// No payload is pinned for the length of a load: the capture copies one root at a time inside the
+// protection of reads and sends it after it has left the protection
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"), so a capture
+// that waits in a send, for as long as its child does not read, keeps nothing of the arena of the master
+// from being freed. While a child is held in the middle of its load (HeldLoad), the master replaces and
+// deletes large pieces, copied and not copied yet, and a drain then frees everything those writes retired
+// while the child is still Loading.
 public sealed class NothingPinnedTests
 {
     [Fact]

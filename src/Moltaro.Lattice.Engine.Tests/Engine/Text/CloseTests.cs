@@ -9,17 +9,18 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// A close completes only when the memory of the text entries is returned (brief of Epic 1, sprint S13,
-// common to S13 to S15: "a close completes only when the structure's memory is returned"; the planner's
-// decision after the study, point 6: a close is one of the frees whose counts change under the lock of
-// the writes). The entries are memory of the arena, so the database is opened with an allocator that
-// counts the native memory its arena obtains and returns (CountingNativeAllocator, exception X3), and a
-// test states what no counter of a closed database shows: once the close has completed, every piece of
-// native memory was returned, exactly once. It holds for a close with entries alive; for a close while a
-// read is held across the replace of the last referrer of a text, which completes once the read has
-// left; for a close in the middle of writes of changing texts, drains and reads on threads of their own;
-// and for a close of an instance that a write with a new text faulted (EngineDatabase.ArmFault), whose
-// counters an instance that is Faulted no longer shows. Every wait is bounded.
+// A close completes only when the memory of the text entries is returned (the remarks of
+// ILatticeDatabase.CloseAsync: successful completion means the native memory has been released); a close is
+// one of the frees whose counts change under the lock of the writes
+// (docs/design/milestone-1-engine-contract.md, "Collections and strings": the local writes lock protects
+// the count). The entries are memory of the arena, so the database is opened with an allocator that counts
+// the native memory its arena obtains and returns (CountingNativeAllocator, exception X3), and a test
+// states what no counter of a closed database shows: once the close has completed, every piece of native
+// memory was returned, exactly once. It holds for a close with entries alive; for a close while a read is
+// held across the replace of the last referrer of a text, which completes once the read has left; for a
+// close in the middle of writes of changing texts, drains and reads on threads of their own; and for a
+// close of an instance that a write with a new text faulted (EngineDatabase.ArmFault), whose counters an
+// instance that is Faulted no longer shows. Every wait is bounded.
 public sealed class CloseTests
 {
     private const int Keys = 8;

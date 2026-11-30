@@ -2,11 +2,12 @@ using Moltaro.Lattice.Engine.Tests.Engine.Text;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Text;
 
-// A child stores each distinct text once, through its own table (brief of Epic 1, sprint S13, Acceptance:
-// "a child loads shared text once and maps it to its own handles", restated by the planner's decision after
-// the study, points 8 and 9: once in its memory; and the block common to S13 to S15: nothing derived
-// travels, a child builds its text table itself, under its lock of the writes, with its own seed, from what
-// it receives):
+// A child stores each distinct text once, through its own table
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading": each Dictionary
+// text reference carries the encoded text, which is resolved in the receiving node's text table): a child
+// loads shared text once and maps it to its own handles, so each text is once in its memory; nothing
+// derived travels, and a child builds its text table itself, under its lock of the writes, with its own
+// seed, from what it receives:
 // - a child that loads 1,000 roots of 16 texts holds 16 entries, by its own counter, with a reference for
 //   each field, and its arena holds each text once beside the roots;
 // - after the changes of the stream — inserts of the same texts, a replace that keeps its text, a replace

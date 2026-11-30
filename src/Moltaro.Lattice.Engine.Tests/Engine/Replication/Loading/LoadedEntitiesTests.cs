@@ -3,8 +3,8 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
 
-// What a child of the engine loads equals what its master holds (brief of Epic 1, sprint S10,
-// Acceptance and the planner's block of 17 November 2026, point 5):
+// What a child of the engine loads equals what its master holds
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"):
 // - for every scalar type, in a UTF-8 and in a UTF-16 database: every value of every field of every
 //   entity a child reads by name is the value the master reads, as it is stored (EveryTypeValues), with
 //   the extremes and the special values of each type and null in the nullable fields;

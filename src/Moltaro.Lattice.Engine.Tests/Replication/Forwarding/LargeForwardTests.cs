@@ -4,16 +4,16 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// A request and a reply larger than a frame (brief of Epic 1, sprint S12, decided on 17 November 2026,
-// point 3, and after the study, points 3 and 6), read on their way by a relay (FrameRelay):
+// A request and a reply larger than a frame, each cut into frames as a large transaction is, read on
+// their way by a relay (FrameRelay):
 // - A write through a child of an entity of 200 KB travels as one request in several WriteRequest
 //   frames, each at most Protocol.MaxDataBody, all of the correlation id 1, the first request of the
 //   connection, the last one marked and no other; the master puts them together and executes the write.
 // - A reply larger than a frame is put together by the child: the relay passes, in the place of the reply
 //   of the master to a refused insert, a refusal whose message has 200,000 characters, cut into frames,
 //   with a limit, an operation index and a committed position; the caller of the child gets a
-//   LatticeException equal to it in its error, message, Limit, OperationIndex and CommittedPosition (the
-//   planner's block of 15 November 2026). The relay numbers the frames it passes again.
+//   LatticeException equal to it in its error, message, Limit, OperationIndex and CommittedPosition: a
+//   refusal of the master travels whole. The relay numbers the frames it passes again.
 public sealed class LargeForwardTests
 {
     [Fact]

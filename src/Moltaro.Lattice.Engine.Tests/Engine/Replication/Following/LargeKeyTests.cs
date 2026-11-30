@@ -2,11 +2,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
 // A String key may be as long as a String value may be (ValueBound.Bytes), so the transaction of a delete,
 // which carries the key, may be longer than one block of the tail the master delivers from
-// (DeliveryTail.BlockSize). A transaction of any size is delivered (brief of Epic 1, sprint S11, the
-// planner's block of 15 November 2026), and a write of the master is never refused because of a child
-// (decided after the study, point 5): a master with a child following deletes an entity whose key is 2 MiB
-// of text, the delete succeeds, the master stays Ready, and the child no longer has the key. Review round
-// 1 of S11 found the master faulted there.
+// (DeliveryTail.BlockSize). A transaction of any size is delivered, and a write of the master is never
+// refused because of a child (docs/design/milestone-1-engine-contract.md, "Replication transport and
+// initial loading"): a master with a child following deletes an entity whose key is 2 MiB of text, the
+// delete succeeds, the master stays Ready and does not fault, and the child no longer has the key.
 public sealed class LargeKeyTests
 {
     private const int KeyLength = 2 * 1024 * 1024;

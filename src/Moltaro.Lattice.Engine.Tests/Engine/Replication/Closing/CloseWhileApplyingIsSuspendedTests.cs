@@ -4,12 +4,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Closing;
 
-// SuspendApplying held at a close does not keep the close from completing (brief of Epic 1, sprint S11,
-// the planner's block of 17 November 2026, point 7). A child holds back the application of what it
-// receives (EngineDatabase.SuspendApplying) while its master writes, and the suspension is still held
-// when the child, or its master, is closed: the close completes within the bound and returns every
-// piece of native memory it obtained (CountingNativeAllocator). Ending the suspension after the close
-// changes nothing and does not fail.
+// SuspendApplying held at a close does not keep the close from completing (the remarks of
+// ILatticeDatabase.CloseAsync). A child holds back the application of what it receives
+// (EngineDatabase.SuspendApplying) while its master writes, and the suspension is still held when the
+// child, or its master, is closed: the close completes within the bound and returns every piece of native
+// memory it obtained (CountingNativeAllocator). Ending the suspension after the close changes nothing and
+// does not fail.
 public sealed class CloseWhileApplyingIsSuspendedTests
 {
     private const int OneMebibyte = 1024 * 1024;

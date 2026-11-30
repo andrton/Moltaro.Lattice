@@ -5,16 +5,16 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// Changes after readiness are applied in order, each whole (brief of Epic 1, sprint S11, Acceptance), and
-// reads on the child are never stopped by an application (the planner's block of 17 November 2026,
-// point 4). The master replaces one piece again and again with states whose every value derives from a
-// counter (Pieces.Versioned), with Data of 64 KiB, so that the transaction of each write takes more
-// than one frame; readers on the child, through the class and by name, read the piece all the while.
-// Every state a reader reads is one whole state the master wrote, and the states one reader reads never
-// go back: a read is coherent for one entity, and the child applies the writes in their order. The
-// position of the child that a reader reads never goes back either. At the end the child holds the last
-// state, with the revision of the master. Each reader runs on a thread of its own (OwnThread), since it
-// never waits and so never gives its thread back while the run lasts.
+// Changes after readiness are applied in order, each whole, and reads on the child are never stopped by an
+// application (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading").
+// The master replaces one piece again and again with states whose every value derives from a counter
+// (Pieces.Versioned), with Data of 64 KiB, so that the transaction of each write takes more than one frame;
+// readers on the child, through the class and by name, read the piece all the while. Every state a reader
+// reads is one whole state the master wrote, and the states one reader reads never go back: a read is
+// coherent for one entity, and the child applies the writes in their order. The position of the child that
+// a reader reads never goes back either. At the end the child holds the last state, with the revision of
+// the master. Each reader runs on a thread of its own (OwnThread), since it never waits and so never gives
+// its thread back while the run lasts.
 public sealed class WholeChangesTests
 {
     private const int Replaces = 200;

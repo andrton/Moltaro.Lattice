@@ -7,11 +7,11 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Sets;
 
 // A primary key given to a set, turned into the key of the index of its entity type (EntityKey) by
-// the rule of the contract (ILatticeSet<TEntity>, remarks; brief of S07): the key type the schema
+// the rule of the contract (ILatticeSet<TEntity>, remarks): the key type the schema
 // declares, or for an integer key an integer of any width whose value fits the key type, an unsigned
 // key type taking no negative value. A Guid key is a Guid and nothing else, a String key a string
 // and nothing else: no text is parsed. A String key that is not well-formed text is refused as the
-// core refuses it (the planner's answer to Q41). Anything else is an ArgumentException with the
+// core refuses it, so that both implementations accept the same keys. Anything else is an ArgumentException with the
 // message of the check of the core, FieldValues.NormalizeKey, which refuses exactly what is refused
 // here, so a key is refused alike on both implementations.
 //
@@ -158,7 +158,7 @@ internal static class KeyArgument
     }
 
     // A String key given as itself: text that is not well-formed is an ArgumentException, as the
-    // core refuses it (the planner's answer to Q41); a check of one pass that allocates nothing, and the
+    // core refuses it; a check of one pass that allocates nothing, and the
     // hash under the comparison of the key.
     private static EntityKey Text(EntityTable table, string text)
     {

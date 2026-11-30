@@ -2,12 +2,13 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// A block allocated for a write that is not published yet is prepared (brief of Epic 1, sprint S06,
-// the planner's answer to Q30). It is valid from its allocation. Its whole slot counts in
-// PreparedBytes, and nothing of it in LiveBytes or ClassSlackBytes, until Publish makes it live:
-// then its header and payload length count in LiveBytes and the rest of its slot in
-// ClassSlackBytes, as for every live block. A prepared block that is freed, a block of a
-// write that was abandoned, leaves PreparedBytes. A block is counted in exactly one place.
+// A block allocated for a write that is not published yet is prepared
+// (docs/decisions/allocation-and-compaction.md, "Counters maintained as allocation state changes").
+// It is valid from its allocation. Its whole slot counts in PreparedBytes, and nothing of it in
+// LiveBytes or ClassSlackBytes, until Publish makes it live: then its header and payload length
+// count in LiveBytes and the rest of its slot in ClassSlackBytes, as for every live block. A
+// prepared block that is freed, a block of a write that was abandoned, leaves PreparedBytes. A
+// block is counted in exactly one place.
 public sealed class PreparedBlockTests
 {
     [Fact]

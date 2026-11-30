@@ -6,12 +6,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
 // The primary index of an entity type with a String key compared with Ordinal (decision on index
 // structures, "Primary-key index: hash table"): its hashing and equality follow the key semantics
 // of the schema, and the index compares a key with the text stored in the root, so it holds no copy
-// of the text. A key is found whatever its length, whether it lies in the root block, in a block of
-// its own or in chunks (brief of S05, "Where a value goes"), and with characters of more than one
+// of the text. A key is found whatever its length, whether it lies in the root block, in a block of its own
+// or in chunks (docs/design/arena-protocol.md, "Where the bytes lie"), and with characters of more than one
 // byte; keys that differ in one code unit, case included, are different entities; text that is not
-// well-formed is never stored, and given as a key to a read it is refused as an argument (the
-// planner's answer to Q41). A read by a String key is coherent while the entity is replaced, as a
-// read by an Int64 key is (brief of S06, Acceptance).
+// well-formed is never stored, and given as a key to a read it is refused as an argument
+// (docs/decisions/strings.md, "Input validity and preservation"). A read by a String key is coherent while
+// the entity is replaced, as a read by an Int64 key is.
 public sealed class TextKeyTests
 {
     private static readonly LatticeSchema Schema = LatticeSchema.Compile($$"""

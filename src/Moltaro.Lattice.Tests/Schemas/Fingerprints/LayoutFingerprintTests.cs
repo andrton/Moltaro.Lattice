@@ -8,11 +8,11 @@ namespace Moltaro.Lattice.Tests.Schemas.Fingerprints;
 public sealed class LayoutFingerprintTests
 {
     // The layout fingerprint of Account in FingerprintDescriptor.Json, recorded from the
-    // implementation of Epic 1, sprint 3, which added the primary key to what the layout
+    // implementation once the primary key became part of what the layout
     // fingerprint covers, and checked against an encoding of these declarations written by
     // hand from the documented canonical encoding. The same test runs on Linux and on
     // Windows in CI, so passing on both shows that the fingerprint does not depend on the
-    // platform. It is recorded again only when a later sprint extends what the layout
+    // platform. It is recorded again only when a later change extends what the layout
     // fingerprint encodes; for any other change of the code a different value is a defect.
     private const string RecordedAccountLayoutFingerprint = "c69c79b5acc6ef221327e196ecda9e17cc02bf11fe6fa2c6f1fa0645607b56f8";
 

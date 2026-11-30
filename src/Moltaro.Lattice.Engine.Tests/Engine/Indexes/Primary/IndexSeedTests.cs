@@ -5,11 +5,11 @@ using Moltaro.Lattice.TestSupport.Text;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
-// Each database instance draws a seed when it opens, and every hash of its primary index is computed
-// with it, for every key type and both comparisons of a String key; a String key compared with Ordinal
-// no longer uses the hash of .NET (the planner's answer to Q50; brief of Epic 1, sprint S08, "Carried
-// by part 2 under O16"). The seed is never stored, sent or shown, so a test fixes it through the
-// internal entry of the engine that takes one (EngineDatabase.Create with a seed, exception X3):
+// Each database instance draws a seed when it opens, and every hash of its primary index is computed with
+// it, for every key type and both comparisons of a String key; a String key compared with Ordinal does not
+// take the hash code .NET gives a string (docs/design/arena-protocol.md, "The comparison of a key"). The
+// seed is never stored, sent or shown, so a test fixes it through the internal entry of the engine that
+// takes one (EngineDatabase.Create with a seed, exception X3):
 // - 2,000 Int64 keys built to share one hash under the seed 0 (CollidingKeys) are spread under another
 //   seed: they take of the primary index no more than a quarter beyond what 2,000 sequential keys take,
 //   as CollidingHashTests measures keys that spread, while under the seed 0 their one chain takes more
@@ -23,7 +23,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 //   enumeration, compared as sets: the order of an enumeration is unspecified and may differ between
 //   them, so no test asserts one.
 // - The seed enters the hash of every key type, the text of a String key under both comparisons
-//   included, and every instance draws its own (review round 1 of S08, part 2): the same keys,
+//   included, and every instance draws its own: the same keys,
 //   inserted in the same order, come out of an enumeration in another order under two seeds the test
 //   fixes, and in two instances that draw their seeds. Which order is not asserted, only that the two
 //   are not the same; the order is the walk of the table, which places a key by its hash, so the same

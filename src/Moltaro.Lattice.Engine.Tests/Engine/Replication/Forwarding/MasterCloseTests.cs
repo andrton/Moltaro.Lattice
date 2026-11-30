@@ -5,15 +5,15 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// The close of a master with forwarded writes in flight (brief of Epic 1, sprint S12, decided on 17
-// November 2026, point 4, and after the study, points 4 and 5). The persistence step of the master holds a
-// forwarded write (HeldPersistence), so that the master is closing while that write runs:
-// - The write was dispatched there, so it completes with its real outcome. At the close the sender of
-//   the master does its ordinary work to the end, the recorded replies and then what the tail holds for
-//   that child, before it shuts down its sending side (point 4 as the planner widened it with the tests
-//   of S12): the child, which reads, applies the write, and the call returns the success at the position
-//   the persistence step gave it. The child waits for an application up to an hour, far beyond the bound, so
-//   that only its application can end the call within it.
+// The close of a master with forwarded writes in flight (the remarks of ILatticeDatabase.CloseAsync;
+// docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). The persistence
+// step of the master holds a forwarded write (HeldPersistence), so that the master is closing while that
+// write runs:
+// - The write was dispatched there, so it completes with its real outcome. At the close the sender of the
+//   master does its ordinary work to the end, the recorded replies and then what the tail holds for that
+//   child, before it shuts down its sending side: the child, which reads, applies the write, and the call
+//   returns the success at the position the persistence step gave it. The child waits for an application up
+//   to an hour, far beyond the bound, so that only its application can end the call within it.
 // - A write that reaches the master while it closes is not executed: it is answered Unavailable, "not
 //   executed", also one that arrives after its barrier closed, and a refusal reaches its caller as it is.
 // When the close has returned, the child has observed the end and refuses a write with Unavailable, as
@@ -90,12 +90,13 @@ public sealed class MasterCloseTests
         }
     }
 
-    // A refusal is recorded like a success, before the write leaves the barrier of the master (decided at
-    // the review of S12, point 1): a forwarded insert admitted behind an insert of the same key that the
-    // persistence step holds is refused DuplicateKey once the storage lets the first go, while the master
-    // closes, and its caller gets DuplicateKey, never IndeterminateOutcome or Unavailable. Before the fix the
-    // close could send its replies before the refusal was recorded, 5 times in 150, so the scenario is run
-    // round after round; after it a single round is deterministic.
+    // A refusal is recorded like a success, before the write leaves the barrier of the master
+    // (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): a
+    // forwarded insert admitted behind an insert of the same key that the persistence step holds is refused
+    // DuplicateKey once the storage lets the first go, while the master closes, and its caller gets
+    // DuplicateKey, never IndeterminateOutcome or Unavailable. A close that sent its replies before the
+    // refusal was recorded did so 5 times in 150, so the scenario is run round after round; with the
+    // refusal recorded first a single round is deterministic.
     [Fact]
     public async Task Write_refused_behind_a_held_write_while_its_master_closes_returns_its_refusal()
     {
@@ -136,10 +137,11 @@ public sealed class MasterCloseTests
 
     // A request that reaches a master after its barrier closed is not executed and is answered Unavailable,
     // or, once the master has sent Closed, is dropped and ended Unavailable by the child when it reads
-    // Closed (decided at the review of S12, point 2). The child holds back its application
-    // (EngineDatabase.SuspendApplying) with a transaction it has received, so it does not read the end of
-    // its master's stream; the master begins to close, and then the child forwards a write. Once the child
-    // applies again, it reads the rest, and the write ends in Unavailable; the child never has it.
+    // Closed (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). The
+    // child holds back its application (EngineDatabase.SuspendApplying) with a transaction it has received,
+    // so it does not read the end of its master's stream; the master begins to close, and then the child
+    // forwards a write. Once the child applies again, it reads the rest, and the write ends in Unavailable;
+    // the child never has it.
     [Fact]
     public async Task Write_forwarded_after_the_barrier_of_its_master_closed_ends_in_Unavailable_and_is_not_executed()
     {

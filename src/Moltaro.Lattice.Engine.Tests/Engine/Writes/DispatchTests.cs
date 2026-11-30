@@ -6,30 +6,27 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 
-// Cancellation up to the dispatch (brief of Epic 1, sprint S09, Acceptance and the answers of the
-// planner on the dispatch and the counters; decision "Cancellation at the commit boundary"). The
-// dispatch of a write is the call of IPersistence.CommitAsync for the group the commit stage took it
-// into. The storage of the test holds a commit until the test releases it (HeldPersistence), so the
-// commit stage stays busy while the test cancels a write that waits for it. So:
-// - A write cancelled before its dispatch is withdrawn: its call ends in OperationCanceledException
-//   while the commit stage is still busy, no group ever holds it, and nothing of it is left: neither
-//   its prepared capacity (PreparedBytes) nor its place among the writes admitted (QueuedWrites), and
-//   after a drain the counters equal the tally of the writes that ran. That holds also when the
-//   cancellation comes while the thread that completes the persistence step holds the lock of the writes
-//   and goes on to form the next group before the withdrawal can run (review round 1 of S09, part 2):
-//   the cancellation returned before the dispatch, so the write is never dispatched. The test keeps
-//   that thread inside its hold, between the publication and the next group, by the preparation of a
-//   write of the published entity that waited behind it, held by the allocator of the test
-//   (HeldPreparation), and cancels there.
-// - In that same hold (review round 2 of S09, part 2), a write waiting behind a prepared write that the
-//   next group withdraws gets its turn, also when every write of the queue was withdrawn and the group
-//   is left empty: it completes, and so does a later write of its entity. And a write whose token is
-//   cancelled in the hold before its turn comes, while it waits behind a write of its entity, ends
-//   cancelled when its turn comes and is not prepared: its condition is not looked at. The cancellation
-//   comes inside the hold from the growth of the primary index (EngineDatabase.ArmGrowthSwitch) that the
-//   preparation of an insert of entity 5 makes, the ninth entry of an index whose first table holds
-//   eight (InsertEightAsync); the hold cancels the token itself, which only hands the withdrawals to the
-//   thread pool.
+// Cancellation up to the dispatch (docs/decisions/mutation-commands.md, "Cancellation at the commit
+// boundary"). The dispatch of a write is the call of IPersistence.CommitAsync for the group the commit
+// stage took it into. The storage of the test holds a commit until the test releases it (HeldPersistence),
+// so the commit stage stays busy while the test cancels a write that waits for it. So:
+// - A write cancelled before its dispatch is withdrawn: its call ends in OperationCanceledException while
+//   the commit stage is still busy, no group ever holds it, and nothing of it is left: neither its prepared
+//   capacity (PreparedBytes) nor its place among the writes admitted (QueuedWrites), and after a drain the
+//   counters equal the tally of the writes that ran. That holds also when the cancellation comes while the
+//   thread that completes the persistence step holds the lock of the writes and goes on to form the next
+//   group before the withdrawal can run: the cancellation returned before the dispatch, so the write is
+//   never dispatched. The test keeps that thread inside its hold, between the publication and the next
+//   group, by the preparation of a write of the published entity that waited behind it, held by the
+//   allocator of the test (HeldPreparation), and cancels there.
+// - In that same hold, a write waiting behind a prepared write that the next group withdraws gets its turn,
+//   also when every write of the queue was withdrawn and the group is left empty: it completes, and so does
+//   a later write of its entity. And a write whose token is cancelled in the hold before its turn comes,
+//   while it waits behind a write of its entity, ends cancelled when its turn comes and is not prepared:
+//   its condition is not looked at. The cancellation comes inside the hold from the growth of the primary
+//   index (EngineDatabase.ArmGrowthSwitch) that the preparation of an insert of entity 5 makes, the ninth
+//   entry of an index whose first table holds eight (InsertEightAsync); the hold cancels the token itself,
+//   which only hands the withdrawals to the thread pool.
 // - From the dispatch on the call returns the real outcome, and its token is not looked at: a write
 //   whose token is cancelled while the storage holds its group is published.
 // - A write admitted behind an earlier write of the same entity waits for its turn and holds nothing
@@ -38,15 +35,15 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 //   of their calls.
 // - A replace cancelled while it waits for the commit stage gives back the new root it prepared, and the
 //   entity keeps its state.
-// - A cancellation that arrives while a write is being prepared takes effect when its preparation ends
-//   (brief of S09, "Cancellation before dispatch"): the write is withdrawn before it can be dispatched,
-//   what it prepared is freed, and it ends in OperationCanceledException while the commit stage is still
-//   busy. When that preparation is refused by the arena, the write does not go on to wait for the
-//   writes admitted before it: it ends at once, also while an earlier write is held in the persistence step.
-//   The write is held while it is being prepared by the allocator of the test (HeldPreparation), at the
-//   moment its values need a new segment of the arena. The test asks for the cancellation while the
-//   preparation is held and lets the preparation go before it waits for the callbacks of the
-//   cancellation, which may need the lock of the writes that the preparation holds.
+// - A cancellation that arrives while a write is being prepared takes effect when its preparation ends: the
+//   write is withdrawn before it can be dispatched, what it prepared is freed, and it ends in
+//   OperationCanceledException while the commit stage is still busy. When that preparation is refused by
+//   the arena, the write does not go on to wait for the writes admitted before it: it ends at once, also
+//   while an earlier write is held in the persistence step. The write is held while it is being prepared by
+//   the allocator of the test (HeldPreparation), at the moment its values need a new segment of the arena.
+//   The test asks for the cancellation while the preparation is held and lets the preparation go before it
+//   waits for the callbacks of the cancellation, which may need the lock of the writes that the preparation
+//   holds.
 // Each write is known by its encoded size, which differs from every other's (PieceTally.SlotBytesOf).
 // Every wait is bounded; the storage releases every commit when a test ends.
 public sealed class DispatchTests

@@ -3,14 +3,14 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// The native memory of the arena is obtained on demand and returned without leaking (brief of
-// S04, "Goal"; arena protocol, "Required bounded checks and measurements": complete native
-// ownership audits and a final disposal check). Every segment the arena obtains is returned
-// exactly once: by Free when the segment is left empty and the reserve has no room for it, and by
-// Dispose for every segment still held, the reserve included. When the native allocator fails,
-// an allocation lets the failure out and the arena is as it was. The number of a freed segment is
-// given to a later one, so the segment table does not grow with the number of segments ever
-// obtained. The tests watch the native memory through a counting allocator (exception X3).
+// The native memory of the arena is obtained on demand and returned without leaking
+// (docs/design/arena-protocol.md, "Required bounded checks and measurements": complete native
+// ownership audits and a final disposal check). Every segment the arena obtains is returned exactly
+// once: by Free when the segment is left empty and the reserve has no room for it, and by Dispose
+// for every segment still held, the reserve included. When the native allocator fails, an allocation
+// lets the failure out and the arena is as it was. The number of a freed segment is given to a later
+// one, so the segment table does not grow with the number of segments ever obtained. The tests watch
+// the native memory through a counting allocator (exception X3).
 public sealed class NativeMemoryTests
 {
     [Fact]

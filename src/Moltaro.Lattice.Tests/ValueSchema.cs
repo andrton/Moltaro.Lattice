@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.Tests;
 
-// A descriptor with a value of every kind that Epic 1, sprint 3 adds, at every position: owned
+// A descriptor with a value of every kind beyond a scalar field, at every position: owned
 // types, one inside the other and one without a class; owned values, references, Lists, Maps
 // and Sets as fields, as elements, as keys and as values, collections inside collections; and
 // indexes on fields inside owned values. The tests of the descriptor write one declaration of

@@ -3,19 +3,18 @@ using Moltaro.Lattice.Engine.Tests.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// What the pieces of a database hold in its arena, kept by the test apart from the engine. The test
-// tells it every write that succeeded; it keeps, for every piece, the encoded lengths of its String
-// and Binary values that are not null, and adds up from them, by the rules of the brief of S05 (the
-// fixed part and where a value goes, StoredBytes.Of), the live bytes and the class slack the arena
-// has to report.
+// What the pieces of a database hold in its arena, kept by the test apart from the engine. The test tells
+// it every write that succeeded; it keeps, for every piece, the encoded lengths of its String and Binary
+// values that are not null, and adds up from them, by the layout of the arena (the fixed part and where a
+// value goes, StoredBytes.Of; docs/design/arena-protocol.md, "Where the bytes lie"), the live bytes and the
+// class slack the arena has to report.
 internal sealed class PieceTally
 {
     private readonly Dictionary<long, StoredBytes> _pieces = [];
 
-    // The bytes of the slots that a write of this piece prepares in the arena, its root and every
-    // block of its values: PreparedWrite.EncodedSize, and what the write adds to
-    // ArenaCounters.PreparedBytes until it is published (brief of Epic 1, sprint S09, "What is
-    // counted").
+    // The bytes of the slots that a write of this piece prepares in the arena, its root and every block of
+    // its values: PreparedWrite.EncodedSize, and what the write adds to ArenaCounters.PreparedBytes until
+    // it is published (docs/design/arena-protocol.md, "Ownership and addresses").
     public static long SlotBytesOf(PieceSchema.Piece piece)
     {
         var stored = StoredOf(piece);

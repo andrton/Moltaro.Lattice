@@ -5,10 +5,9 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Limits;
 
-// A failure of the native allocator met inside a Set… member (brief of S05, "The size of an
-// entity", the decision after review round 1): the OutOfMemoryException passes through after the
-// member has freed everything it allocated for that value; the field is not set, as after any
-// refused call, and the writer stays usable: the caller may set the field again, complete or
+// A failure of the native allocator met inside a Set… member: the OutOfMemoryException passes through
+// after the member has freed everything it allocated for that value; the field is not set, as after
+// any refused call, and the writer stays usable: the caller may set the field again, complete or
 // abandon. The value is chunked, three chunks of ChunkPayload bytes, and the failure is made to meet
 // each of its four requests in turn: the directory (0), the first chunk (1), the second (2) and the
 // last (3); see OneRegionArena.

@@ -6,13 +6,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
-// A master gives a node that connects to it the time of its own OpenTimeout to introduce itself (brief
-// of Epic 1, sprint S10, the planner's decision of 17 November 2026 after the study, point 5): a peer
-// that connects and sends nothing is disconnected by the master once that time has passed, and not
-// before. The peer is a raw TCP connection of the test, which sends no byte and reads until the master
-// ends the connection. The master goes on serving: a child loads from it afterwards, and its Hello has to
-// arrive within the same timeout, which is therefore one that a loaded machine keeps
-// (ReplicationNodes.ShortOpenTimeout).
+// A master gives a node that connects to it the time of its own OpenTimeout to introduce itself (the
+// documentation of LatticeDatabaseOptions.OpenTimeout): a peer that connects and sends nothing is
+// disconnected by the master once that time has passed, and not before. The peer is a raw TCP connection of
+// the test, which sends no byte and reads until the master ends the connection. The master goes on serving:
+// a child loads from it afterwards, and its Hello has to arrive within the same timeout, which is therefore
+// one that a loaded machine keeps (ReplicationNodes.ShortOpenTimeout).
 public sealed class SilentPeerTests
 {
     private static readonly TimeSpan OpenTimeout = ReplicationNodes.ShortOpenTimeout;

@@ -4,12 +4,11 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.ManagedMemory;
 
-// A read allocates the value it returns and nothing else, as the coordinator's note on managed
-// memory in the brief of S05 ("What the members do") states, and as the engine zone of AGENTS.md
-// asks of a read path: no needless copy or allocation. The constructor of the reader, IsNull, GetLength and every
-// member that returns a scalar allocate nothing. GetString and GetBinary allocate as much as a new
-// string or array of the length they return, whether the value lay inline, in a block of its own or
-// in chunks, and nothing for an empty value, which is the shared empty string or array. What a new
+// A read allocates the value it returns and nothing else, as the engine zone of AGENTS.md asks of a
+// read path: no needless copy or allocation. The constructor of the reader, IsNull, GetLength and
+// every member that returns a scalar allocate nothing. GetString and GetBinary allocate as much as a
+// new string or array of the length they return, whether the value lay inline, in a block of its own
+// or in chunks, and nothing for an empty value, which is the shared empty string or array. What a new
 // string or array of a length takes is measured, not computed, so that the test does not depend on
 // the object layout of the runtime. Each call is measured alone, after the same call warmed it up.
 [Collection<ManagedAllocationCollection>]

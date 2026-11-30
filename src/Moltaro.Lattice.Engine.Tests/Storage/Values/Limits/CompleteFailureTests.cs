@@ -5,14 +5,13 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Limits;
 
-// A failure of the native allocator met inside Complete (brief of S05, "The size of an entity"): it
-// is a failed Complete. The OutOfMemoryException passes through, everything the writer allocated is
-// freed already, Abandon afterwards does nothing, and every Set… member, SetNull and Complete are
-// InvalidOperationException (brief, "The life of a writer"). The root block is the last block a
-// writer allocates, so the failure is made to meet its request: a write whose values all lie
-// inline asks for nothing before Complete, and a write whose values have blocks finds a region for
-// each in the reserve and none for the root block. Each test checks first that no Set… member met
-// the failure.
+// A failure of the native allocator met inside Complete: it is a failed Complete. The
+// OutOfMemoryException passes through, everything the writer allocated is freed already, Abandon
+// afterwards does nothing, and every Set… member, SetNull and Complete are InvalidOperationException
+// (WriterLifeTests). The root block is the last block a writer allocates, so the failure is made to
+// meet its request: a write whose values all lie inline asks for nothing before Complete, and a write
+// whose values have blocks finds a region for each in the reserve and none for the root block. Each
+// test checks first that no Set… member met the failure.
 public sealed class CompleteFailureTests
 {
     [Fact]

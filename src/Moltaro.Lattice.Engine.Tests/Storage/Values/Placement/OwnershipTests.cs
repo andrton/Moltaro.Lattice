@@ -4,19 +4,20 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Placement;
 
-// Every block of a root says whose it is and where its descriptor lies (brief of S05, "Where a value
-// goes" and the comment of RootWriter; the planner's answer to Q30 on DescriptorOffset): it carries
-// the handle of the root and the layout version, the parent of a value block and of a chunk
-// directory is the root block, the parent of a chunk is its directory, and DescriptorOffset is the
-// offset of the descriptor that names the block, from the start of the parent block, its header
-// included. That is what lets a later sprint move a block and repair the one descriptor that refers
-// to it. A descriptor names its value by the kinds of DescriptorKindEnum, and a null value has a
-// descriptor of zero bytes.
+// Every block of a root says whose it is and where its descriptor lies
+// (docs/design/milestone-1-engine-contract.md, "Native layout and allocation"; the comment of
+// RootWriter): it carries the handle of the root and the layout version, the parent of a value block
+// and of a chunk directory is the root block, the parent of a chunk is its directory, and
+// DescriptorOffset is the offset of the descriptor that names the block, from the start of the
+// parent block, its header included. That is what lets compaction move a block and repair the one
+// descriptor that refers to it (docs/decisions/physical-storage.md, "A. Relative locations, updated
+// through owners — accepted for v1"). A descriptor names its value by the kinds of
+// DescriptorKindEnum, and a null value has a descriptor of zero bytes.
 //
-// The tests find the descriptors by the formula of the fixed part (brief of S05, "The fixed part"):
-// the entity type has the key Id, an Int64, and three nullable fields, so the bitmap takes one byte
-// and the descriptors of Text, Data and Note, in the order of their identities, lie at 41, 57 and
-// 73 from the start of the root block.
+// The tests find the descriptors by the formula of the fixed part (FixedSizeTests): the entity type
+// has the key Id, an Int64, and three nullable fields, so the bitmap takes one byte and the
+// descriptors of Text, Data and Note, in the order of their identities, lie at 41, 57 and 73 from
+// the start of the root block.
 public sealed class OwnershipTests
 {
     private const string Fields = """

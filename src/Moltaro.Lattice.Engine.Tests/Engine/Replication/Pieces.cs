@@ -68,8 +68,8 @@ internal static class Pieces
     }
 
     // The child is at the position of its master and holds what the master holds there: the same pieces,
-    // with the same values and the same revisions (brief of Epic 1, sprint S11, the planner's block of
-    // 17 November 2026, point 3). Nothing writes on the master while it compares.
+    // with the same values and the same revisions (docs/design/milestone-1-engine-contract.md, "Replication
+    // transport and initial loading"). Nothing writes on the master while it compares.
     public static void ExpectSameAt(ILatticeDatabase master, ILatticeDatabase child)
     {
         Assert.Equal(master.Position, child.Position);

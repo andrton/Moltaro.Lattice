@@ -7,10 +7,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Sessions;
 
 // A wait for a position has a fixed target and does not follow newer writes (decision on session
-// consistency, "Meaning of a position"; brief of Epic 1, sprint S12, Acceptance). The master writes the
-// entity a session depends on, and then two more; a relay (FrameRelay) passes the transaction of the
-// first to the child and holds back every frame after it. A read with the session on the child completes
-// once the child has applied the position of the session, while the child is still behind its master.
+// consistency, "Meaning of a position"). The master writes the entity a session depends on, and then two
+// more; a relay (FrameRelay) passes the transaction of the first to the child and holds back every frame
+// after it. A read with the session on the child completes once the child has applied the position of the
+// session, while the child is still behind its master.
 public sealed class FixedTargetTests
 {
     [Fact]

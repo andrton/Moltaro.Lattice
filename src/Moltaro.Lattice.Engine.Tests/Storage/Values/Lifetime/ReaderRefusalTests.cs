@@ -3,10 +3,11 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Lifetime;
 
-// What the constructor of RootReader refuses, with ArgumentException (brief of S05, "A reader"): an
-// address that is not a valid block of the arena, a block whose kind is not Root, and a block
-// whose layout version is not the layout's. The arena decides which addresses are valid blocks
-// without reading through them (S04).
+// What the constructor of RootReader refuses, with ArgumentException: an address that is not a
+// valid block of the arena, a block whose kind is not Root, and a block whose layout version is not
+// the layout's. The arena decides which addresses are valid blocks without reading through them,
+// from its allocator metadata (docs/design/milestone-1-engine-contract.md, "Native layout and
+// allocation").
 public sealed class ReaderRefusalTests
 {
     private const string Fields = "{ 'Id': 2, 'Name': 'Text', 'Type': 'String' }";

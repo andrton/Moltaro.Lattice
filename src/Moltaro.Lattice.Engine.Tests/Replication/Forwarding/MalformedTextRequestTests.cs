@@ -3,13 +3,13 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
 // The root of a write a child forwards carries the text of a Dictionary field in the form a load carries
-// it, and its master checks that form as a child checks a root it receives (brief of Epic 1, sprint S13,
-// the planner's decision after the study, point 8: for a copy of a load, an effect of the stream and a
-// forwarded write on the master alike; brief of S12, decided after the study, point 1). A request whose
-// root carries it in another form (MarkedTextRoot.Damages) is malformed: the master executes nothing of it
-// and ends the connection without a reply (MalformedRequestTests); once it holds nothing for the child any
-// more, "code" has the revision it had, and the arena of the master holds what it held, so no entry of a
-// text of the request was left.
+// it, and its master checks that form as a child checks a root it receives: one form and one check for a
+// copy of a load, an effect of the stream and a forwarded write on the master alike, and the master checks
+// a forwarded root as a child checks a root received in a load. A request whose root carries it in another
+// form (MarkedTextRoot.Damages) is malformed: the master executes nothing of it and ends the connection
+// without a reply (MalformedRequestTests); once it holds nothing for the child any more, "code" has the
+// revision it had, and the arena of the master holds what it held, so no entry of a text of the request
+// was left.
 //
 // The child is made by hand (LoadedPeer) and has loaded a master of MarkedTextRoot that holds "code" and
 // "filler"; the wait for "nothing is registered any more" upserts "filler" again, a root of the same size.

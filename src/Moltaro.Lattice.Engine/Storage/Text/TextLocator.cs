@@ -7,13 +7,11 @@ namespace Moltaro.Lattice.Storage.Text;
 // An ID selects an immutable leaf mapping, then one acquired address.
 // Native epochs protect the address. The managed local keeps that particular
 // leaf alive through the load. No retired leaf list holds pages for other readers.
-// The two arrays of a leaf are charged to the budget before the leaf is made,
-// and released when the leaf is replaced or dropped: a reader that still holds
-// the old leaf keeps it through the collector, not through the engine, and the
-// headroom holds one such leaf for every slot of reads (HeldByOneRead). A leaf
-// emptied by a preparation that was refused or cancelled stays, for the next
-// write, until bounded maintenance trims it (docs/design/storage-and-
-// maintenance.md, the memory budget).
+// The two arrays of a leaf are charged as docs/design/storage-and-maintenance.md,
+// "The memory budget", says, and released at once when the leaf is replaced or
+// dropped: a reader that still holds the old leaf keeps it through the collector,
+// not through the engine, and the headroom holds one such leaf for every slot of
+// reads (HeldByOneRead). Bounded maintenance trims an emptied leaf.
 internal sealed class TextLocator(MemoryBudget budget)
 {
     public const uint MostId = int.MaxValue;
@@ -223,7 +221,7 @@ internal sealed class TextLocator(MemoryBudget budget)
         // empty, so a retirement for each would add work to the writes that take or free texts. A read
         // holds at most one replaced leaf and one dropped branch at a time, as locals of its lookup, and
         // the headroom holds one of each for every slot of the protection of reads (HeldByOneRead,
-        // docs/design/storage-and-maintenance.md, the memory budget).
+        // docs/design/storage-and-maintenance.md, "The memory budget").
         if (old is not null)
         {
             _budget.Release(LeafArrayBytes(old.Capacity));
@@ -283,7 +281,7 @@ internal sealed class TextLocator(MemoryBudget budget)
 
     private static ulong Bit(uint id) => 1UL << (int)(id & 63);
 
-    private sealed class Leaf(ulong allocated, ulong taken, int capacity)
+    internal sealed class Leaf(ulong allocated, ulong taken, int capacity)
     {
         public readonly long[] Addresses = new long[capacity];
         public readonly int[] Ordinals = new int[capacity];

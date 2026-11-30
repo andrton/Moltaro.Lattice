@@ -6,15 +6,16 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
 // The follower of a child accepts a WriteReply anywhere in the stream of its master, also between the
-// frames of a transaction (brief of Epic 1, sprint S12, decided after the study, point 3). The master
+// frames of a transaction, since one connection carries the stream and the forwarded writes together
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). The master
 // writes an entity of 200 KB, whose transaction takes several frames, and then the child forwards a
 // write. A relay (FrameRelay) puts the reply of that write between the frames of the large transaction:
 // a reply the master sends there passes as it is; one that comes after the transaction is passed before
 // its last frame, which the relay holds; one that comes before the transaction, when the sender of the
 // master took the reply before it framed the transaction, waits for the first frame of the transaction
 // and is passed after it. The relay numbers every frame it passes again, in the order it passes them.
-// The child applies the large write whole, takes the reply, and its write completes once it has
-// applied it too.
+// The child applies the large write whole, takes the reply, and its write completes once it has applied
+// it too.
 public sealed class ReplyInsideATransactionTests
 {
     [Fact]

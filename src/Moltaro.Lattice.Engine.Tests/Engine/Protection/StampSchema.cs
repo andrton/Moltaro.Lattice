@@ -5,12 +5,12 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// The schema of the tests of the protection of reads, and the classes of its two entity types: Stamp,
-// with the key Id, an Int64, and NamedStamp, with the key Name, a String of 100 characters that lies
-// in a block of its own, so that the index compares a key with text that a replace or a delete frees.
-// Both have the same fields besides the key, in every place a value can lie (brief of S05, "Where a
-// value goes"): Number, an Int64 in the fixed part; Label, a String inline in the root block; Text, a
-// String of 300 characters in a block of its own; Data, a Binary of 5,008 bytes in a chunk.
+// The schema of the tests of the protection of reads, and the classes of its two entity types: Stamp, with
+// the key Id, an Int64, and NamedStamp, with the key Name, a String of 100 characters that lies in a block
+// of its own, so that the index compares a key with text that a replace or a delete frees. Both have the
+// same fields besides the key, in every place a value can lie (docs/design/arena-protocol.md, "Where the
+// bytes lie"): Number, an Int64 in the fixed part; Label, a String inline in the root block; Text, a String
+// of 300 characters in a block of its own; Data, a Binary of 5,008 bytes in a chunk.
 //
 // A test names a key by a small number and a state of it by another, and every value of the state is
 // derived from the two. A read that mixes two states, that reads memory freed or given to another

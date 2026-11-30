@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Unique;
 
 // A write a child forwards waits on its master for the holder of a value of a unique index as a write made
 // on the master does, and its reply carries what the master decided (decision on unique indexes, "Children
-// forward writes and do not reserve a globally unique value locally"; WriteCoordinator, "Forwarded writes"):
+// forward writes and do not reserve a globally unique value locally"; docs/design/write-path.md, "Forwarded writes"):
 // - behind a prepared delete of the owner it takes the value; behind a prepared insert that claims the value
 //   it is refused, and the child names the index;
 // - a master that closes while a forwarded write waits completes its close once the write has ended, and

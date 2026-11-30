@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Fixture;
 // unique index distinct. In the full form: three Group references for a user and two Role
 // references for a group, which wrap into the generated range of their target; eight permissions
 // for a role from 64 values; three entries for a setting from 16 pairs. The identities and the
-// synthetic value sets themselves are the implementer's and are not stated.
+// synthetic value sets themselves are the generator's own and are not stated.
 public sealed class RecordContentTests
 {
     public static TheoryData<string> Forms => FixtureForms.All;

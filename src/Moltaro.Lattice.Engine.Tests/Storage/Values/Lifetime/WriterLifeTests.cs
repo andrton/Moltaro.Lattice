@@ -4,14 +4,14 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Lifetime;
 
-// The life of a writer (brief of S05, "The life of a writer"). A field is set once: a second Set…
-// or SetNull of a field that was set is InvalidOperationException. A refused call — malformed
-// text, a value out of range, SetNull of a field that is not nullable — did not set the field, and
-// a valid value may follow. After Complete, whether it returned or failed, and after Abandon, every
-// Set… member, SetNull and Complete are InvalidOperationException. Abandon after a Complete that
-// returned is InvalidOperationException as well, because the root belongs to the caller then;
-// Abandon after a failed Complete, and a second Abandon, do nothing. Abandon frees everything the
-// writer allocated. The constructor refuses a null arena or layout.
+// The life of a writer. A field is set once: a second Set… or SetNull of a field that was set is
+// InvalidOperationException. A refused call — malformed text, a value out of range, SetNull of a
+// field that is not nullable — did not set the field, and a valid value may follow. After Complete,
+// whether it returned or failed, and after Abandon, every Set… member, SetNull and Complete are
+// InvalidOperationException. Abandon after a Complete that returned is InvalidOperationException as
+// well, because the root belongs to the caller then; Abandon after a failed Complete, and a second
+// Abandon, do nothing. Abandon frees everything the writer allocated. The constructor refuses a
+// null arena or layout.
 public sealed class WriterLifeTests
 {
     [Fact]
@@ -26,8 +26,8 @@ public sealed class WriterLifeTests
 
             WriterAssert.Throws<InvalidOperationException>(ref writer, SetterOf(field));
 
-            // SetNull only of a nullable field: for one that is not nullable the brief does not say
-            // whether the second call or the missing nullability decides.
+            // SetNull only of a nullable field: for one that is not nullable nothing states whether
+            // the second call or the missing nullability decides.
             if (field.Declaration.IsNullable)
             {
                 WriterAssert.Throws<InvalidOperationException>(ref writer, (ref RootWriter w) => w.SetNull(field));

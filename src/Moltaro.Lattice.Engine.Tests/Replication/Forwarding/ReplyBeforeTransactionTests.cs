@@ -7,14 +7,14 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// The reply comes before the transaction (brief of Epic 1, sprint S12, decided after the study, point
-// 2): a child never receives the transaction of a write it forwarded before that write's reply, so the
-// wait of the write for its application on the child begins before the child can have applied it, and a
-// child whose application is suspended still takes the reply. A child forwards writes of its own, none
-// awaited before the next, while the master writes its own; a relay (FrameRelay) reads what the master
-// sends. Every reply comes, in the stream of the master, before the first frame of the transaction at its
-// position. With two children forwarding at once, each through a relay of its own, each child gets the
-// replies of its own writes, and each write returns the position of its own reply.
+// The reply comes before the transaction (docs/design/milestone-1-engine-contract.md, "Replication
+// transport and initial loading"): a child never receives the transaction of a write it forwarded before
+// that write's reply, so the wait of the write for its application on the child begins before the child
+// can have applied it, and a child whose application is suspended still takes the reply. A child forwards
+// writes of its own, none awaited before the next, while the master writes its own; a relay (FrameRelay)
+// reads what the master sends. Every reply comes, in the stream of the master, before the first frame of
+// the transaction at its position. With two children forwarding at once, each through a relay of its own,
+// each child gets the replies of its own writes, and each write returns the position of its own reply.
 public sealed class ReplyBeforeTransactionTests
 {
     private const int Writes = 16;

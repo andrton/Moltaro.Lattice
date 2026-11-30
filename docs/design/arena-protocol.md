@@ -226,6 +226,57 @@ wire slices and temporary scratch. That check uses its own cursor and leaves the
 arena unchanged.
 The caller publishes the prepared root when the write or load is ready.
 
+### Writing a root
+
+A root of a write is made by the root writer (`Storage/Roots/RootWriter.cs`), field by
+field, in the private blocks of a write that is not published yet.
+
+**The blocks of a root.** Every block the writer allocates belongs to the root that its
+handle names: its header carries that handle (`BlockHeader.Root`) and the layout version of
+the layout (`RootLayout.LayoutVersion`), and it names the block that holds its descriptor by
+`Parent` and `DescriptorOffset`, the offset counted from the start of that block, its header
+included. The root block has no parent and the offset 0; `RootLayout` says which block is
+the parent of which.
+
+**The image.** The fixed part and the inline values are collected in an image of the root
+block, a byte array: for a writer in an arena, the arena's one root image, charged to its
+budget and grown when a wider image is needed (`Arena.RootImage`), so that a write whose
+image fits allocates none; for a forwarded write, an array rented from
+`ArrayPool<byte>.Shared` when the writer starts and returned when it ends. The bytes of the
+last root stay in the array until its next user overwrites them. They are bytes and
+reference nothing, so they keep no memory alive, and clearing them would protect nothing.
+The size of the root block is known only when every value is placed, so `Complete`
+allocates the root block, copies the canonical image and encodes its descriptors in the
+native format.
+
+**The values.** A value too long to lie inline is copied into native memory at its `Set…`
+member, into its value block or its chunks, because the span it comes in lives only for that
+call. A value is stored whole or not at all (`ValueBlocks.TryStore`), so a descriptor in the
+image names a whole value or nothing, and everything the writer holds is reachable from the
+image, where `Complete` or `Abandon` frees it; the blocks of the records of a List name, in
+their turn, what the records hold. Once the arena refused a block, the writer allocates
+nothing more: `Complete` refuses the entity anyway. Every String, Binary and packed List is
+placed by the one placement of `ValueHolder`, at every depth, the image of the root being
+the holder of the values of its fixed part.
+
+**A root for a forwarded write.** A child forwards the root of a write to its master in the
+load format (`Replication.Forwarding.ForwardEncoding`), and writes it without its arena: a
+writer made with `ExportedValues` places the fixed part and the values inline in its image
+as always, keeps each value that does not lie inline in managed memory instead of blocks,
+with the descriptor of the blocks it would take and the location 0, as
+`Replication.Load.BlockExport` writes a stored root, a List of records as the blocks of its
+records with the values of their descriptors, at every depth, and writes the whole root in
+that form with `Export` instead of `Complete`. It allocates nothing in an arena and needs no
+lock: what it holds is its own. Every check of a value is the same, so the root is the one a
+master would store for the values.
+
+**What it allocated.** `SlotBytes` counts the bytes of the slots of every block the writer
+allocated and still holds, as it allocates them: the slot of the root block, and for every
+value stored in blocks the slots of its value block, or of its directory and its chunks, by
+the length the value has. A write of the database takes it as its encoded size
+(`Engine.Writes.PreparedWrite.EncodedSize`), so that nothing walks the blocks of a root to
+count them afterwards.
+
 ## Lock and lifetime order
 
 1. Under the short catalog gate, look up a root and claim its entry lifetime.
@@ -295,6 +346,39 @@ within one window of writes of any kind. Without such a look a write that retire
 counts nothing, so a load without a held read looks as often as it did without that
 trigger. What waits between two looks is bounded by those two thresholds beside what
 reads hold.
+
+The two thresholds are derived from the epoch table and the arena, not options: as many
+retired items as the table has slots, or as many bytes as one segment. A look moves the
+epoch on and reads every slot, so it costs about what reading the slots costs, measured at
+50 to 850 ns a look; made once for as many retired items as there are slots, it costs
+about one read of a slot for each. The bytes bound what one look can leave unfreed to one
+segment's worth beside what reads hold, whatever the size of the roots. A look sets both
+counts to zero. Beside the looks after a publication, a write or a transaction of a
+child or a root of a load, the retired items are drained by the periodic maintenance
+worker, which frees a bounded prefix that no read can reach; by `DrainRetired`, which a
+test calls before it counts, and by the close after it waited for the reads; and by a
+write the arena refused, which drains, waits outside the lock for the reads that hold
+what is retired, and drains again before it is refused (`Writes.WriteCoordinator`, "The
+refusal").
+A write that will retire something reserves its place in the list while it is prepared,
+beside the places of the writes prepared before it and not published yet, so that
+retiring it after its publication allocates nothing; the place is taken when it retires
+and given back when the write is withdrawn. The tree of a secondary index reserves as
+many places as it reserves nodes ([ordered index](ordered-index.md), "The reservation").
+A retired node of a secondary index counts its slot and the slots of the text entries its
+shared keys name, by the same rule as a root. The list differs from that of
+`LightEpoch` in two ways: `LightEpoch` has 16 places and a thread that finds them full
+waits until an action runs, while this list grows, so a write never waits for a read to
+free a place; and its actions run on whichever thread drains, while here only the thread
+that holds the lock of the writes drains.
+
+A directory that grows by a larger copy — the table of segments of the arena, the
+directory of pages of the table of root entries, the directory of the overflow pages of
+a primary index — may be read in its old form by a read that has not seen the new one.
+Its structure hands the old array to the memory budget, which keeps it charged; it takes
+no place in the retirement list. Every look, drain and maintenance step tags the arrays
+handed over since the last one with the current epoch and releases those no read inside
+can still hold, and the close releases what is left.
 The bytes of a retired root are the slots of its
 own blocks and those of the entry of every Dictionary text it names: an entry whose last
 reference lies in retired roots stays live until the drain frees them and is freed with

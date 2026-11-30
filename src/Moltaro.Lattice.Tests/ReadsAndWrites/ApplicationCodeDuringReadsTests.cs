@@ -3,8 +3,9 @@ using Moltaro.Lattice.TestSupport.Enumeration;
 
 namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
-// The engine runs no code of the application inside a gate or the close barrier (the planner's word
-// on the first review of Epic 1, sprint S06): under the protection of a root it copies the values
+// The engine runs no code of the application inside a gate or the close barrier (Q06 of the decision
+// on memory and access, "DSL execution and result materialization": internal gates are released before
+// a result is handed to application code): under the protection of a root it copies the values
 // into its own memory, and the constructor and the set accessors of the class run after the
 // protection is released. So that code may use the database while a read builds its object: a set
 // accessor, and separately the constructor, that reads the entity being read, reads another entity,
@@ -22,7 +23,7 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 // is written from another thread and read again. A constructor or a set accessor that throws: the
 // exception reaches the caller of the read, and the next read and write work. When it throws while a
 // pass builds an entity, the step that built it throws and leaves it to the pass, and a later step
-// returns it: the pass loses no entity (review round 1 of Epic 1, sprint S08, part 2).
+// returns it: the pass loses no entity.
 //
 // Every wait is bounded, so that code that cannot complete fails the test instead of hanging the
 // run.

@@ -3,12 +3,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
-// A write of the master is never refused or delayed because a child is slow (brief of Epic 1, sprint
-// S11, decided after the study, point 5; bounding the delivery history is S33). While a child holds back
-// the application of what it receives (EngineDatabase.SuspendApplying), and so acknowledges nothing, the
-// master completes a run of writes of several MiB within the bound, and holds them for delivery: what it
-// holds is at least the bytes those writes carry. Once the child resumes, it applies all of them, and the
-// master releases them.
+// A write of the master is never refused or delayed because a child is slow
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"; the delivery
+// history is not bounded yet). While a child holds back the application of what it receives
+// (EngineDatabase.SuspendApplying), and so acknowledges nothing, the master completes a run of writes of
+// several MiB within the bound, and holds them for delivery: what it holds is at least the bytes those
+// writes carry. Once the child resumes, it applies all of them, and the master releases them.
 public sealed class SlowChildTests
 {
     private const int Writes = 100;

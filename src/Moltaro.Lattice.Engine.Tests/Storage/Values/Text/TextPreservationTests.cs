@@ -4,13 +4,12 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Text;
 
-// Text is preserved byte for byte in a UTF-8 and in a UTF-16 database (brief of S05, Acceptance and
-// "Text"; Q04.1, Q04.5): in a UTF-8 database a String is stored as the UTF-8 of its characters, in
-// a UTF-16 database as its code units, and GetLength is the number of encoded bytes as stored. Well-
-// formed text reads back as the same characters, with its case, its combining sequences and its
-// normalization form as given; an empty string is a value, not null. Encoding is a one-to-one
-// mapping for well-formed text, so the same characters and the length of their encoding are what
-// the tests can see of the stored bytes.
+// Text is preserved byte for byte in a UTF-8 and in a UTF-16 database (Q04.1, Q04.5): in a UTF-8
+// database a String is stored as the UTF-8 of its characters, in a UTF-16 database as its code
+// units, and GetLength is the number of encoded bytes as stored. Well-formed text reads back as the
+// same characters, with its case, its combining sequences and its normalization form as given; an
+// empty string is a value, not null. Encoding is a one-to-one mapping for well-formed text, so the
+// same characters and the length of their encoding are what the tests can see of the stored bytes.
 public sealed class TextPreservationTests
 {
     [Theory]

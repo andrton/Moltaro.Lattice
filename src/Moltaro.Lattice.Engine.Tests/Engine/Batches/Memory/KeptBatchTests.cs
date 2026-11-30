@@ -1,9 +1,8 @@
 using System.Buffers;
-using System.Collections;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -161,12 +160,11 @@ public sealed class KeptBatchTests
     // The roots the batch of the core holds, read from its list of operations, which has no public surface.
     private static List<ReadOnlySequence<byte>> RootsOf(ILatticeWriteBatch batch)
     {
-        var operations = (IList)batch.GetType().GetField("_operations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(batch)!;
         var roots = new List<ReadOnlySequence<byte>>();
 
-        foreach (var operation in operations)
+        foreach (var operation in ((WriteBatch)batch).OperationArray)
         {
-            roots.Add((ReadOnlySequence<byte>)operation.GetType().GetProperty("Root")!.GetValue(operation)!);
+            roots.Add(operation.Root);
         }
 
         return roots;

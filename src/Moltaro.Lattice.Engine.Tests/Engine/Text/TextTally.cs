@@ -3,24 +3,23 @@ using Moltaro.Lattice.Engine.Tests.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// What the entities of TextSchema hold, kept by the test apart from the engine, and what the text table
-// and the arena have to show for it (brief of Epic 1, sprint S13, the planner's decision after the
-// study, points 2, 4, 5 and 9). The test tells it every write that succeeded, the writes it holds
-// prepared and the roots a read it holds keeps retired.
+// What the entities of TextSchema hold, kept by the test apart from the engine, and what the text table and
+// the arena have to show for it (docs/design/milestone-1-engine-contract.md, "Collections and strings").
+// The test tells it every write that succeeded, the writes it holds prepared and the roots a read it holds
+// keeps retired.
 //
-// The references: by the one rule of point 4, every block holds one reference for each Text descriptor
-// it contains, from the moment it is written until it is freed. So the count of a text is the number of
-// Dictionary fields that hold it in the live roots, in the roots retired and not freed yet, and in the
-// roots of writes prepared and not published. A null field and the empty text hold no reference: the
-// empty text stays inline with length 0 (point 2). Texts are keyed by their exact text, so North and
-// north are two (point 3).
+// The references: by the one rule of the text table, every block holds one reference for each Text
+// descriptor it contains, from the moment it is written until it is freed. So the count of a text is the
+// number of Dictionary fields that hold it in the live roots, in the roots retired and not freed yet, and
+// in the roots of writes prepared and not published. A null field and the empty text hold no reference: the
+// empty text stays inline with length 0. Texts are keyed by their exact text, so North and north are two.
 //
-// The arena: an entry is one block of the arena up to 4 KiB, a directory with chunks above, its payload
-// the stored bytes of the text (point 2, StoredBytes.OutOfLine), and a Dictionary field takes nothing of
-// its root but its descriptor. An entry is never retired on its own (point 5): it stays live until the
-// pass of the drain that frees its last referring block frees it. So once the writes have returned and a
-// drain has run, the live bytes and the class slack are those of the live roots and retained roots aside,
-// one entry for each text referred to, and the retired bytes those of the retained roots.
+// The arena: an entry is one block of the arena up to 4 KiB, a directory with chunks above, its payload the
+// stored bytes of the text (StoredBytes.OutOfLine), and a Dictionary field takes nothing of its root but
+// its descriptor. An entry is never retired on its own: it stays live until the pass of the drain that
+// frees its last referring block frees it. So once the writes have returned and a drain has run, the live
+// bytes and the class slack are those of the live roots and retained roots aside, one entry for each text
+// referred to, and the retired bytes those of the retained roots.
 internal sealed class TextTally(string encoding)
 {
     private readonly Dictionary<(string EntityType, long Id), Root> _live = [];

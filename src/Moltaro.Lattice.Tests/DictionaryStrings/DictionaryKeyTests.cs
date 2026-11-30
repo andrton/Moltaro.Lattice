@@ -3,8 +3,8 @@ using static Moltaro.Lattice.Tests.DictionaryStrings.DictionarySchema;
 namespace Moltaro.Lattice.Tests.DictionaryStrings;
 
 // A String primary key may declare Dictionary storage, as any String field may (the schema allows it), and
-// then every operation works on it as on a Plain key (brief of Epic 1, sprint S13, Acceptance; brief of
-// S07 for the keys): an insert, a read by key and an enumeration, a replace, an upsert and a delete,
+// then every operation works on it as on a Plain key: an insert, a read by key and an enumeration, a
+// replace, an upsert and a delete,
 // through the class and by name. A key compared without case is found under every spelling, an insert
 // under another spelling is DuplicateKey, and a replace and an upsert under another spelling keep the
 // spelling the entity was created with, since the primary key is immutable; a delete under another

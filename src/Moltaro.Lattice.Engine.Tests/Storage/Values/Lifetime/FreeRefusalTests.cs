@@ -5,10 +5,10 @@ namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Lifetime;
 
 // What RootStorage.Free refuses, with ArgumentException and before it frees anything (the comment of
 // RootStorage): it recognizes a root as RootReader does, so a block whose kind is not Root and a
-// root of another layout version are refused (brief of S05, "A reader"). Free reaches the blocks of
-// a root through the descriptors in its root block, so a block that is taken for a root by mistake
-// would have them freed. The block of the first test therefore holds a copy of a real root block:
-// its descriptors name that root's value block, which must survive.
+// root of another layout version are refused. Free reaches the blocks of a root through the
+// descriptors in its root block, so a block that is taken for a root by mistake would have them
+// freed. The block of the first test therefore holds a copy of a real root block: its descriptors
+// name that root's value block, which must survive.
 public sealed class FreeRefusalTests
 {
     private const string Fields = "{ 'Id': 2, 'Name': 'Text', 'Type': 'String' }";

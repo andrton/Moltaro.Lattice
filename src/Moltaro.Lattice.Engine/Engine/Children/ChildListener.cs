@@ -5,16 +5,14 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Children;
 
-// Where a master accepts its children (brief of Epic 1, sprint S10, "Types and members of S10"; the
-// planner's blocks of 15 and 17 November 2026): a TCP socket listening at the address of ListenUri, and
+// Where a master accepts its children: a TCP socket listening at the address of ListenUri, and
 // one ChildConnection for every node that connects, each run by a task of its own. The engine
 // authenticates nobody: whoever reaches the address can load the whole database, so the address is
 // reachable only from the nodes of the database, a precondition of deployment (milestone contract,
 // "Replication transport and initial loading").
 //
-// The close is one operation and covers the network (the planner's block of 17 November 2026, point 7, and
-// his decision after the study of S12, point 4, as he widened it with the tests, and decided at the review
-// of S12, point 2): StopAsync runs once the barrier of the close has drained, so that every write admitted
+// The close is one operation and covers the network, so that a closed master leaves no child waiting for
+// a reply: StopAsync runs once the barrier of the close has drained, so that every write admitted
 // has ended with its reply recorded. It stops accepting and closes the listening socket, and tells every
 // connection to finish (ChildConnection.Finish): a connection in its stream sends its child the replies it
 // recorded, then what the tail holds for it, then the frame Closed, and ends its sending side in order;
@@ -23,13 +21,14 @@ namespace Moltaro.Lattice.Engine.Children;
 // ConnectionEndBound; those still open then are reset. Its task completes only when the task that accepts
 // and every task of a connection have ended. Then no task of the listener runs and its port is free.
 //
-// The accepting ends only by the close while the master is open (review round 1 of S10). A failure that
+// The accepting ends only by the close while the master is open, so that a master stays reachable for as
+// long as it is open. A failure that
 // concerns one connection — the peer reset it before it was accepted, or setting it up failed — ends
 // that connection, and the next one is accepted at once. Any other failure of the listening socket, such
 // as the system running out of sockets or buffers for a moment, is tried again after a pause
 // (Replication.RetryPause) that the close ends, so that a failure that lasts does not keep a processor
 // busy. The master stays Ready meanwhile; a child it cannot accept fails its open after its OpenTimeout,
-// and nothing else reports it until the diagnostics of S39.
+// and nothing else reports it: the engine has no diagnostics of the listener yet.
 //
 // What the lock protects: the connections and whether the listener stops, which the task that accepts
 // and StopAsync change from their threads. No I/O and no await happens under it: a connection is reset
@@ -37,9 +36,8 @@ namespace Moltaro.Lattice.Engine.Children;
 internal sealed class ChildListener
 {
     // How long the close of a master waits for its connections to end in order before it resets those
-    // still open: an internal constant, not an option, until S33 makes the deadline of a send to a child
-    // that does not read an option, which bounds this wait as well (the planner's decision after the study
-    // of S12, point 4; exception X6).
+    // still open: an internal constant, not an option, because a send to a child that does not read has no
+    // deadline yet, and the option that will bound it bounds this wait as well (exception X6).
     private static readonly TimeSpan ConnectionEndBound = TimeSpan.FromSeconds(5);
 
     private readonly Socket _socket;
@@ -49,7 +47,11 @@ internal sealed class ChildListener
     private readonly ForwardedWrites _writes;
 
     private readonly TimeSpan _helloTimeout;
-    private readonly EngineTestInputs? _testInputs;
+    // The hooks of the tests of the engine that each connection takes (ChildConnection); null for every other
+    // instance.
+    private readonly Action<RequestReceiver>? _observeRequestFrame;
+
+    private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     private readonly CancellationTokenSource _closing = new();
 
@@ -63,13 +65,14 @@ internal sealed class ChildListener
     private Task _accepting = Task.CompletedTask;
 
     private ChildListener(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout, Uri address,
-        EngineTestInputs? testInputs)
+        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
     {
         _socket = socket;
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _testInputs = testInputs;
+        _observeRequestFrame = observeRequestFrame;
+        _beforeReplyDrain = beforeReplyDrain;
         Address = address;
     }
 
@@ -81,7 +84,7 @@ internal sealed class ChildListener
     // use for one or a name that resolves to no address, is the SocketException the system reports, and
     // nothing is left open.
     public static ChildListener Start(Uri listenUri, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        EngineTestInputs? testInputs)
+        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
     {
         var host = listenUri.DnsSafeHost;
         var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(host);
@@ -96,7 +99,7 @@ internal sealed class ChildListener
             var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
 
             listener = new ChildListener(socket, capture, writes, helloTimeout,
-                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, testInputs);
+                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, observeRequestFrame, beforeReplyDrain);
         }
         catch
         {
@@ -224,7 +227,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _testInputs);
+            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _observeRequestFrame, _beforeReplyDrain);
         }
         catch (Exception)
         {

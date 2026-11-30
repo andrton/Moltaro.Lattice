@@ -1,14 +1,13 @@
 namespace Moltaro.Lattice.Tests.Binding;
 
-// By the owner's answer to Q29 (the remarks of ILatticeDatabase.Set<TEntity>(); brief of Epic 1,
-// sprint S06): the property of a field has a public get accessor and a set accessor of any
-// accessibility, public, internal, protected, private or init. The database sets the value through
+// By the remarks of ILatticeDatabase.Set<TEntity>(): the property of a field has a public get accessor
+// and a set accessor of any accessibility, public, internal, protected, private or init. The database
+// sets the value through
 // that accessor when it builds an object, so a class may keep its properties closed for writing by
 // the application, and an entity read from the database has the stored values in them. A property
 // without a set accessor, and one whose get accessor is not public, are BindingFailed with the
 // property named. The rule holds for the class of an owned type as for the class of an entity type;
-// an entity with an owned value cannot be stored yet (S18), so of the class of an owned type the
-// binding is stated, not a read.
+// of the class of an owned type the binding is stated, not a read.
 public sealed class SetAccessorTests
 {
     [Fact]

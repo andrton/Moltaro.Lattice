@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice.Tests.Database;
 
 // A master and its children opened in one process. The tests in which a child only follows its master
-// open them through TestDatabases (Epic 1, sprint S11); the others through TestData. A write through a
-// child (brief of S12): the master executes it, and its refusal reaches the caller of the child as the
+// open them through TestDatabases; the others through TestData. A write through a
+// child: the master executes it, and its refusal reaches the caller of the child as the
 // master gave it; a cancellation before the child sends it withdraws it; after the close of the child a
 // write is ObjectDisposedException, as every operation is. How a write through a child completes on that
 // child is stated by ConsistencyTests; what the scenario tests cannot hold still, a write in the middle
@@ -129,9 +129,9 @@ public sealed class MasterAndChildTests
         Assert.True(payload.AsSpan().SequenceEqual(master.Set("Setting").Get("large")?.Get<byte[]>("Payload")));
     }
 
-    // A refusal of the master reaches the caller of the child as the master gave it (brief of Epic 1,
-    // sprint S12, the planner's block of 15 November 2026): the same error, message, limit, operation
-    // index and committed position as the same write made on the master. In the memory case the master
+    // A refusal of the master reaches the caller of the child as the master gave it: the same error,
+    // message, limit, operation index and committed position as the same write made on the master, since
+    // the master alone executes a write. In the memory case the master
     // holds 3 MiB of its budget of 11 MiB, and the write of 6 MiB, which announces less than the budget,
     // is refused by its write path in both. The write through the child comes first: the segment a
     // refused write obtained stays in the reserve, and the forwarded body would not fit beside it.

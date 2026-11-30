@@ -3,9 +3,9 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Placement;
 
-// A String and a Binary value read back equal at every threshold of their placement, and the
-// arena holds for the root what the placement of the brief gives (brief of S05, Acceptance and
-// "Where a value goes"; StoredBytes): 0, 1, InlineLimit and its neighbours, SingleBlockLimit and
+// A String and a Binary value read back equal at every threshold of their placement, and the arena
+// holds for the root what the placement gives (docs/design/milestone-1-engine-contract.md, "Native
+// layout and allocation"; StoredBytes): 0, 1, InlineLimit and its neighbours, SingleBlockLimit and
 // its neighbours, ChunkPayload and its neighbours, several chunks, and a value of seventeen chunks.
 // In a UTF-16 database a text has two bytes for every code unit, so its lengths are the even
 // neighbours of the thresholds. Each length is written into an arena of its own, which then holds

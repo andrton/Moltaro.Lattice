@@ -15,51 +15,10 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 // The write coordinator of a master: it decides when each write is admitted, prepared, handed to the
 // persistence step and published. Writes are executed one at a time under one lock, the lock of the writes,
-// with a group commit at the boundary of the persistence step (docs/design/write-path.md; docs/design/
-// milestone-1-engine-contract.md, "Write coordinator and revision semantics"). The path follows
-// published designs, taken as ideas and not as code: the single writer of LMDB, which runs every write
-// under one writer mutex and checks its conditions against the current state (libraries/liblmdb/mdb.c,
-// mdb_txn_begin and mdb_txn_commit), and the group commit of the commit pipeline of Pebble (commit.go:
-// the order and the log record under one mutex, publication in order) and of PostgreSQL (xlog.c,
-// XLogFlush: whoever finds the log free writes for everyone queued behind it), with the bounds of the
-// write group of RocksDB (db/write_thread.cc).
-//
-// One write, when the persistence step completes at once, as in MemoryOnly. Its call takes the lock once.
-// Under it the write is admitted, prepared in place (WriteExecutor.TryPrepare: lookup, condition,
-// encoding, reservations), handed to the persistence step as a group of one (IPersistence.CommitAsync,
-// called under the lock: it only takes the group), and, since that task is complete, published in the
-// same hold. The call releases the lock and returns the result itself: no other thread touches the
-// write, and nothing is allocated for it (see "What a write allocates").
-//
-// When the persistence step is busy. A group whose persistence step did not complete at once is in the
-// persistence step until its task completes; the writes prepared meanwhile wait in the queue of the
-// prepared writes, and their calls return their tasks. The thread on which the persistence step
-// completes takes the lock, publishes the group in its order, gives its writes their outcomes, prepares
-// the writes that can be prepared now (below), and hands the next group to the persistence step: at most
-// CommitGroup.MaxOperations writes or CommitGroup.MaxEncodedSize bytes from the head of the queue, a
-// larger write alone, never waiting to fill. Whoever holds the lock and finds no group in the
-// persistence step and prepared writes in the queue hands them over before it releases the lock
-// (StartReadyAndCommit), so no prepared write is ever left with nobody to dispatch it: either a group is
-// in the persistence step, whose completion will dispatch the queue, or the queue is empty when the lock
-// is released. The writes of a group take consecutive positions from CommitOutcome.FirstSequence, in its
-// order.
-//
-// The order of writes to one entity, and the wait behind an unpublished write. A call takes its place in
-// the order when it takes the lock: a call made after an earlier call returned its task takes the lock
-// after it, and the earlier write was by then published, or prepared and in the queue or in the
-// persistence step, or waiting in a chain, in the deferred list or in a resolution. A write whose entity
-// has such an earlier write, one that has not completed, waits behind the latest of them, first in first
-// out, in the chain of that entity (PendingWrite.EarlierOfEntity, LaterOfEntity), and holds nothing; so
-// it is prepared only once every earlier write of its entity has completed, and its condition is checked
-// against the state they left. Those writes are found in the list of the writes admitted that waited
-// (FindLastSharing, and "The refusal" below); when that list is empty, as in MemoryOnly except while
-// the writes a resolution deferred are started, nothing is looked at and no key is hashed for it. The
-// wait ends: the write it waits behind completes — published when its persistence step completes (the
-// persistence step has no timeout yet), refused, cancelled, failed, or ended by a fault — and every way
-// a write completes starts the next write of its chain under the same lock (AdvanceChain). A write with
-// a session takes its place when the wait for its position ends. It enters the barrier of the close
-// before that wait, so that a close waits for it as for every write admitted; the close ends the wait
-// first (EngineDatabase.CloseAsync, PositionClock.Close).
+// with a group commit at the boundary of the persistence step (docs/design/milestone-1-engine-contract.md,
+// "Write coordinator and revision semantics"). docs/design/write-path.md, "Inside the coordinator", walks
+// through the path: the group, the order of a call, cancellation, the refusal, unique values, what a write
+// allocates, children, forwarded writes and a fault.
 //
 // The lock of the writes, given by the database, which takes it as well for its counters and its drain,
 // and for the start, the end and the acknowledgments of the children of a master (Children.Capture). It
@@ -68,20 +27,11 @@ namespace Moltaro.Lattice.Engine.Writes;
 // class: the queue of the prepared writes, the group in the persistence step, the chains, the list of
 // the writes admitted that waited, the deferred list, the write being resolved, the admission number,
 // whether the database faulted, and the counters. It is held for work in memory only: no I/O, no await,
-// no code of the application. The persistence step is called under it and only takes the group
-// (IPersistence). Publication takes the position clock's gate inside the lock of the writes.
-// The clock never takes the lock of the writes. What a hold decided for other threads — the fault
-// of the database, the outcomes of their writes, the end of a resolution, the position notification —
-// is carried out after the lock is released (CarryOutDecisions). A read takes no write lock. A write
-// holds the lock while its values are copied into the arena, so one write of a large entity holds
-// every other write back for as long as its copy
-// takes; reads are not held back. The lock is not fair: a caller that releases it and takes it again at
-// once may pass a caller that waited. What is kept against the unfair hand-over is narrow: a write
-// larger than CommitGroup.MaxEncodedSize, the bound above which a write forms a group alone, gives its
-// processor up once (Thread.Yield) after its call released the lock, so that a caller the release woke
-// can take the lock before the large caller takes it again for its next write. It makes that pass rarer
-// and does not bound it; docs/design/write-path.md, "What it costs", gives the measurements, and why a
-// gate that hands the lock over first in first out is not used.
+// no code of the application; the persistence step is called under it and only takes the group
+// (IPersistence). Publication takes the position clock's gate inside the lock of the writes, and the
+// clock never takes the lock of the writes. What a hold decided for other threads — the fault of the
+// database, the outcomes of their writes, the end of a resolution, the position notification — is
+// carried out after the lock is released (CarryOutDecisions). A read takes no write lock.
 //
 // Why the hand-overs are ordered (the .NET memory model). Everything a write is and has passes between
 // threads only under the lock of the writes, which releases what a thread wrote before it and acquires
@@ -89,165 +39,15 @@ namespace Moltaro.Lattice.Engine.Writes;
 // (Entities.ChangePublisher), so a read that sees them sees the blocks. The outcome of a write that
 // another thread completes is written under the lock and given after it, by its value source.
 //
-// Cancellation (docs/decisions/mutation-commands.md, "Cancellation at the commit boundary"). Until its
-// dispatch, the call of IPersistence.CommitAsync for its group, the token of a write is honored at every
-// wait — chained, deferred, waiting for another write, prepared and in the queue, waiting in a
-// resolution for the writes admitted before it, for the writes in flight or for the reads that hold
-// retired memory — and when its
-// preparation ends, also a preparation the arena refused. The cancellation of a write that waits in a
-// list or in a resolution hands its withdrawal to the thread pool (PendingWrite.Execute, Withdraw), so
-// that the thread that cancels never takes the lock of the writes: there it leaves its list, gives back
-// what it prepared, starts the next write of its chain, and its call ends in OperationCanceledException.
-// The coordinator never makes a cancelled write run before that thread of the pool runs: a prepared
-// write whose token is cancelled is withdrawn when a group is formed instead of being taken into it
-// (FormGroup), as the work item would withdraw it, and a write that waited in a chain or in the deferred
-// list is ended instead of being prepared when its turn comes (Start); either way the next write of its
-// entity starts in the same hold, and the work item finds the write ended and does nothing. A write
-// whose resolution waits for reads looks at its token in that wait itself. From the dispatch on the
-// token is not looked at, and the call returns the real outcome.
-//
-// The refusal (docs/decisions/write-admission.md). A write is refused for memory only when it does not fit
-// beside the stored data, never for memory other writes hold for a time or that is retired and not freed yet.
-// A write the arena refuses has given back everything it prepared (WriteExecutor.TryPrepare); it frees what
-// is retired and tries again. Refused again, it is resolved alone, holding nothing:
-// 1. It waits for every write admitted before it to complete (WaitingForEarlier). The writes that
-//    concern it are those of the list of the writes admitted that waited (_oldestWaiter, PendingWrite.Older):
-//    a write enters that list when its call leaves the lock with the write not completed, and leaves it
-//    when it completes, so the list is in the order of admission, and a write that completed in the
-//    hold of its call, which no other write could wait for, never enters it. While it waits in step 1,
-//    later writes go on as any write. The end of the last write before it makes it the oldest and goes
-//    on to step 2 (MarkCompleted).
-// 2. It becomes the write being resolved (_resolving). From then on no write admitted after it begins
-//    to be prepared: a later write whose entity has an earlier write that has not completed waits in
-//    its chain as any write does, and every other later write waits in the deferred list, first in first
-//    out. It waits while any
-//    write is prepared and not published (Resolving): in the queue or in the group, all of them
-//    later than it, prepared before it became the oldest. Each of them ends: a write that holds the
-//    lock hands the queue over, and the persistence step completes. When none is left the wait ends (end of
-//    StartReadyAndCommit).
-// 3. Then, on a thread of its own outside every lock — the thread of its call when it never had to wait
-//    before, otherwise a thread of the pool (EndResolution) — it waits for the reads then in progress
-//    that hold retired memory to leave the protection, frees what is retired, and tries once more, with
-//    no other write holding prepared memory: every index first gives back its standing reserve, and the
-//    write takes what its publication can take, the lesser bound of the reservation, and no top-up.
-// 4. If the arena has room it goes on as any write; if not, it is refused with WriteRejected and Limit
-//    Memory, has had no effect and never runs later, and every pool is left at the lesser bound of the
-//    writes prepared, none: what an index took for it went back to the arena with its withdrawal, not into
-//    its reserve. Either way the resolution ends, and the deferred writes start at once, in their order.
-// A write that is prepared otherwise tops the standing reserve of each index it changes up, once it has
-// all it needs, as far as the arena gives (Entities.ChangePublisher.TopUp); a top-up that cannot be had
-// is not a failure. So the reserves count against the memory limit and are never the reason of a refusal
-// (docs/design/ordered-index.md, "The standing reserve").
-// In MemoryOnly a write completes in the hold of its call, so a refused write is the oldest and nothing
-// is prepared and unpublished, and the resolution is the plain one: free what is retired, wait for the
-// reads that hold it, retry, refuse. The exception is the end of a resolution: the writes it deferred
-// are prepared in one hold and published as one group, and one of them that the arena refuses
-// there may find writes before it not completed and writes prepared beside it, and goes through steps
-// 1 and 2 as in a database whose persistence step is busy. Only the oldest write is resolved, so two
-// writes refused at the same time are resolved one after the other in the order of their admission.
-// The wait is finite (exception X6): the writes admitted before it are finite and none of them waits
-// for it; the writes it waits for in step 2 are finite, no later one begins, and each ends with its
-// persistence step; a read leaves within a step; no write admitted later prolongs it. Its token ends it at
-// any step, and the deferred writes then go on. The switch of the tests runs at the first wait of the
-// resolution of a write, whichever it is (ArmWaitSwitch).
-//
-// A value of a unique index (decision on unique indexes). A value, a key with no null part, belongs to one
-// entity. The check against the published state is the publisher's, before anything is reserved
-// (Entities.ChangePublisher.TryReserve); what the published state does not show, the writes prepared and
-// not published, is decided here, in the one try every preparation passes through (TryPrepare), since only
-// the coordinator knows them. A value held by a published root of another entity whose prepared write
-// keeps it, or that has none, refuses the write with UniqueConstraintViolation and the name of the index,
-// of two indexes the one declared first (Violation). A value claimed by a prepared write of another
-// entity, an insert or a key move, or held by a published root whose prepared delete or key move frees it,
-// makes the write wait for that one write, by the one wait for another write (below): it gives back its
-// root, its handle and what it reserved first, and is started again from the beginning once that write
-// completes, whatever it completes as, so its check runs again on what that write left. The prepared
-// writes are looked at only while prepared memory is held, so in MemoryOnly an ordinary write looks at
-// none; each search is linear in them (FindClaimant, FindWriteThatFrees), as the search of the chain of an
-// entity is. A write that does not fit the memory
-// and would take a value held may end refused for memory, since its root is encoded before the check.
-//
-// A write batch (docs/decisions/document-model.md, "Atomic WriteBatch within one database"). A batch is one
-// write: one record, one admission, one preparation, one place in a group, one position, several changes
-// (SubmitBatchAsync; Forward for a batch a child forwarded). Its members are prepared in their order by the
-// path of a forwarded write, each root placed from the bytes the batch of the core encoded when the member was
-// added, or the child sent, and reserved and checked together on the state they leave (WriteExecutor.TryPrepareBatch); a failing member refuses the whole
-// batch with its place, and a batch the arena cannot hold is resolved and refused as a whole, as any write.
-// A group never splits it. The entities of a batch are one set (Entities.PublicationKeys). A batch waits for
-// the latest earlier write that has not completed and shares an entity with it, whatever that write is, and
-// a single write whose latest earlier write of its entity is a batch waits for that batch, by the one wait
-// for another write (below); two single writes keep the chain of their entity. A value of a unique index a
-// batch sets or frees is decided as for a single write, over the changes of all its members, and a
-// prepared batch answers the question of a later write, who claims and who frees a value, through its
-// changes.
-//
-// One way to wait for another write (PendingWriteStateEnum.WaitingForWrite, PendingWrite.Holder). A write
-// that waits for the latest earlier write it shares an entity with, as a batch does, or for the one write
-// that holds a value of a unique index it wants, holds nothing, stands in the list of the writes that wait
-// for another write, first in first out, and stays the head of the chain of its entity. When that write
-// ends, whatever it ends as, its end makes the write ready (MarkCompleted, ReleaseWaitersOf), and the write
-// is started again from the beginning (Start), so that it waits again behind whatever then shares an entity
-// with it, and its preparation and its checks run again on what that write left. No two writes wait for
-// each other: a wait for an entity goes to an earlier admission, and a wait for a value to a prepared write,
-// which waits for nothing but its persistence step.
-//
-// The waits of a write before its dispatch, and how each ends. The wait for the position of its
-// session has the timeout of the session and the token, and the close ends it. The wait for the lock of
-// the writes is that of a lock: it ends when the holder releases it, after work in memory alone. The
-// waits in a chain, in the deferred list, in the queue of the prepared writes and in steps 1 and 2 of a
-// resolution have no timeout and have the token; each ends when the writes it waits for end, as above.
-// The wait for another write has no timeout and has the token; it ends when that one write completes,
-// which waits for nothing that waits for it, as above; a fault ends it (exception X6).
-// The wait for the reads that hold retired memory has no timeout and has the token; a read leaves within
-// one step (exception X6).
-//
-// What a write allocates. A write prepared and published in the hold of its call uses the record the
-// coordinator keeps for the next write (_spare), which only the holder of the lock takes and gives
-// back: no other thread and no registration ever saw it, so it serves again at once, and the call
-// returns its result as a value. A write that waits keeps a record of its own, allocated then, with the
-// value source of its task, and the collector takes it once nothing holds its task; a token that can be
-// cancelled adds its registration. A persistence step that does not complete at once adds the task of its
-// completion. A write batch adds, for its call, the array of its members (BatchMember[]), which holds the
-// roots encoded when they were added, and the set of its entities (Entities.PublicationKeys), outside the
-// lock; for its preparation, once for the batch and used again by each try, the array of its changes
-// (PreparedWrite.BatchChanges); and, only when a later write asks it while it is prepared, its sorted claims
-// (Entities.UniqueClaims). A record lets go of all of them, and of the values of a single write, at the
-// outcome of its write (PendingWrite.LetGoOfInputs): when it serves the next write (ResetAfterItsCall), when
-// a resolution on the thread of the call ends the write (Resolve), and before an outcome another thread
-// decided is given (GiveOutcome), since the caller may keep the task, whose source is the record, long
-// after. So the managed copy of a root lasts from its Add to the outcome of its batch.
-//
-// Children. A master publishes every write while children are connected or loading; no write is refused
-// or delayed because of a child. The capture of a child is registered in a hold of the lock of the
-// writes (Children.Capture), and a write published in a later hold is appended to the tail of the
-// children in the hold that publishes it (WriteExecutor), so a write is either published before the
-// capture starts or delivered after it, whichever hold its preparation was in; the senders of the
-// children are woken after the hold (CarryOutDecisions). A child admits no write here: it forwards its
-// writes to its master (Child.Forwarding.Forwarder).
-//
-// Forwarded writes. The receiver of a child's connection submits each write the child forwarded, in the
-// order it received them, without awaiting one before it submits the next (Children.ChildConnection,
-// Forward), so a forwarded write takes its place among the writes of its entity as any write does. It
-// has no token: a request received whole is a submitted write and runs although its child's connection
-// ends. It brings the root the child sent instead of values (ForwardedOrigin), which the executor places
-// when it prepares the write. It has no caller: its outcome is its reply, recorded for the child before
-// the write leaves the barrier of the close, whatever the outcome: a success in the hold that publishes
-// it (WriteExecutor), a refusal where its outcome is given, after the hold that decided it (GiveOutcome,
-// ReturnOwnOutcome), or at once when it is refused before its admission; why the child takes the reply
-// before the transaction, Delivery.RecordedReplies says ("The order that matters"). So once the barrier
-// has drained, every forwarded write admitted has its reply recorded, and nothing of one runs any more:
-// no task of it is awaited. A write batch a child forwarded is one such write: its members bring their roots,
-// slices of the request, and it is prepared, waits, is refused and is published as a batch of this master
-// (above); its reply says Changed when a member changed an entity.
-//
-// A fault. A failure of the persistence step or of a publication faults the database: reads are refused
-// from then on, a read that retries on the mark of the publication that failed gives up, and the waits
-// for a position end (EngineDatabase.Fault). The writes of the group published before the failure get
-// their results; the write whose publication failed and the writes of the group after it get
-// IndeterminateOutcome, the first with the failure as its InnerException, and when the persistence step
-// itself failed the whole group does; every other write admitted, one that waits for another write among them,
-// gets Unavailable once it has released what it held. Every later write is Unavailable, and a close
-// works.
+// What it guarantees. No prepared write is left with nobody to dispatch it: a holder that finds no group
+// in the persistence step and prepared writes in the queue hands them over before it releases the lock
+// (StartReadyAndCommit). A write is prepared only once every earlier write of its entities has
+// completed, and checked against the state they left; no two writes wait for each other. Until its
+// dispatch the token of a write is honored at every wait, and the thread that cancels never takes the
+// lock of the writes; from the dispatch on the call returns the real outcome. A write is refused for
+// memory only when it does not fit beside the stored data (docs/decisions/write-admission.md), and every
+// wait before the dispatch ends (exception X6). A write prepared and published in the hold of its call
+// allocates nothing (_spare).
 internal sealed class WriteCoordinator
 {
     // The lock of the writes (see the class).
@@ -259,6 +59,9 @@ internal sealed class WriteCoordinator
     private readonly ChangePublisher _changes;
 
     private readonly RetiredMemory _retired;
+
+    // The budget of the instance, which the estimates of ordinary writes are reserved in.
+    private readonly MemoryBudget _budget;
 
     private readonly ReadEpochs _epochs;
 
@@ -288,7 +91,7 @@ internal sealed class WriteCoordinator
     private bool _groupPending;
 
     // The writes admitted and not completed that waited, the waiters, in the order of their admission
-    // (see the class, "The refusal").
+    // (docs/design/write-path.md, "The refusal").
     private PendingWrite? _oldestWaiter;
 
     private PendingWrite? _newestWaiter;
@@ -300,7 +103,7 @@ internal sealed class WriteCoordinator
     private WriteQueue _waitingForWrite;
 
     // The write being resolved after the arena refused it twice, from step 2 of its resolution to its
-    // end; null otherwise (see the class).
+    // end; null otherwise (docs/design/write-path.md, "The refusal").
     private PendingWrite? _resolving;
 
     // The number of the last write admitted.
@@ -316,7 +119,7 @@ internal sealed class WriteCoordinator
 
     private long _largestGroupBytes;
 
-    // The record for the next write (see the class, "What a write allocates"); null when none is kept.
+    // The record for the next write (docs/design/write-path.md, "What a write allocates"); null when none is kept.
     private PendingWrite? _spare;
 
     // The coordinator of a master. A child has one as well, which admits no write: its writes are
@@ -339,6 +142,7 @@ internal sealed class WriteCoordinator
         _group = new CommitGroup();
         _changes = changes;
         _retired = retired;
+        _budget = retired.Budget;
         _epochs = epochs;
         _delivery = delivery;
         _persistence = persistence;
@@ -407,15 +211,15 @@ internal sealed class WriteCoordinator
         return Admit(submission, session, cancellationToken);
     }
 
-    // Submits a write batch and returns its task, with its position and whether a member changed the
-    // database: its members, in their order (BatchMember), are executed as one write, at one position, or
-    // none of them (see the class, "A write batch"). The refusals of SubmitAsync, in the task: for the batch
-    // as a whole, WriteRejected with Limit Memory for a batch the memory budget cannot hold; for a member,
-    // its refusal with the place of the member in LatticeException.OperationIndex. ArgumentException at the
-    // call when two members are of one entity, which the batch of the core never submits.
+    // Submits a write batch and returns its task, with its position and whether a member changed the database:
+    // its members, in their order (BatchMember), are executed as one write, at one position, or none of them
+    // (docs/design/write-path.md, "A write batch"). The refusals of SubmitAsync, in the task: for the batch as
+    // a whole, WriteRejected with Limit Memory for a batch the memory budget cannot hold; for a member, its
+    // refusal with the place of the member in LatticeException.OperationIndex. ArgumentException at the call
+    // when two members are of one entity, which the batch of the core never submits.
     public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, LatticeSession? session, CancellationToken cancellationToken)
     {
-        var keys = PublicationKeys.OfBatch(members.Length);
+        var keys = new BatchEntities(members.Length);
 
         foreach (ref readonly var member in members.AsSpan())
         {
@@ -429,7 +233,7 @@ internal sealed class WriteCoordinator
     }
 
     // Submits a write a child forwarded, of an entity type the engine stores, which brings its root and
-    // where it came from instead of values (see the class, "Forwarded writes"). Its outcome is its reply,
+    // where it came from instead of values (docs/design/write-path.md, "Forwarded writes"). Its outcome is its reply,
     // with the refusals of SubmitAsync, and is recorded before the write leaves the barrier of the close;
     // nothing is returned, and the task of its admission is not looked at.
     public void Forward(EntityTable table, WriteKindEnum kind, in EntityKey key, ForwardedOrigin forwarded,
@@ -438,9 +242,9 @@ internal sealed class WriteCoordinator
 
     // Submits a write batch a child forwarded, its members of entity types the engine stores, each with its
     // root, and the set of their entities, which names none twice (Children.RequestReceiver): one write, as a
-    // batch of SubmitBatchAsync is (see the class, "A write batch"), whose outcome is its reply as for one
-    // forwarded write, with the refusals of SubmitBatchAsync.
-    public void Forward(BatchMember[] members, HashSet<(EntityTable Table, EntityKey Key)> keys, ForwardedOrigin forwarded, LatticeSession? session) =>
+    // batch of SubmitBatchAsync is (docs/design/write-path.md, "A write batch"), whose outcome is its reply as
+    // for one forwarded write, with the refusals of SubmitBatchAsync.
+    public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
         SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
 
     // A forwarded write or batch enters the barrier of the close and is admitted, once the position of its
@@ -527,8 +331,8 @@ internal sealed class WriteCoordinator
         CarryOutDecisions(ref hold);
     }
 
-    // Step 3 of the resolution of a refused write (see the class), on a thread of the pool, once the
-    // writes it waited for in step 2 were published (PendingWrite.Execute).
+    // Step 3 of the resolution of a refused write (docs/design/write-path.md, "The refusal"), on a thread of
+    // the pool, once the writes it waited for in step 2 were published (PendingWrite.Execute).
     public void EndResolution(PendingWrite write)
     {
         var hold = Resolve(write, own: false);
@@ -558,7 +362,7 @@ internal sealed class WriteCoordinator
     }
 
     // Enters the barrier of the close and begins the wait for the position of the session, if there is
-    // one, so that the write is inside the barrier from its wait on (see the class, "The order of writes
+    // one, so that the write is inside the barrier from its wait on (docs/design/write-path.md, "The order of writes
     // to one entity"); waited completes when the position is published. False, with the refusal and
     // outside the barrier: ObjectDisposedException after the close; for the session, HistoryMismatch.
     //
@@ -650,9 +454,10 @@ internal sealed class WriteCoordinator
         _ = Admit(submission, session, CancellationToken.None);
     }
 
-    // The call of a write inside the barrier of the close (see the class): one hold of the lock that
-    // admits it and, when nothing makes it wait, prepares, dispatches and publishes it; then the outcome,
-    // or the task when it waits. The write leaves the barrier when its outcome is given.
+    // The call of a write inside the barrier of the close (docs/design/write-path.md, "One write, and a
+    // group"): one hold of the lock that admits it and, when nothing makes it wait, prepares, dispatches and
+    // publishes it; then the outcome, or the task when it waits. The write leaves the barrier when its outcome
+    // is given.
     private ValueTask<LatticeWriteResult> Admit(
         in WriteSubmission submission,
         LatticeSession? session,
@@ -705,7 +510,7 @@ internal sealed class WriteCoordinator
                     large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
                     // Nothing refers to the record any more: no other thread saw it, and it was never
-                    // registered (see the class).
+                    // registered (docs/design/write-path.md, "What a write allocates").
                     write.ResetAfterItsCall();
                     _spare = write;
                 }
@@ -830,10 +635,10 @@ internal sealed class WriteCoordinator
 
         if (FindLastSharing(write) is { } last)
         {
-            // Two single writes of one entity keep its chain. A write batch, or a single write whose
-            // latest earlier write of its entity is a batch, waits for that one write (see the class, "One
-            // way to wait for another write").
-            // Why the write found has nothing behind it, and no cycle forms: docs/design/write-path.md.
+            // Two single writes of one entity keep its chain. A write batch, or a single write whose latest
+            // earlier write of its entity is a batch, waits for that one write (docs/design/write-path.md, "One
+            // way to wait for another write"). Why the write found has nothing behind it, and no cycle forms:
+            // docs/design/write-path.md.
             if (write.Members is not null || last.Members is not null)
             {
                 WaitForWrite(write, last);
@@ -865,7 +670,7 @@ internal sealed class WriteCoordinator
     // was admitted before it, has not completed and waited: prepared and unpublished, in a chain, deferred,
     // waiting for another write, or in a resolution; null when there is none. The write waits for it, so
     // every such wait goes to an earlier admission. Every such write is in the list of the writes
-    // admitted that waited (see the class, "The refusal"), and a write of the call that holds the lock
+    // admitted that waited (docs/design/write-path.md, "The refusal"), and a write of the call that holds the lock
     // is the only one not in it yet, so the list is searched, from the newest write admitted before this
     // one back. Nothing is looked at, and no key is hashed, when the list is empty, as in MemoryOnly
     // outside a resolution. The search is linear in the writes that wait, and so is WriteQueue.Remove in
@@ -888,7 +693,7 @@ internal sealed class WriteCoordinator
 
     // Under the lock: prepares the write, which has no earlier write of its entity that has not
     // completed, and puts it into the queue of the prepared writes; or ends it, makes it wait for the write
-    // that holds a value of a unique index, or begins its resolution (see the class, "The refusal").
+    // that holds a value of a unique index, or begins its resolution (docs/design/write-path.md, "The refusal").
     private void Prepare(PendingWrite write, ref Hold hold)
     {
         PreparationEnum preparation;
@@ -926,7 +731,7 @@ internal sealed class WriteCoordinator
         }
 
         // Once the write has all it needs, the standing reserves of the indexes it changes are topped up
-        // (see the class, "The refusal").
+        // (docs/design/write-path.md, "The refusal").
         if (TryQueue(write, prepared!, ref hold))
         {
             _changes.TopUp(prepared!.Changes);
@@ -954,8 +759,9 @@ internal sealed class WriteCoordinator
     }
 
     // Under the lock: the preparation of a write with the first two tries of a refusal of the arena
-    // (see the class), each through TryPrepare, which says what each ends with (PreparationEnum). Its token
-    // is honored at the end of each try the arena refused, with OperationCanceledException.
+    // (docs/design/write-path.md, "The refusal"), each through TryPrepare, which says what each ends with
+    // (PreparationEnum). Its token is honored at the end of each try the arena refused, with
+    // OperationCanceledException.
     private PreparationEnum TryPrepareTwice(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
         var preparation = TryPrepare(write, ref hold, out prepared, out refusal);
@@ -987,7 +793,7 @@ internal sealed class WriteCoordinator
 
     // Under the lock: one try of the preparation of the write (WriteExecutor.TryPrepare), which every
     // preparation passes through, so that a value of a unique index is decided in one place, where the
-    // writes prepared and not published are known (see the class, "A value of a unique index"): Prepared,
+    // writes prepared and not published are known (docs/design/write-path.md, "A value of a unique index"): Prepared,
     // with the prepared write; RefusedForMemory, with the refusal of the arena; DecidedByValue when the write
     // was refused for a value or waits for the write that holds one, a value a published root holds
     // (DecideTakenValue) or one a prepared write claims (WaitsForClaim). Inlined, so that a preparation
@@ -1015,14 +821,14 @@ internal sealed class WriteCoordinator
         catch (BudgetRefusedException exception)
         {
             prepared = null;
-            refusal = exception.WriteRejected();
+            refusal = WriteRejection.Of(exception.Limit);
             return PreparationEnum.RefusedForMemory;
         }
     }
 
     // Under the lock: reserves the estimate of an ordinary write, PerUnitBytes and PerMemberBytes and, for
-    // a partial update, the encoded length of its commands (docs/design/storage-and-maintenance.md, the
-    // memory budget). The members of a batch are charged by its builder and a forwarded write by its
+    // a partial update, the encoded length of its commands (docs/design/storage-and-maintenance.md,
+    // "The memory budget"). The members of a batch are charged by its builder and a forwarded write by its
     // request (ForwardedOrigin), so they reserve nothing here. False when the budget cannot hold it.
     private bool TryReserveEstimate(PendingWrite write)
     {
@@ -1031,13 +837,9 @@ internal sealed class WriteCoordinator
             return true;
         }
 
-        var estimate = BatchInputCharge.PerUnitBytes + BatchInputCharge.PerMemberBytes;
-        if (write.Update is { } update)
-        {
-            estimate += UpdateCommands.Length(write.Table.Layout.Structure, update.Commands);
-        }
-
-        if (!_retired.Budget.TryReserve(estimate))
+        var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
+        var estimate = BatchInputCharge.WriteBytes(commands);
+        if (!_budget.TryReserve(estimate))
         {
             return false;
         }
@@ -1079,7 +881,7 @@ internal sealed class WriteCoordinator
 
     // Under the lock: one try of the preparation of a write batch (WriteExecutor.TryPrepareBatch), with the
     // outcomes of TryPrepare for the batch as a whole: a value of a unique index is decided as for a single
-    // write, over the changes of all its members (see the class, "A value of a unique index").
+    // write, over the changes of all its members (docs/design/write-path.md, "A value of a unique index").
     private PreparationEnum TryPrepareBatch(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
         var reservation = _executor.TryPrepareBatch(write, out prepared, out refusal, out var taken, out var failing);
@@ -1192,8 +994,8 @@ internal sealed class WriteCoordinator
 
     // Under the lock: the write waits, holding nothing, for the one other write given, in the list of the
     // writes that wait for another write; it stays the head of the chain of its entity, and starts again from
-    // the beginning when that write completes (MarkCompleted). The wait ends (see the class, "One way to wait
-    // for another write").
+    // the beginning when that write completes (MarkCompleted). The wait ends (docs/design/write-path.md, "One
+    // way to wait for another write").
     private void WaitForWrite(PendingWrite write, PendingWrite holder)
     {
         write.Holder = holder;
@@ -1242,8 +1044,8 @@ internal sealed class WriteCoordinator
         };
     }
 
-    // Under the lock: the resolution of a write refused twice begins (see the class): step 1 while a
-    // write admitted before it has not completed, step 2 when it is the oldest.
+    // Under the lock: the resolution of a write refused twice begins (docs/design/write-path.md, "The
+    // refusal"): step 1 while a write admitted before it has not completed, step 2 when it is the oldest.
     private void BeginResolution(PendingWrite write, ref Hold hold)
     {
         // The write of the call that holds the lock enters the list of the writes that waited now: every
@@ -1398,8 +1200,8 @@ internal sealed class WriteCoordinator
         }
     }
 
-    // Step 3 of a resolution and its end (see the class), outside the lock until it takes it for the
-    // last try; for the write of the call that runs it when own is true.
+    // Step 3 of a resolution and its end (docs/design/write-path.md, "The refusal"), outside the lock until it
+    // takes it for the last try; for the write of the call that runs it when own is true.
     private Hold Resolve(PendingWrite write, bool own)
     {
         var hold = default(Hold);
@@ -1472,7 +1274,7 @@ internal sealed class WriteCoordinator
         {
             // The standing reserves of the indexes are never the reason of a refusal: every index gives
             // back what its pool holds above the lesser bound of the writes prepared, none now, and the write
-            // takes its own with no top-up (see the class).
+            // takes its own with no top-up (docs/design/write-path.md, "The refusal").
             _retired.Drain();
             _changes.GiveBackReserves();
 
@@ -1707,7 +1509,7 @@ internal sealed class WriteCoordinator
     }
 
     // Under the lock: a failure of the persistence step of the group, or of the publication of its write at
-    // the index published (see the class, "A fault"): the writes of the group from that index on are
+    // the index published (docs/design/write-path.md, "A fault"): the writes of the group from that index on are
     // IndeterminateOutcome, and every other write admitted ends with Unavailable, once it has released
     // what it held.
     private void FaultGroup(ulong firstSequence, int published, Exception failure, ref Hold hold)
@@ -1800,12 +1602,12 @@ internal sealed class WriteCoordinator
 
         if (write.Estimate != 0)
         {
-            _retired.Budget.Release(write.Estimate);
+            _budget.Release(write.Estimate);
             write.Estimate = 0;
         }
 
         // The end of the oldest write that waited makes the next one the oldest: when it waits in step 1
-        // of its resolution, it is resolved now (see the class, "The refusal").
+        // of its resolution, it is resolved now (docs/design/write-path.md, "The refusal").
         if (RemoveWaiter(write) is { State: PendingWriteStateEnum.WaitingForEarlier } oldest && !_faulted)
         {
             BecomeResolved(oldest, ref hold);
@@ -1872,7 +1674,7 @@ internal sealed class WriteCoordinator
     // After the lock: the outcome of a write another thread decided. Its session moves to its position,
     // which cannot fail for a session bound at admission (TryEnter), its call returns, and the write
     // leaves the barrier of the close last. A forwarded write has no call: its refusal is recorded as its
-    // reply here, and its success was recorded by the hold that published it (see the class, "Forwarded
+    // reply here, and its success was recorded by the hold that published it (docs/design/write-path.md, "Forwarded
     // writes"). The record is the source of the task of the call, which the caller may keep after its
     // outcome, so it lets go of the inputs of the write first, the roots of a batch among them (see the
     // class, "What a write allocates").

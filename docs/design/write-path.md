@@ -302,6 +302,310 @@ signals.
 The [session-consistency decision](../decisions/session-consistency.md) owns the
 guarantee exposed to the application.
 
+## Inside the coordinator
+
+How the coordinator of a master (`Engine/Writes/WriteCoordinator.cs`) and its executor
+(`Engine/Writes/WriteExecutor.cs`) make the path above, for a reader of the code. The head
+of each type keeps what it is for, what it guarantees and what protects its state; this
+section walks through it.
+
+### One write, and a group
+
+When the persistence step completes at once, as in MemoryOnly, a call takes the lock of the
+writes once. Under it the write is admitted, prepared in place (`WriteExecutor.TryPrepare`:
+lookup, condition, encoding, reservations), handed to the persistence step as a group of one
+(`IPersistence.CommitAsync`, called under the lock: it only takes the group) and, since that
+task is complete, published in the same hold. The call releases the lock and returns the
+result itself: no other thread touches the write.
+
+A group whose persistence step did not complete at once is in the persistence step until its
+task completes; the writes prepared meanwhile wait in the queue of the prepared writes, and
+their calls return their tasks. The thread on which the persistence step completes takes the
+lock, publishes the group in its order, gives its writes their outcomes, prepares the writes
+that can be prepared now, and hands the next group to the persistence step: at most
+`CommitGroup.MaxOperations` writes or `CommitGroup.MaxEncodedSize` bytes from the head of the
+queue, a larger write alone. Whoever holds the lock and finds no group in the persistence
+step and prepared writes in the queue hands them over before it releases the lock
+(`StartReadyAndCommit`): either a group is in the persistence step, whose completion will
+dispatch the queue, or the queue is empty when the lock is released. The writes of a group
+take consecutive positions from `CommitOutcome.FirstSequence`, in its order.
+
+### The order of writes to one entity
+
+A call takes its place in the order when it takes the lock: a call made after an earlier
+call returned its task takes the lock after it, and the earlier write was by then
+published, or prepared and in the queue or in the persistence step, or waiting in a chain,
+in the deferred list or in a resolution. The chain of an entity
+(`PendingWrite.EarlierOfEntity`, `LaterOfEntity`) holds the writes that wait behind its
+latest write, first in first out. The earlier writes are found in the list of the writes
+admitted that waited (`FindLastSharing`); when that list is empty, as in MemoryOnly except
+while the writes a resolution deferred are started, nothing is looked at and no key is
+hashed. Every way a write completes — published when its persistence step completes (the
+persistence step has no timeout yet), refused, cancelled, failed, or ended by a fault —
+starts the next write of its chain under the same lock (`AdvanceChain`). A write with a
+session takes its place when the wait for its position ends. It enters the barrier of the
+close before that wait, so that a close waits for it as for every write admitted; the
+close ends the wait first (`EngineDatabase.CloseAsync`, `PositionClock.Close`).
+
+### One way to wait for another write
+
+The one wait for another write (`PendingWriteStateEnum.WaitingForWrite`,
+`PendingWrite.Holder`), of a batch for the write it shares an entity with or of a write for
+the holder of a unique value, stands in the list of the writes that wait for another write,
+first in first out. The end of the write it waits for makes it ready (`MarkCompleted`,
+`ReleaseWaitersOf`), and it is started again from the beginning (`Start`).
+
+### A large write and the unfair lock
+
+A write holds the lock while its values are copied into the arena, so one write of a large
+entity holds every other write back for as long as its copy takes; reads are not held back.
+The lock is not fair: a caller that releases it and takes it again at once may pass a caller
+that waited. What is kept against the unfair hand-over is narrow: a write larger than
+`CommitGroup.MaxEncodedSize`, the bound above which a write forms a group alone, gives its
+processor up once (`Thread.Yield`) after its call released the lock, so that a caller the
+release woke can take the lock before the large caller takes it again for its next write. It
+makes that pass rarer and does not bound it; [what it costs](#what-it-costs) gives the
+measurements, and why a gate that hands the lock over first in first out is not used.
+
+### Cancellation
+
+The rule is in [mutation commands](../decisions/mutation-commands.md), "Cancellation at the
+commit boundary". Until its dispatch, the call of `IPersistence.CommitAsync` for its group,
+the token of a write is honored at every wait — chained, deferred, waiting for another
+write, prepared and in the queue, waiting in a resolution for the writes admitted before it,
+for the writes in flight or for the reads that hold retired memory — and when its
+preparation ends, also a preparation the arena refused. The cancellation of a write that
+waits in a list or in a resolution hands its withdrawal to the thread pool
+(`PendingWrite.Execute`, `Withdraw`), so that the thread that cancels never takes the lock
+of the writes: there the write leaves its list, gives back what it prepared, starts the
+next write of its chain, and its call ends in `OperationCanceledException`.
+
+The coordinator never makes a cancelled write run before that thread of the pool runs: a
+prepared write whose token is cancelled is withdrawn when a group is formed instead of
+being taken into it (`FormGroup`), as the work item would withdraw it, and a write that
+waited in a chain or in the deferred list is ended instead of being prepared when its turn
+comes (`Start`); either way the next write of its entity starts in the same hold, and the
+work item finds the write ended and does nothing. A write whose resolution waits for reads
+looks at its token in that wait itself. From the dispatch on the token is not looked at,
+and the call returns the real outcome.
+
+### The refusal
+
+The rule is in [write admission](../decisions/write-admission.md): a write is refused for
+memory only when it does not fit beside the stored data, never for memory other writes hold
+for a time or that is retired and not freed yet. A write the arena refuses has given back
+everything it prepared (`WriteExecutor.TryPrepare`); it frees what is retired and tries
+again. Refused again, it is resolved alone, holding nothing:
+
+1. It waits for every write admitted before it to complete (`WaitingForEarlier`). The writes
+   that concern it are those of the list of the writes admitted that waited
+   (`_oldestWaiter`, `PendingWrite.Older`): a write enters that list when its call leaves
+   the lock with the write not completed, and leaves it when it completes, so the list is in
+   the order of admission, and a write that completed in the hold of its call, which no
+   other write could wait for, never enters it. Meanwhile later writes go on as any write.
+   The end of the last write before it makes it the oldest and goes on to step 2
+   (`MarkCompleted`).
+2. It becomes the write being resolved (`_resolving`). From then on no write admitted after
+   it begins to be prepared: a later write whose entity has an earlier write that has not
+   completed waits in its chain as any write does, and every other later write waits in the
+   deferred list, first in first out. It waits while any write is prepared and not
+   published (`Resolving`): in the queue or in the group, all of them later than it,
+   prepared before it became the oldest. Each of them ends: a write that holds the lock
+   hands the queue over, and the persistence step completes. When none is left the wait
+   ends (end of `StartReadyAndCommit`).
+3. Then, on a thread of its own outside every lock — the thread of its call when it never
+   had to wait before, otherwise a thread of the pool (`EndResolution`) — it waits for the
+   reads then in progress that hold retired memory to leave the protection, frees what is
+   retired, and tries once more, with no other write holding prepared memory: every index
+   first gives back its standing reserve, and the write takes what its publication can
+   take, the lesser bound of the reservation, and no top-up.
+4. If the arena has room it goes on as any write; if not, it is refused with
+   `WriteRejected` and `Limit` `Memory`, has had no effect and never runs later, and every
+   pool is left at the lesser bound of the writes prepared, none: what an index took for it
+   went back to the arena with its withdrawal, not into its reserve. Either way the
+   resolution ends, and the deferred writes start at once, in their order.
+
+A write that is prepared otherwise tops the standing reserve of each index it changes up,
+once it has all it needs, as far as the arena gives (`Entities.ChangePublisher.TopUp`); a
+top-up that cannot be had is not a failure. So the reserves count against the memory limit
+and are never the reason of a refusal
+([ordered index](ordered-index.md#the-reservation), "The standing reserve").
+
+In MemoryOnly a write completes in the hold of its call, so a refused write is the oldest
+and nothing is prepared and unpublished, and the resolution is the plain one: free what is
+retired, wait for the reads that hold it, retry, refuse. The exception is the end of a
+resolution: the writes it deferred are prepared in one hold and published as one group, and
+one of them that the arena refuses there may find writes before it not completed and writes
+prepared beside it, and goes through steps 1 and 2 as in a database whose persistence step
+is busy. Only the oldest write is resolved, so two writes refused at the same time are
+resolved one after the other in the order of their admission.
+
+The wait is finite (exception X6): the writes admitted before it are finite and none of
+them waits for it; the writes it waits for in step 2 are finite, no later one begins, and
+each ends with its persistence step; a read leaves within a step; no write admitted later
+prolongs it. Its token ends it at any step, and the deferred writes then go on. The switch
+of the tests runs at the first wait of the resolution of a write, whichever it is
+(`ArmWaitSwitch`).
+
+### A value of a unique index
+
+The check against the published state is the publisher's, before anything is reserved
+(`Entities.ChangePublisher.TryReserve`). What the published state does not show, the writes
+prepared and not published, is decided by the coordinator in the one try every preparation
+passes through (`TryPrepare`), since only it knows them. A value held by a published root
+of another entity whose prepared write keeps it, or that has none, refuses the write with
+`UniqueConstraintViolation` and the name of the index, of two indexes the one declared
+first (`Violation`). A write that waits for the write that claims or frees its value
+([two writes to one entity](#two-writes-to-one-entity)) gives back its root, its handle and
+what it reserved first. The prepared writes are looked at only while prepared memory is
+held, so in MemoryOnly an ordinary write looks at none; each search is linear in them
+(`FindClaimant`, `FindWriteThatFrees`), as the search of the chain of an entity is. A write
+that does not fit the memory and would take a value held may end refused for memory, since
+its root is encoded before the check.
+
+A batch is submitted by `SubmitBatchAsync`, or by `Forward` for a batch a child forwarded.
+Its members are prepared by the path of a forwarded write, each root placed from the bytes
+the batch of the core encoded when the member was added, or the child sent
+(`WriteExecutor.TryPrepareBatch`); its entities are one set (`Entities.BatchEntities`), and
+a value it sets or frees is decided as for a single write, over the changes of all its
+members.
+
+### The waits before the dispatch, and how each ends
+
+- The wait for the position of its session has the timeout of the session and the token,
+  and the close ends it.
+- The wait for the lock of the writes is that of a lock: it ends when the holder releases
+  it, after work in memory alone.
+- The waits in a chain, in the deferred list, in the queue of the prepared writes and in
+  steps 1 and 2 of a resolution have no timeout and have the token; each ends when the
+  writes it waits for end.
+- The wait for another write has no timeout and has the token; it ends when that one write
+  completes, which waits for nothing that waits for it; a fault ends it (exception X6).
+- The wait for the reads that hold retired memory has no timeout and has the token; a read
+  leaves within one step (exception X6).
+
+### What a write allocates
+
+A write prepared and published in the hold of its call uses the record the coordinator
+keeps for the next write (`_spare`), which only the holder of the lock takes and gives back:
+no other thread and no registration ever saw it, so it serves again at once, and the call
+returns its result as a value. A write that waits keeps a record of its own, allocated then,
+with the value source of its task, and the collector takes it once nothing holds its task; a
+token that can be cancelled adds its registration. A persistence step that does not complete
+at once adds the task of its completion.
+
+A write batch adds, for its call, the array of its members (`BatchMember[]`), which holds
+the roots encoded when they were added, and the set of its entities
+(`Entities.BatchEntities`), outside the lock; for its preparation, once for the batch and
+used again by each try, the array of its changes (`PreparedWrite.BatchChanges`); and, only
+when a later write asks it while it is prepared, its sorted claims
+(`Entities.UniqueClaims`). A record lets go of all of them, and of the values of a single
+write, at the outcome of its write (`PendingWrite.LetGoOfInputs`): when it serves the next
+write (`ResetAfterItsCall`), when a resolution on the thread of the call ends the write
+(`Resolve`), and before an outcome another thread decided is given (`GiveOutcome`), since
+the caller may keep the task, whose source is the record, long after. So the managed copy of
+a root lasts from its `Add` to the outcome of its batch.
+
+### Children
+
+A master publishes every write while children are connected or loading; no write is refused
+or delayed because of a child. The capture of a child is registered in a hold of the lock of
+the writes (`Children.Capture`), and a write published in a later hold is appended to the
+tail of the children in the hold that publishes it, so a write is either published before
+the capture starts or delivered after it, whichever hold its preparation was in; the senders
+of the children are woken after the hold (`CarryOutDecisions`). A child admits no write
+there: it forwards its writes to its master (`Child.Forwarding.Forwarder`).
+
+### Forwarded writes
+
+The receiver of a child's connection submits each write the child forwarded, in the order it
+received them, without awaiting one before it submits the next
+(`Children.ChildConnection`, `Forward`), so a forwarded write takes its place among the
+writes of its entity as any write does. It has no token: a request received whole is a
+submitted write and runs although its child's connection ends. It brings the root the child
+sent instead of values (`ForwardedOrigin`), which the executor places when it prepares the
+write. It has no caller: its outcome is its reply, recorded for the child before the write
+leaves the barrier of the close, whatever the outcome — a success in the hold that
+publishes it, a refusal where its outcome is given, after the hold that decided it
+(`GiveOutcome`, `ReturnOwnOutcome`), or at once when it is refused before its admission. Why
+the child takes the reply before the transaction, `Delivery.RecordedReplies` says ("The
+order that matters"). So once the barrier has drained, every forwarded write admitted has
+its reply recorded, and nothing of one runs any more: no task of it is awaited. A write
+batch a child forwarded is one such write: its members bring their roots, slices of the
+request, and it is prepared, waits, is refused and is published as a batch of this master;
+its reply says Changed when a member changed an entity.
+
+### A fault
+
+A failure of the persistence step or of a publication faults the database: reads are refused
+from then on, a read that retries on the mark of the publication that failed gives up, and
+the waits for a position end (`EngineDatabase.Fault`). The writes of the group published
+before the failure get their results; the write whose publication failed and the writes of
+the group after it get `IndeterminateOutcome`, the first with the failure as its
+`InnerException`, and when the persistence step itself failed the whole group does; every
+other write admitted, one that waits for another write among them, gets `Unavailable` once
+it has released what it held. Every later write is `Unavailable`, and a close works.
+
+### What the executor does
+
+A preparation (`WriteExecutor.TryPrepare`) runs in the hold of the lock that checks its
+condition. Before it the set has checked the arguments and the core has validated the
+entity against the schema, text that is not well-formed and the bound of one value
+included.
+
+1. It looks the key up and checks the condition against what it finds: an expected
+   revision, then that an insert finds no entity and a replace finds one. What it finds is
+   the state every earlier write of the entity left, since no write of that entity is
+   prepared and unpublished when a write of it is prepared. A failed condition changes
+   nothing. A replace through another spelling of a key compared without case keeps the
+   stored one.
+2. It prepares what it publishes: an insert takes a new root entry; the values are encoded
+   into prepared blocks (`Storage.Roots.RootWriter`), whose slots the writer counts as it
+   allocates them, which is the encoded size of the write; then what its publication uses
+   is reserved (`Entities.ChangePublisher.TryReserve`): the nodes of the secondary indexes it
+   changes, room in the primary index for an insert, which may grow it, and for a replace
+   or a delete a place in the retired list, beside what the writes prepared before it and
+   not published yet reserved. Before any of it, the values the write sets or moves in
+   unique indexes are checked against the published state.
+
+A failure frees all of it. An entity has no size limit of its own; only the memory of the
+arena, the memory budget of the database, refuses one or the nodes of its indexes
+([write admission](../decisions/write-admission.md), "Configurable root-object size
+limit"): then `TryPrepare` returns `RefusedForMemory` with everything freed, and the
+coordinator decides what the write waits for before it tries again. A value of a unique
+index that a published root of another entity holds ends it as `KeyTaken`, with everything
+freed and the index and the root given back to the caller (`Entities.TakenValue`), and the
+coordinator decides whether the write is refused or waits.
+
+A write a child forwarded brings the root the child wrote, in the load format, instead of
+values (`ForwardedOrigin`). Its preparation places that root as a child places a root of its
+load (`Replication.Load.BlockImport`), for the lifetime it goes to; the receiver checked it
+as a child checks one, and that the key in it is the key of the request
+(`Children.ChildConnection`), so the check that placing repeats cannot fail. Its last
+mutation is the sequence the write is published at, as for every write. One case writes the
+root again from its values: a replace through another spelling of a String key compared
+without case, which keeps the spelling the entity was created with, as `KeepStoredKey` does
+for a write of values.
+
+A publication (`Publish`) of the writes of a group, in its order, after the persistence step,
+only installs what was prepared, as [above](#how-a-publication-is-made); after each write
+`RetiredMemory.AfterWrite` frees what no read can reach any more
+([deferred reclamation](arena-protocol.md#deferred-reclamation-16-november-2026)). While a
+child or a capture is registered (`Delivery.DeliveryTail.Retains`), each write is encoded for
+the children before its stores, from what it publishes — the root it prepared, the key it
+deletes, or only its position — and appended to the tail after them, in the order of the
+sequences; the senders of the children are woken once the lock is released
+(`DeliveryTail.Wake`). The copy is written into the blocks of the tail, under the lock, which
+allocates only when the tail takes a block it has no spare for. With no child and no capture
+nothing is encoded.
+
+A revision is the history, the root entry's `LastMutationSequence` and the number of the
+member of the batch that made it (`Entities.EntityTable.RevisionOf`; `BatchMember.NumberOf`).
+A position changes one entity, or the members of one batch, each with its own number, so the
+revision of one entity never satisfies a condition on another, and a recreated entity has a
+new one. `LatticeRevision` is two opaque 64-bit values, so this composition is internal and
+can change.
+
 ## What an application can rely on
 
 - **Order for one entity.** Writes to one entity are executed in the order their calls
@@ -359,6 +663,14 @@ Nothing here is invented for this database. One writer at a time under one lock 
 established embedded stores execute writes, and gathering the writes that arrive during
 a commit into the next commit is the group commit that database servers have used for
 decades.
+
+The coordinator follows published designs, taken as ideas and not as code: the single
+writer of LMDB, which runs every write under one writer mutex and checks its conditions
+against the current state (`libraries/liblmdb/mdb.c`, `mdb_txn_begin` and
+`mdb_txn_commit`), and the group commit of the commit pipeline of Pebble (`commit.go`: the
+order and the log record under one mutex, publication in order) and of PostgreSQL
+(`xlog.c`, `XLogFlush`: whoever finds the log free writes for everyone queued behind it),
+with the bounds of the write group of RocksDB (`db/write_thread.cc`).
 
 ## Words
 

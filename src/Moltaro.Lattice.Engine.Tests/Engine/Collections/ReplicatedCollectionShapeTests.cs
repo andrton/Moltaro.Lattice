@@ -1,5 +1,6 @@
 using System.Globalization;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -9,8 +10,8 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Collections;

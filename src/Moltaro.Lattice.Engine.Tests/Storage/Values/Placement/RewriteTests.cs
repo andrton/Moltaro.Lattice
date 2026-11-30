@@ -6,11 +6,10 @@ using Moltaro.Lattice.Storage.Values;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Placement;
 
 // An entity is written again as a new root, and the old root is freed with RootStorage.Free, which
-// frees the root block and every block it owns (brief of S05, Acceptance and "RootStorage.Free").
-// The counters show it: after the old root is freed the arena holds what the new root holds, and
-// after every root is freed it holds nothing. A value crosses the thresholds of its placement in
-// both directions, longer and shorter, and reads back equal each time. Free does not touch the
-// table of root entries.
+// frees the root block and every block it owns. The counters show it: after the old root is freed
+// the arena holds what the new root holds, and after every root is freed it holds nothing. A value
+// crosses the thresholds of its placement in both directions, longer and shorter, and reads back
+// equal each time. Free does not touch the table of root entries.
 public sealed class RewriteTests
 {
     // Lengths that climb through every placement and come back down.

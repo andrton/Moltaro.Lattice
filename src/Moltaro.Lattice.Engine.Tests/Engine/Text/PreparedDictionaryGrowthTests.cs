@@ -11,8 +11,8 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -76,7 +76,7 @@ public sealed class PreparedDictionaryGrowthTests
             var populated = UnderWrites(node, parts =>
             {
                 var texts = parts.Arena.Texts;
-                var slots = Backing<TextWriterSlots>(texts, "_slots");
+                var slots = texts.WriterSlots;
                 var buckets = new HashSet<(TextBucketSetEnum Set, int Bucket)>();
                 for (var reference = 1u; reference <= texts.Count; reference++)
                 {
@@ -330,7 +330,7 @@ public sealed class PreparedDictionaryGrowthTests
         await cleanup.CommitAsync().AsTask().WaitAsync(Bound);
         node.DrainRetired();
         var prior = node.Position;
-        var original = UnderWrites(node, parts => Backing<TextBucketSet>(parts.Arena.Texts, "_active"));
+        var original = UnderWrites(node, parts => parts.Arena.Texts.ActiveBuckets);
         Assert.True(original.Capacity > 64);
         var anchor = DistinctText(1);
         var anchorPage = PageOf(anchor);
@@ -360,7 +360,7 @@ public sealed class PreparedDictionaryGrowthTests
                 predecessor = many.CommitAsync(cancel.Token).AsTask();
                 await CountersWait.UntilAsync(node, counts => counts.QueuedWrites == 2 && counts.TextEntries == many.Count + 1,
                     "the first owner opened a replacement bucket layout");
-                Assert.True(UnderWrites(node, parts => Backing<TextBucketSet>(parts.Arena.Texts, "_active").Capacity) > original.Capacity);
+                Assert.True(UnderWrites(node, parts => parts.Arena.Texts.ActiveBuckets.Capacity) > original.Capacity);
             }
 
             var survivor = rows.InsertAsync(Depot(2L, shared)).AsTask();
@@ -402,7 +402,7 @@ public sealed class PreparedDictionaryGrowthTests
         {
             var texts = parts.Arena.Texts;
             var entries = texts.References();
-            var ordinals = Backing<TextWriterSlots>(texts, "_slots");
+            var ordinals = texts.WriterSlots;
             var encoded = Encoding.UTF8.GetBytes(shared);
             var offset = entries.FindIndex(entry => entry.Text.AsSpan().SequenceEqual(encoded));
             Assert.InRange(offset, 0, entries.Count - 1);

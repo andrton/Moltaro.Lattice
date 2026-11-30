@@ -108,7 +108,7 @@ public sealed class LatticeDatabaseOptionsTests
         AssertInvalid(MemoryOnlyMaster(readMemoryLimit: null, readTimeLimit: TimeSpan.FromTicks(-1)));
     }
 
-    // The memory budget of an instance (brief of Epic 1, sprint S09): unset by default, and refused by
+    // The memory budget of an instance (LatticeDatabaseOptions.MemoryLimit): unset by default, and refused by
     // Validate when it is set below one segment of the memory of the engine, 4 MiB.
     [Fact]
     public void Memory_limit_is_unset_by_default_and_any_value_of_at_least_4_MiB_is_valid()
@@ -130,7 +130,7 @@ public sealed class LatticeDatabaseOptionsTests
         AssertInvalid(MemoryOnlyMaster(memoryLimit: long.MinValue));
     }
 
-    // The open timeout (brief of Epic 1, sprint S10): 30 seconds by default, finite and positive, and
+    // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
     // checked by Validate for every role: a child waits for its master by it, and a master gives a
     // connecting node the same time to introduce itself.
     [Fact]
@@ -162,7 +162,7 @@ public sealed class LatticeDatabaseOptionsTests
         });
     }
 
-    // The form of an address (brief of Epic 1, sprint S12; the remarks of ListenUri and MasterUri): the
+    // The form of an address (the remarks of ListenUri and MasterUri): the
     // scheme lattice, a host and a port, and nothing else. Validate refuses every other form of a
     // ListenUri and of a MasterUri with InvalidConfiguration, and port 0 in a MasterUri, where the port is
     // the one the master listens at.

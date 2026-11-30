@@ -14,31 +14,24 @@ namespace Moltaro.Lattice.Engine.Entities;
 // the changes of one publication in three steps — the stores before the position
 // (PublishBeforePosition), then the position and the stores after it (PublishPositionAndAfter), which
 // the caller makes one after the other under one hold of the lock of the writes
-// (docs/design/write-path.md, "How a publication is made"). A master passes the one change of a write,
-// or none for a delete of a key that is absent; a child the changes of a transaction, or one root of its
-// load.
-//
-// The secondary indexes are kept here, for every change and every index of its entity type
-// (Indexes.SecondaryIndex), so that a master, a forwarded write, a root of a load and a transaction of a
-// child keep them alike. What a change does to each index is decided once, by the reservation, from the
-// two roots, which stay as they are until the change is published or given back, and recorded with the
-// change (PreparedChange.IndexChanges); the new entries go in before the stores of the root, the old ones
-// out after the position and before their root is retired. The callers keep the standing reserve of each
-// index (TopUp, GiveBackReserves). docs/design/ordered-index.md, "The entries of one write", "The
-// reservation" and "The standing reserve", says how and why.
+// (docs/design/write-path.md, "How a publication is made"). It keeps the secondary indexes for every
+// change, so that a master, a forwarded write, a root of a load and a transaction of a child keep them
+// alike. What a change does to each index is decided once, by the reservation, from the two roots, which
+// stay as they are until the change is published or given back, and recorded with the change
+// (PreparedChange.IndexChanges). The callers keep the standing reserve of each index (TopUp,
+// GiveBackReserves). docs/design/ordered-index.md, "The entries of one write", "The reservation" and "The
+// standing reserve", says how and why.
 //
 // What it guarantees. The stores are made in that order, each with release semantics (Volatile.Write), so a
 // read that sees one, by a load with acquire semantics, sees every store before it, the blocks the
 // preparation wrote included, and a read by key never returns a state at a position at which the master did
 // not have it. A publication obtains no native memory, grows no index, adds no root entry, allocates nothing
 // and does no I/O: every store goes to what the preparation took and reserved. It fails only for a defect;
-// the stores made stay, and the caller faults the database. A test of the engine fails the publication of
-// a write of a master between its two calls (Writes.WriteExecutor).
+// the stores made stay, and the caller faults the database.
 //
 // It holds no state of its own but the scratch of a reservation of several changes, which a reservation fills
-// and the next one writes over, and which a publication lets go when it is larger than KeptRoom; the values
-// and the handles of that scratch grow with the changes and are charged to the budget of the arena when
-// they grow (docs/design/storage-and-maintenance.md, the memory budget). What it
+// and the next one writes over, and which a publication lets go when it is larger than KeptRoom; it charges
+// the arrays of that scratch as docs/design/storage-and-maintenance.md, "The memory budget", says. What it
 // changes — the arena, the table of root entries, the primary and the secondary indexes of the tables of the
 // database, the position clock and the retired list — has one changing thread at a time, the holder of the
 // lock of the writes, and every member runs under that lock.
@@ -80,6 +73,11 @@ internal sealed class ChangePublisher
     private (int Place, ArenaAddress Root)[] _claims = [];
 
     private ulong[] _freed = [];
+
+    // For the tests of the engine: the scratch of the claims and of the freed values of a publication.
+    internal (int Place, ArenaAddress Root)[] ClaimScratch => _claims;
+
+    internal ulong[] FreedScratch => _freed;
 
     // What a test of the engine runs at the place of the next publication that passes it
     // (ArmPublicationSwitch), and the place; null when no test armed it, which is all a publication pays:

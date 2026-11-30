@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
@@ -52,7 +51,7 @@ public sealed class RetiredMemoryWorkerTests
         };
         await using var node = await EngineMaster.OpenAsync(Schema, inputs);
         observed = node;
-        var trimThreshold = 64 * Epochs(node).SlotCount;
+        var trimThreshold = 64 * node.Epochs.SlotCount;
         var roots = largeBacklog ? trimThreshold + 1 : 1;
         await InsertAsync(node, roots);
         node.DrainRetired();
@@ -115,7 +114,7 @@ public sealed class RetiredMemoryWorkerTests
         };
         await using var node = await EngineMaster.OpenAsync(Schema, inputs);
         var originalPosition = node.Position;
-        var places = 64 * Epochs(node).SlotCount + 1;
+        var places = 64 * node.Epochs.SlotCount + 1;
         var backed = await MaintenanceStep.RunAfterAdmissionAsync(node, parts =>
         {
             parts.Retired.Reserve(places);
@@ -277,14 +276,11 @@ public sealed class RetiredMemoryWorkerTests
 
     private static (int Count, int Capacity) QueueState(RetiredMemory memory)
     {
-        var queue = RetiredItems(memory);
+        var queue = memory.Items;
         return (queue.Count, queue.Capacity);
     }
 
     private static Task<(RetiredItem[] Items, long Bytes, int Handles)> RetirementAsync(EngineDatabase node) =>
         MaintenanceStep.RunAfterAdmissionAsync(node, parts =>
-            (ItemsOf(RetiredItems(parts.Retired)), parts.Arena.Counters.RetiredBytes, parts.Roots.Count));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_epochs")]
-    private static extern ref ReadEpochs Epochs(EngineDatabase node);
+            (ItemsOf(parts.Retired.Items), parts.Arena.Counters.RetiredBytes, parts.Roots.Count));
 }

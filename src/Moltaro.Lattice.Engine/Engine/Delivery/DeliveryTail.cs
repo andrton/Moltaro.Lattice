@@ -5,57 +5,29 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// The committed transactions a master holds for its children (brief of Epic 1, sprint S11; the planner's
-// decision of 17 November 2026 after the study, points 2 and 5; milestone contract, "Replication
-// transport and initial loading"): one shared tail, appended to in the order of the sequences, with one
-// cursor for each child, from the registration of its capture until its connection ends.
-//
-// Blocks. The bytes of the transactions (Replication.Transactions.TransactionFormat) are written one
-// after another into blocks of BlockSize bytes (DeliveryBlock), the form of the replication buffer of
-// Valkey that the study of S11 read: a transaction is written into the current block and continued in
-// the next one when it does not fit, except that one a block holds whole begins a block of its own when
-// the rest of the current one cannot hold it, so that it travels in as few frames as it would alone. A
-// block is in the large object heap, so the bytes waiting for an Applied are never copied by a
-// collection of the young generation, and a write allocates nothing for the tail while a released block
-// is there to be refilled: the tail keeps one spare, under the lock of the writes; any other block it
-// releases is let go of. A tail of one array for each transaction allocated two objects a write and had
-// its transactions copied by the collector (the measurements of 17 and 18 November 2026).
-//
-// Appending. A write that is published while a cursor is registered (Retains) is encoded in the hold of
-// the lock of the writes that publishes it, before its stores (Begin, then the bytes through this
-// IBufferWriter), and appended after them (Commit), so the tail has the order of the positions with no
-// other mechanism, and a capture registered in a hold of that lock (Subscribe) has every transaction
-// after its start in the tail, none before. Until Commit nothing of the transaction is visible: the end
-// of the current block and the link to a block taken for it are stored at Commit; a write that fails
-// before leaves bytes beyond the end, which the next transaction writes over. With no cursor registered
-// nothing is encoded or retained.
-//
-// Releasing. Every transaction up to the lowest position the cursors have acknowledged (Acknowledge) —
-// where a capture that has not ended counts at its start — is released: its bytes leave PendingBytes,
-// which is what was appended less what was released, so it counts the bytes of the transactions some
-// child has not applied, 0 once every child has applied everything and 0 with no child. The tail finds
-// them by whole blocks, each of which records the last transaction that ends in it, and by their headers
-// only inside the block that holds the lowest position, so that a release costs a step for each block it
-// passes and at most a block's worth of headers, however far a child lagged. A block is let go of once every
-// transaction with bytes in it is released and the sender of every cursor has moved past it
-// (DeliveryCursor.Block): a sender reads a block only while its cursor names it, and moves on only
-// forward, to the block the one it names links. So a block let go of is one no sender reads or will
-// read, and it is emptied then, its link to the next block included, so that it keeps no later block
-// reachable; that is why the spare can be refilled. A child that has gone takes its cursor with it
-// (Unsubscribe). Until S33 the tail has no bound: a child that applies nothing makes it grow, and a write
-// of the master is never refused or delayed because of it. The tail is managed memory outside the budget
-// of the instance.
+// The committed transactions a master holds for its children (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading"): one shared tail, appended to in the order of the sequences,
+// with one cursor for each child, from the registration of its capture until its connection ends. "The
+// tail of the children" there says how its blocks are filled, appended to and released.
 //
 // Who calls what. Every member but Wake and WaitForMoreAsync is called under the lock of the writes,
 // which protects the state of the tail; the senders of the children read the blocks without it
 // (DeliveryReader), and wait for more outside every lock (WaitForMoreAsync), woken by the writer after it
 // has released the lock (Wake).
+//
+// What it guarantees. The tail has the order of the positions, and a capture registered in a hold of the
+// lock of the writes (Subscribe) has every transaction after its start in the tail, none before. Nothing of
+// a transaction is visible until Commit. A block is let go of only once no sender reads it or will, and it
+// is emptied then, so that it keeps no later block reachable. A write allocates nothing for the tail while
+// the spare block is there to be refilled, and with no cursor registered nothing is encoded or retained.
+// The tail has no bound yet and is managed memory outside the budget of the instance: a write of the master
+// is never refused or delayed because of a child.
 internal sealed class DeliveryTail : IBufferWriter<byte>
 {
     // The bytes of a block: above the 85,000 bytes from which an array is in the large object heap, and
     // more than the largest span a transaction asks for at once, the payload of one block of the arena
-    // with the envelopes before it. Chosen by measurement against 256 KiB (following-children and
-    // readers-beside-child, 18 November 2026): with blocks of 256 KiB a master with children allocated
+    // with the envelopes before it. Chosen by measurement against 256 KiB (the scenarios following-children
+    // and readers-beside-child): with blocks of 256 KiB a master with children allocated
     // 184 to 285 bytes a write for 16 callers against 171 to 205 with 1 MiB, and beside 16 readers its
     // collections of gen1 rose to 135 to 177 a window against 0 to 3, as the tail took blocks it had no
     // spare for more often.
@@ -120,9 +92,19 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
     public long PendingBytes => _appendedBytes - _releasedBytes;
 
     // The physical capacity of the tail: the arrays of the blocks it holds, the spare included. It is
-    // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md, the memory
-    // budget).
+    // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md,
+    // "The memory budget").
     public long CapacityBytes => Volatile.Read(ref _capacityBytes);
+
+    // For the tests of the engine: the first block of the chain, the block taken for the transaction being
+    // written, the spare block, and the number of the registered cursors.
+    internal DeliveryBlock? FirstBlock => _first;
+
+    internal DeliveryBlock? TakenBlock => _taken;
+
+    internal DeliveryBlock? SpareBlock => _spare;
+
+    internal int CursorCount => _cursors.Count;
 
     // Begins the transaction of the sequence, whose effects take the bytes given: its bytes are written
     // through GetSpan and Advance, its header first, and appended by Commit.
@@ -285,7 +267,8 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         }
     }
 
-    // The transaction continues in a block taken for it (see the class).
+    // The transaction continues in a block taken for it (docs/design/milestone-1-engine-contract.md, "The tail
+    // of the children").
     private void Continue()
     {
         var next = Take();
@@ -319,8 +302,9 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         return block;
     }
 
-    // Releases every transaction up to the lowest position acknowledged and lets go of every block it
-    // empties that no sender reads (see the class), or of everything when no cursor is registered.
+    // Releases every transaction up to the lowest position acknowledged and lets go of every block it empties
+    // that no sender reads (docs/design/milestone-1-engine-contract.md, "The tail of the children"), or of
+    // everything when no cursor is registered.
     private void Release()
     {
         if (_current is null)
@@ -430,8 +414,9 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         }
     }
 
-    // The sequence and the length of the first transaction not released, from its header, which is in one
-    // block (see the class); false when every transaction appended is released.
+    // The sequence and the length of the first transaction not released, from its header, which is in one block
+    // (docs/design/milestone-1-engine-contract.md, "The tail of the children"); false when every transaction
+    // appended is released.
     private bool TryUnreleased(out ulong sequence, out long length)
     {
         if (_releasedAt == _released!.Used)

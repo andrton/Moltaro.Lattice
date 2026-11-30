@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.Tests;
 
-// Creates and opens a database of the engine, which the public contract runs on from Epic 1, sprint S12.
+// Creates and opens a database of the engine, which the public contract runs on.
 // Only the opening differs: after it a test uses the public interfaces and nothing else.
 internal static class TestDatabases
 {

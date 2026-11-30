@@ -4,18 +4,17 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Tests.Enumeration;
 
 // The read limits of the options of a database (LatticeDatabaseOptions.ReadMemoryLimit and
-// ReadTimeLimit), apart from what each limit counts (ReadMemoryLimitTests, ReadTimeLimitTests; brief of
-// Epic 1, sprint S08, "The limits of a read are options of the database only"); that Validate refuses
-// a limit that is set and not positive is stated by LatticeDatabaseOptionsTests:
+// ReadTimeLimit), apart from what each limit counts (ReadMemoryLimitTests, ReadTimeLimitTests). The
+// limits of a read are options of the database only: no read takes a limit of its own. That Validate
+// refuses a limit that is set and not positive is stated by LatticeDatabaseOptionsTests:
 // - A cancellation stays OperationCanceledException, never ReadLimitExceeded: before the first step,
 //   between two steps, and during the wait for the position of the session, also once that wait has
 //   lasted longer than the time limit; and at a step after a limit failed the pass, where the limit
-//   and the token have both been passed when the step looks (brief of S09, part 2, the second finding
-//   of the outside review it carries: a cancellation is reported before a limit is). Inside the wait of
-//   a step for a slot of the protection of reads and between the rounds of a step the tests of the
-//   engine state it (CancelledStepTests). The time limit is one that the step between the first two
-//   cases, which has to return its entity, reaches only if the machine holds it up for two seconds, and
-//   the wait for the position lasts a second longer than it (ReadTimes).
+//   and the token have both been passed when the step looks, since a cancellation is reported before a
+//   limit is. Inside the wait of a step for a slot of the protection of reads and between the rounds of
+//   a step the tests of the engine state it (CancelledStepTests). The time limit is one that the step
+//   between the first two cases, which has to return its entity, reaches only if the machine holds it
+//   up for two seconds, and the wait for the position lasts a second longer than it (ReadTimes).
 // - Without a limit an enumeration of any length runs to its end, also under limits as large as their
 //   types allow, from which a deadline has to be computed without overflow.
 public sealed class ReadLimitsTests

@@ -38,6 +38,9 @@ internal sealed class MasterLink : IDisposable
 {
     private readonly FrameConnection _connection;
 
+    // For the tests of the engine: the connection the frames are read from.
+    internal FrameConnection Connection => _connection;
+
     private readonly TimeSpan _openTimeout;
     private readonly MemoryBudget _budget;
 

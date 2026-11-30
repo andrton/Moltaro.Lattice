@@ -5,12 +5,13 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Layouts;
 
 // The fixed part lays out the fields in the order of their identities, not in the order the
-// descriptor declares them (brief of S05, "The fixed part"; milestone contract, "stable field-ID
-// order"). No member shows where a field lies, so the tests see it as far as they can: two entity
-// types with the same fields declared in another order have the same fixed size, and a root written
-// with the layout of one reads back the same values with the layout of the other. The second rests
-// on the contract of the schema: entity types with the same layout fingerprint are stored alike
-// (LatticeEntityType.LayoutFingerprint), and the order of declaration is not part of it.
+// descriptor declares them (docs/design/milestone-1-engine-contract.md, "Native layout and
+// allocation": "stable field-ID order"). No member shows where a field lies, so the tests see it as
+// far as they can: two entity types with the same fields declared in another order have the same
+// fixed size, and a root written with the layout of one reads back the same values with the layout of
+// the other. The second rests on the contract of the schema: entity types with the same layout
+// fingerprint are stored alike (LatticeEntityType.LayoutFingerprint), and the order of declaration is
+// not part of it.
 public sealed class FieldOrderTests
 {
     // Fields of several widths, nullable and not, with descriptors among them, so that two fields

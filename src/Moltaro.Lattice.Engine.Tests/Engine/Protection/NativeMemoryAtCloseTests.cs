@@ -4,14 +4,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// A close frees the arena, retired memory included, once the reads in progress have left (brief of
-// Epic 1, sprint S06, "States"; arena protocol, "Deferred reclamation, 16 November 2026": a close waits
-// for the reads in progress and frees everything retired). The database is opened with an allocator
-// that counts the native memory its arena obtains and returns (CountingNativeAllocator, exception X3),
-// so a test states what no counter of a closed database shows: once the close has completed, every
-// piece of native memory the database obtained was returned, exactly once. It holds for a close of a
-// database alone, for a close under reads, and for a close while a read holds memory that a replace
-// retired. Every wait is bounded.
+// A close frees the arena, retired memory included, once the reads in progress have left (the remarks of
+// ILatticeDatabase.CloseAsync; arena protocol, "Deferred reclamation, 16 November 2026": a close waits for
+// the reads in progress and frees everything retired). The database is opened with an allocator that counts
+// the native memory its arena obtains and returns (CountingNativeAllocator, exception X3), so a test states
+// what no counter of a closed database shows: once the close has completed, every piece of native memory
+// the database obtained was returned, exactly once. It holds for a close of a database alone, for a close
+// under reads, and for a close while a read holds memory that a replace retired. Every wait is bounded.
 public sealed class NativeMemoryAtCloseTests
 {
     private const int Readers = 4;

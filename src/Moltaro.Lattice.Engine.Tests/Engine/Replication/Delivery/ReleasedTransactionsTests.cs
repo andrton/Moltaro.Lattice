@@ -4,10 +4,9 @@ using Moltaro.Lattice.Replication.Transactions;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
-// What the tail retains does not grow with the number of transactions the master has written while a
-// child stays connected and applies them (milestone contract, "Replication transport and initial
-// loading": the master releases the tail up to the lowest position among its children; the planner's
-// decision of 17 November 2026 after the study of S11, point 5). The tail holds the bytes of the
+// What the tail retains does not grow with the number of transactions the master has written while a child
+// stays connected and applies them (milestone contract, "Replication transport and initial loading": the
+// master releases the tail up to the lowest position among its children). The tail holds the bytes of the
 // transactions in blocks of DeliveryTail.BlockSize; once every child has applied everything, nothing is
 // pending, and it may still hold the block it writes into and one released block to refill, and nothing
 // else.

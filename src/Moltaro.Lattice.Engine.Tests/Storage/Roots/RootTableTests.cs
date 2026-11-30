@@ -5,8 +5,8 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Roots;
 
-// The root table (milestone contract, "Native layout and allocation"; Q16, "Managed arrays of
-// structs for control entries"; brief of S04, "A current handle" and "A new entry"). The control
+// The root table (docs/design/milestone-1-engine-contract.md, "Native layout and allocation"; Q16 in
+// docs/decisions/physical-storage.md, "Managed arrays of structs for control entries"). The control
 // entries of the roots live in managed pages of 4,096 entries, and the table grows by adding a page
 // without copying an entry. A handle is current from the moment Add gives it out until it is
 // released: the entry of its slot has the handle's generation and the slot is neither free nor

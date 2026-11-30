@@ -224,7 +224,7 @@ internal static class RootValues
     }
 
     // The root of the values in the load format, after its envelope, written without the arena as a child
-    // writes the root of a write it forwards (Storage.Roots.RootWriter, "A root for a forwarded write"),
+    // writes the root of a write it forwards (docs/design/arena-protocol.md, "Writing a root"),
     // for a member of a write batch, which keeps it from its Add to its commit, when the write path places
     // it as it places a forwarded root (Writes.WriteExecutor). A root that fits one piece of a transfer is
     // one array of its exact length; a larger one is held in pieces (Replication.Load.TransferBuffer), so
@@ -245,7 +245,7 @@ internal static class RootValues
             if (length > TransferBuffer.PieceSize)
             {
                 // The builder of the batch charges the snapshot by its encoded length (the input of a
-                // batch, docs/design/storage-and-maintenance.md, the memory budget); the pieces keep it off
+                // batch, docs/design/storage-and-maintenance.md, "The memory budget"); the pieces keep it off
                 // the large object heap and hold a root of any size, and charge nothing of their own.
                 var pieces = new TransferBuffer();
 

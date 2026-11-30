@@ -32,6 +32,9 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // The operations in the order they were added: the first Count.
     private WriteBatchOperation[] _operations = [];
 
+    // For the tests of the engine: the whole array of the operations, beyond Count as well.
+    internal ReadOnlySpan<WriteBatchOperation> OperationArray => _operations;
+
     // The entities the batch already addresses, told apart as the schema compares their keys
     // (WriteBatchEntity). A key is normalized to the key type of its entity type before it is
     // added, so an integer key is one entity in whatever width it was given.
@@ -181,7 +184,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
         _identities.EnsureCapacity(Count + 1);
 
-        var estimate = length + BatchInputCharge.PerMemberBytes + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.PerUnitBytes : 0);
+        var estimate = length + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.UnitBytes(1) : BatchInputCharge.PerMemberBytes);
         if (!_charge.TryAdd(estimate))
         {
             ObjectDisposedException.ThrowIf(_executor.IsClosed, _executor);

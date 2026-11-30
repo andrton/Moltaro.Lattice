@@ -4,20 +4,20 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 
-// A preparation that fails releases everything it reserved, shown by the counters, and the instance
-// stays Ready (brief of Epic 1, sprint S09, Acceptance and the answer of the planner on the fault
-// points: shown by real failures of a preparation). Of the three the planner names, a refusal of the
-// arena is stated by RefusedWriteTests and a cancelled write by DispatchTests; this is the third, a
-// failure while the values are encoded. No value reaches the writer of the engine that it refuses
-// while it encodes: the validation of the core refuses every such value first (Entities.RootValues,
-// Storage.Roots.RootWriter). What fails there is the native allocator, met inside a Set… member of the
-// writer when the arena needs a new segment for a chunk of the value; its OutOfMemoryException passes
-// through after the member has freed what it took (Storage.Roots.RootWriter). The database is opened with an
-// allocator that can be made to fail its next request (CountingNativeAllocator, exception X3). A
-// replace of an entity that exists and an insert of a new one each fail so: the call ends in that
-// exception, the entity keeps its state or stays absent, the counters equal the tally after a drain,
-// no write is left among those admitted, the instance is Ready, and the same writes succeed once the
-// allocator works again.
+// A preparation that fails releases everything it reserved, shown by the counters, and the instance stays
+// Ready (docs/decisions/write-admission.md, "Master writes under memory pressure": partial preparation is
+// released and stored data and revisions are left unchanged); it is shown by real failures of a
+// preparation. Of the three such failures, a refusal of the arena is stated by RefusedWriteTests and a
+// cancelled write by DispatchTests; this is the third, a failure while the values are encoded. No value
+// reaches the writer of the engine that it refuses while it encodes: the validation of the core refuses
+// every such value first (Entities.RootValues, Storage.Roots.RootWriter). What fails there is the native
+// allocator, met inside a Set… member of the writer when the arena needs a new segment for a chunk of the
+// value; its OutOfMemoryException passes through after the member has freed what it took
+// (Storage.Roots.RootWriter). The database is opened with an allocator that can be made to fail its next
+// request (CountingNativeAllocator, exception X3). A replace of an entity that exists and an insert of a
+// new one each fail so: the call ends in that exception, the entity keeps its state or stays absent, the
+// counters equal the tally after a drain, no write is left among those admitted, the instance is Ready, and
+// the same writes succeed once the allocator works again.
 public sealed class FailedPreparationTests
 {
     private const int Chunked = 5 * 1024 * 1024;

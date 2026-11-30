@@ -4,11 +4,10 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// A write whose Dictionary text the database already holds finds its entry in the text table and
-// allocates nothing managed for it (brief of Epic 1, sprint S13, the planner's decision after the study,
-// points 3 and 10: the table is managed memory that writes use, and a hit is measured): a replace that
-// moves the field between two texts the database holds allocates no more managed memory than the same
-// replace of the same entity with the field Plain. A write allocates on its way through the write
+// A write whose Dictionary text the database already holds finds its entry in the text table and allocates
+// nothing managed for it (the table is managed memory that writes use, so what a hit costs is measured): a
+// replace that moves the field between two texts the database holds allocates no more managed memory than
+// the same replace of the same entity with the field Plain. A write allocates on its way through the write
 // coordinator, so the test does not state a number of bytes; it compares the two, as the test of a delete
 // by name does (DeleteByNameAllocationTests): each form is measured in many rounds after rounds that took
 // the one-time costs of its path, and the least of its rounds counts, so that what another thread of the

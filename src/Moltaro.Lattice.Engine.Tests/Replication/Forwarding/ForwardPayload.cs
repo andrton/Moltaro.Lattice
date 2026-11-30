@@ -6,17 +6,17 @@ using Moltaro.Lattice.TestSupport.Positions;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// The frames of a write forwarded through a child as the tests of Epic 1, sprint S12 assume them, apart
-// from the codec of the engine (Replication.ForwardEncoding): WriteRequest from a child to its master and
-// WriteReply from the master back. The implementer of S12 builds to these shapes. They follow the brief of
-// S12 (the planner's block of 15 November 2026, "Forwarding had no frames in the brief", and his decisions
-// of 18 November 2026, points 1, 3, 6, 7 and 13); where the brief leaves a shape open, the simplest is
-// chosen here, as S10 and S11 chose theirs: little-endian, a UInt64 for a sequence and a length, a UInt32
-// for a type id and a text length, one byte for a kind and for a mark of presence.
+// The frames of a write forwarded through a child as the tests assume them, apart from the codec of the
+// engine (Replication.ForwardEncoding): WriteRequest from a child to its master and WriteReply from the
+// master back. The engine builds to these shapes. They follow the rules of forwarding in
+// docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"; where those
+// leave a shape open, the simplest is chosen here, as for the frames of the load and of the stream:
+// little-endian, a UInt64 for a sequence and a length, a UInt32 for a type id and a text length, one byte
+// for a kind and for a mark of presence.
 //
 // The frames.
-// - FrameKindEnum.WriteRequest = 10 and FrameKindEnum.WriteReply = 11 (brief of S12), whose largest body
-//   is Protocol.MaxDataBody (WriteRequest, WriteReply below).
+// - FrameKindEnum.WriteRequest = 10 and FrameKindEnum.WriteReply = 11, whose largest body is
+//   Protocol.MaxDataBody (WriteRequest, WriteReply below).
 // - Every frame of a request carries the id of the request in FrameHeader.CorrelationId: ids start at 1
 //   on each connection and grow by one with each request the sender of the child takes, in that order;
 //   0 stays the load and the stream. Every frame of a reply carries the id of its request.
@@ -27,23 +27,22 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //   the receiver takes any cut. The frames of one request are not interleaved with those of another
 //   request, and Applied frames may pass between them; a reply may come anywhere in the stream of the
 //   master, also between the frames of a transaction.
-// - FrameKindEnum.Closed = 12 (decided at the review of S12, point 2; Closed below): from a master that
-//   closes in order, once per connection, after the replies and the tail it sends there and before the
-//   end of its sending side. It has no body: its payload is empty, so its frame is a header and the check,
-//   and its correlation id is 0. Every request of the connection not answered before it was not executed.
+// - FrameKindEnum.Closed = 12 (Closed below): from a master that closes in order, once per connection,
+//   after the replies and the tail it sends there and before the end of its sending side. It has no body:
+//   its payload is empty, so its frame is a header and the check, and its correlation id is 0. Every
+//   request of the connection not answered before it was not executed.
 //
 // The body of a request.
 // - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete, the values of Access.WriteKindEnum.
 // - The type id of its entity type (UInt32).
 // - The expected revision: 0, or 1 and the two UInt64 of LatticeRevision in the order it holds them.
 // - The minimum position: 0, or 1, its history (UInt64) and its sequence (UInt64).
-// - The key, in the form of the key of a Delete of S11 (Engine.Entities.EntityTable.WriteKey): an
+// - The key, in the form of the key of a Delete of the stream (Engine.Entities.EntityTable.WriteKey): an
 //   integer key as an Int64, a Guid key as its 16 bytes, a String key as the length of its UTF-8 (UInt32)
 //   and that UTF-8.
 // - Except for a Delete, which ends with its key: the length of the root (UInt64) and the root in the
-//   load format of S10 (decided after the study of S12, point 1), as a Blocks frame carries it — type id
-//   (UInt32), last mutation sequence (UInt64), which the child writes as 0, layout version (UInt32), root
-//   payload, values out of line.
+//   load format, as a Blocks frame carries it — type id (UInt32), last mutation sequence (UInt64),
+//   which the child writes as 0, layout version (UInt32), root payload, values out of line.
 //
 // The body of a reply.
 // - 0 and a result: its position, history (UInt64) and sequence (UInt64), and Changed (one byte, 0 or 1).
@@ -53,7 +52,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //   unique index (0, or 1 and the identity of the index, an Int32) of UniqueConstraintViolation.
 internal static class ForwardPayload
 {
-    // FrameKindEnum.WriteRequest and FrameKindEnum.WriteReply of the brief of S12.
+    // The frame kinds of a forwarded write, FrameKindEnum.WriteRequest and FrameKindEnum.WriteReply.
     public const FrameKindEnum WriteRequest = FrameKindEnum.WriteRequest;
 
     public const FrameKindEnum WriteReply = FrameKindEnum.WriteReply;

@@ -1,10 +1,10 @@
 namespace Moltaro.Lattice.Tests.TextPolicies;
 
-// A String field compared without case is stored from Epic 1, sprint S07, and like every text it is
-// read back exactly as it was written (Q04: the original text is kept in both comparisons): its case
-// is not changed, and two values that the comparison holds equal stay two values, in a UTF-8 and in a
-// UTF-16 database, through the class and by name. What the comparison decides, an index and a unique
-// index, comes with S14 and S16.
+// A String field compared without case is stored, and like every text it is read back exactly as it
+// was written (Q04: the original text is kept in both comparisons): its case is not changed, and two
+// values that the comparison holds equal stay two values, in a UTF-8 and in a UTF-16 database, through
+// the class and by name. What the comparison decides, an index and a unique index, is stated by the
+// tests of Indexes.
 public sealed class CaseInsensitiveFieldTests
 {
     [Theory]

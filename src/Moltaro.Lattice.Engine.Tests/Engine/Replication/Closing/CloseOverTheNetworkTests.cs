@@ -4,13 +4,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Closing;
 
-// The close of a database is one operation, and it now covers the network (brief of Epic 1, sprint S10,
-// the planner's block of 17 November 2026, point 7, and his decision after the study, point 6): a
-// master's close stops accepting, ends every connection and completes only when no task of it runs and
-// its port is free, so a new master opens on the same port right after the close of the first has
-// completed; a close and a dispose called together both complete only then. Each master here has a
-// loaded child, so that its close has a connection to end. A child whose master has closed keeps
-// serving its reads, and the close of a child returns all its native memory (CountingNativeAllocator).
+// The close of a database is one operation, and it covers the network (the remarks of
+// ILatticeDatabase.CloseAsync): a master's close stops accepting, ends every connection and completes only
+// when no task of it runs and its port is free, so a new master opens on the same port right after the
+// close of the first has completed; a close and a dispose called together both complete only then. Each
+// master here has a loaded child, so that its close has a connection to end. A child whose master has
+// closed keeps serving its reads, and the close of a child returns all its native memory
+// (CountingNativeAllocator).
 public sealed class CloseOverTheNetworkTests
 {
     [Fact]

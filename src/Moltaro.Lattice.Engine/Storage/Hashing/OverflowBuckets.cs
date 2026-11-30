@@ -12,40 +12,23 @@ namespace Moltaro.Lattice.Storage.Hashing;
 // The overflow buckets of one table of a primary index (IndexTable), apart from its main table, so that
 // they grow by themselves: the main table grows by the number of entries it holds, and the entries
 // of one hash that do not fit their bucket lengthen its chain of overflow buckets and nothing else.
-// Keys of one hash cannot be told apart by a larger main table, so a main table that doubled until its
-// overflow held every chain took 139 bytes an entry for composite keys whose hashes collided.
+// docs/design/milestone-1-engine-contract.md, "The hash table of the primary index", says why, and what
+// is taken from MallocFixedPageSize and what differs.
 //
-// What is taken from MallocFixedPageSize: buckets in pages of a fixed number, a page being a pinned
-// array whose first record starts on a line; an address of a bucket that is its page and its place in
-// the page; the address 0 kept for none; a counter of the buckets given out, from which the next one
-// is taken, and a new page added when the pages are used up. What differs:
-// - Pages are added by the writer before it publishes the writes that need them (Reserve, for as many
-//   buckets as the inserts prepared and not published yet may take), never on the path of a read, and
-//   Take refuses when Reserve has not made room: no path writes outside the pages. Tsavorite allocates
-//   the next page ahead and takes addresses with an interlocked add, because many threads take them.
-// - The number of buckets in a page is a sixteenth of the main buckets of the table, at least one, so
-//   that the overflow of a small table is small and that of a large one grows by large steps.
-//   Tsavorite's pages hold 2^16 records.
-// - The directory of pages grows by a copy that holds the same pages, published by one store;
-//   Tsavorite allocates its whole directory at once.
-// - A bucket is not freed alone: an emptied overflow bucket stays linked to its chain, whose next
-//   entries reuse it, and is let go of with its table when the table is replaced. Tsavorite has a
-//   free list.
-// - Each page and the directory are charged to the budget of the instance before they are
-//   allocated (docs/design/storage-and-maintenance.md, the memory budget); a page added for a write
-//   that is refused or cancelled stays with the table. A directory replaced by a larger copy keeps its
-//   charge until the reads that could hold it have left (MemoryBudget.ReleaseAfterReads).
+// What it guarantees. Pages are added by the writer before it publishes the writes that need them
+// (Reserve), never on the path of a read, and Take refuses when Reserve has not made room: no path
+// writes outside the pages. A bucket is not freed alone: an emptied overflow bucket stays linked to its
+// chain and is let go of with its table. Each page and the directory are charged as
+// docs/design/storage-and-maintenance.md, "The memory budget", says, a directory replaced by a larger
+// copy through MemoryBudget.ReleaseAfterReads.
 //
 // Who reads and writes. Only the thread that holds the lock of the writes (Engine.Writes.WriteExecutor)
-// takes buckets and adds pages. A reader inside the protection of reads reaches a bucket in one of two ways, and each goes
-// through a load with acquire semantics of a store with release semantics that comes after the page,
-// and after the directory that holds it, were stored (the .NET memory model, not that of x64):
-// - by key, through a link it read (IndexTable.Add publishes the link after the bucket);
-// - by an enumeration step, through Taken, the count of the buckets given out, which Take advances by
-//   a store with release semantics after the page was added (Reserve comes before Take).
-// The reader reads the directory after that load, by Read, and finds the page in it. The words of a
-// bucket are read with acquire semantics as well, each pairing with the store that published it
-// (IndexTable.Add); a word the reader sees as 0 is an empty word.
+// takes buckets and adds pages. A reader inside the protection of reads reaches a bucket by key, through
+// a link it read, or by an enumeration step, through Taken; each goes through a load with acquire
+// semantics of a store with release semantics that comes after the page, and after the directory that
+// holds it, were stored (the .NET memory model, not that of x64). The words of a bucket are read with
+// acquire semantics as well, each pairing with the store that published it (IndexTable.Add); a word the
+// reader sees as 0 is an empty word.
 internal sealed class OverflowBuckets
 {
     private const int LineBytes = 64;

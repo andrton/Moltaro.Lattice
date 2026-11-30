@@ -4,11 +4,11 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Text;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
-using InstanceMemoryBudget = Moltaro.Lattice.Storage.Budgeting.MemoryBudget;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
@@ -225,7 +225,7 @@ public sealed class TextMetadataMigrationTests
     private static IEnumerable<string> Colliding(string encoding)
     {
         var codec = TextTally.EncodingOf(encoding);
-        var shape = new IndexTable(12, 0, new InstanceMemoryBudget());
+        var shape = new IndexTable(12, 0, new MemoryBudget());
         var produced = 0;
         for (var n = 0; produced < ChainSize; n++)
         {

@@ -5,10 +5,8 @@ namespace Moltaro.Lattice.Storage.Text;
 
 // Heads are paged, so a new table is started without allocating its whole
 // capacity. Writes owns both sets and their links, including page removal.
-// The heads of each page are charged to the budget before the page is made
-// and released when it is dropped; a page emptied by a preparation that was
-// refused or cancelled stays, for the next write (docs/design/storage-and-
-// maintenance.md, the memory budget).
+// The heads of each page are charged as docs/design/storage-and-maintenance.md,
+// "The memory budget", says.
 internal sealed class TextBucketSet(int capacity, uint tag, MemoryBudget budget)
 {
     private const int PageSize = 64;

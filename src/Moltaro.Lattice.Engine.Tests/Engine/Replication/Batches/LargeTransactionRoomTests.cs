@@ -63,11 +63,11 @@ public sealed class LargeTransactionRoomTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static List<WeakReference> WatchRoom(EngineDatabase child)
     {
-        var changes = FieldOf(FieldOf(child, "_follower"), "_changes");
+        var changes = child.Follower!.Changes;
         var watched = new List<WeakReference>();
         var largest = 0;
 
-        foreach (var structure in new[] { FieldOf(changes, "_prepared"), FieldOf(FieldOf(changes, "_keys"), "_keys") })
+        foreach (var structure in new object[] { changes.Prepared!, changes.Keys!.Set })
         {
             foreach (var field in structure.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
             {
@@ -83,9 +83,6 @@ public sealed class LargeTransactionRoomTests
 
         return watched;
     }
-
-    private static object FieldOf(object instance, string name) =>
-        instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
 
     // The arrays still alive after a full collection.
     private static int Collect(List<WeakReference> room)

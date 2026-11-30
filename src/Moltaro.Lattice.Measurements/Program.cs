@@ -2,8 +2,15 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Measurements.Manifests;
-using Moltaro.Lattice.Measurements.Scenarios;
+using Moltaro.Lattice.Measurements.Scenarios.Children;
+using Moltaro.Lattice.Measurements.Scenarios.Collections;
+using Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
+using Moltaro.Lattice.Measurements.Scenarios.Footprint;
+using Moltaro.Lattice.Measurements.Scenarios.Indexes;
+using Moltaro.Lattice.Measurements.Scenarios.Reads;
+using Moltaro.Lattice.Measurements.Scenarios.Remote;
 using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
+using Moltaro.Lattice.Measurements.Scenarios.Writes;
 
 // The measurement program of the engine (docs/work/epic-1/test-lanes.md). It is started by
 // hand, from src, with the name of a scenario and the name of the manifest the run is made under:

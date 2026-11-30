@@ -9,8 +9,8 @@ namespace Moltaro.Lattice.Engine.Tests.Storage.Values;
 // at the bound of one block. The entity type has the key Id, an Int64 of identity 1; the fields a
 // test gives, written as ItemSchema writes them, with identities below 1000; and filler fields,
 // none of them nullable: decimals Decimal fields and bytes UInt8 fields, with identities from 1000.
-// By the formula of the brief of S05 its fixed part is therefore 32 + 8 + 16 × decimals + bytes,
-// plus what the given fields take.
+// By the formula of the fixed part (Layouts/FixedSizeTests) its fixed part is therefore
+// 32 + 8 + 16 × decimals + bytes, plus what the given fields take.
 internal static class WideSchema
 {
     public static LatticeSchema Compile(string entityTypeName, int decimals, int bytes, string fields = "")

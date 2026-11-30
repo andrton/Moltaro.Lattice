@@ -6,9 +6,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
-// An enumeration holds no gate and no claim between two steps, and nothing of the protection of
-// reads: each step enters it and leaves it (brief of Epic 1, sprint S08, "Nothing is held between two
-// steps"; arena protocol, "Deferred reclamation, 16 November 2026"). So:
+// An enumeration holds no gate and no claim between two steps, and nothing of the protection of reads: each
+// step enters it and leaves it (docs/design/arena-protocol.md, "Deferred reclamation, 16 November 2026").
+// So:
 // - An enumeration abandoned halfway without being disposed leaves nothing behind: once its entities
 //   are deleted, after a drain the table of root entries holds none of them, nothing is retired,
 //   neither in the arena nor of the primary index, which grew while the enumeration stood, and the

@@ -6,8 +6,8 @@ using Moltaro.Lattice.Storage.Text;
 namespace Moltaro.Lattice.Engine;
 
 // The headroom of an instance: the small fixed bookkeeping that the budget does not charge object
-// by object — the owner objects of the structures, weak references, fixed directories, the headers
-// of each entity type and each index (docs/design/storage-and-maintenance.md, the memory budget).
+// by object — the fixed owner objects of the structures, weak references, fixed directories, the headers
+// of each entity type and each index (docs/design/storage-and-maintenance.md, "The memory budget").
 // It is computed from the schema and the options when the parts of the database are made and
 // reserved once: at open on a master, when the schema arrives with the load on a child. Objects
 // whose number grows with what the application submits are not in it; they are charged as batch

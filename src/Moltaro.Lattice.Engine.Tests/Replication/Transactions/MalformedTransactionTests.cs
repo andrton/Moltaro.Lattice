@@ -10,16 +10,16 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Transactions;
 
 // A transaction a child receives is checked by the check of its frames, its announced length, the number
 // of effects it states and its sequence, which follows the one before, and what its effects carry is
-// checked before it is used
-// (brief of Epic 1, sprint S11, Acceptance: the encoding "refuses malformed input"; decided after the
-// study, point 6). The root of a Write carries the sequence of its transaction as its last mutation, and
-// one that carries an earlier or a later sequence is malformed (the coordinator's decision of 17 November
-// 2026). A transaction names each key once, the key of a Write is well-formed text as the key of a Delete
-// is, and the key of a Delete is a key of its entity type (review round 1 of S11). A malformed transaction
+// checked before it is used: the encoding refuses malformed input
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading";
+// docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database"). The root of a
+// Write carries the sequence of its transaction as its last mutation, and one that carries an earlier or a
+// later sequence is malformed. A transaction names each key once, the key of a Write is well-formed text
+// as the key of a Delete is, and the key of a Delete is a key of its entity type. A malformed transaction
 // is refused whole: nothing of it is applied, also not a valid effect before the one that is not, and
-// nothing after it either, since the child cannot apply a later transaction without it. The child ends
-// its connection, as for a frame that is not valid (S10), and keeps serving its reads at the position it
-// had, Ready: it stops following, as it does when its arena cannot hold a change.
+// nothing after it either, since the child cannot apply a later transaction without it. The child ends its
+// connection, as for a frame that is not valid (DamagedFrameTests), and keeps serving its reads at the
+// position it had, Ready: it stops following, as it does when its arena cannot hold a change.
 //
 // The master is real and holds one root the test can find in a frame (MarkedRoot); the child loads it
 // and is Ready. A relay (FrameRelay) changes the first transaction the master sends after that — in the

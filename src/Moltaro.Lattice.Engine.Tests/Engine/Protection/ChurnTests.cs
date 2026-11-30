@@ -3,10 +3,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// Reads by key while few entities are replaced, deleted and created again, so that readers and
-// writers meet on the same roots and the entries of deleted roots are given to other keys (milestone
-// contract, "Reader protection, publication and compaction"; arena protocol, "Lock and lifetime
-// order"; brief of Epic 1, sprint S08, the guarantees that do not move):
+// Reads by key while few entities are replaced, deleted and created again, so that readers and writers meet
+// on the same roots and the entries of deleted roots are given to other keys (milestone contract, "Reader
+// protection, publication and compaction"; arena protocol, "Lock and lifetime order" and "Deferred
+// reclamation, 16 November 2026"):
 // - A read is coherent: it returns one written state, never a mix of two writes and never memory that
 //   was freed or reused, whether a value lies in the fixed part, inline, in a block of its own or in
 //   a chunk.
@@ -17,16 +17,16 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 //   moment of the read. Every write of a key has an index, and the state after it is the entity
 //   with that number or, after a delete, absence. A read that started after write b had returned and
 //   ended before write a + 1 started returns the state after one of the writes b to a.
-// - Once every write has returned, the entities are deleted and a drain has found no read in
-//   progress, nothing is left: no live byte, no prepared or retired block, no retired table of the
-//   index and no root entry (EngineCounters; brief of S08, "Counters and the drain, part 1").
-// It holds for an Int64 key and for a String key, which the index compares with the text in the
-// root, and with 1, 2, 4 and 16 writing callers, which the write coordinator serves at once (brief of
-// Epic 1, sprint S09, "Measured": reads beside 1, 4 and 16 callers). Readers read through the class and
-// by name, on threads of their own, until the writes are done; each writer writes keys of its own, at
-// least four keys in all, a fixed number of times, on a thread of its own as well (OwnThread), since a
-// write that completes at once never gives its thread back. Nothing sleeps, and every read is checked
-// on its own, so what the test asserts does not depend on how the threads interleave.
+// - Once every write has returned, the entities are deleted and a drain has found no read in progress,
+//   nothing is left: no live byte, no prepared or retired block, no retired table of the index and no root
+//   entry (EngineCounters; arena protocol, "Deferred reclamation, 16 November 2026").
+// It holds for an Int64 key and for a String key, which the index compares with the text in the root, and
+// with 1, 2, 4 and 16 writing callers, which the write coordinator serves at once, the counts of callers
+// beside which reads are measured as well. Readers read through the class and by name, on threads of their
+// own, until the writes are done; each writer writes keys of its own, at least four keys in all, a fixed
+// number of times, on a thread of its own as well (OwnThread), since a write that completes at once never
+// gives its thread back. Nothing sleeps, and every read is checked on its own, so what the test asserts
+// does not depend on how the threads interleave.
 public sealed class ChurnTests
 {
     // The writes of all keys after their first inserts, in cycles of four for each key: replace,

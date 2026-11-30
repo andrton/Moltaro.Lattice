@@ -16,52 +16,25 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // What a master does with the writes one child forwards: it puts each request together from its frames,
 // checks it, and submits it to its write path, in the order the requests arrive and without awaiting one
-// before it submits the next (Writes.WriteCoordinator, "Forwarded writes"). Every frame of the child goes
+// before it submits the next (docs/design/write-path.md, "Forwarded writes"). Every frame of the child goes
 // through the receiver of its connection (ChildConnection), and so do the requests, one at a time.
+// docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is checked,
+// how a request is answered and what it charges.
 //
-// What is checked, before anything of a request is used. The correlation id of each request is the one
-// after the id of the request before, from 1: 0 stays the load and the stream, and an id given again would
-// be one still in flight. The frames of a request (MessageAssembler). Its body (ForwardEncoding): a kind
-// of write, no expected revision for an insert, an entity type the engine stores, a key of that type, and
-// for an insert, a replace or an upsert a root of its entity type and a last mutation of 0, which passes
-// the check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and whose key
-// is the key of the request, the text of a String key code unit for code unit. A write batch (ForwardEncoding,
-// from the wire format 5) is checked member by member in the same way, and as a whole: a count of members its
-// body can hold, no entity named by two members (Entities.PublicationKeys), nothing after its last member; it
-// is submitted as one write once every member has passed (Writes.WriteCoordinator, "A write batch"). That and
-// the conditions of the write path are everything the master checks again: the values of the root were
-// validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
-// master's in a load (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database").
-// A request that fails a check is a defect of the peer: nothing of it is executed, and the connection ends
-// (ValidationFailed).
+// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
+// of the writes for as long as one write takes in memory and waits for nothing else, except a forwarded write
+// the arena refused twice with nothing admitted before it, whose wait for the reads that hold retired memory
+// runs on this task without a token (docs/design/write-path.md, "The refusal", step 3; exception X6); the
+// later frames of that child wait meanwhile.
 //
-// The one answer without a check of the body: a request announced longer than the memory limit of the
-// master is refused at its first frame with WriteRejected and Limit Memory, its other frames are dropped
-// as they come, and the connection goes on. For every other request the bytes taken grow with the bytes
-// received, never with the length announced.
-//
-// The answers. The write path records the outcome of every forwarded write as its reply before the write
-// leaves the barrier of the close (Writes.WriteCoordinator, "Forwarded writes"): a success by the hold that
-// publishes it, before its transaction (Writes.WriteExecutor), a refusal where its outcome is given
-// (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the connection sends
-// them (Delivery.RecordedReplies). A request received whole is a submitted write: it runs although the
-// connection ends, and its reply is dropped then; an incomplete request is dropped.
-//
-// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the
-// lock of the writes for as long as one write takes in memory, and waits for nothing else, except on one
-// path: a forwarded write the arena refused twice with nothing admitted before it to wait for is resolved
-// on the thread of its call, this task (Writes.WriteCoordinator, "The refusal", step 3), which waits there
-// without a token for the reads that hold retired memory; a read leaves within one step (exception X6).
-// Until then the Applied and the later requests of that child wait as well. So they wait while a batch is
-// checked, every root of it on this task, and prepared and published in one hold of the lock of the writes.
-//
-// Memory. The pieces a request is received in and the import that checks its roots are buffers of the
-// connection, charged to the budget of the master (MessageAssembler, Replication.Load.BlockImport). A whole
-// request reserves its estimate when its handling starts, before its roots are checked: PerUnitBytes, the
-// base of a write unit, PerMemberBytes for each member and the encoded length of the commands of each
-// update. A request the budget cannot hold, its estimate or anything its check takes, is refused with
-// WriteRejected and Memory as its reply, and the connection goes on. The charge of its pieces and its estimate pass to its record (Writes.ForwardedOrigin),
-// which releases them when the write ends (docs/design/storage-and-maintenance.md, the memory budget).
+// What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
+// a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
+// root are not validated again (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one
+// database"). The bytes taken for a request grow with the bytes received, never with the length announced. A
+// request received whole is a submitted write: it runs although the connection ends. Its pieces and its
+// estimate are charged as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge
+// passes to its record (Writes.ForwardedOrigin), which releases it when the write ends; a request the budget
+// cannot hold is refused with WriteRejected and Memory as its reply, and the connection goes on.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -101,7 +74,8 @@ internal sealed class RequestReceiver : IDisposable
         _import.Dispose();
     }
 
-    // Takes one WriteRequest frame (see the class). ValidationFailed for a request that is not valid.
+    // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
+    // master"). ValidationFailed for a request that is not valid.
     public void Accept(in ReceivedFrame frame)
     {
         if (!_requests.InProgress)
@@ -136,6 +110,12 @@ internal sealed class RequestReceiver : IDisposable
                 {
                     Submit(correlationId, body, ref charged);
                 }
+                catch (BudgetRefusedException exception)
+                {
+                    // The catch covers the whole of Submit, in which only the checks of a root (RootOf) refuse
+                    // by memory: a root of the request that the budget cannot hold.
+                    Refuse(correlationId, exception.Limit);
+                }
                 finally
                 {
                     // A request that did not reach its record, refused or not valid, keeps no charge.
@@ -146,8 +126,8 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
-    // Checks the request and submits it (see the class). The charge given passes to the record of the
-    // write, and is 0 then.
+    // Checks the request and submits it (docs/design/milestone-1-engine-contract.md, "The requests of a child
+    // on the master"). The charge given passes to the record of the write, and is 0 then.
     private void Submit(ulong correlationId, ReadOnlySequence<byte> body, ref long charged)
     {
         var reader = new SequenceReader<byte>(body);
@@ -164,23 +144,13 @@ internal sealed class RequestReceiver : IDisposable
         var key = table.Keys.ReadKey(ref reader);
         var update = UpdateOf(table, request.Kind, ref reader);
 
-        var estimate = BatchInputCharge.PerUnitBytes + BatchInputCharge.PerMemberBytes +
-            (update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands));
+        var estimate = BatchInputCharge.WriteBytes(update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands));
         if (!TryReserve(correlationId, estimate, ref charged))
         {
             return;
         }
 
-        ReadOnlySequence<byte> root;
-        try
-        {
-            root = update is null ? RootOf(table, request, key, ref reader) : default;
-        }
-        catch (BudgetRefusedException exception)
-        {
-            Refuse(correlationId, exception);
-            return;
-        }
+        var root = update is null ? RootOf(table, request, key, ref reader) : default;
 
         ForwardEncoding.ExpectEnd(reader);
 
@@ -195,7 +165,7 @@ internal sealed class RequestReceiver : IDisposable
     {
         if (!_writes.Budget.TryReserve(estimate))
         {
-            Refuse(correlationId, new BudgetRefusedException(LatticeLimitEnum.Memory));
+            Refuse(correlationId, LatticeLimitEnum.Memory);
             return false;
         }
 
@@ -204,8 +174,8 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // The reply of a request the budget of the master cannot hold.
-    private void Refuse(ulong correlationId, BudgetRefusedException refusal) =>
-        _replies.Refuse(correlationId, refusal.WriteRejected(), indexId: null);
+    private void Refuse(ulong correlationId, LatticeLimitEnum limit) =>
+        _replies.Refuse(correlationId, WriteRejection.Of(limit), indexId: null);
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.
@@ -215,14 +185,14 @@ internal sealed class RequestReceiver : IDisposable
 
         // The estimate of the members when the handling starts; the encoded commands of the updates are
         // added as each is read, before the root of the next member is checked.
-        if (!TryReserve(correlationId, BatchInputCharge.PerUnitBytes + (count * BatchInputCharge.PerMemberBytes), ref charged))
+        if (!TryReserve(correlationId, BatchInputCharge.UnitBytes(count), ref charged))
         {
             return;
         }
 
         var members = new BatchMember[count];
         var entityTypes = new LatticeEntityType[count];
-        var keys = PublicationKeys.OfBatch(count);
+        var keys = new BatchEntities(count);
         var commands = 0L;
 
         for (var place = 0; place < count; place++)
@@ -241,15 +211,7 @@ internal sealed class RequestReceiver : IDisposable
             }
             else
             {
-                try
-                {
-                    root = RootOf(table, member, key, ref reader);
-                }
-                catch (BudgetRefusedException exception)
-                {
-                    Refuse(correlationId, exception);
-                    return;
-                }
+                root = RootOf(table, member, key, ref reader);
             }
 
             commands += update?.Commands.Length ?? 0;

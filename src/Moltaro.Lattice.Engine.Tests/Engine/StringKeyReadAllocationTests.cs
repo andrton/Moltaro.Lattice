@@ -4,7 +4,7 @@ using Moltaro.Lattice.TestSupport.Text;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// Asserted (brief of Epic 1, sprint S07, Measured): a read by a String key allocates the returned copy
+// Asserted: a read by a String key allocates the returned copy
 // and nothing else, with either comparison, in a UTF-8 and in a UTF-16 database, after a first read
 // with a key of that length, which may reserve the workspace of the comparison. So comparing a key
 // allocates nothing that outlives the read: neither a string of the stored key nor one of the key
@@ -87,7 +87,7 @@ public sealed class StringKeyReadAllocationTests
         var expected = Measure(() => new LatticeRecord(notes.EntityType)) + Measure(() => new string(' ', length)) + Measure(() => new string(' ', Body.Length));
 
         // The first reads with a key of this length, given as a string and as an object the caller
-        // holds (brief of S09, part 2, the third of the findings of the outside review it carries).
+        // holds.
         object held = key;
         _ = notes.Get(key);
         _ = notes.TryGet(key, out _, out _);

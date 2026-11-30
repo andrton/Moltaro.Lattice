@@ -555,7 +555,7 @@ public sealed class FixedRootRelocationTests
         var observed = (Count: 0, Capacity: 0);
         Assert.True(database.TryRunMaintenanceStep(parts =>
         {
-            var queue = RetiredItems(parts.Retired);
+            var queue = parts.Retired.Items;
             observed = (queue.Count, queue.Capacity);
         }));
         return observed;
@@ -612,12 +612,9 @@ public sealed class FixedRootRelocationTests
         Assert.Equal(CheckOf(location.Key), view["Check"].Get<long>());
         Assert.True(view["Pad0"].IsNull);
         Assert.True(Unsafe.AreSame(
-            ref MemoryMarshal.GetReference(ViewRow(ref view).Bytes),
+            ref MemoryMarshal.GetReference(view.Row.Bytes),
             ref MemoryMarshal.GetReference(location.Arena.Payload(location.Address))));
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_row")]
-    private static extern ref ViewRecord ViewRow(ref LatticeRecordView view);
 
     private static LatticeRevision ExpectRecord(ILatticeSet set, long key, long? check = null)
     {

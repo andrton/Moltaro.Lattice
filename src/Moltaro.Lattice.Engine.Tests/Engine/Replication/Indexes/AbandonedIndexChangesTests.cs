@@ -1,11 +1,12 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Roots;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Indexes;

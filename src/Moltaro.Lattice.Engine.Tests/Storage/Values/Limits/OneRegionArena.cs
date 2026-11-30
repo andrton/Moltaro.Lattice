@@ -6,11 +6,11 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Limits;
 
 // An arena whose segments hold one region each, for the tests that fail one chosen request to the
-// native allocator during a write (the fault point of S04, exception X3). In such an arena a block
-// that finds no region of its size class with a free slot takes a segment of its own: one from the
-// reserve while the reserve holds one, a new one from the native allocator otherwise. A block of the
-// largest class fills its region alone, so every chunk of ChunkPayload bytes is such a block. With n
-// empty segments put into the reserve first, the blocks of a write that need a region take them in
+// native allocator during a write (the fault point of the arena, exception X3). In such an arena a
+// block that finds no region of its size class with a free slot takes a segment of its own: one from
+// the reserve while the reserve holds one, a new one from the native allocator otherwise. A block of
+// the largest class fills its region alone, so every chunk of ChunkPayload bytes is such a block. With
+// n empty segments put into the reserve first, the blocks of a write that need a region take them in
 // turn, and the next one asks the native allocator, which is told to fail that request.
 //
 // The entity type is TypedItem's: Id, and the fields Value and Maybe of one declaration.

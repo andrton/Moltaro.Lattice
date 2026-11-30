@@ -60,6 +60,8 @@ path says otherwise.
   `HeadroomOnManyProcessorsTests`), because the function reads the processors of its own
   process: it takes their number, and the tests call it.
 
+Their disposition is in the [architect's review after S24B](#architects-review-after-s24b-29-november-2026).
+
 ## Reviews after S24R, 27 November 2026
 
 Two read-only reviews of `main` at `2d8ff204`, started by the planner at the owner's
@@ -148,6 +150,8 @@ Gone through by the planner the same day. Line numbers are those of `2d8ff204`, 
   `Moltaro.Lattice.Measurements`; `Moltaro.Lattice.Measurements/Scenarios` is a flat
   folder of 49 files.
 
+What S24B left of them is in the [architect's review after S24B](#architects-review-after-s24b-29-november-2026).
+
 **Planned as a sprint (S25L):** the lifecycle kept as separate marks with the precedence
 of Closed, Faulted, Lost, cancellation and timeout decided at each call site
 (`Engine/EngineDatabase.cs:96,100,134,167-177,540-561`, `Engine/Protection/ReadEpochs.cs:75-77`,
@@ -162,6 +166,198 @@ with no wait registered. See [S25L](epic-1/sprints/s25l.md).
 **For later briefs:** S23C to S23F inject managed allocation failures at trims and at close.
 Q14 does not claim that every process-wide allocation failure can be caught safely; a
 brief asks for it only where a decision record does.
+
+## Architect's review after S24B, 29 November 2026
+
+A read-only review of `main` at `7127e778`, over what S24 to S24B built and what it leans
+on, given the entries already taken for S24BR. Gone through the same day by the
+coordinator of S24BR, to whom the planner gave the disposition. Line numbers are those of
+`7127e778`, in `src/Moltaro.Lattice.Engine` unless a path says otherwise. No entry changes
+a behavior, a charge or an assertion; *measured* names the paths that the closing
+measurement of S24BR takes again against `7127e778`.
+
+**The entries taken before S24B.** One preparation bracket for the master and the child:
+removed by S24B, whose budget has no journal, no `EndPreparation` and no workspace users on
+either role; what is left differs by design, since the master keeps its estimate across its
+tries and the child returns it after each attempt. One refusal ladder for both roles:
+refused, because the first two steps of the master's resolution have no counterpart on a
+child and the master's ladder runs across threads; what repeats inside the child is taken
+below. One preparer of an update member: refused, because since S24B the two places
+(`Writes/WriteExecutor.cs:217-241`, `:455-477`) share only `updates.Add` and
+`RootValues.Place`, and a helper would take five parameters on the partial-update path to
+remove two statements. The others are entries of this list.
+
+**Taken (S24BR):**
+
+- **A refusal by memory reported one way.** The same expected outcome arrives as a result
+  and as `BudgetRefusedException`: three identical catches around
+  `TransactionAssembler.Accept` (`Child/Following/Follower.cs:325-368`), two around
+  `RootOf` (`Children/RequestReceiver.cs:179,248`), and exceptions made only to be read
+  (`RequestReceiver.cs:198,206-208`, `Child/Forwarding/Forwarder.cs:186`).
+  `TransactionAssembler.Accept` returns the refusal, the receiver catches once around
+  `Submit`, and a refused request is replied by one method. Structures keep throwing and
+  each role converts once (`Writes/WriteCoordinator.cs:1015`,
+  `Child/Loading/ReceivedChanges.cs:459`). The filter `when (acknowledges)` stays, so that
+  before Ready the open ends `Unavailable`; the follower's two loops are not merged through
+  a lambda, whose captured locals would be allocated on every frame. *Measured:* the
+  child's application; a forwarded request on the master.
+- **The estimate of a write unit in one place.** `PerUnitBytes`, `PerMemberBytes` for each
+  member, and the lengths are added up six times (`WriteCoordinator.cs:1034-1038`,
+  `Forwarder.cs:205-209`, `RequestReceiver.cs:167-168,218,230`, `ReceivedChanges.cs:449`,
+  `src/Moltaro.Lattice/Access/Batches/WriteBatch.cs:184`), and S26 adds to the rule. One
+  function beside the constants of `BatchInputCharge`, one for a single write with the
+  length of its update; the coordinator holds the budget instead of reaching it through
+  `_retired.Budget`. Every estimate stays the same to the byte. *Measured:* the master's
+  write path (`TryPrepare` is inlined into `TryPrepareTwice`: its listing), the child's
+  application, a batch addition.
+- **Two key sets, two names.** `PublicationKeys` is the child's set, while its static
+  `OfBatch` makes the batch's, spelled `HashSet<(EntityTable Table, EntityKey Key)>` in
+  five signatures (`Entities/PublicationKeys.cs:51`, `Writes/PendingWrite.cs:68,176`,
+  `WriteCoordinator.cs:443`, `Writes/WriteSubmission.cs:16`). A sealed `BatchEntities` set
+  for a batch; the child's set named for its use and placed beside `ReceivedChanges`; one
+  comparer for both. With it `Storage/BudgetByteWriter.cs` moves beside its one user,
+  `Replication/FrameConnection.cs`. *Measured:* the batch path and the cold batch.
+- **No cycle between folders, and a test of the direction.** Engine.Writes ↔
+  Engine.Delivery (`Delivery/TransactionEncoder.cs:2,24,65`) and Access.Binding ↔
+  Access.Updates (`src/Moltaro.Lattice/Access/Updates/UpdateValueBinding.cs:1,13`).
+  `TransactionEncoder` moves to Writes, `UpdateValueBinding` to Access/Binding,
+  `ChildPressureSample` to Child/Following. `Follower`, `ChildConnection` and
+  `ChildListener` take the hooks they use as parameters, as `ReceivedChanges` and
+  `RetiredMemory` do, instead of the whole of `EngineTestInputs`: one way to hand a hook
+  to a part. A helper in `Moltaro.Lattice.TestSupport/Dependencies` reads the namespaces in
+  the signatures of every type and fails on a cycle between folders that are not parent
+  and child; the tests of the engine and of the contract call it. *Measured:* the child's
+  application, whose follower takes its hooks differently; the bodies that move are
+  unchanged.
+- **Test reads of private fields by name.** 43 in 20 test files, 24 of them through
+  `InstanceBudget.Backing<T>(owner, "_field")`, and 44 in two files of the measurement
+  program, of which `StandingReserveInventory.cs:58-66,81,105-110` checks fields that S24B
+  removed. Named internal inspection members on the owning types, `Backing<T>` deleted,
+  each assertion keeping its meaning; the checks of removed fields go, since no coming run
+  compares with S24R. `TableFieldOrderTests`, which states the order of the fields, keeps
+  its names.
+- **The test folder `MemoryBudget`.** It hides the type, so 25 test files alias it
+  (`using InstanceMemoryBudget = Moltaro.Lattice.Storage.Budgeting.MemoryBudget;`). Renamed
+  `Budgeting`; the aliases go.
+- **Engine-aware test code kept twice; the flat Scenarios.** `HeldPersistence` is in
+  `Moltaro.Lattice.Engine.Tests/Engine/Writes` and in `Moltaro.Lattice.Measurements/Scenarios`;
+  the size of a held array and of a segment object by the layout of a 64-bit runtime is in
+  `Engine.Tests/Engine/MemoryBudget/HeldInventory.cs` and, stated by hand, in
+  `Measurements/Scenarios/StorageChurn/BudgetInventory.cs:14`. One `HeldPersistence`, in
+  the measurement program, which the tests of the engine reference, its wait bound given by
+  its user. The layout rule once, in `Moltaro.Lattice.TestSupport`, from .NET types alone,
+  used by both inventories; the inventory itself stays in the test project, as the
+  acceptance of S24B says. `Measurements/Scenarios` grouped by area. No engine code changes.
+- **The read slots of the host in three tests.** `Protection/FinalNativeCleanupTests.cs:72`
+  and `Protection/PublishedRetirementTrimTests.cs:69` copy the rule of `ReadEpochs.cs:104`
+  to size a setup in their own process; they call `ReadEpochs.HostSlotCount()`.
+  `HeadroomOnManyProcessorsTests.cs:77` keeps its copy: it is the expected value for a
+  child process with another number of processors, which the acceptance of S24B derives
+  from the rule and not from the code under test.
+- **The heads of types and their comments.** Heads of 235, 103, 74 and 77 lines
+  (`WriteCoordinator`, `ReceivedChanges`, `WriteExecutor`, `RetiredMemory`), and of over
+  forty in `Forwarder`, `Follower`, `IndexTable`, `RootWriter`, `EngineCounters`,
+  `ChildConnection`, `DeliveryTail`, `RequestReceiver`, `PrimaryIndex`, `OverflowBuckets`
+  and `ChangePublisher`; a paragraph that restates the accounting rule in about 25 heads;
+  73 comment lines in 31 files that cite a sprint, a brief or a review. Each head says what
+  the type is for, its guarantees and what protects its state; the accounting rule is
+  stated once, in [storage and maintenance](../design/storage-and-maintenance.md), and
+  pointed to; the narrative moves to the design reference; every reason is kept in its own
+  words. In commits of their own, after the code.
+- **The child's repeated steps.** The free step (`ReceivedChanges.cs:241-245,385-389,420-425`)
+  and the wait for reads (`:373-383,430-441`) are written three and two times. Two private
+  methods. *Measured:* the child's application.
+- **The tagging of replaced directories.** `RetiredMemory.ReadsToWaitFor` (`:503-516`) and
+  `ReleaseReplacedDirectories` (`:585-593`) both tag the arrays handed over and note the
+  newest epoch, the first inside a method named as a query. One private method named for
+  it. *Measured:* every look of the write path (the listing of `DrainAndCanTrim`).
+
+**Refused:**
+
+- Moving the store of replaced arrays out of `MemoryBudget` into a type of its own: it
+  adds a type, removes no line and gives three structures a second reference. Merging it
+  into `RetiredQueue` would make Storage reach Engine.Protection and break the queue's
+  order by epoch.
+- Folding the one-shot switches of `ReadEpochs`, `PrimaryIndex`, `RetiredMemory` and
+  `ChangePublisher` into `EngineTestInputs`: a read path may load only one null field
+  (`Protection/ReadEpochs.cs:87-89`, `Entities/ChangePublisher.cs:806-811` with its JIT
+  figures).
+- Replacing the fault point `DuringPublication` by the publication switch at
+  `BeforePosition`: they are not at one place, since a delete of an absent key reaches the
+  switch and not the point, and the switch serves the child's application as well; seven
+  tests would inject elsewhere to remove one member.
+- Moving `ReportHeld` of 33 structures into partial files: the acceptance of S24B reads
+  the inventory through named internal members, and the move would only move code. The
+  measurement-only members of the text table (`TextTable.MeasureCapacity`,
+  `TryMeasureEntry`, `CaptureWriterPage`, `TryCaptureLocatorLeaf`, `TextCapacitySnapshot`,
+  `TextEntrySnapshot`) wait for the answer to [Q69](open-questions.md), since they read the
+  formulas it asks about.
+
+**Questions for the planner:** [Q68 and Q69](open-questions.md), taken as the code does.
+
+**Sound, by the review:** the counter of `MemoryBudget` — a compare-and-swap that never
+passes the limit, the waiter read after the fence of a release, a lock only for the
+waiter; `ChargedSet`; `RetiredQueue`; the root image workspace; `WriteExecutor` back to
+its shape before S24; no shipped `UnsafeAccessor` and no reflection on a call path; the
+tests of the budget foldered by area; the section on the budget in the design reference.
+
+**Hardest to follow, by the review:** the path of a replaced directory. A structure hands
+its old array to the budget untagged, the retirement tags it with an epoch at its next
+look as a side effect, and a scan beside the queue releases it: three folders and two
+retirement lists to hold in mind to see why its charge is not released early.
+
+### S24BR verification
+
+Every taken entry is done on `refactor/s24br`, one commit an entry, the code before the
+comments; the [record of S24BR](epic-1/sprints/s24br.md) has the checks, the review and the
+closing measurement. What changed in the doing:
+
+- **A refusal by memory reported one way.** The filter `when (acknowledges)` could not
+  stay, because `TransactionAssembler.Accept` no longer throws: the follower throws
+  `BudgetRefusedException` itself when `acknowledges` is false, and `ChildLoad.OpenFailure`
+  turns it into the same `Unavailable`. `acknowledges` is false only before Ready and true
+  after it; on both paths the outcome, the exception and its limit, and the order of the
+  steps are as before. A test hook `beforeAttempt` that threw `BudgetRefusedException`
+  was caught by the old filter and is not by the new form; no test does that. The outcome
+  of a refused write is made by `WriteRejection.Of(limit)`, so that a `throw` at its call
+  sites reads as what it throws.
+- **Engine-aware test code kept twice.** The layout rule is once, in
+  `Moltaro.Lattice.TestSupport/Memory/RuntimeLayout`, used by both inventories. The two
+  persistence doubles stay apart, *refused*: the tests' double records every commit —
+  about 100,000 for a database of the scenario batch-writes, five allocations each inside
+  the commit stage — and its release walks them inside a timed region of that scenario,
+  4 to 6 % of its figure; a measurement must not change what it measures.
+- **No cycle between folders.** The direction test reads the signatures of the types of a
+  folder, not their method bodies, and its names say so.
+- **Calls on a measured path.** The FullOpts listings of the first form showed a wrapper
+  around `TransferBuffer.PrepareAppend` in `TransactionAssembler.Accept` (one call more on
+  every frame of a transaction that spans frames) and the tagging of replaced directories
+  out of line; both are gone.
+- **Comments.** The comments of the test projects, TestSupport and the measurement
+  program that cited a sprint, a brief or a review were rewritten as those of the engine
+  were.
+- **Retained memory.** `WriteCoordinator`, `ChildConnection` and `ChildListener` hold 8
+  bytes more and `Follower` 24, the budget and the hooks as fields; no charge changes, and
+  the constants of the headroom keep their margin.
+
+Q68 and Q69 are the planner's, decided with S25 together with Q67.
+
+**Carried to S25.** The [brief of S25](epic-1/sprints/s25.md) carries two items.
+
+- **The S24B follow-up of reads of a class alone.** It closes at p95 and in total, and its
+  p99 row stays open.
+  - **The figures.** The band is 1.2286, against a band below 1.10, and C/B, 1.0406, lies
+    inside it.
+  - **Compilation inside the timed calls is ruled out as the cause.** No method of the read
+    path compiled in a timed call in any of the 24 processes.
+  - **What it is.** It is not resolved slower. Its band is too wide to say more, and the
+    cause of the width is not found.
+  - **What S25 does.** It runs on the rented machine anyway. Its closing measurement finds
+    the cause or brings the planner the alternatives it tried.
+- **Two intermittent tests whose cause is not proven.** They are `SdkTypedViewTests` and
+  `HeadroomOnManyProcessorsTests`.
+
+The [record of S24BR](epic-1/sprints/s24br.md#closing-measurement) has the figures.
 
 ## Order
 

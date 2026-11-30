@@ -207,7 +207,7 @@ Why this order:
 | [S24A](sprints/s24a.md) | Budget ownership, withdrawal and dictionary growth | Full, critical | Done on 26 November 2026. [Brief and acceptance](sprints/s24a.md#s24a--budget-ownership-withdrawal-and-dictionary-growth) |
 | [S24R](sprints/s24r.md) | Capacity wait and ownership cleanup | Refactoring | Done on 26 November 2026. [Brief and verification](sprints/s24r.md#s24r--capacity-wait-and-ownership-cleanup) |
 | [S24B](sprints/s24b.md) | Budget accounting by structure | Full, critical | Done on 27 November 2026. [Record and closing measurement](sprints/s24b.md#closing-measurement) |
-| [S24BR](sprints/s24br.md) | Refactoring after S24B | Refactoring | Not started |
+| [S24BR](sprints/s24br.md) | Refactoring after S24B | Refactoring | Done on 30 November 2026. [Record and closing measurement](sprints/s24br.md#closing-measurement) |
 | [S25](sprints/s25.md) | Reference fixture, managed reference, the memory gate | Full | Not started |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Not started |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |

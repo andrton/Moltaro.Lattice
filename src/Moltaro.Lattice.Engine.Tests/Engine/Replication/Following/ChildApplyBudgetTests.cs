@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
+using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -7,8 +8,8 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Positions;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
@@ -169,7 +170,7 @@ public sealed class ChildApplyBudgetTests
 
             if (end == "disconnect")
             {
-                var followingTask = Backing<Task>(child, "_following");
+                var followingTask = child.FollowingTask!;
                 relay.Cut();
                 // The sender has room to start this short request and observes the
                 // broken socket even though the follower still holds the transaction.

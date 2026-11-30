@@ -4,9 +4,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
 // One String or Binary value takes at most 268,173,376 bytes of its stored encoding, for text the
 // encoding the schema declares in StringEncoding (the remarks of String and Binary of
-// LatticeFieldTypeEnum). The bound is a validation of the contract (brief of Epic 1, sprint S06, the
-// coordinator's note after the second review; the remarks of ILatticeSet<TEntity> and
-// ILatticeWriteBatch): a write of an entity with a larger value, and adding one to a write batch, is
+// LatticeFieldTypeEnum). The bound is a validation of the contract (the remarks of ILatticeSet<TEntity>
+// and ILatticeWriteBatch): a write of an entity with a larger value, and adding one to a write batch, is
 // ValidationFailed with the field named, through the class and by name, before the conditions of the
 // write are looked at. A value of exactly the bound passes the validation.
 //
@@ -27,8 +26,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 // (LargeValueCollection), so that what it holds is not added to what other tests hold.
 //
 // In a schema of the UTF-16 encoding, where a code unit takes two bytes, the bound is 134,086,688
-// characters: that many pass the validation and one more is ValidationFailed (brief of Epic 1, sprint
-// S07, where such a schema is first written). Each text is made inside its write, which ends at the
+// characters: that many pass the validation and one more is ValidationFailed. Each text is made inside
+// its write, which ends at the
 // validation or at its condition, so the engine never copies it; the one above the bound is refused
 // for its length and its memory is never touched, so the test holds one text of 268 MB.
 [Collection<LargeValueCollection>]

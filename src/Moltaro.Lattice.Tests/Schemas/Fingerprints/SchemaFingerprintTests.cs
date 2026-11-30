@@ -10,10 +10,10 @@ namespace Moltaro.Lattice.Tests.Schemas.Fingerprints;
 // the order of the descriptor are not part of it.
 public sealed class SchemaFingerprintTests
 {
-    // The fingerprint of FingerprintDescriptor.Json, recorded from the implementation of
-    // Epic 1, sprint 2. The same test runs on Linux and on Windows in CI, so passing on both
+    // The fingerprint of FingerprintDescriptor.Json, recorded from the implementation. The
+    // same test runs on Linux and on Windows in CI, so passing on both
     // shows that the fingerprint does not depend on the platform. It is recorded again only
-    // when a later sprint extends what the fingerprint encodes, such as owned types and
+    // when a later change extends what the fingerprint encodes, such as owned types and
     // collections; for any other change of the code a different value is a defect.
     private const string RecordedFingerprint = "e4d0cb436f115b6f6ca79cbc3f49fcaa69263671068d81435c530f7b3958f97c";
 

@@ -3,10 +3,10 @@ using static Moltaro.Lattice.Tests.DictionaryStrings.DictionarySchema;
 namespace Moltaro.Lattice.Tests.DictionaryStrings;
 
 // The text of a field with Dictionary storage reads back exactly as it was written (decision on strings,
-// Q04.2: "Dictionary entries must preserve the original text"; brief of Epic 1, sprint S13, Acceptance):
-// by key and in an enumeration, through the class and by name, after an insert, a replace and an upsert;
-// after a delete the entity is absent and the others keep their text. Equal text is stored once for the
-// database and shared (S13), which a reader cannot see: a write of one entity changes the text of no
+// Q04.2: "Dictionary entries must preserve the original text"): by key and in an enumeration, through
+// the class and by name, after an insert, a replace and an upsert; after a delete the entity is absent
+// and the others keep their text. Equal text is stored once for the database and shared (decision on
+// strings, Q04.3), which a reader cannot see: a write of one entity changes the text of no
 // other. The comparison of a field applies only where text is compared, so on a field compared with
 // OrdinalIgnoreCase as with Ordinal the exact case written comes back, and two entities whose texts
 // differ only in case each read back their own spelling, whichever was written first. All of it in a

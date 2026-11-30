@@ -1,12 +1,12 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
 // RootEntries is the count of the table of root entries, the slots that hold the lifetime of a root
-// (EngineCounters). An insert takes an entry for its entity, and a replace keeps it: the entry stays
-// where it is while the root it names changes (RootEntry.Root). After the deletes have returned and
-// a drain with no read in progress, the table holds no entry of a deleted entity (brief of Epic 1,
-// sprint S06, the planner's answer to Q32, as amended on 16 November 2026): the entry of a deleted
-// root is retired and released once the reads that could see it have left, which a drain with no
-// read in progress makes sure of (EngineDatabase.DrainRetired).
+// (EngineCounters). An insert takes an entry for its entity, and a replace keeps it: the entry stays where
+// it is while the root it names changes (RootEntry.Root). After the deletes have returned and a drain with
+// no read in progress, the table holds no entry of a deleted entity (docs/design/arena-protocol.md,
+// "Deferred reclamation, 16 November 2026"): the entry of a deleted root is retired and released once the
+// reads that could see it have left, which a drain with no read in progress makes sure of
+// (EngineDatabase.DrainRetired).
 public sealed class RootEntryTests
 {
     [Fact]

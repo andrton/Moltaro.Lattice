@@ -4,12 +4,12 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Layouts;
 
-// A String field with Dictionary storage is laid out as every String field is (brief of Epic 1, sprint
-// S13, the planner's decision after the study, point 1): one descriptor of 16 bytes among the
-// descriptors of the String and Binary fields, in the order of their identities, which for a Dictionary
-// text holds the kind Text, its length and the relative address of its entry. So the layout of an entity
-// type is the same whichever storage its String fields select, in a UTF-8 and in a UTF-16 database, and
-// so is the most its root block can take with its Plain values inline.
+// A String field with Dictionary storage is laid out as every String field is
+// (docs/design/milestone-1-engine-contract.md, "Native layout and allocation"): one descriptor of 16
+// bytes among the descriptors of the String and Binary fields, in the order of their identities, which
+// for a Dictionary text holds the kind Text, its length and the relative address of its entry. So the
+// layout of an entity type is the same whichever storage its String fields select, in a UTF-8 and in a
+// UTF-16 database, and so is the most its root block can take with its Plain values inline.
 public sealed class DictionaryLayoutTests
 {
     private const string Fields =

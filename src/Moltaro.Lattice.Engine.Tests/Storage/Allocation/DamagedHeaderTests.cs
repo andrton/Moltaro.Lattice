@@ -3,12 +3,12 @@ using Moltaro.Lattice.Storage;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
 // A length in a header is read from memory that a caller can write, and the milestone contract
-// asks that an invalid length be rejected before it is used. The arena keeps no length of its own
-// (brief of S04, "Counters"), so Free takes the length for LiveBytes from the header. A length
-// beyond the capacity of the slot is refused by Free with InvalidOperationException, as Payload
-// refuses it, and the block stays allocated with the counters as they were. A length within the
-// slot that differs from the one given would shift bytes between LiveBytes and ClassSlackBytes;
-// a caller does not write the length through the header, and no test here does that.
+// asks that an invalid length be rejected before it is used. The arena keeps no length of its
+// own, so Free takes the length for LiveBytes from the header. A length beyond the capacity of
+// the slot is refused by Free with InvalidOperationException, as Payload refuses it, and the
+// block stays allocated with the counters as they were. A length within the slot that differs
+// from the one given would shift bytes between LiveBytes and ClassSlackBytes; a caller does not
+// write the length through the header, and no test here does that.
 public sealed class DamagedHeaderTests
 {
     [Fact]

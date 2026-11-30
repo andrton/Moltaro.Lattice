@@ -125,7 +125,7 @@ public sealed class ValueLayoutFingerprintTests
     [Fact]
     public void Layout_fingerprint_changes_when_another_field_becomes_the_primary_key()
     {
-        // In the descriptor of the tests of Epic 1, sprint 2: Login, a String, becomes the key
+        // In FingerprintDescriptor: Login, a String, becomes the key
         // of Account in place of Id.
         var original = FingerprintDescriptor.Compile();
         var changed = FingerprintDescriptor.CompileWith("'PrimaryKey': [1],", "'PrimaryKey': [2],");

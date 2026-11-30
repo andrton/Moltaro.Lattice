@@ -2,9 +2,9 @@ using System.Reflection;
 
 namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
-// What a caller may conclude from a revision, by the documentation of LatticeRevision (brief of
-// Epic 1, sprint S06, "Types and members"; milestone contract, "Write coordinator and revision
-// semantics"): a revision identifies one state of one entity. Two revisions of the same entity can
+// What a caller may conclude from a revision, by the documentation of LatticeRevision (milestone
+// contract, "Write coordinator and revision semantics"): a revision identifies one state of one
+// entity. Two revisions of the same entity can
 // be compared for equality, and nothing else may be concluded: a revision has no order, cannot be
 // turned into a position, and means nothing for another entity. So a revision read from one entity
 // never satisfies a condition on another, and an entity recreated under the same key has a new one.

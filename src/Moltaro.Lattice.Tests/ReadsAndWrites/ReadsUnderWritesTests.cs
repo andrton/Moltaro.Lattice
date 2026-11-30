@@ -1,14 +1,14 @@
 namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
-// Reads by key while writes change the same entities (brief of Epic 1, sprint S06, Acceptance;
-// milestone contract, "Reader protection, publication and compaction"; Q06 and Q06.1 of the decision
+// Reads by key while writes change the same entities (milestone contract, "Reader protection,
+// publication and compaction"; Q06 and Q06.1 of the decision
 // on memory and access):
 // - A read is coherent while the entity is being replaced. It copies one state of the entity under
 //   one protection that covers every block the entity owns, so it returns exactly one written state,
 //   never a mix of two, whether the values lie inline, in a block of their own or in chunks.
 // - A read that found an entity which is deleted before the read reaches it returns absence, never
-//   the values of another entity (the planner's answer to Q32), also when the slot of the deleted
-//   entity is given to another one at once.
+//   the values of another entity, also when the slot of the deleted entity is given to another one at
+//   once: the slot of a deleted entity is released only once the reads that could see it have left.
 // - A read finds every entity whose insert has returned while other entities are inserted and the
 //   primary index grows.
 // - A read with a session returns the state its key had at the position of its answer (the
@@ -332,7 +332,7 @@ public sealed class ReadsUnderWritesTests
         """);
 
     // One entity whose every field is derived from one counter: Label inline, Line in a block of its
-    // own, Page in two chunks (brief of S05, "Where a value goes"). A state that mixes two writes has
+    // own, Page in two chunks (RootLayout of the engine). A state that mixes two writes has
     // fields of two counters.
     private sealed class Gauge
     {

@@ -6,17 +6,18 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// What a master receives in a request is checked before it is used (brief of Epic 1, sprint S12, decided
-// after the study, point 1): a body that ends before its fields, an unknown kind, an unknown type id, a
-// key that is not the key in the root, and a root that fails the check a child makes of a root received
-// in a load (its layout version, a descriptor against its length), and the envelope of the root: the type
-// id of the request and a last mutation of 0; an insert carries no expected revision (decided at the
-// review of S12, point 4). A malformed request is a defect of the peer: the master executes nothing of
-// it and ends the connection, without a reply (settled by the planner with the tests of S12); once it
-// holds nothing for the child any more, "code" has the revision it had. So it is with the correlation id 0, which stays the load and the stream, and with the id of a
-// request of the connection that has not been answered (decided after the study, point 3); the request
-// received whole before it still runs (point 12). The master holds the commit of the earlier one
-// (HeldPersistence), so that it is not answered when the second arrives.
+// What a master receives in a request is checked before it is used
+// (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database"): a body that ends
+// before its fields, an unknown kind, an unknown type id, a key that is not the key in the root, and a root
+// that fails the check a child makes of a root received in a load (its layout version, a descriptor against
+// its length), and the envelope of the root: the type id of the request and a last mutation of 0; an insert
+// carries no expected revision. A malformed request is a defect of the peer: the master executes nothing of
+// it and ends the connection, without a reply; once it holds nothing for the child any more, "code" has the
+// revision it had. So it is with the correlation id 0, which stays the load and the stream, and with the id
+// of a request of the connection that has not been answered, since a correlation id pairs one reply with
+// one request; the request received whole before it still runs, because a request received whole is a
+// submitted write. The master holds the commit of the earlier one (HeldPersistence), so that it is not
+// answered when the second arrives.
 public sealed class MalformedRequestTests
 {
     public static IEnumerable<TheoryDataRow<string>> Damages =>

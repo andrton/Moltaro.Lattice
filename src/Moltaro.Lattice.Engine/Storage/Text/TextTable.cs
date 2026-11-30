@@ -14,9 +14,8 @@ namespace Moltaro.Lattice.Storage.Text;
 // A root or index node holds a reference until its native retirement. After
 // final unlink the ID remains reserved until all its detached blocks go.
 // The arrays of the locator, the writer entries and the bucket sets are
-// charged to the budget of the arena when they grow, and a preparation that
-// is refused or cancelled gives back its texts but leaves the capacity they
-// grew (docs/design/storage-and-maintenance.md, the memory budget). A miss
+// charged as docs/design/storage-and-maintenance.md, "The memory budget",
+// says; a preparation that is refused or cancelled gives back its texts. A miss
 // does its bounded maintenance during a preparation as at any other time.
 internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
 {
@@ -31,6 +30,11 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     private TextBucketSet _active = new(2, 0, arena.Budget);
     private TextBucketSet? _old;
     private int _bucketCursor;
+
+    // For the tests of the engine: the slots of the writers and the active set of buckets.
+    internal TextWriterSlots WriterSlots => _slots;
+
+    internal TextBucketSet ActiveBuckets => _active;
 
     // The fields above: six references, the seed and the cursor.
     private static readonly int FieldBytes = 6 * IntPtr.Size + sizeof(ulong) + sizeof(int);

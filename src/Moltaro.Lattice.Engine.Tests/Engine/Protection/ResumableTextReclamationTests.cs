@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Indexes;
@@ -329,7 +328,7 @@ public sealed class ResumableTextReclamationTests
             Assert.True(entityType.TryGetIndex("ByLogin", out var definition));
             var index = parts.Tables.Stored((uint)entityType.Id).IndexOf(definition);
             Assert.Equal(1, index.Tree.Height);
-            var packed = TreeRoot(index.Tree);
+            var packed = index.Tree.Root;
             address = new ArenaAddress((uint)(packed >> 32), unchecked((uint)packed));
             arena = parts.Arena;
         }));
@@ -338,9 +337,6 @@ public sealed class ResumableTextReclamationTests
         Assert.False(address.IsNull);
         return (arena, address);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_root")]
-    private static extern ref ulong TreeRoot(OrderedTree tree);
 
     private static bool HoldsId(EngineDatabase database, uint id)
     {
@@ -439,5 +435,4 @@ public sealed class ResumableTextReclamationTests
     }
 
     private sealed record TextEntry(Arena Arena, ArenaAddress Address, uint Id, ValueDescriptor Descriptor);
-
 }

@@ -3,15 +3,16 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// The counters of the arena, each by its definition (ArenaCounters; brief of S04, "Counters").
+// The counters of the arena, each by its definition (ArenaCounters;
+// docs/decisions/allocation-and-compaction.md, "Counters maintained as allocation state changes").
 // LiveBytes is the header plus the payload length of every allocated block, as given at its
 // allocation; ClassSlackBytes is the rest of their slots. PreparedBytes and RetiredBytes stay 0 in
-// S04, where a block is only allocated or free. The arena keeps the counters as blocks come and go
-// (Q17), and after any sequence of allocations and frees they equal what the test can add up
-// itself from the blocks it keeps. Nothing in S04 changes the length of a live block, so no test
-// reads these two counters after another PayloadLength was written through Header (brief,
-// "Counters"). The counters of regions and segments are stated by the tests of segments and of
-// the budget.
+// these tests, where a block is only allocated or free. The arena keeps the counters as blocks come
+// and go (Q17), and after any sequence of allocations and frees they equal what the test can add up
+// itself from the blocks it keeps. Nothing in these tests changes the length of a live block, so no
+// test reads these two counters after another PayloadLength was written through Header: a caller does
+// not write the length through the header (DamagedHeaderTests). The counters of regions and segments
+// are stated by the tests of segments and of the budget.
 public sealed class CounterTests
 {
     [Fact]

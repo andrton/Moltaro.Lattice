@@ -7,20 +7,19 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// The faults of a master reach the caller of a child as they are (brief of Epic 1, sprint S12, the
-// planner's block of 17 November 2026, point 6): a write through a child whose publication on the master
-// faults ends in IndeterminateOutcome, as it does on the master (PublicationFaultTests), and a write
-// through the child after the master is Faulted in Unavailable, as every operation of a Faulted master.
-// A test arms the fault point of the master (EngineDatabase.ArmFault, exception X3).
+// The faults of a master reach the caller of a child as they are: a write through a child whose publication
+// on the master faults ends in IndeterminateOutcome, as it does on the master (PublicationFaultTests), and
+// a write through the child after the master is Faulted in Unavailable, as every operation of a Faulted
+// master. A test arms the fault point of the master (EngineDatabase.ArmFault, exception X3).
 //
-// A master that faults and closes with forwarded writes in flight (decided at the review of S12, points
-// 2 and 3): the persistence step of the master holds the first of four writes a child forwards
-// (HeldPersistence), two more are prepared behind it and a fourth, of the entity of the first, waits
-// behind the first; the publication after the given number of publications faults, the master closes,
-// and the storage lets the first go. Each write then succeeds, is Unavailable or is IndeterminateOutcome:
-// every success is on the child that forwarded it and on a second child that only reads, no write
-// reported Unavailable is on either, and the write whose publication faulted is IndeterminateOutcome. The
-// master sends Closed to the child, through a relay (FrameRelay) that reads it.
+// A master that faults and closes with forwarded writes in flight: the persistence step of the master holds
+// the first of four writes a child forwards (HeldPersistence), two more are prepared behind it and a
+// fourth, of the entity of the first, waits behind the first; the publication after the given number of
+// publications faults, the master closes, and the storage lets the first go. Each write then succeeds, is
+// Unavailable or is IndeterminateOutcome: every success is on the child that forwarded it and on a second
+// child that only reads, no write reported Unavailable is on either, and the write whose publication
+// faulted is IndeterminateOutcome. The master sends Closed to the child, through a relay (FrameRelay) that
+// reads it.
 public sealed class MasterFaultTests
 {
     [Fact]

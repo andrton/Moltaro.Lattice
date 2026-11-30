@@ -873,10 +873,10 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
             var originalHeaders = addresses.Select(address => arena.Header(address)).ToArray();
             var originalPayloads = addresses.Select(address => arena.Payload(address).ToArray()).ToArray();
             var originalCounters = arena.Counters;
-            var queue = RetiredItems(parts.Retired);
+            var queue = parts.Retired.Items;
             var items = ItemsOf(queue);
             var capacity = queue.Capacity;
-            var reserved = RetirementReservations(parts.Retired);
+            var reserved = parts.Retired.ReservedPlaces;
             var relocationBytes = parts.Retired.RelocationBytes;
             var size = Arena.BlockSizeFor((int)arena.Header(source).PayloadLength);
             var beforeHole = FreeSlotBytes(arena, neighbor, hole, size);
@@ -886,7 +886,7 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
             Assert.Equal(originalCounters, arena.Counters);
             Assert.Equal(items, ItemsOf(queue));
             Assert.Equal(capacity, queue.Capacity);
-            Assert.Equal(reserved, RetirementReservations(parts.Retired));
+            Assert.Equal(reserved, parts.Retired.ReservedPlaces);
             Assert.Equal(relocationBytes, parts.Retired.RelocationBytes);
             Assert.Equal(beforeHole, FreeSlotBytes(arena, neighbor, hole, size));
             for (var index = 0; index < addresses.Length; index++)
@@ -954,12 +954,9 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
     }
 
     private static Task<RetiredItem[]> RetirementOfAsync(EngineDatabase node) =>
-        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(RetiredItems(parts.Retired))
+        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(parts.Retired.Items)
             .Where(item => item.Kind is RetiredKindEnum.RelocatedBlock or RetiredKindEnum.Root or RetiredKindEnum.DeletedRoot)
             .ToArray());
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_reserved")]
-    private static extern ref int RetirementReservations(RetiredMemory retired);
 
     private static LatticeRecord? ExpectIndex(ILatticeSet items, long key, long stamp, LatticeRevision? revision)
     {

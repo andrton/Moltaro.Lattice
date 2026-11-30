@@ -572,7 +572,7 @@ public sealed class OwnedValueRelocationTests
         Assert.True(master.TryRunMaintenanceStep(parts =>
         {
             Assert.True(parts.Arena.TryFindRelocationDestination(source.Value, destination, out _));
-            var queue = RetiredItems(parts.Retired);
+            var queue = parts.Retired.Items;
             Assert.Equal(0, queue.Count);
             var capacity = queue.Capacity;
             Assert.True(capacity > 0);
@@ -703,12 +703,12 @@ public sealed class OwnedValueRelocationTests
         MaintenanceStep.RunAfterAdmissionAsync(node, parts => CompoundRelocation.TryMove(parts, handle, source, destination, out _, out _));
 
     private static Task<RetiredItem[]> RetirementOfAsync(EngineDatabase node) =>
-        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(RetiredItems(parts.Retired)));
+        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(parts.Retired.Items));
 
     private static Task<(RetiredItem[] Items, int Capacity)> QueueStateAsync(EngineDatabase node) =>
         MaintenanceStep.RunAfterAdmissionAsync(node, parts =>
         {
-            var queue = RetiredItems(parts.Retired);
+            var queue = parts.Retired.Items;
             return (ItemsOf(queue), queue.Capacity);
         });
 

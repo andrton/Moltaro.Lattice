@@ -302,7 +302,7 @@ public sealed class DamagedCompiledSchemaTests
     }
 
     [Theory]
-    // The format of Epic 1, sprint 2, and one that does not exist yet.
+    // The earlier format 4, and one that does not exist yet.
     [InlineData(4)]
     [InlineData(6)]
     public void Form_of_another_format_version_is_refused_also_with_its_digest_fitted(int formatVersion)

@@ -12,6 +12,9 @@ public readonly ref struct LatticeRecordView
     private readonly IViewStorage _storage;
     private readonly ViewRecord _row;
 
+    // For the tests of the engine: the stored state the view reads.
+    internal ViewRecord Row => _row;
+
     internal LatticeRecordView(IViewStorage storage, ViewRecord row, LatticeEntityType entityType, LatticeRevision revision)
     {
         _storage = storage;

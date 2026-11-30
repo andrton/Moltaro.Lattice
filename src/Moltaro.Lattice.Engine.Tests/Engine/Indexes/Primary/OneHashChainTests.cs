@@ -1,24 +1,23 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
-using InstanceMemoryBudget = Moltaro.Lattice.Storage.Budgeting.MemoryBudget;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
-// Entries that all have one hash, given to the primary index directly (review round 1 of Epic 1,
-// sprint S08, part 1: the index wrote past its table when many entries shared a hash). The engine
-// mixes every bit of an integer or Guid key into its hash, so keys of one hash are no longer keys of
-// an everyday structure: they have to be chosen for the mixing, by inverting it, which ties a test to
-// the function the engine uses today. The chain is a matter of the index alone, so the test gives the
-// index the hash it takes and states the chain whatever function makes the hashes. The main table
-// grows by the number of entries and the chain of one hash by overflow alone (IndexTable, "The
-// capacity policy"): every entry of the hash is found, an entry that is removed is not, wherever it
-// lies in the chain, an enumeration of the table returns each entry once and no removed one, the
-// emptied words of the chain are taken again by the entries added after, without more memory, and the
-// index of entries of one hash takes at most twice that of as many entries of different hashes. That
-// a key of the hash which was never added is absent is the comparison of the key the caller makes for
-// every slot the chain gives (Entities.EntityTable); the chain gives exactly the slots added.
+// Entries that all have one hash, given to the primary index directly: however many entries share a hash,
+// the index writes nothing past its table. The engine mixes every bit of an integer or Guid key into its
+// hash, so keys of one hash are not keys of an everyday structure: they have to be chosen for the mixing,
+// by inverting it, which ties a test to the function the engine uses today. The chain is a matter of the
+// index alone, so the test gives the index the hash it takes and states the chain whatever function makes
+// the hashes. The main table grows by the number of entries and the chain of one hash by overflow alone
+// (IndexTable, "The capacity policy"): every entry of the hash is found, an entry that is removed is not,
+// wherever it lies in the chain, an enumeration of the table returns each entry once and no removed one,
+// the emptied words of the chain are taken again by the entries added after, without more memory, and the
+// index of entries of one hash takes at most twice that of as many entries of different hashes. That a key
+// of the hash which was never added is absent is the comparison of the key the caller makes for every slot
+// the chain gives (Entities.EntityTable); the chain gives exactly the slots added.
 public sealed class OneHashChainTests
 {
     private const uint OneHash = 0x5A5A_5A5A;
@@ -92,10 +91,10 @@ public sealed class OneHashChainTests
         Assert.True(oneHash.Bytes <= 2 * spread.Bytes, $"The index of {Count} entries of one hash takes {oneHash.Bytes} bytes, more than twice the {spread.Bytes} of as many of different hashes.");
     }
 
-    private static Arena Arena() => new(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new InstanceMemoryBudget());
+    private static Arena Arena() => new(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
 
     private static PrimaryIndex IndexOf(Arena arena) =>
-        new(new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new InstanceMemoryBudget(), pageLimit: null)));
+        new(new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new MemoryBudget(), pageLimit: null)));
 
     private static List<uint> Found(PrimaryIndex index, uint hash)
     {

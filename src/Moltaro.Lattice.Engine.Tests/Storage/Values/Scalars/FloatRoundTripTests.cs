@@ -1,9 +1,9 @@
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Scalars;
 
 // Float32 and Float64 keep every value they are given, the special values included: NaN, both
-// infinities, negative zero, the smallest subnormal and the extremes (brief of S05, Acceptance;
-// Q03.4.1, binary32 and binary64). A value is compared by its bits, because NaN is not equal to
-// itself as a number and negative zero equals positive zero.
+// infinities, negative zero, the smallest subnormal and the extremes (Q03.4.1, binary32 and
+// binary64). A value is compared by its bits, because NaN is not equal to itself as a number
+// and negative zero equals positive zero.
 public sealed class FloatRoundTripTests
 {
     private static readonly float[] Singles =

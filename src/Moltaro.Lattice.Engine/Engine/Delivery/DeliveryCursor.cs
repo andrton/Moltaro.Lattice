@@ -1,8 +1,7 @@
 namespace Moltaro.Lattice.Engine.Delivery;
 
 // Where one child of a master stands in the tail (DeliveryTail), from the registration of its capture
-// until its connection ends (the planner's decision of 17 November 2026 after the study of S11, points 2
-// and 5).
+// until its connection ends.
 internal sealed class DeliveryCursor
 {
     private ulong _sent;

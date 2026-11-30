@@ -2,13 +2,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
-// An enumeration that a growth of the primary index meets halfway returns every entity once and ends
-// (review round 1 of Epic 1, sprint S08, part 1: a step read the version of the index and then its
-// table, and the growth published the new table before it changed the version, so a step could apply
-// a position of the old table to the new one). In part 1 the contract of S06 stood, and the test
-// stated that such an enumeration returned no entity twice and failed rather than end without one;
-// from part 2 a growth or a change of the index during the pass no longer fails it (brief of S08,
-// Acceptance, and the notes of the coordinator for part 2), so the test states what the pass returns.
+// An enumeration that a growth of the primary index meets halfway returns every entity once and ends: a
+// growth or a change of the index during the pass does not fail it, and a step takes the table of the index
+// together with its version, so it never applies a position of the old table to the new one, even while a
+// growth publishes the new table (docs/design/arena-protocol.md, "An enumeration"). So the test states what
+// the pass returns.
 //
 // The test fills the index until the next insert grows it, which a database of its own with the same
 // keys shows, since the index grows by the count of its entries, at the same insert whatever the seed.

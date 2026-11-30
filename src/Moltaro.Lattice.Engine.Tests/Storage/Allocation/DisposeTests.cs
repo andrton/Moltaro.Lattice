@@ -2,9 +2,9 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// Disposing the arena (brief of S04, "Refusals"). Dispose frees every segment, the reserve
-// included, whether blocks are still allocated or not. Afterwards every other instance member
-// throws ObjectDisposedException, and a second Dispose does nothing.
+// Disposing the arena. Dispose frees every segment, the reserve included, whether blocks are
+// still allocated or not. Afterwards every other instance member throws
+// ObjectDisposedException, and a second Dispose does nothing.
 public sealed class DisposeTests
 {
     [Fact]

@@ -3,16 +3,16 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// More reads inside the protection at once than the epoch table has slots (brief of Epic 1, sprint
-// S08, "Added by the planner on 16 November 2026"): the table has a fixed number of slots, and a read
-// that finds none free waits for one, never fails and takes no part in any refusal. The test holds a
-// table's worth of reads inside the protection through the switch of the engine (HeldRead), one after
-// another, each on a thread of its own; then every slot is held, and the reads it starts beyond them
-// cannot get in. They have not got through while every slot is held; once one held read leaves they
-// get through its slot, one after another, and each returns its entity; then the held reads are let
-// go and are served too. The number of slots is read from an epoch table of this process, which
-// depends on the processors alone (ReadEpochs.SlotCount), so the test holds exactly a table's worth,
-// one thread for each, and four more. Every wait is bounded.
+// More reads inside the protection at once than the epoch table has slots (docs/design/arena-protocol.md,
+// "Deferred reclamation, 16 November 2026"): the table has a fixed number of slots, and a read that finds
+// none free waits for one, never fails and takes no part in any refusal. The test holds a table's worth of
+// reads inside the protection through the switch of the engine (HeldRead), one after another, each on a
+// thread of its own; then every slot is held, and the reads it starts beyond them cannot get in. They have
+// not got through while every slot is held; once one held read leaves they get through its slot, one after
+// another, and each returns its entity; then the held reads are let go and are served too. The number of
+// slots is read from an epoch table of this process, which depends on the processors alone
+// (ReadEpochs.SlotCount), so the test holds exactly a table's worth, one thread for each, and four more.
+// Every wait is bounded.
 public sealed class FullEpochTableTests
 {
     private const int Keys = 4;

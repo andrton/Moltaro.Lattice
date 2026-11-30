@@ -10,10 +10,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 // Keys of a structure that Int64.GetHashCode, the exclusive or of the two halves of the value, folds
 // together: ZeroHashCode(i) = (i << 32) | i has the hash code 0 for every i, and Composite(shard, id) =
 // (shard << 32) | id the hash code shard ^ id, which as many keys share as there are shards. The engine
-// does not hash a key by its hash code: it mixes every bit of an Int64 key into its hash (review round
-// 1 of S08, part 1; Entities.EntityTable), so such keys spread over the index as any others do. The
-// chains of entries of one hash are tested with hashes given to the index directly
-// (OneHashChainTests).
+// does not hash a key by its hash code: it mixes every bit of an Int64 key into its hash
+// (Entities.EntityTable), so such keys spread over the index as any others do. The chains of entries of one
+// hash are tested with hashes given to the index directly (OneHashChainTests).
 internal static class ClashSchema
 {
     public static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""

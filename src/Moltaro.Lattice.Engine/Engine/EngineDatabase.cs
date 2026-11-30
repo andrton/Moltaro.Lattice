@@ -135,7 +135,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private readonly CancellationTokenSource _closing = new();
 
     // The memory budget of the instance, which every structure of its parts charges
-    // (docs/design/storage-and-maintenance.md, the memory budget); its limit is set at the open, and the
+    // (docs/design/storage-and-maintenance.md, "The memory budget"); its limit is set at the open, and the
     // close clears it.
     private readonly MemoryBudget _budget = new();
 
@@ -777,7 +777,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         try
         {
-            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs?.ObserveMasterRequestFrame,
+                _testInputs?.BeforeMasterReplyDrain);
         }
         catch (SocketException exception)
         {
@@ -872,7 +873,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var pending = new PendingRequests(parts.Clock.History, _budget);
             var sender = new ChildSender(master, pending);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options.OpenTimeout, _testInputs);
+                _options.OpenTimeout, _testInputs?.BeforeChildTransactionFrame, _testInputs?.ObserveChildPressure,
+                _testInputs?.ChildRetryPause);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 
@@ -1045,7 +1047,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // A publication failed (WriteCoordinator, "A fault"; on a child Child.Loading.ReceivedChanges): the
+    // A publication failed (docs/design/write-path.md, "A fault"; on a child Child.Loading.ReceivedChanges): the
     // instance is Faulted unless a close came first. The mark makes the fault visible to reads and to
     // State at once. Then the stored state changes and the waits for a position end. Called after the
     // lock of the writes, since it takes the lock of the state. A child marks the fault under the lock

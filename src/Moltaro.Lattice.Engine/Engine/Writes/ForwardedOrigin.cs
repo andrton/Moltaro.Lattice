@@ -16,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // request's own memory and lives as long as this record.
 //
 // Memory. The record owns what the request charged to the budget of the master: the pieces its body was
-// received in and the estimate of the request (docs/design/storage-and-maintenance.md, the memory budget),
+// received in and the estimate of the request (docs/design/storage-and-maintenance.md, "The memory budget"),
 // one figure, released once when the write ends (ReleaseInput): by the publication of a write that
 // succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused.
 //
@@ -70,7 +70,7 @@ internal sealed class ForwardedOrigin
     public ReadOnlySequence<byte> Root { get; }
 
     // Outside the lock of the writes, before the write leaves the barrier of the close: records the
-    // refusal of the write as its reply (WriteCoordinator, "Forwarded writes"). A LatticeException as it
+    // refusal of the write as its reply (docs/design/write-path.md, "Forwarded writes"). A LatticeException as it
     // is; the close of the master, which refused the write before it was executed, as Unavailable, not
     // executed; and any other exception, thrown before the dispatch for a defect of the child's
     // validation, as Unavailable with its message.

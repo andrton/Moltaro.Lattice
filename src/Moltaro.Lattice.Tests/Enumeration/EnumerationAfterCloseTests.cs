@@ -5,17 +5,17 @@ namespace Moltaro.Lattice.Tests.Enumeration;
 
 // A step of an enumeration after its database was closed is ObjectDisposedException, as every
 // operation after a close is; an enumeration never goes on over a closed database (the remarks of
-// ILatticeSet<TEntity>.Enumerate; the planner's answer to Q44, brief of Epic 1, sprint S08, "After a
-// close"). The close comes between two steps, from another thread or from the code that walks the
+// ILatticeSet<TEntity>.Enumerate and of ILatticeDatabase.CloseAsync). The close comes between two
+// steps, from another thread or from the code that walks the
 // pass, and the next step fails; what the pass returned before stays as it was. Every step after the
 // close is a step after the close, so each fails the same way, and none ends the pass as if it had
 // returned everything. Every form of an enumeration. Every wait is bounded, so a close that waited
 // for an enumeration standing between two steps fails the test instead of hanging it.
 //
 // A first step that waits for the position of its session is an operation in flight when the close
-// comes, which the close does not let finish: it ends in Unavailable (settled by the planner with the
-// tests of S12), through the class and by name. The session depends on a position of the history of the
-// database that it has not reached (TestData.Ahead).
+// comes, which the close does not let finish: it ends in Unavailable (the remarks of
+// ILatticeDatabase.CloseAsync), through the class and by name. The session depends on a position of
+// the history of the database that it has not reached (TestData.Ahead).
 public sealed class EnumerationAfterCloseTests
 {
     [Theory]

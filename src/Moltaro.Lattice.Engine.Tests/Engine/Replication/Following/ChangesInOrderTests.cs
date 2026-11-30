@@ -2,7 +2,7 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// Changes after readiness are applied in order (brief of Epic 1, sprint S11, Acceptance). The child holds
+// Changes after readiness are applied in order. The child holds
 // back the application of what it receives (EngineDatabase.SuspendApplying, the internal switch that
 // holds back a child's replication) while the master writes a run of changes whose result depends on
 // their order: an insert, a replace, a delete and an insert of the same key again; an insert and a delete

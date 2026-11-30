@@ -3,12 +3,12 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// The budget of the arena (brief of S04, "Options"). ArenaOptions.MemoryLimit bounds the native
-// capacity the arena obtains, Segments times SegmentSize, the reserve included. An allocation that
-// would need more fails and leaves the counters as they were; that is the only case in which an
-// allocation returns false. The limit is required. The constructor refuses null options with
-// ArgumentNullException, and with ArgumentOutOfRangeException a MemoryLimit smaller than one
-// segment, a SegmentSize smaller than MaxBlockSize and a negative ReservedSegments.
+// The budget of the arena. ArenaOptions.MemoryLimit bounds the native capacity the arena obtains,
+// Segments times SegmentSize, the reserve included. An allocation that would need more fails and
+// leaves the counters as they were; that is the only case in which an allocation returns false. The
+// limit is required. The constructor refuses null options with ArgumentNullException, and with
+// ArgumentOutOfRangeException a MemoryLimit smaller than one segment, a SegmentSize smaller than
+// MaxBlockSize and a negative ReservedSegments.
 public sealed class BudgetTests
 {
     [Fact]

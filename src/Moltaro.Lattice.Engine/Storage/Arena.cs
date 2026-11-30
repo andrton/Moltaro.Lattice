@@ -17,14 +17,14 @@ namespace Moltaro.Lattice.Storage;
 // The arena owns every segment it holds, in use or reserved. It obtains their native memory through
 // its NativeAllocator and returns each segment's memory there exactly once, in one of two places:
 // in Free, when a segment is left empty and the reserve has no room for it, and in Dispose, for
-// everything still held. Whoever owns the arena disposes it; from S06 on that is the database, when
+// everything still held. Whoever owns the arena disposes it: the database, when
 // it closes and no read is in progress any more. The arena has no finalizer, so an arena that is
 // never disposed keeps its native memory until the process ends.
 //
 // Memory. The arena charges the budget of its instance (Budget): a segment at its grant, with its
 // object and its metadata arrays, before the native memory is obtained, until it is returned; the
 // arrays of the segment table and the one root image of the ordinary writes (RootImage) by their
-// bytes when they grow (docs/design/storage-and-maintenance.md, the memory budget). An arena made
+// bytes when they grow (docs/design/storage-and-maintenance.md, "The memory budget"). An arena made
 // alone, in a test, has an unlimited budget of its own. Free and the release of a root slot tell the
 // budget when space becomes reusable, which wakes a child that waits for memory.
 //
@@ -34,7 +34,7 @@ namespace Moltaro.Lattice.Storage;
 // block from its owner while reads may still reach it: a write that replaced or deleted its root
 // retires the blocks of the old root, and frees them once the reads that could reach them have left
 // (arena protocol, "Deferred reclamation, 16 November 2026"). Every kind is valid from its
-// allocation until Free (brief of S06, the planner's answer to Q30). A block is counted in exactly
+// allocation until Free. A block is counted in exactly
 // one place: a prepared block with its whole slot in PreparedBytes, a live one with its header and
 // payload in LiveBytes and the rest of its slot in ClassSlackBytes, a retired one with its whole
 // slot in RetiredBytes.
@@ -96,6 +96,12 @@ internal sealed unsafe class Arena : IDisposable
     // For each size class, the first of the regions that serve it and have a free slot. The lists
     // are linked through ArenaRegion.Previous and Next, so they take no memory of their own.
     private readonly long[] _regionsWithFreeSlot;
+
+    // For the tests of the engine: the table of segments, slot 0 unused, and the first region with a free
+    // slot of each size class.
+    internal ReadOnlySpan<ArenaSegment?> Segments => _segments;
+
+    internal ReadOnlySpan<long> RegionsWithFreeSlot => _regionsWithFreeSlot;
 
     // The counters, the first of the free regions (the regions of the segments in use that serve no
     // class, linked in the same way), how many free regions and segments there are, the reserved ones
@@ -565,8 +571,8 @@ internal sealed unsafe class Arena : IDisposable
     // keeps no length of its own. A header whose length exceeds the capacity of the slot is refused
     // with InvalidOperationException, as Payload refuses it, and the block stays allocated. A length
     // within the slot that differs from the one given at allocation shifts bytes between the two
-    // counters, and their sum stays right; a caller does not write the length through the header,
-    // and S20 brings the member that changes it. A prepared block, one of a write that was
+    // counters, and their sum stays right; a caller does not write the length through the header.
+    // A prepared block, one of a write that was
     // abandoned, makes PreparedBytes lose its whole slot, and a retired block RetiredBytes.
     public void Free(ArenaAddress address)
     {

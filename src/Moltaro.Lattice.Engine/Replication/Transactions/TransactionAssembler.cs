@@ -20,7 +20,7 @@ namespace Moltaro.Lattice.Replication.Transactions;
 // charged to the budget of the child, which keeps its pieces for the next large one. The pieces a frame
 // needs are taken before any of its bytes is accepted, and the framing state is changed only after them,
 // so a frame the budget cannot hold, or a transaction announced larger than the limit of the child, is
-// refused with BudgetRefusedException and changes nothing: the follower keeps the frame and tries it again
+// refused with the limit that refused it and changes nothing: the follower keeps the frame and tries it again
 // (Engine.Child.Following.Follower).
 //
 // One thread at a time uses an assembler: the task that receives on the connection.
@@ -39,12 +39,13 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
     // Whether a transaction is in progress: the next frame continues it, rather than beginning one.
     public bool InProgress => _effects.InProgress;
 
-    // Reads one Transaction frame (see the class): true with the sequence, the number of effects and the
-    // effects of the transaction it completes; false while the transaction needs more frames. The tests of the engine
+    // Reads one Transaction frame (see the class): complete with the sequence, the number of effects and the
+    // effects of the transaction it completes; not complete while the transaction needs more frames. Returns
+    // the limit that refused the frame, which then changes nothing, or null. The tests of the engine
     // observe each attempt at a frame before anything of it is taken (beforeAttempt), with the frames of the
     // transaction received before it; expected is the sequence that comes next.
-    public bool Accept(in ReceivedFrame frame, out ulong sequence, out uint effectCount, out ReadOnlySequence<byte> effects,
-        Action<ulong, int>? beforeAttempt = null, int receivedFrames = 0, ulong? expected = null)
+    public LatticeLimitEnum? Accept(in ReceivedFrame frame, out bool complete, out ulong sequence, out uint effectCount,
+        out ReadOnlySequence<byte> effects, Action<ulong, int>? beforeAttempt = null, int receivedFrames = 0, ulong? expected = null)
     {
         var payload = frame.Payload;
         var progress = _effects;
@@ -54,11 +55,22 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             effectCount = _effectCount;
             var finished = progress.Continue(frame, payload.Length, "transaction", sequence);
             beforeAttempt?.Invoke(sequence, receivedFrames);
-            _large.PrepareAppend(payload.Length);
+            try
+            {
+                _large.PrepareAppend(payload.Length);
+            }
+            catch (BudgetRefusedException exception)
+            {
+                complete = false;
+                effects = default;
+                return exception.Limit;
+            }
+
             _large.Write(payload.Span);
             _effects = progress;
+            complete = finished;
             effects = finished ? _large.Sequence : default;
-            return finished;
+            return null;
         }
 
         if (payload.Length < TransactionFormat.HeaderSize)
@@ -87,27 +99,38 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             throw Protocol.Invalid($"The transaction {sequence} states {effectCount} effects, more than its {announced} bytes of effects can carry.");
         }
 
-        var complete = progress.Begin(frame, announced, (ulong)bytes.Length, "transaction", sequence);
+        complete = progress.Begin(frame, announced, (ulong)bytes.Length, "transaction", sequence);
         beforeAttempt?.Invoke(sequence, receivedFrames);
         if (announced > (ulong)largest)
         {
-            throw new BudgetRefusedException(LatticeLimitEnum.Memory);
+            complete = false;
+            effects = default;
+            return LatticeLimitEnum.Memory;
         }
 
         if (complete)
         {
             effects = new ReadOnlySequence<byte>(bytes);
-            return true;
+            return null;
         }
 
-        _large.PrepareAppend(bytes.Length, fromStart: true);
+        try
+        {
+            _large.PrepareAppend(bytes.Length, fromStart: true);
+        }
+        catch (BudgetRefusedException exception)
+        {
+            effects = default;
+            return exception.Limit;
+        }
+
         _large.Clear();
         _large.Write(bytes.Span);
         _sequence = sequence;
         _effectCount = effectCount;
         _effects = progress;
         effects = default;
-        return false;
+        return null;
     }
 
     // Forgets the transaction in progress, when the connection it arrived on has ended: nothing of it is
@@ -120,6 +143,9 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
 
     // Adds the pieces of the buffer of transactions of several frames.
     public void ReportHeld(List<HeldArray> held) => _large.ReportHeld(held);
+
+    // For the tests of the engine: the buffer of transactions of several frames.
+    internal TransferBuffer Large => _large;
 
     // Releases the pieces, when the connection has ended.
     public void Dispose() => _large.Dispose();

@@ -50,6 +50,9 @@ internal sealed class OrderedTree
     // which keeps the height and the room of the root the pool holds current (NodePool).
     private ulong _root;
 
+    // For the tests of the engine: the packed root of the tree.
+    internal ulong Root => _root;
+
     private int _height;
 
     // The path of the writer's descent: the node of each level, from the root at 0, and the child it took

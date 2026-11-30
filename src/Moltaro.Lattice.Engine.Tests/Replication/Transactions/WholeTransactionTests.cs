@@ -6,10 +6,11 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Transactions;
 
-// A transaction of several effects — what a write batch of S17 commits — is applied whole, at its one
-// position (brief of Epic 1, sprint S11, Acceptance: "each whole"; "One for a single write, several for a
-// batch"). The engine commits no batch before S17, so a relay (FrameRelay) makes one: in the place of the
-// transactions of two inserts it sends one, at the place and the sequence of the first, that carries
+// A transaction of several effects — what a write batch commits — is applied whole, at its one position
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"; a transaction
+// carries one effect for a single write and several for a batch). A relay (FrameRelay) makes one out of
+// two single writes, so that the test does not depend on how the engine commits a batch: in the place of
+// the transactions of two inserts it sends one, at the place and the sequence of the first, that carries
 // both Writes, the second with the sequence of the one transaction as its last mutation, as a master
 // writes the members of a batch (the shapes are in TransactionPayload). The master writes nothing after
 // them, since the frames that would follow are those of the master's own order. The child applies the

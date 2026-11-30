@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
-// A String key that is not well-formed text, a surrogate without its pair, in its two places (the
-// planner's answer to Q41; the remarks of ILatticeSet<TEntity>, ILatticeWriteBatch and IndexKey). As
+// A String key that is not well-formed text, a surrogate without its pair, in its two places (decision
+// on strings, Q04.5; the remarks of ILatticeSet<TEntity>, ILatticeWriteBatch and IndexKey). As
 // the value of the key field of an entity that is written, it is a value of the entity and is refused
 // by the validation, ValidationFailed with the field named. As a key given as an argument, to a read,
 // to a delete of a set or of a batch, or as a value of a key to search an index with, it is an

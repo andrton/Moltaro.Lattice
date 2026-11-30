@@ -1,11 +1,11 @@
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Scalars;
 
-// Every integer type keeps every value of its width and reads it back as it was written (brief of
-// S05, Acceptance; Q03.1): SetInteger and GetInteger for Int8 to Int64, SetUnsigned and GetUnsigned
-// for UInt8 to UInt64. The one-byte types are tried with every value, the wider ones with their
-// minimum, their maximum, the values next to them, the values around zero and a value with a
-// different byte in every position. The nullable field Maybe keeps the same values; null is in
-// Fields/NullAndMissingTests, and that a small integer is not widened in Layouts/FixedSizeTests.
+// Every integer type keeps every value of its width and reads it back as it was written (Q03.1):
+// SetInteger and GetInteger for Int8 to Int64, SetUnsigned and GetUnsigned for UInt8 to UInt64. The
+// one-byte types are tried with every value, the wider ones with their minimum, their maximum, the
+// values next to them, the values around zero and a value with a different byte in every position.
+// The nullable field Maybe keeps the same values; null is in Fields/NullAndMissingTests, and that a
+// small integer is not widened in Layouts/FixedSizeTests.
 public sealed class IntegerRoundTripTests
 {
     [Theory]

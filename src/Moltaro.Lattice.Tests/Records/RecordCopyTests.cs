@@ -125,7 +125,7 @@ public sealed class RecordCopyTests
     [Fact]
     public void Byte_array_set_into_a_record_of_a_writable_entity_type_is_copied()
     {
-        // Setting, of the schema of Epic 1, sprint 2, has a Binary field and can be written.
+        // Setting, of the schema of TestData, has a Binary field and can be written.
         Assert.True(TestData.Schema.TryGetEntityType("Setting", out var setting));
         var payload = new byte[] { 1, 2, 3 };
 

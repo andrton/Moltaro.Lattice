@@ -5,18 +5,18 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// Reference counts equal an independent tally after a churn of writes and deletes (brief of Epic 1,
-// sprint S13, Acceptance, as restated by the planner's decision after the study, point 9): the tally
-// counts the descriptors in live blocks, in blocks retired and not yet freed, and in prepared blocks
-// (TextTally, by the one rule of point 4). A deterministic pseudo-random churn of inserts, replaces to the
-// same and to other texts, upserts and deletes, through the classes and by name, over a small set of texts
-// of every placement — the empty text, texts that differ only in case, a text in chunks — in two fields of
-// one entity type and in a field of another; the counts and the arena are compared with the tally at
-// points during the churn, after a drain, and at its end, when everything is deleted and nothing is left.
-// The same holds while a read is held inside the protection, whose retired roots keep their references,
-// and while writes are prepared and not published because the persistence step of the test holds the commit
-// stage (HeldPersistence), whose prepared roots hold theirs; a prepared write that is withdrawn takes its
-// references with it.
+// Reference counts equal an independent tally after a churn of writes and deletes: the tally counts the
+// descriptors in live blocks, in blocks retired and not yet freed, and in prepared blocks (TextTally, by
+// the one rule that each Text descriptor contributes one reference from preparation through retirement:
+// docs/design/milestone-1-engine-contract.md, "Collections and strings"). A deterministic pseudo-random
+// churn of inserts, replaces to the same and to other texts, upserts and deletes, through the classes and
+// by name, over a small set of texts of every placement — the empty text, texts that differ only in case, a
+// text in chunks — in two fields of one entity type and in a field of another; the counts and the arena are
+// compared with the tally at points during the churn, after a drain, and at its end, when everything is
+// deleted and nothing is left. The same holds while a read is held inside the protection, whose retired
+// roots keep their references, and while writes are prepared and not published because the persistence step
+// of the test holds the commit stage (HeldPersistence), whose prepared roots hold theirs; a prepared write
+// that is withdrawn takes its references with it.
 public sealed class TallyTests
 {
     private const int Places = 24;

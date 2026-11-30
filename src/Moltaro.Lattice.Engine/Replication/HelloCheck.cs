@@ -2,9 +2,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Replication;
 
-// What a master and a child require of each other's Hello before any data is sent (brief of Epic 1,
-// sprint S10, Acceptance; the planner's blocks of 15 November 2026, "Identity", "Byte order" and "The
-// version of the case table", and of 17 November, point 1). The handshake checks compatibility, not
+// What a master and a child require of each other's Hello before any data is sent. The handshake checks compatibility, not
 // identity: it authenticates nobody (milestone contract, "Replication transport and initial loading").
 //
 // The checks, in this order, the first that fails giving the reason:
@@ -15,9 +13,9 @@ namespace Moltaro.Lattice.Replication;
 // - Role: a master accepts only a child, and a child only a master.
 // - Database, History, Schema: a child that holds nothing sends an empty identity, history zero and an
 //   empty fingerprint, and holds no data of another database; a child that holds a database has to hold
-//   the master's, in the master's history, with the master's schema. In S10 every child is empty, so a
-//   refusal for these comes only from a Hello a test makes; reconnect and reload (S34) send what the
-//   child holds. A child requires of its master that it names a database, a history and a schema.
+//   the master's, in the master's history, with the master's schema. Every child opens empty, since the
+//   engine does not reconnect or reload yet, so a refusal for these comes only from a Hello a test makes.
+//   A child requires of its master that it names a database, a history and a schema.
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this

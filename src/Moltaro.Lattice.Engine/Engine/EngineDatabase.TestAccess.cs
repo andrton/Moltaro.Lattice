@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -20,7 +21,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine and the measurement program: the charge of the budget beside what the
     // structures hold, taken under the lock of the writes, which a test hook that already holds it takes
     // again. A test reads it at a point of rest, with no write unit in flight, and sizes each array itself
-    // (docs/design/storage-and-maintenance.md, the memory budget). The connections are read under the lock
+    // (docs/design/storage-and-maintenance.md, "The memory budget"). The connections are read under the lock
     // of the listener, which no thread holds while it takes the lock of the writes.
     internal HeldMemory InspectHeld() => InTestWriteLock(parts =>
     {
@@ -56,6 +57,20 @@ internal sealed partial class EngineDatabase
     });
 
     internal void ResetBudgetPeak() => _budget.ResetPeak();
+
+    // For the tests of the engine: the parts of the instance, null before the open and after the close, its
+    // budget, its read epochs, its close barrier, and on a child the follower and the task that follows.
+    internal DatabaseParts? Parts => _parts;
+
+    internal MemoryBudget Budget => _budget;
+
+    internal ReadEpochs Epochs => _epochs;
+
+    internal CloseBarrier Barrier => _barrier;
+
+    internal Follower? Follower => _follower;
+
+    internal Task? FollowingTask => _following;
 
     // A test can hold a charged array of the length given until it disposes it, to leave the room it needs.
     internal IDisposable HoldBudgetBacking(int length)
@@ -361,7 +376,7 @@ internal sealed partial class EngineDatabase
     // knows it has to wait and before it waits, so that a test can tell that the write waits instead of
     // giving it a window of time. A refused write is resolved alone: while it holds back the preparation
     // of later writes it waits for the writes prepared and not published yet, then for the reads that
-    // hold retired memory (WriteCoordinator, "The refusal"); the switch runs at the first of these waits
+    // hold retired memory (docs/design/write-path.md, "The refusal"); the switch runs at the first of these waits
     // that the write has to make. On a child, which admits no write, the switch runs for the next
     // transaction its arena refused twice, once its applier knows it waits for the reads that hold
     // retired memory and before it waits (Child.Loading.ReceivedChanges.Apply). When the action returns the

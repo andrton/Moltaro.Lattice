@@ -913,7 +913,7 @@ public sealed class AutomaticRelocationTests
         Assert.True(node.TryRunMaintenanceStep(parts =>
         {
             var tree = parts.Operations[entityType].Table.Indexes[0].Tree;
-            var address = IndexRootAddress(tree);
+            var address = tree.Root;
             result = new ArenaAddress((uint)(address >> 32), (uint)address);
             Assert.Equal(BlockKindEnum.IndexNode, parts.Arena.Header(result).Kind);
             Assert.False(parts.Arena.IsPrepared(result));
@@ -933,7 +933,7 @@ public sealed class AutomaticRelocationTests
         var result = (Count: 0, Capacity: 0);
         Inspect(node, parts =>
         {
-            var queue = RetiredItems(parts.Retired);
+            var queue = parts.Retired.Items;
             result = (queue.Count, queue.Capacity);
         });
         return result;
@@ -998,12 +998,9 @@ public sealed class AutomaticRelocationTests
         Assert.Equal(target.Key, view["Id"].Get<long>());
         Assert.Equal(CheckOf(target.Key), view["Check"].Get<long>());
         Assert.True(Unsafe.AreSame(
-            ref MemoryMarshal.GetReference(ViewRow(ref view).Bytes),
+            ref MemoryMarshal.GetReference(view.Row.Bytes),
             ref MemoryMarshal.GetReference(target.Arena.Payload(target.Address))));
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_row")]
-    private static extern ref ViewRecord ViewRow(ref LatticeRecordView view);
 
     private static Location Find(EngineDatabase node, Location target) =>
         Assert.Single(Locations(node), location => location.Type == target.Type && location.Key == target.Key);
@@ -1091,7 +1088,7 @@ public sealed class AutomaticRelocationTests
     private static (uint Segment, uint Region) HeadOfClass(Location location)
     {
         var sizeClass = SizeClasses.IndexFor(location.SlotBytes - BlockHeader.Size);
-        var head = ClassHeads(location.Arena)[sizeClass];
+        var head = location.Arena.RegionsWithFreeSlot[sizeClass];
         return ((uint)(head >> 32), (uint)head);
     }
 
@@ -1099,12 +1096,6 @@ public sealed class AutomaticRelocationTests
         (location.Address.Segment, location.Address.Offset / Arena.MaxBlockSize);
 
     private static long CheckOf(long key) => key * -11;
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_regionsWithFreeSlot")]
-    private static extern ref long[] ClassHeads(Arena arena);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_root")]
-    private static extern ref ulong IndexRootAddress(OrderedTree tree);
 
     private sealed record Location(string Type, long Key, Arena Arena, RootHandle Handle, ArenaAddress Address, int SlotBytes);
 }

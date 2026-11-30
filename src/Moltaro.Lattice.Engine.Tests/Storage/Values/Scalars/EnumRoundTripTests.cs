@@ -3,11 +3,12 @@ using System.Globalization;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Scalars;
 
 // An Enum field is stored at the width of the underlying type of its enum type and reads back its
-// value as written (brief of S05, Contract and "Which member serves which field"; Q03.5, Q03.6):
-// through SetInteger and GetInteger when the underlying type is signed, through SetUnsigned and
-// GetUnsigned when it is unsigned, Flags included. Whether a value is a declared member is checked
-// from S07 on; these tests use declared members only, at the bounds of every width and, for Flags,
-// the highest bit and a declared combination. The width itself is in Layouts/FixedSizeTests.
+// value as written (Q03.5, Q03.6): through SetInteger and GetInteger when the underlying type is
+// signed, through SetUnsigned and GetUnsigned when it is unsigned, Flags included. Whether a value
+// is a declared member is checked by the validation of the core before a write reaches the engine
+// (Access.Values.EnumValues), not by the writer; these tests use declared members only, at the
+// bounds of every width and, for Flags, the highest bit and a declared combination. The width
+// itself is in Layouts/FixedSizeTests.
 public sealed class EnumRoundTripTests
 {
     [Theory]

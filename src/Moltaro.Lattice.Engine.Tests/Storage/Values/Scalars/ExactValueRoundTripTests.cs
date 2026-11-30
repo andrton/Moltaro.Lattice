@@ -1,10 +1,10 @@
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Scalars;
 
-// Boolean, Decimal and Guid read back exactly as written (brief of S05, Acceptance; Q03.1,
-// Q03.4.1). A Decimal is the 16 bytes of a .NET decimal: it keeps its scale and its sign, so 1.0
-// and 1.00, which are equal as numbers, read back as written, and so does a negative zero. A
-// Decimal is therefore compared by decimal.GetBits. A Guid is its 16 bytes, never text, compared
-// as a Guid, which compares all of them.
+// Boolean, Decimal and Guid read back exactly as written (Q03.1, Q03.4.1). A Decimal is the 16
+// bytes of a .NET decimal: it keeps its scale and its sign, so 1.0 and 1.00, which are equal as
+// numbers, read back as written, and so does a negative zero. A Decimal is therefore compared by
+// decimal.GetBits. A Guid is its 16 bytes, never text, compared as a Guid, which compares all of
+// them.
 public sealed class ExactValueRoundTripTests
 {
     [Fact]

@@ -5,10 +5,10 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Fields;
 
 // A value outside the range of the width of its field is ValidationFailed at the call; it is never
-// cut, wrapped or widened to make it fit (brief of S05, "Which member serves which field"; Q03.1).
-// The width of an Enum field is that of its underlying type. A refused call did not set the field,
-// and a valid value may follow (brief, "The life of a writer"); the bounds themselves are stored,
-// as Scalars/IntegerRoundTripTests and EnumRoundTripTests show.
+// cut, wrapped or widened to make it fit (Q03.1). The width of an Enum field is that of its
+// underlying type. A refused call did not set the field, and a valid value may follow
+// (WriterLifeTests); the bounds themselves are stored, as Scalars/IntegerRoundTripTests and
+// EnumRoundTripTests show.
 public sealed class RangeTests
 {
     // Enum types of four widths, each with the member 1 that the valid value uses.

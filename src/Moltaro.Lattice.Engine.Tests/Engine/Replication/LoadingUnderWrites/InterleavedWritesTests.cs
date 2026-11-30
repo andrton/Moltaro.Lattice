@@ -5,9 +5,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 // A child that loads while the master inserts, replaces, deletes and recreates entities ends equal to the
 // master at its readiness position: nothing deleted comes back, nothing inserted is missing, and every
 // entity has the revision it has on the master, for an insert, a replace, a recreate and a write that
-// changed nothing (brief of Epic 1, sprint S11, Acceptance; the planner's block of 17 November 2026,
-// point 3; decided after the study, points 2 to 7). The test states the outcome, not how the capture
-// reaches it.
+// changed nothing (docs/design/milestone-1-engine-contract.md, "Replication transport and initial
+// loading"). The test states the outcome, not how the capture reaches it.
 //
 // The interleaving is made, not waited for: the child is held in the middle of its load (HeldLoad), with
 // the small pieces copied and the last ones not yet, and the master writes in that gap. It deletes a

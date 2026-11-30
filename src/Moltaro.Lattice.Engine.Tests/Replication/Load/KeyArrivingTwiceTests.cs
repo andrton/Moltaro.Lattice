@@ -7,14 +7,14 @@ using Moltaro.Lattice.TestSupport.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 
 // A key that arrives twice in a load is resolved by the rule a child applies a copy and an effect by,
-// not refused (brief of Epic 1, sprint S11, decided after the study, point 7, which replaces the refusal
-// of S10): a state of a key at sequence s is skipped when the child holds that key with a last mutation
-// not earlier than s, and otherwise replaces what it holds. Under writes this happens when the capture
+// not refused (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"):
+// a state of a key at sequence s is skipped when the child holds that key with a last mutation not
+// earlier than s, and otherwise replaces what it holds. Under writes this happens when the capture
 // copies an entity and later meets the same key again in a slot it walks afterwards; here a relay
 // (FrameRelay) makes it happen at once: in the place of the one root of piece 1 it sends two states of
 // that key in one Blocks frame — the state the master holds, and an older one recorded from an earlier
-// load of the same master — in either order, and a LoadEnd that announces the two roots sent. Either
-// way the child is Ready and holds the later state, with the revision of the master, and the key once.
+// load of the same master — in either order, and a LoadEnd that announces the two roots sent. Either way
+// the child is Ready and holds the later state, with the revision of the master, and the key once.
 public sealed class KeyArrivingTwiceTests
 {
     public static IEnumerable<TheoryDataRow<string>> Orders =>

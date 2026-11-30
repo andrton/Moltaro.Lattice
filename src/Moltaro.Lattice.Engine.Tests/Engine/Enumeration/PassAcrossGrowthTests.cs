@@ -5,11 +5,11 @@ using Moltaro.Lattice.TestSupport.Text;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
-// A pass that meets a growth of the primary index returns every entity it has not returned and none it
-// has, whatever the key type (the remarks of ILatticeSet<TEntity>.Enumerate; brief of Epic 1, sprint
-// S08, Acceptance; review round 1 of S08, part 2). A grown table places every entry anew, so a pass
-// cannot go on from its position in the old table: it walks the grown one from its start and skips the
-// keys it remembers. Two things decide that, and each test makes one of them decide alone:
+// A pass that meets a growth of the primary index returns every entity it has not returned and none it has,
+// whatever the key type (the remarks of ILatticeSet<TEntity>.Enumerate; docs/design/arena-protocol.md, "An
+// enumeration"). A grown table places every entry anew, so a pass cannot go on from its position in the old
+// table: it walks the grown one from its start and skips the keys it remembers. Two things decide that, and
+// each test makes one of them decide alone:
 // - Where the pass stands. 4,000 entities, 3,600 of them returned, then a growth: a pass that went on
 //   from its old position in the grown table would miss the entries the growth moved before that
 //   position, those that sat in overflow buckets of the old table among them. The pass must return

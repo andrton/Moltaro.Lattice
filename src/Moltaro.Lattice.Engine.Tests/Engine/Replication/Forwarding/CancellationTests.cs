@@ -2,15 +2,15 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// Cancellation of a write through a child (brief of Epic 1, sprint S12, the planner's block of 15 November
-// 2026 and his decision after the study, point 7; the remarks of ILatticeSet<TEntity>): until the sender
-// of the child takes the write, a cancellation withdraws it, and it is never executed; once the sender has
-// taken it, its first frame begun, a cancellation does not withdraw it, and the call returns the real
-// outcome. A link holds what the child sends (HeldChildLink) once a write of 32 MiB has begun, so that the
-// sender is in the middle of it and a second write waits behind it; the link then lets everything through.
-// The child waits beyond the bound for its writes to be applied (ReplicationNodes.ChildWaitingBeyondTheBound):
-// how long the write of 32 MiB takes to come back on a busy machine is not what the tests state. A wait
-// for it that the bound ends says where the child was and what the system had left (ApplicationWait).
+// Cancellation of a write through a child (the remarks of ILatticeSet<TEntity>;
+// docs/decisions/mutation-commands.md, "Cancellation at the commit boundary"): until the sender of the
+// child takes the write, a cancellation withdraws it, and it is never executed; once the sender has taken
+// it, its first frame begun, a cancellation does not withdraw it, and the call returns the real outcome. A
+// link holds what the child sends (HeldChildLink) once a write of 32 MiB has begun, so that the sender is
+// in the middle of it and a second write waits behind it; the link then lets everything through. The child
+// waits beyond the bound for its writes to be applied (ReplicationNodes.ChildWaitingBeyondTheBound): how
+// long the write of 32 MiB takes to come back on a busy machine is not what the tests state. A wait for it
+// that the bound ends says where the child was and what the system had left (ApplicationWait).
 public sealed class CancellationTests
 {
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;

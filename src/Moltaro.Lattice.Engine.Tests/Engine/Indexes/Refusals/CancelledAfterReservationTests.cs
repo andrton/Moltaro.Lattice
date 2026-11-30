@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // (docs/design/ordered-index.md, "The reservation"), and the token of a write is honored until its
 // dispatch, also once its indexes are reserved: its call ends in OperationCanceledException, and the write
 // has had no effect (decision on mutation commands, "Cancellation at the commit boundary";
-// Writes.WriteCoordinator, "Cancellation"). Apart from a fault of the database and the managed heap
+// docs/design/write-path.md, "Cancellation"). Apart from a fault of the database and the managed heap
 // running out, a cancellation is the one failure a write of a master meets after its indexes are reserved
 // and before its publication. A replace and a delete of entities of Ranked wait prepared behind a write of
 // an entity in no index that the persistence step of the test holds (HeldPersistence): the replace moves the

@@ -1,12 +1,13 @@
 namespace Moltaro.Lattice.Tests.Database;
 
 // After the close of a master in order, no write through a child that reads ends in
-// IndeterminateOutcome (decided at the review of S12, point 3): each has its real outcome, here the
+// IndeterminateOutcome: each has its real outcome, here the
 // success, or is Unavailable, "not executed". A write that succeeded is on the child, which applied it
 // before it returned, and one that is Unavailable is not, since the child receives everything the master
 // executed before the end of the connection. Round after round a child starts 8 inserts without awaiting
-// one, and the master is closed at once, after a yield, or once the first insert has completed; before
-// the fix the probe found 1,468 writes of 3,200 in IndeterminateOutcome.
+// one, and the master is closed at once, after a yield, or once the first insert has completed; an
+// engine that ended such writes in IndeterminateOutcome did so for 1,468 writes of 3,200 under this
+// test.
 public sealed class WritesAtTheCloseOfAMasterTests
 {
     private const int Rounds = 10;

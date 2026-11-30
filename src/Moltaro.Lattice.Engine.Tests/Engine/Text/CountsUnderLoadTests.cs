@@ -5,13 +5,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
 // A count is changed only by the thread that holds the lock of the writes, on every path that frees a
-// block, the drain of retired memory among them (brief of Epic 1, sprint S13, the planner's decision after
-// the study, point 6, the P1 of the sprint). A count changed outside that lock loses or doubles an update
-// when two such changes meet, and the counts then differ from any tally. So writers on threads of their
-// own replace, delete and insert entities whose texts change with every write — each state has a text of
-// its own in Region, which its next write leaves to be freed, and one of four shared texts in Zone, whose
-// counts every write changes — while a thread of its own drains retired memory without a pause and
-// readers on threads of their own read the entities (OwnThread). Every read is checked on its own: the
+// block, the drain of retired memory among them (docs/design/milestone-1-engine-contract.md, "Collections
+// and strings": the local writes lock protects the count). A count changed outside that lock loses or
+// doubles an update when two such changes meet, and the counts then differ from any tally. So writers on
+// threads of their own replace, delete and insert entities whose texts change with every write — each state
+// has a text of its own in Region, which its next write leaves to be freed, and one of four shared texts in
+// Zone, whose counts every write changes — while a thread of its own drains retired memory without a pause
+// and readers on threads of their own read the entities (OwnThread). Every read is checked on its own: the
 // texts it returns are those of the state whose number it returns, so a read never returns text that was
 // freed and given to another state. When the writes are done, the counts and the arena equal the tally of
 // the last states; once everything is deleted, nothing is left. Nothing sleeps.

@@ -4,7 +4,7 @@ using static Moltaro.Lattice.Tests.Keys.StringKeySchema;
 namespace Moltaro.Lattice.Tests.Keys;
 
 // A String key of 100,000 characters is found with either comparison, in a UTF-8 and in a UTF-16
-// database (brief of Epic 1, sprint S07): read, replaced and deleted through its class and by name.
+// database: read, replaced and deleted through its class and by name.
 // The key repeats a, é, € and 𐐨, characters of one, two, three and four bytes in UTF-8, so that it
 // lies in chunks of the arena whose boundaries fall inside a character, and in UTF-16 between the two
 // halves of a surrogate pair. Under Ordinal another spelling is another key; under OrdinalIgnoreCase

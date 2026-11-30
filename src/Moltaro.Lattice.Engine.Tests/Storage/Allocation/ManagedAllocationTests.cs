@@ -3,14 +3,14 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// Measured in the brief of S04: allocating and freeing blocks allocates no managed memory once the
-// arena is warmed up. A round allocates BlocksPerClass blocks of every size class and frees them
-// all again. The warm-up is WarmUpRounds of the same rounds, run before the measurement: it obtains
-// every segment and region the rounds need and takes every path of the allocation and of Free they take,
-// so that nothing is left to compile or to set up. The reserve has room for every segment the
-// rounds leave empty, so that the measured rounds obtain no segment from the native allocator:
-// they measure blocks, not segments. GC.GetAllocatedBytesForCurrentThread counts what this thread
-// allocates on the managed heap, and the rounds themselves allocate nothing there.
+// Allocating and freeing blocks allocates no managed memory once the arena is warmed up. A round
+// allocates BlocksPerClass blocks of every size class and frees them all again. The warm-up is
+// WarmUpRounds of the same rounds, run before the measurement: it obtains every segment and region the
+// rounds need and takes every path of the allocation and of Free they take, so that nothing is left to
+// compile or to set up. The reserve has room for every segment the rounds leave empty, so that the
+// measured rounds obtain no segment from the native allocator: they measure blocks, not segments.
+// GC.GetAllocatedBytesForCurrentThread counts what this thread allocates on the managed heap, and the
+// rounds themselves allocate nothing there.
 [Collection<ManagedAllocationCollection>]
 public sealed class ManagedAllocationTests
 {

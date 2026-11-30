@@ -7,23 +7,21 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Faults;
 
-// A failure injected into the publication of a write puts the instance into Faulted (brief of Epic 1,
-// sprint S09, Acceptance, "Faulted", "A fault during publication and the reads that retry" and the
-// answers of the planner on the fault points and after a fault; the remarks of
+// A failure injected into the publication of a write puts the instance into Faulted
+// (docs/design/milestone-1-engine-contract.md, "Reader protection, publication and compaction": an
+// unexpected failure marks the instance Faulted, and no partially published state is served; the remarks of
 // LatticeDatabaseStateEnum.Faulted). A test arms a fault point of the engine (EngineDatabase.ArmFault,
 // exception X3): BeforePublication, where the persistence step has completed and no store of the
-// publication of the write has been made, and DuringPublication, which lies after the store of the
-// root for a replace, after the store of the state for a delete and after the store of the entry of
-// the index for an insert, each before the write is complete. For each point and for a replace, a
-// delete and an insert:
+// publication of the write has been made, and DuringPublication, which lies after the store of the root for
+// a replace, after the store of the state for a delete and after the store of the entry of the index for an
+// insert, each before the write is complete. For each point and for a replace, a delete and an insert:
 // - The call of the write fails with IndeterminateOutcome, whose InnerException is the injected
 //   InvalidOperationException, which names the point; the instance is Faulted.
-// - No read returns a mixture of two states and none is left retrying. A read held inside the
-//   protection (ArmReadSwitch) when the fault comes, after it found the root and before it copied it,
-//   and readers that read the entity from before the fault until a read reports Unavailable, each
-//   end within the bound, with the state before the write, the whole state of the write, or
-//   Unavailable. For a replace the Acceptance names the two that can be: the old state or
-//   Unavailable. An insert has no root that a read could be held at.
+// - No read returns a mixture of two states and none is left retrying. A read held inside the protection
+//   (ArmReadSwitch) when the fault comes, after it found the root and before it copied it, and readers that
+//   read the entity from before the fault until a read reports Unavailable, each end within the bound, with
+//   the state before the write, the whole state of the write, or Unavailable. For a replace only two of
+//   them can be: the old state or Unavailable. An insert has no root that a read could be held at.
 // - A read that begins after the fault, of that entity or of another, and every other operation
 //   reports Unavailable.
 // - The close works, and once it has completed every piece of native memory the database obtained

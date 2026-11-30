@@ -34,7 +34,10 @@ public sealed class ResidentDescriptorViewTests
     public async Task A_held_view_and_export_follow_a_published_edge_without_invalidating_an_older_span()
     {
         var options = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = 32L * Arena.MaxBlockSize };
-        await using var master = await ReplicationNodes.OpenMasterAsync(Schema, new EngineTestInputs { Arena = options });
+        // The test places the new block itself. The background maintenance would move that block
+        // into the slot its fillers free, and a view opened afterwards would borrow the moved copy.
+        await using var master = await ReplicationNodes.OpenMasterAsync(
+            Schema, new EngineTestInputs { Arena = options, DisableBackgroundMaintenance = true });
         var items = master.Set("Item");
         var data = Enumerable.Range(0, 1_000).Select(index => (byte)(7 * index + 3)).ToArray();
         var record = ItemOf(items.EntityType, 1L, data);

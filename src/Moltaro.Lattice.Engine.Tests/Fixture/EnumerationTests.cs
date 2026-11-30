@@ -3,10 +3,10 @@ using Moltaro.Lattice.Measurements;
 namespace Moltaro.Lattice.Engine.Tests.Fixture;
 
 // The sequence that ReferenceFixture.Generate returns is the same on every enumeration, not only on
-// every call (brief of S05, "The fixture": Generate yields the records in the same order on every
-// run): a caller may enumerate it twice, to digest it and to load it, and gets the same records both
-// times. The sequence is enumerated exactly twice, which is the least that shows it; the scalar
-// form is enough, since both forms come from the same enumeration.
+// every call (Generate yields the records in the same order on every run): a caller may enumerate
+// it twice, to digest it and to load it, and gets the same records both times. The sequence is
+// enumerated exactly twice, which is the least that shows it; the scalar form is enough, since both
+// forms come from the same enumeration.
 public sealed class EnumerationTests
 {
     [Fact]

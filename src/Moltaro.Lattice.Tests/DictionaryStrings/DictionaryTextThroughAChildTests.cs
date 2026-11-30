@@ -2,9 +2,9 @@ using static Moltaro.Lattice.Tests.DictionaryStrings.DictionarySchema;
 
 namespace Moltaro.Lattice.Tests.DictionaryStrings;
 
-// A child reads the texts of Dictionary fields as its master holds them (brief of Epic 1, sprint S13,
-// Acceptance, and the planner's decision after the study, point 8: text travels as bytes with each root,
-// and a child stores each distinct text through its own table):
+// A child reads the texts of Dictionary fields as its master holds them: text travels as bytes with each
+// root, and a child stores each distinct text through its own table
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"):
 // - a child that loads while its master holds entities with Dictionary fields reads every text its
 //   master reads, by key and in an enumeration;
 // - each change of the master reaches it with its text: an insert, a replace to another text, a replace

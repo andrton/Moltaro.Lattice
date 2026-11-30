@@ -2,9 +2,8 @@ using Moltaro.Lattice.TestSupport.Enumeration;
 
 namespace Moltaro.Lattice.Tests.Enumeration;
 
-// The memory limit of a read, LatticeDatabaseOptions.ReadMemoryLimit (brief of Epic 1, sprint S08,
-// "What the two limits count", "After a failure" and "The limits of a read are options of the
-// database only"):
+// The memory limit of a read, LatticeDatabaseOptions.ReadMemoryLimit (its remarks), an option of the
+// database only, as every limit of a read is:
 // - It counts the temporary memory the engine holds for a pass: the keys it has returned, which it
 //   remembers so that none is returned twice, with the text of a String key. That memory grows with
 //   the pass. A pass that would exceed the limit fails from a step with LatticeException,

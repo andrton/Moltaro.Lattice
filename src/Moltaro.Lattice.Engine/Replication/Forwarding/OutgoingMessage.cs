@@ -5,8 +5,7 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 
 // The bytes of one forwarded write or of one reply as they are sent: the announced length, the length of
 // the body (UInt64), then the body, written through this IBufferWriter and cut into the payloads of its
-// frames as it is written (ForwardEncoding; brief of Epic 1, sprint S12, the planner's decision after the
-// study, points 3 and 6). Each piece the writer holds is the payload of one frame, at most
+// frames as it is written (ForwardEncoding), so that a large write is never held as one array. Each piece the writer holds is the payload of one frame, at most
 // Protocol.MaxDataPayload bytes, the first beginning with the announced length, which Complete writes; a
 // request of any size is held in pieces of a frame each, so that nothing of it lies in the large object
 // heap, and a small one takes one small array, which grows while it is written.

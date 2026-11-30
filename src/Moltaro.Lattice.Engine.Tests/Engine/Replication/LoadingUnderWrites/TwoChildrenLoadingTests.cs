@@ -2,9 +2,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 
-// Two children that load at the same time, while the master writes, each end equal to the master at
-// their own readiness position: every capture has its own start position, fence and end position (brief
-// of Epic 1, sprint S11, Acceptance, as the planner's decision after the study words it).
+// Two children that load at the same time, while the master writes, each end equal to the master at their
+// own readiness position: every capture has its own start position, fence and end position
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading").
 //
 // Both children are held in the middle of their loads at once (HeldLoad), and the master writes in that
 // gap. The first is let go and is Ready at the position of the master then, equal to it. The master

@@ -5,14 +5,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
-// A child whose MemoryLimit cannot hold the database of its master fails its open at once, without
-// waiting for its timeout, with Unavailable and a message that names the reason, and is closed (brief of
-// Epic 1, sprint S10, the planner's block of 15 November 2026, "What the child's caller sees" and
-// "Acceptance, added"; block of 17 November, point 9: the child places a root by the rule of a write
-// refused for memory before it gives up). The child has the smallest limit, one segment of 4 MiB, and
-// the master holds 8 MiB; its open timeout is far beyond the bound, so an open that ends within the bound
-// ended at once. It holds nothing afterwards (CountingNativeAllocator), and it leaves nothing registered
-// on the master (NothingRegistered).
+// A child whose MemoryLimit cannot hold the database of its master fails its open at once, without waiting
+// for its timeout, with Unavailable and a message that names the reason, and is closed (the documentation
+// of LatticeDatabaseOptions.OpenTimeout); before it gives up, the child places a root by the rule of a
+// write refused for memory. The child has the smallest limit, one segment of 4 MiB, and the master holds 8
+// MiB; its open timeout is far beyond the bound, so an open that ends within the bound ended at once. It
+// holds nothing afterwards (CountingNativeAllocator), and it leaves nothing registered on the master
+// (NothingRegistered).
 public sealed class ChildMemoryLimitTests
 {
     private static readonly long Segment = new ArenaOptions().SegmentSize;

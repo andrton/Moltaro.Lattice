@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
 // Opening an arena and allocating in it, for the tests of the arena. The tests use the default
 // segment size and no other: what a segment size has to be beyond the conditions the constructor
-// states is the implementer's. Nor do they assume the size of a region or how many regions a
+// states is the arena's own choice. Nor do they assume the size of a region or how many regions a
 // segment has; where a test needs to know where a block went, it reads that from the counters
 // before and after the allocation.
 internal static class Arenas

@@ -1,11 +1,10 @@
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Scalars;
 
 // The temporal types read back as written, at full tick resolution, from their minimum to their
-// maximum (brief of S05, Acceptance; Q03.4.1, "UTC timestamps" and "DateOnly, TimeOnly and
-// TimeSpan"). A DateTimeOffset is an instant: it is stored as its UTC ticks and read back with
-// offset zero, so a value given with another offset reads back as the same instant in UTC and its
-// offset is not kept. A DateOnly is a date, a TimeOnly a time of day, a TimeSpan a signed duration;
-// none of them is converted.
+// maximum (Q03.4.1, "UTC timestamps" and "DateOnly, TimeOnly and TimeSpan"). A DateTimeOffset is an
+// instant: it is stored as its UTC ticks and read back with offset zero, so a value given with
+// another offset reads back as the same instant in UTC and its offset is not kept. A DateOnly is a
+// date, a TimeOnly a time of day, a TimeSpan a signed duration; none of them is converted.
 public sealed class TemporalRoundTripTests
 {
     [Fact]

@@ -3,8 +3,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
 
-// The bytes of one root outside the arena, on either side of a load (the planner's block of 15 November
-// 2026, "A root larger than a frame"; block of 17 November, point 9): on the master the copy of a root
+// The bytes of one root outside the arena, on either side of a load, so that a root larger than a frame
+// travels in pieces: on the master the copy of a root
 // that the capture takes under the protection of reads and sends after it has left it; on a child the
 // bytes of a root or of a transaction whose frames are still arriving.
 //
@@ -13,10 +13,10 @@ namespace Moltaro.Lattice.Replication.Load;
 // nothing when it grows, takes nothing from the heap for large objects, and holds a root of any size,
 // beyond what one array can. Its bytes are read as a sequence of the pieces (Sequence).
 //
-// The bytes of each piece and the list of the pieces are charged to the budget given before they are
-// allocated, and released when the buffer is disposed (docs/design/storage-and-maintenance.md, the memory
-// budget); the piece objects are bookkeeping of the headroom. A buffer made without a budget holds the
-// snapshot of a member of a write batch (Engine.Entities.RootValues.Export), and charges nothing of its own.
+// The bytes of each piece and the list of the pieces are charged to the budget given until the buffer
+// is disposed (docs/design/storage-and-maintenance.md, "The memory budget"). A buffer made without a
+// budget holds the snapshot of a member of a write batch (Engine.Entities.RootValues.Export), and
+// charges nothing of its own.
 //
 // One thread at a time uses a buffer: the task of the connection that owns it.
 internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>, IDisposable
@@ -29,12 +29,15 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
     private readonly List<TransferPiece> _pieces = [];
 
+    // For the tests of the engine: the pieces the buffer holds, in their order.
+    internal IReadOnlyList<TransferPiece> Pieces => _pieces;
+
     // The piece being written; its index in _pieces. -1 while the buffer is empty.
     private int _current = -1;
 
     // The buffer of the snapshot of a member of a write batch, its one use: the builder of the batch charges
     // the snapshot by its encoded length when the member is added (the input of a batch,
-    // docs/design/storage-and-maintenance.md, the memory budget). Its pieces keep the snapshot off the large
+    // docs/design/storage-and-maintenance.md, "The memory budget"). Its pieces keep the snapshot off the large
     // object heap and hold a root of any size, so it charges an unlimited budget of its own: charging the
     // instance as well would count the member twice.
     public TransferBuffer()

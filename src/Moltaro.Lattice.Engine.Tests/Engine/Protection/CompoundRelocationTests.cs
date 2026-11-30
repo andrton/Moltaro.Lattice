@@ -16,9 +16,10 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.Engine.Tests.Engine.MemoryBudget.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
@@ -447,10 +448,10 @@ public sealed class CompoundRelocationTests
     {
         var arena = parts.Arena;
         var native = arena.Counters;
-        var queue = RetiredItems(parts.Retired);
+        var queue = parts.Retired.Items;
         var entries = ItemsOf(queue);
         var capacity = queue.Capacity;
-        var reserved = RetirementReservations(parts.Retired);
+        var reserved = parts.Retired.ReservedPlaces;
         var addresses = new[] { source.Root, source.Directory, source.First, source.Tail };
         var headers = addresses.Select(address => arena.Header(address)).ToArray();
         var payloads = addresses.Select(address => arena.Payload(address).ToArray()).ToArray();
@@ -462,7 +463,7 @@ public sealed class CompoundRelocationTests
         Assert.Equal(native, arena.Counters);
         Assert.Equal(entries, ItemsOf(queue));
         Assert.Equal(capacity, queue.Capacity);
-        Assert.Equal(reserved, RetirementReservations(parts.Retired));
+        Assert.Equal(reserved, parts.Retired.ReservedPlaces);
         Assert.Equal(rootAddress, parts.Roots.Entry(source.Handle).Root);
         Assert.Equal(destinations, holes.Select(hole => FreeSlotHeader(arena, liveNeighbor, hole)).ToArray());
         for (var index = 0; index < addresses.Length; index++)
@@ -677,15 +678,9 @@ public sealed class CompoundRelocationTests
             parts => CompoundRelocation.TryMove(parts, candidate.Handle, address, Arena.RegionOf(destination), out _, out _));
 
     private static Task<(RetiredKindEnum, ArenaAddress)[]> RetirementOfAsync(EngineDatabase node) =>
-        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(RetiredItems(parts.Retired))
+        MaintenanceStep.RunAfterAdmissionAsync(node, parts => ItemsOf(parts.Retired.Items)
             .Where(item => item.Kind is RetiredKindEnum.RelocatedBlock or RetiredKindEnum.Root or RetiredKindEnum.DeletedRoot)
             .Select(item => (item.Kind, item.Address)).ToArray());
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_reserved")]
-    private static extern ref int RetirementReservations(RetiredMemory retired);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_row")]
-    private static extern ref ViewRecord ViewRow(ref LatticeRecordView view);
 
     private static void ExpectView(LatticeRecordView view, Chain chain, LatticeRevision revision, byte[] data)
     {
@@ -694,7 +689,7 @@ public sealed class CompoundRelocationTests
         Assert.Equal(OriginalCode, view["Code"].Get<sbyte>());
         Assert.True(view["Pad0"].IsNull);
         Assert.True(Unsafe.AreSame(
-            ref MemoryMarshal.GetReference(ViewRow(ref view).Bytes),
+            ref MemoryMarshal.GetReference(view.Row.Bytes),
             ref MemoryMarshal.GetReference(chain.Arena.Payload(chain.Root))));
 
         var value = view["Data"];

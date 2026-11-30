@@ -1,4 +1,4 @@
-using System.Numerics;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -69,7 +69,7 @@ public sealed class FinalNativeCleanupTests
 
             // One replacement retires one root. Cross the documented 64 epoch
             // windows threshold without letting the retired roots be reclaimed.
-            var epochSlots = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, 2 * Environment.ProcessorCount));
+            var epochSlots = ReadEpochs.HostSlotCount();
             var replacements = 64 * epochSlots + 1;
             var replacement = PieceSchema.Of(2, name: 8);
             for (var version = 0; version < replacements; version++)

@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Replication;
 
 // The check at the end of every frame: CRC-32C (Castagnoli), as iSCSI defines it — the reflected
 // polynomial 0x82F63B78, an initial value and a final complement of all ones — over the header and the
-// payload (the planner's decision of 17 November 2026 after the study of S10, point 1). It guards
+// payload. It guards
 // against accidental damage and framing faults only: the engine authenticates nobody, and a digest
 // without a key would add nothing. BitOperations.Crc32C computes the polynomial with the instruction of
 // the processor where it has one, eight bytes at a time.

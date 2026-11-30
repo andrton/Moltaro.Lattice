@@ -6,16 +6,16 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Fixture;
 
-// ReferenceFixture.Digest (brief of S05, "The fixture"): the SHA-256 of the values of the records,
-// as lowercase hexadecimal, in an encoding that does not depend on the order in which a Set or a
-// Map enumerates. By it a run shows that it generated the same fixture as every other, so it
-// changes when a value changes; the order of a List is part of its value. That a second run gives
-// the same digest is in GenerationTests. Digest takes any records; to keep the default lane fast,
-// these tests digest a part of the fixture, which is records like any other, except the test of the
-// recorded digests, which digests the whole fixture that GeneratedRecords holds already.
+// ReferenceFixture.Digest: the SHA-256 of the values of the records, as lowercase hexadecimal, in an
+// encoding that does not depend on the order in which a Set or a Map enumerates. By it a run shows
+// that it generated the same fixture as every other, so it changes when a value changes; the order of
+// a List is part of its value. That a second run gives the same digest is in GenerationTests. Digest
+// takes any records; to keep the default lane fast, these tests digest a part of the fixture, which
+// is records like any other, except the test of the recorded digests, which digests the whole fixture
+// that GeneratedRecords holds already.
 public sealed class DigestTests
 {
-    // The digests of the fixture of seed 42, recorded from the implementation of S05. A recorded
+    // The digests of the fixture of seed 42, as the generator produces them. A recorded
     // value that changes means the fixture changed: every figure measured on it before is no longer
     // comparable with one measured after. A value is therefore changed only on purpose, together
     // with the coordinator of the epic, and never to make this test pass.
@@ -26,8 +26,9 @@ public sealed class DigestTests
     // records only.
     private const string ScalarFormDigest = "4dc1a0d6c53c1111ad75afd84f475ccce39bc367a7d09bd85a94ffecdfbbbf06";
 
-    // The Acceptance of S05: the generator produces the same 121,000 roots from seed 42 on every
-    // run, checked by a digest; on every run means in every process and on every machine.
+    // The generator produces the same 121,000 roots from seed 42 on every run, checked by a digest;
+    // on every run means in every process and on every machine
+    // (docs/design/milestone-1-engine-contract.md, "Reproducible first fixture").
     [Theory]
     [InlineData(FixtureForms.Full, FullFormDigest)]
     [InlineData(FixtureForms.Scalar, ScalarFormDigest)]

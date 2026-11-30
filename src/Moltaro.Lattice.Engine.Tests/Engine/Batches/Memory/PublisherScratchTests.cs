@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
@@ -164,23 +163,17 @@ public sealed class PublisherScratchTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static List<WeakReference> WatchScratch(EngineDatabase node)
     {
-        var parts = FieldOf(node, "_parts");
-        var publisher = parts.GetType().GetProperty("Publisher")!.GetValue(parts)!;
+        var publisher = node.Parts!.Publisher;
         var watched = new List<WeakReference>();
 
-        foreach (var name in new[] { "_claims", "_freed" })
+        foreach (var (name, scratch) in new (string, Array)[] { ("_claims", publisher.ClaimScratch), ("_freed", publisher.FreedScratch) })
         {
-            var scratch = (Array)FieldOf(publisher, name);
-
             Assert.True(scratch.Length >= Members, $"The scratch {name} of the publisher holds {scratch.Length} items, fewer than the {Members} members of the batch.");
             watched.Add(new WeakReference(scratch));
         }
 
         return watched;
     }
-
-    private static object FieldOf(object instance, string name) =>
-        instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
 
     // The arrays still alive after a full collection.
     private static int Collect(List<WeakReference> watched)

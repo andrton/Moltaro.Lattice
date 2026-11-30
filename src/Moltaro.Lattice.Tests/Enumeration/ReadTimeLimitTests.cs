@@ -3,11 +3,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Tests.Enumeration;
 
-// The time limit of a read, LatticeDatabaseOptions.ReadTimeLimit (brief of Epic 1, sprint S08, "What
-// the two limits count", the notes of the coordinator for part 2 and "The limits of a read are
-// options of the database only"): it counts the time inside the steps of a pass, added up over the
-// pass, and neither the time between two steps nor the wait for the position of a session, which the
-// timeout of the session bounds.
+// The time limit of a read, LatticeDatabaseOptions.ReadTimeLimit (its remarks), an option of the
+// database only, as every limit of a read is: it counts the time inside the steps of a pass, added up
+// over the pass, and neither the time between two steps nor the wait for the position of a session,
+// which the timeout of the session bounds.
 // - A caller that is slow between two steps does not use the limit up: with a pause longer than the
 //   limit between the first two steps, every form of a pass completes. The passes of the four forms
 //   take their first step, the caller pauses once for all of them, and each takes the rest.

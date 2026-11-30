@@ -23,23 +23,21 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 // - A group holds at most CommitGroup.MaxEncodedSize bytes, 8 MiB, of the encoded sizes of its writes;
 //   a write larger than that, an entity of 32 MiB here, forms a group alone and completes with the
 //   small writes around it. It counts in both maxima, which are taken independently of each other.
-// - Publication only installs what was prepared (brief of S09, "Gates"; Acceptance: publication
-//   performs no allocation of pool capacity): from the moment the persistence step holds a write, which
-//   is prepared then with everything its publication needs, to the moment its call has returned, the
-//   arena obtains no segment and holds no more capacity, the primary index does not grow, and the
-//   table of root entries gains no entry. Inserts that grow the primary index several times, replaces
-//   and deletes.
-// - No prepared write is left without a commit stage (Acceptance: writes submitted at once all
-//   complete; milestone contract, "Write coordinator and revision semantics": whoever completes the
-//   persistence step publishes its group and hands over the next). While the persistence step holds the group
-//   of one write, eight writes of other entities are prepared and their calls return their tasks; no
-//   call of the test runs anything after that. The test completes the persistence step from a thread of
-//   its own: the first write is published, and the eight are dispatched as the next group, which the
-//   storage holds in turn; completing that step publishes the eight. The storage of the test only takes
-//   a group in its call and never blocks there, as a persistence step has to (IPersistence.CommitAsync).
-//   Its completion runs what waits for it on a thread of the pool, and, as the durable persistence step of
-//   S27 will, on the thread that completes its task (review round 1 of S09, part 2: a storage of the
-//   tests that completes only on the pool hid that form).
+// - Publication only installs what was prepared (milestone contract, "Reader protection, publication and
+//   compaction": publication does no pool growth): from the moment the persistence step holds a write,
+//   which is prepared then with everything its publication needs, to the moment its call has returned, the
+//   arena obtains no segment and holds no more capacity, the primary index does not grow, and the table of
+//   root entries gains no entry. Inserts that grow the primary index several times, replaces and deletes.
+// - No prepared write is left without a commit stage, so that writes submitted at once all complete
+//   (milestone contract, "Write coordinator and revision semantics": whoever completes the persistence step
+//   publishes its group and hands over the next). While the persistence step holds the group of one write,
+//   eight writes of other entities are prepared and their calls return their tasks; no call of the test
+//   runs anything after that. The test completes the persistence step from a thread of its own: the first
+//   write is published, and the eight are dispatched as the next group, which the storage holds in turn;
+//   completing that step publishes the eight. The storage of the test only takes a group in its call and
+//   never blocks there, as a persistence step has to (IPersistence.CommitAsync). Its completion runs what
+//   waits for it on a thread of the pool, and, as a durable persistence step may, on the thread that
+//   completes its task: a storage of the tests that completed only on the pool would hide that form.
 // Every wait is bounded; the storage releases every commit when a test ends.
 public sealed class CommitGroupTests
 {

@@ -7,10 +7,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Transactions;
 
-// The acknowledgment of a child means applied (brief of Epic 1, sprint S11, Acceptance; decided after the
-// study, point 8): a child sends Applied(sequence) for each burst it received, when it has applied all of
-// it, and never before R, its readiness position; the shapes are in TransactionPayload. Read on the way
-// by a relay that changes nothing (FrameRelay):
+// The acknowledgment of a child means applied (docs/design/milestone-1-engine-contract.md, "Replication
+// transport and initial loading"): a child sends Applied(sequence) for each burst it received, when it has
+// applied all of it, and never before R, its readiness position; the shapes are in TransactionPayload. Read
+// on the way by a relay that changes nothing (FrameRelay):
 // - A child that loads while the master writes — held in the middle of its load by a link (HeldLink)
 //   between the relay and the master — and then follows it sends, after its Hello, only Applied frames;
 //   each names a later sequence than the one before, none is before the R its LoadEnd announced, and the

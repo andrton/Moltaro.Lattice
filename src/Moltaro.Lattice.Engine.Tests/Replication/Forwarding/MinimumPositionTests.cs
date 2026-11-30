@@ -6,11 +6,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// The wait of a forwarded write for the position of its session, on the master (brief of Epic 1, sprint
-// S12, decided after the study, point 9; session consistency, "Facade handoff", point 4): the master
-// orders the write after that position and bounds the wait with its own SynchronizationTimeout; no
-// timeout travels. A child made by hand (LoadedPeer) forwards an upsert of "code" whose minimum position
-// is the next one of the master's history, which only a caller can make up:
+// The wait of a forwarded write for the position of its session, on the master
+// (docs/decisions/session-consistency.md, "Facade handoff", point 4): the master orders the write after that
+// position and bounds the wait with its own SynchronizationTimeout; no timeout travels. A child made by hand
+// (LoadedPeer) forwards an upsert of "code" whose minimum position is the next one of the master's history,
+// which only a caller can make up:
 // - once direct writes of the master reach the position, the write runs, and its reply is a success at a
 //   later position;
 // - when the position is not reached within the master's timeout, the reply is SynchronizationTimeout and

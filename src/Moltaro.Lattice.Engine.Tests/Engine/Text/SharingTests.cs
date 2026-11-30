@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// Equal text of Dictionary fields is stored once for the database (brief of Epic 1, sprint S13, Goal and
-// Acceptance; decision on strings, Q04.3: one dictionary per database, shared by every field that selects
-// Dictionary, also across entity types; the planner's decision after the study, points 2 to 4):
+// Equal text of Dictionary fields is stored once for the database (decision on strings, Q04.3: one
+// dictionary per database, shared by every field that selects Dictionary, also across entity types;
+// docs/design/milestone-1-engine-contract.md, "Collections and strings"):
 // - values of sixteen texts have sixteen entries, and the arena holds each text once, as one block of
 //   the stored bytes beside the roots, which hold only their descriptors;
 // - equal text in two fields of one entity type and in a field of another entity type is one entry with
@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 //   compared without case;
 // - the empty text and null take no entry, and Plain text takes none and shares none;
 // - a replace that keeps its text keeps the count of the text;
-// - the managed bytes of the text table are reported (point 7).
+// - the managed bytes of the text table are reported.
 // Every count is compared with the independent tally of the test (TextTally, EntryCounts), after the
 // writes have returned and a drain has run.
 public sealed class SharingTests
@@ -193,7 +193,7 @@ public sealed class SharingTests
         var counters = database.Counters;
 
         // A slot holds the relative address of its entry and its references as an Int64, besides its hash
-        // and its flag or link (point 3).
+        // and its flag or link.
         Assert.Equal(Texts, counters.TextEntries);
         Assert.True(counters.TextTableBytes >= 16L * Texts, $"The text table reports {counters.TextTableBytes} bytes for {Texts} entries.");
     }
