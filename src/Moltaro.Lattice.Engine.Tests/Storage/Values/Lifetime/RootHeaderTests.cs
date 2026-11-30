@@ -3,11 +3,10 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Lifetime;
 
-// The header of the root block that Complete returns (brief of S05, "Types and members" and "What
-// Compile does not lay out yet"; milestone contract, "Native layout and allocation"): its kind is
-// Root, it carries the handle the writer was given, it has no parent and the descriptor offset 0,
-// and it carries the layout version of the layout. The header is read through the arena, the only
-// block of a root a test can reach.
+// The header of the root block that Complete returns (docs/design/milestone-1-engine-contract.md,
+// "Native layout and allocation"): its kind is Root, it carries the handle the writer was given,
+// it has no parent and the descriptor offset 0, and it carries the layout version of the layout.
+// The header is read through the arena, the only block of a root a test can reach.
 public sealed class RootHeaderTests
 {
     [Fact]

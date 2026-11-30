@@ -71,7 +71,8 @@ internal sealed class RetiredMemory
     private long _bytesSinceLook;
 
     // Whether the last look left retired things behind, which arms the count of the writes that retire
-    // nothing until a look leaves nothing behind (see the class).
+    // nothing until a look leaves nothing behind (docs/design/arena-protocol.md, "Deferred reclamation, 16
+    // November 2026", which explains this second trigger).
     private bool _leftBehind;
 
     // Whether anything was retired since the last publication (AfterWrite): by that publication, or by

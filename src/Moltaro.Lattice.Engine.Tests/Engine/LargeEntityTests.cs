@@ -2,18 +2,18 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// By decision O19 an entity has no size limit of its own, and an entity of tens of mebibytes is an
-// ordinary case (brief of Epic 1, sprint S06, Acceptance): an entity with a String value of 32 MiB
-// and a Binary value of 32 MiB is inserted, read back equal through its class and by name, replaced
-// by a small one and deleted, and after that and a drain the counters of the arena are what they were
-// before it (brief of S08, "Counters and the drain, part 1": the replaced and the deleted root are
-// retired until a drain with no read in progress frees them).
+// An entity has no size limit of its own, and an entity of tens of mebibytes is an ordinary case
+// (docs/decisions/write-admission.md, "Configurable root-object size limit"): an entity with a String value
+// of 32 MiB and a Binary value of 32 MiB is inserted, read back equal through its class and by name,
+// replaced by a small one and deleted, and after that and a drain the counters of the arena are what they
+// were before it (docs/design/arena-protocol.md, "Deferred reclamation, 16 November 2026": the replaced and
+// the deleted root are retired until a drain with no read in progress frees them).
 // The database has the default memory budget, half of the memory the runtime reports
 // (LatticeDatabaseOptions.MemoryLimit), which holds the entity on every machine the tests run on.
 //
-// What the arena holds is compared whole. Of its segments, those in use are compared: an emptied
-// segment may stay in the reserve of the arena, which then holds one segment more than before
-// (S04; brief of S05, "The size of an entity").
+// What the arena holds is compared whole. Of its segments, those in use are compared: an emptied segment
+// may stay in the reserve of the arena, which then holds one segment more than before
+// (docs/decisions/allocation-and-compaction.md, "Empty-segment retention and release").
 public sealed class LargeEntityTests
 {
     private const int Size = 32 * 1024 * 1024;

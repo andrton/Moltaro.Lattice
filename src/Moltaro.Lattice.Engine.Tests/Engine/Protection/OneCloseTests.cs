@@ -4,11 +4,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// The close of a database is one operation (brief of Epic 1, sprint S09, part 2, the first of the
-// findings of the outside review it carries): every call of CloseAsync and DisposeAsync after the
-// first joins it and completes when it completes, once the arena has been freed; the token of a call
-// ends the wait of that call only and never the close; a call after the close has completed
-// completes at once.
+// The close of a database is one operation (the remarks of ILatticeDatabase.CloseAsync: a close or dispose
+// shares the instance's close): every call of CloseAsync and DisposeAsync after the first joins it and
+// completes when it completes, once the arena has been freed; the token of a call ends the wait of that
+// call only and never the close; a call after the close has completed completes at once.
 //
 // A test holds one read inside the protection of reads (HeldRead) after a replace retired the root
 // it found, so that the close has to wait for the read before it frees the arena. The database counts

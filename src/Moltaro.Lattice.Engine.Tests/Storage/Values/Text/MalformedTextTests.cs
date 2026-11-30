@@ -7,10 +7,10 @@ using Moltaro.Lattice.Storage.Values;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Text;
 
 // Text that is not well-formed UTF-16, a surrogate without its pair, is refused in either encoding
-// (brief of S05, "Text" and "The life of a writer"; Q04.5): SetString fails with ValidationFailed
-// at the call, before anything is allocated for the value, so the counters of the arena are the
-// same before and after the call; no character is put in place of the surrogate; the field is not
-// set, and the writer stays usable, so that a valid value may follow and reads back exactly.
+// (Q04.5): SetString fails with ValidationFailed at the call, before anything is allocated for the
+// value, so the counters of the arena are the same before and after the call; no character is put
+// in place of the surrogate; the field is not set, and the writer stays usable, so that a valid
+// value may follow and reads back exactly.
 public sealed class MalformedTextTests
 {
     [Theory]

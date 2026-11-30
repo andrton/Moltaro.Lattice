@@ -5,13 +5,13 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values;
 
-// A schema whose entity type Item has a field of every type a root of S05 stores, for the tests
-// that call every member of the writer and the reader on every kind of field: every scalar type
-// of the catalog (Q03.4.1), String and Binary, an Enum of a signed enum type, Level, and an Enum of
-// an unsigned Flags enum type, Mask. For each type there is a field that is not nullable, named
-// after the type, and a nullable one, named the same with "OrNull". A second entity type, Twin, has
-// the same fields with the same names and identities, so that a field of Twin differs from the
-// field of Item only in its entity type.
+// A schema whose entity type Item has a field of every type RootWriter stores, for the tests that
+// call every member of the writer and the reader on every kind of field: every scalar type of the
+// catalog (Q03.4.1), String and Binary, an Enum of a signed enum type, Level, and an Enum of an
+// unsigned Flags enum type, Mask. For each type there is a field that is not nullable, named after
+// the type, and a nullable one, named the same with "OrNull". A second entity type, Twin, has the
+// same fields with the same names and identities, so that a field of Twin differs from the field of
+// Item only in its entity type.
 internal static class EveryType
 {
     public static readonly IReadOnlyList<string> Names =

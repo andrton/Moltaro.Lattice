@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 // the load takes many times what one write takes, and goes on while the child follows. The sequence of
 // writes is the same at every run; how it interleaves with the load is not. When the writer has ended,
 // the child reaches the position of the master and holds what the master holds there, with the same
-// revisions, and the master holds what the writer wrote (brief of Epic 1, sprint S11, Acceptance).
+// revisions, and the master holds what the writer wrote.
 public sealed class LoadUnderWritesSoakTests
 {
     private const int Seed = 20261117;

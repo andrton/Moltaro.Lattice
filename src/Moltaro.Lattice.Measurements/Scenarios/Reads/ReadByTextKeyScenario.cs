@@ -7,7 +7,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 
-// The figures that Epic 1, sprint S07 reports ("Measured"): the time of a read by a String key on the
+// The figures of a read by a String key: the time of a read by a String key on the
 // engine database, compared with and without case, on one thread and alone. The keys are those of
 // the 10,000 settings of the scalar form of the reference fixture without its Unique marks,
 // setting-00001 to setting-10000, Plain text of 13 ASCII characters in a UTF-8 database. One database

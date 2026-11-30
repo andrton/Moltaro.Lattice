@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice.Tests.Enumeration;
 
 // What a pass returns when entities change between two of its steps (the remarks of
-// ILatticeSet<TEntity>.Enumerate; Q07.3.5 of the decision on queries; brief of Epic 1, sprint S08,
-// Acceptance): a change does not end the pass, each primary key appears at most once in it, also when
+// ILatticeSet<TEntity>.Enumerate; Q07.3.5 of the decision on queries): a change does not end the
+// pass, each primary key appears at most once in it, also when
 // its entity is replaced, or deleted and created again, and every entity that existed unchanged
 // throughout it is returned. A returned entity is one state that was written. What the documentation
 // leaves open is asserted as open:

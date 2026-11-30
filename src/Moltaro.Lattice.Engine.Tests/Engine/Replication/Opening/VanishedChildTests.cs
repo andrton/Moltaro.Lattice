@@ -3,13 +3,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
-// A child that vanishes in the middle of a load leaves nothing registered on the master (brief of
-// Epic 1, sprint S10, the planner's block of 17 November 2026, point 7): afterwards the master holds no
-// capture and nothing for delivery (NothingRegistered, in the terms of S11), and a new child loads the
-// whole database, the write after the loss included. The child
-// vanishes as a process does whose connection the network resets: a link holds back the rest of the
-// load and then cuts both connections (HeldLink.Cut). What becomes of the open of the child that was cut
-// off is not what this test states; it is closed at the end.
+// A child that vanishes in the middle of a load leaves nothing registered on the master
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): afterwards the
+// master holds no capture and nothing for delivery (NothingRegistered), and a new child loads the whole
+// database, the write after the loss included. The child vanishes as a process does whose connection the
+// network resets: a link holds back the rest of the load and then cuts both connections (HeldLink.Cut).
+// What becomes of the open of the child that was cut off is not what this test states; it is closed at the
+// end.
 public sealed class VanishedChildTests
 {
     [Fact]

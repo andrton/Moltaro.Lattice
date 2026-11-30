@@ -8,8 +8,8 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Writes;
 
-// The scenario large-writes: what one large entity costs the other writers (brief of Epic 1, sprint
-// S09, part 2, "Acceptance, measured"): writes are prepared under the lock of the writes, so a write of
+// The scenario large-writes: what one large entity costs the other writers. Writes are prepared under
+// the lock of the writes, so a write of
 // an entity of 32 MiB holds that lock while its value is copied into the arena, and every other write
 // waits for it. The series of ordinary writes are those of the scenario write-callers.
 //

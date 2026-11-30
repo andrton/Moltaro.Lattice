@@ -1,10 +1,10 @@
 namespace Moltaro.Lattice.Tests.Database;
 
-// ILatticeDatabase.ListenUri (brief of Epic 1, sprint S10): the address at which a master accepts its
-// children, which a child is given as its MasterUri; null for a master without a ListenUri and for a
-// child; Unavailable before the open and ObjectDisposedException after a close, as the other members
-// of an instance. A master given an address with a port reports that address; the port a master
-// chose for port 0 is stated by the tests of S10.
+// ILatticeDatabase.ListenUri: the address at which a master accepts its children, which a child is
+// given as its MasterUri; null for a master without a ListenUri and for a child; Unavailable before
+// the open and ObjectDisposedException after a close, as the other members of an instance. A master
+// given an address with a port reports that address; the port a master chose for port 0 is stated by
+// the tests of the engine (ListenAddressTests).
 public sealed class ListenUriTests
 {
     [Fact]

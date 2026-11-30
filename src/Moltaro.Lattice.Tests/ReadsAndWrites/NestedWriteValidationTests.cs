@@ -182,7 +182,8 @@ public sealed class NestedWriteValidationTests
     }
 
     // Holder has owned values, collections and a Map of references to Tag, whose key is
-    // compared without case. Holder itself declares nothing that Epic 1, sprint 2 refuses.
+    // compared without case. Holder itself declares only the defaults: no comparison without case, no
+    // enum field and no encoding of its own.
     private static LatticeSchema NestedSchema() => LatticeSchema.Compile($$"""
         {
           "OwnedTypes": [

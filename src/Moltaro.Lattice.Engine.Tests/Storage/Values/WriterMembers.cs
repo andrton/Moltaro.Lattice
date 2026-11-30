@@ -5,10 +5,9 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values;
 
 // Every Set… member of RootWriter, each with a value that every field it serves can hold, and the
-// fields it serves (brief of S05, "Which member serves which field"): SetInteger the signed
-// integers and an Enum of a signed underlying type, SetUnsigned the unsigned integers and an Enum
-// of an unsigned underlying type, every other member the one field type of its name. SetNull
-// serves every field and is not among them.
+// fields it serves: SetInteger the signed integers and an Enum of a signed underlying type,
+// SetUnsigned the unsigned integers and an Enum of an unsigned underlying type, every other member
+// the one field type of its name. SetNull serves every field and is not among them.
 internal static class WriterMembers
 {
     public static readonly IReadOnlyList<(string Name, Func<LatticeField, WriterAction> Set, Func<LatticeValueDeclaration, bool> Serves)> Setters =
@@ -50,7 +49,8 @@ internal static class WriterMembers
         declaration.EnumType?.UnderlyingType ?? declaration.Type;
 
     // 1 for an integer field and the first declared member for an Enum field, so that the value is
-    // valid for the field whatever its width (brief of S05: the tests of S05 use declared members).
+    // valid for the field whatever its width (the writer does not check that a value is a declared
+    // member, and its tests use declared members only).
     private static long SignedValueOf(LatticeField field) =>
         field.Declaration.EnumType is { } enumType ? (long)enumType.Members[0].Value : 1;
 

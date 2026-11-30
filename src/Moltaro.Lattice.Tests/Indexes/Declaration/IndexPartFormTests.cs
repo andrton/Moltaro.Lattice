@@ -26,7 +26,7 @@ public sealed class IndexPartFormTests
     [Fact]
     public void Part_of_a_field_of_the_entity_type_has_the_same_fingerprint_in_either_spelling()
     {
-        // A schema of Epic 1, sprint 2, with the parts of ByAgeAndName written as lists.
+        // The schema of TestData, with the parts of ByAgeAndName written as lists.
         var spelled = LatticeSchema.Compile(Descriptor.With(TestData.SchemaJson, "'Fields': [4, 2]", "'Fields': [[4], [2]]"));
 
         Assert.Equal(TestData.Schema.Fingerprint, spelled.Fingerprint);

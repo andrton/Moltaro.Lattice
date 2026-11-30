@@ -7,9 +7,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.DamagedFrames;
 
-// A frame with a wrong length, kind or check closes the connection and applies nothing (brief of Epic 1,
-// sprint S10, Acceptance; the planner's decision of 17 November 2026 after the study, point 1), on
-// either side of it:
+// A frame with a wrong length, kind or check closes the connection and applies nothing
+// (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database"), on either side
+// of it:
 // - A master that receives such a frame from a peer drops the peer, sends it nothing of the database,
 //   and goes on serving: it holds nothing for the peer (NothingRegistered) and a new child loads from
 //   it. The peer is a connection of

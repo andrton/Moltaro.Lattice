@@ -4,11 +4,10 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values;
 
-// Every Get… member of RootReader, and GetLength, with the fields each serves (brief of S05,
-// "Which member serves which field"): the same as the Set… member of its name, see WriterMembers,
-// and GetLength a String and a Binary field. IsNull serves every field and is not among them. A
-// call gives the reader by value, so that a test can make the reader inside the lambda of
-// Assert.Throws, which cannot capture a ref struct.
+// Every Get… member of RootReader, and GetLength, with the fields each serves: the same as the
+// Set… member of its name, see WriterMembers, and GetLength a String and a Binary field. IsNull
+// serves every field and is not among them. A call gives the reader by value, so that a test can
+// make the reader inside the lambda of Assert.Throws, which cannot capture a ref struct.
 internal static class ReaderMembers
 {
     public static readonly IReadOnlyList<(string Name, Action<RootReader, LatticeField> Get, Func<LatticeValueDeclaration, bool> Serves)> Getters =

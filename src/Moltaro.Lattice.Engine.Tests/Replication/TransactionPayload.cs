@@ -4,11 +4,10 @@ using Moltaro.Lattice.TestSupport.Positions;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication;
 
-// The payload of a Transaction frame and of an Applied frame as the tests of Epic 1, sprint S11 assume
-// them, apart from the codec of the engine. The shapes, from the brief of S11 ("Types and members of
-// S11" and the planner's decision after the study, points 5 to 8), with the widths and the order the
-// brief leaves open chosen as S10 chose its own — little-endian, a UInt64 for a sequence and a length, a
-// UInt32 for a type id:
+// The payload of a Transaction frame and of an Applied frame as the tests assume them, apart from the
+// codec of the engine. The shapes follow docs/design/milestone-1-engine-contract.md, "Replication
+// transport and initial loading", with the widths and the order it leaves open chosen as for the frames of
+// the load — little-endian, a UInt64 for a sequence and a length, a UInt32 for a type id:
 // - FrameKindEnum.Transaction = 7 carries a committed transaction; FrameKindEnum.Applied = 9 the
 //   acknowledgment of a child; 8 is not used.
 // - A transaction begins a frame of its own. The payload of its first frame is its sequence (UInt64),
@@ -20,16 +19,15 @@ namespace Moltaro.Lattice.Engine.Tests.Replication;
 // - Its effects follow one another until the announced length, each a kind (one byte, EffectKindEnum)
 //   and what that kind carries: a Write (1) the root as a load sends it, its length (UInt64) and then its
 //   bytes — type id (UInt32), last mutation sequence (UInt64), layout version (UInt32), root payload,
-//   values out of line —; a Delete (2) the type id (UInt32) and then the key in the form the implementer
-//   of S11 chose (Replication.Transactions.TransactionFormat): an integer key as an Int64, a String key
+//   values out of line —; a Delete (2) the type id (UInt32) and then the key in the form of the engine
+//   (Replication.Transactions.TransactionFormat): an integer key as an Int64, a String key
 //   as the length of its UTF-8 (UInt32) and that UTF-8; a write that changed nothing, Unchanged (3),
 //   nothing more.
-// - The root of a Write carries the sequence of its transaction as its last mutation (the planner's
-//   block of 17 November 2026, point 3), and a child checks it on receipt: a Write whose root carries
-//   another sequence is a malformed transaction, refused whole (the coordinator's decision of
-//   17 November 2026). The state of a key that an effect carries has the sequence of its transaction,
-//   for a Write and a Delete alike; during a load the rule compares the last mutation of each root
-//   copied with the state the child holds, as before.
+// - The root of a Write carries the sequence of its transaction as its last mutation, and a child checks
+//   it on receipt: a Write whose root carries another sequence is a malformed transaction, refused whole
+//   (milestone contract, same section). The state of a key that an effect carries has the sequence of its
+//   transaction, for a Write and a Delete alike; during a load the rule compares the last mutation of
+//   each root copied with the state the child holds, as before.
 // - The payload of Applied is the sequence up to which the child has applied all it has received
 //   (UInt64).
 // - The payload of LoadEnd carries S, R and the number of roots sent (LoadEndPayload).

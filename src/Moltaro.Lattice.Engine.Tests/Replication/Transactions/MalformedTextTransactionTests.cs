@@ -4,11 +4,11 @@ using Moltaro.Lattice.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Transactions;
 
 // The root of a Write in a transaction carries the text of a Dictionary field in the form a load carries it
-// (brief of Epic 1, sprint S13, the planner's decision after the study, point 8: the child checks that form,
-// for a copy of a load and an effect of the stream alike), and a transaction whose Write carries it in
-// another form is malformed (MarkedTextRoot.Damages): it is refused whole, the child ends its connection
-// and stays Ready at the position it had, and it holds what it loaded and nothing else — no root entry and
-// no entry of a text of the refused Write, which the arena would show (MalformedTransactionTests).
+// (the child checks that form, for a copy of a load and an effect of the stream alike), and a transaction
+// whose Write carries it in another form is malformed (MarkedTextRoot.Damages): it is refused whole, the
+// child ends its connection and stays Ready at the position it had, and it holds what it loaded and nothing
+// else — no root entry and no entry of a text of the refused Write, which the arena would show
+// (MalformedTransactionTests).
 //
 // The master is real and holds one root the test can find (MarkedTextRoot); the child loads it and is
 // Ready. A relay (FrameRelay) damages the first transaction the master sends after that, the Write of the

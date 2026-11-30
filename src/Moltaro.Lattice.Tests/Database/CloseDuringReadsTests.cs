@@ -2,8 +2,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Tests.Database;
 
-// A close waits for the reads in progress before it frees the memory of the database (brief of
-// Epic 1, sprint S06, "States"). A read that races a close returns the entity it found, whole, or,
+// A close waits for the reads in progress before it frees the memory of the database (the remarks of
+// ILatticeDatabase.CloseAsync). A read that races a close returns the entity it found, whole, or,
 // when it came after the close, fails with ObjectDisposedException; it never returns anything else.
 // The test closes databases while readers on threads of their own read one entity in a loop, each
 // until its read fails; nothing sleeps, and what it asserts does not depend on how the threads
@@ -17,7 +17,8 @@ public sealed class CloseDuringReadsTests
     [Fact]
     public async Task Read_that_races_a_close_returns_the_whole_entity_or_ObjectDisposedException()
     {
-        // A name in chunks and an email in a block of its own (brief of S05, "Where a value goes").
+        // A name in chunks and an email in a block of its own, by the bounds by which the engine places a
+        // value (RootLayout of the engine).
         var name = new string('n', 70_000);
         var email = new string('e', 1_000);
 

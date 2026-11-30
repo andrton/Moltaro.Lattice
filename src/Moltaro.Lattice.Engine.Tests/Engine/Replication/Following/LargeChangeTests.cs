@@ -2,9 +2,10 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// A transaction of any size is delivered (brief of Epic 1, sprint S11, the planner's block of 15 November
-// 2026; decision O19: a root of tens of mebibytes is ordinary): it is cut into frames, and a child puts it
-// together whole before it applies it (decided after the study, point 6).
+// A transaction of any size is delivered, since a root of tens of mebibytes is ordinary
+// (docs/decisions/write-admission.md, "Configurable root-object size limit"): it is cut into frames, and a
+// child puts it together whole before it applies it (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading").
 // - A write of an entity of 32 MiB on the master reaches a child whole: every byte as the master wrote
 //   it, with the revision of the master.
 // - A transaction larger than a frame is applied only when it is complete: a link lets the first frames

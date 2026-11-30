@@ -6,8 +6,8 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 
-// The reads that Epic 1, sprint S13 measures (the planner's decision after the study, point 10): a read
-// by key of an entity with a Dictionary field against the same entity with a Plain field, through the
+// The reads of Dictionary strings against Plain ones: a read by key of an entity with a Dictionary field
+// against the same entity with a Plain field, through the
 // class, for 100,000 items of TextItems. A Dictionary read that is slower than a Plain read of the same
 // length stored out of line beyond the spread of the rounds is a finding.
 // - Against Plain out of line: texts of 100 bytes, 16 distinct ones; the time of one read on one thread

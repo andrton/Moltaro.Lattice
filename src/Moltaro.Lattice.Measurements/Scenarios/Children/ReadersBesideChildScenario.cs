@@ -7,9 +7,9 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario readers-beside-child: what a following child costs the readers of its master (brief of
-// Epic 1, sprint S11, the planner's block of 17 November 2026, point 6: reads by key on 16 threads on the
-// master beside a following child, not lower). Readers read the master by key beside one caller that
+// The scenario readers-beside-child: what a following child costs the readers of its master, whose reads
+// by key on 16 threads beside a following child are to be not lower than without one. Readers read the
+// master by key beside one caller that
 // replaces users, the series of write-callers (WriteCallersScenario.Series), with no child, with one
 // following and with two, the children in the master's process or in processes of their own
 // (RemoteChild). A child in a process of its own takes processors of the same machine, but no thread,

@@ -8,8 +8,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
 
-// The codec of the frames of the replication transport, without a network (brief of Epic 1, sprint S10,
-// "Types and members of S10"; the planner's decision of 17 November 2026 after the study, point 1):
+// The codec of the frames of the replication transport, without a network (the frame header in
+// docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading", its check in
+// "Independent base, journal and recovery"):
 // - a frame written by FrameCodec.Write is read back by FrameCodec.TryRead with its header and its
 //   payload, also when it arrives in two pieces, and two frames written one after the other are read in
 //   their order;
@@ -21,8 +22,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
 //   machine: little-endian, given here byte for byte. The check is the CRC32C of the header and of the
 //   body before it (Crc32C);
 // - every reason of a refusal reads back as written.
-// Frames are made and damaged apart from the codec (WireFrame), in the form the brief gives and with the
-// assumptions WireFrame states.
+// Frames are made and damaged apart from the codec (WireFrame), in the form the milestone contract gives
+// and with the assumptions WireFrame states.
 public sealed class FrameCodecTests
 {
     public static IEnumerable<TheoryDataRow<string>> Damages =>

@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace Moltaro.Lattice.Tests.EnumFields;
 
-// The engine stores an entity type with Enum fields from Epic 1, sprint S07 (brief of the sprint,
-// "Types and members"): ordinary and Flags, nullable or not, at each of the eight underlying integer
+// The engine stores an entity type with Enum fields: ordinary and Flags, nullable or not, at each of
+// the eight underlying integer
 // types, an entity is written and read back equal, through its class, whose properties are .NET enums
 // that agree with the enum types, and by name, where a record holds the underlying integer. The
 // values are the smallest and the largest a type has, null, zero as a Flags value that no member

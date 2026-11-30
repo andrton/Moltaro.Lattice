@@ -7,10 +7,10 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 
-// What a child of a master with Dictionary strings loads (brief of Epic 1, sprint S13, the planner's
-// decision after the study, points 8 and 10): the time from the open of the child to Ready, the bytes the
-// load sends from the master, and the entries of the child's own text table, for the 100,000 users of
-// UserDatabase with Region Plain and with Region in Dictionary storage, 16 texts of 9 bytes. Text travels
+// What a child of a master with Dictionary strings loads: the time from the open of the child to Ready,
+// the bytes the load sends from the master, and the entries of the child's own text table, for the
+// 100,000 users of UserDatabase with Region Plain and with Region in Dictionary storage, 16 texts of 9
+// bytes. Text travels
 // as bytes with each root, so the bytes on the wire are about the same; the child builds its 16 entries
 // itself. As child-load does (ChildLoadScenario): master and child in one process over the loopback
 // interface, each child timed from the call of OpenAsync to Ready and closed after it, the bytes counted

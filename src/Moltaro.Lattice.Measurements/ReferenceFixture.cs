@@ -4,8 +4,9 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements;
 
-// The reference fixture: the entities every measurement of the engine stores, so that every sprint
-// measures the same entities. The milestone contract defines it ("Reproducible first fixture"): the
+// The reference fixture: the entities every measurement of the engine stores, so that every version of
+// the engine is measured on the same entities. The milestone contract defines it
+// (docs/design/milestone-1-engine-contract.md, "Reproducible first fixture"): the
 // entity types User, Group, Role and Setting with their counts, field types, text formats and
 // indexes, 121,000 roots in all, generated from seed 42 with stable numeric identities from 1. Its
 // text is synthetic; no private data is needed. No field is nullable, and an index is unique only

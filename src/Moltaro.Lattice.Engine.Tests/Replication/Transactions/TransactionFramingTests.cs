@@ -7,9 +7,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Transactions;
 
-// How the stream of committed transactions is cut into frames and ordered (brief of Epic 1, sprint S11,
-// decided after the study, points 4 to 6, in the shapes TransactionPayload states), read on the way from a
-// real master to a real child by a relay that changes nothing (FrameRelay):
+// How the stream of committed transactions is cut into frames and ordered
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading", in the shapes
+// TransactionPayload states), read on the way from a real master to a real child by a relay that changes
+// nothing (FrameRelay):
 // - A transaction larger than a frame arrives in several Transaction frames, none with a body over the
 //   largest of a data frame; its first frame carries its sequence, the position of the write, and the
 //   length of its effects over all its frames.

@@ -3,11 +3,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// Measured in the brief of S04, "no managed allocation on allocate and free after warm-up", on
-// every path, read as the coordinator reads it: it holds while the arena obtains no segment, and
-// obtaining a segment allocates its metadata. Free allocates no managed memory, also when it frees
-// a segment or puts one into the reserve. An allocation, prepared and published, allocates none unless
-// it obtains a segment, whether it takes a free slot of its class, a free region or a reserved segment.
+// Allocate and free allocate no managed memory after warm-up, on every path, in this sense: it holds
+// while the arena obtains no segment, and obtaining a segment allocates its metadata. Free allocates no
+// managed memory, also when it frees a segment or puts one into the reserve. An allocation, prepared
+// and published, allocates none unless it obtains a segment, whether it takes a free slot of its class,
+// a free region or a reserved segment.
 //
 // Each call is measured alone, with GC.GetAllocatedBytesForCurrentThread around it. The same steps
 // run first on another arena, so that every path is taken once before it is measured, and the

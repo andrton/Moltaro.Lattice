@@ -7,8 +7,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Data;
 
-// The database of the scenarios of Dictionary strings (brief of Epic 1, sprint S13, "Measured", and the
-// planner's decision after the study, point 10), MemoryOnly, through the classes:
+// The database of the scenarios of Dictionary strings, MemoryOnly, through the classes:
 // - Item: the key Id, an Int64; Number, an Int64; Text, a String of the storage given, Plain or
 //   Dictionary. The same entity with either storage, so that a read or a write of one compares with
 //   the other by the storage alone; a Plain text of at most 64 bytes lies in the root, a longer one out

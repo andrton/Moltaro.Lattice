@@ -3,14 +3,13 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Fields;
 
-// Which member serves which field (brief of S05, "Which member serves which field"). SetInteger and
-// GetInteger serve Int8 to Int64 and an Enum of a signed underlying type; SetUnsigned and
-// GetUnsigned UInt8 to UInt64 and an Enum of an unsigned underlying type; SetNull and IsNull every
-// field; GetLength a String and a Binary field; every other member the one field type of its name.
-// A member called for a field of another type, or for a field of another entity type, is
-// ArgumentException. Every member is tried with every field of EveryType, whose entity type Twin
-// has the same fields as Item. Each refused call of the writer is made on a writer of its own,
-// which is abandoned afterwards.
+// Which member serves which field. SetInteger and GetInteger serve Int8 to Int64 and an Enum of a
+// signed underlying type; SetUnsigned and GetUnsigned UInt8 to UInt64 and an Enum of an unsigned
+// underlying type; SetNull and IsNull every field; GetLength a String and a Binary field; every
+// other member the one field type of its name. A member called for a field of another type, or for
+// a field of another entity type, is ArgumentException. Every member is tried with every field of
+// EveryType, whose entity type Twin has the same fields as Item. Each refused call of the writer is
+// made on a writer of its own, which is abandoned afterwards.
 public sealed class WrongFieldTests
 {
     [Fact]

@@ -7,9 +7,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 
-// How a load is cut into frames (brief of Epic 1, sprint S10, the planner's block of 15 November 2026,
-// "A root larger than a frame", and his decision of 17 November after the study, point 3), read on the
-// way from a real master to a real child by a relay that changes nothing (FrameRelay):
+// How a load is cut into frames, each a bounded data frame (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading"), read on the way from a real master to a real child by a
+// relay that changes nothing (FrameRelay):
 // - a root larger than a frame arrives in several Blocks frames, none with a body over the largest of a
 //   data frame, and bit 0 of the flags marks the last of them only; the child holds the root whole;
 // - small roots share a Blocks frame: fewer frames arrive than roots;

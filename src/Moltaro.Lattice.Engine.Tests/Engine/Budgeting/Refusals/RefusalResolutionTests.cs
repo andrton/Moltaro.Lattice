@@ -9,20 +9,20 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 
-// When a write is refused for memory (brief of Epic 1, sprint S09, "When a write is refused for memory:
-// the rule after review round 1", and "Cancellation before dispatch"): a write is refused only when it
-// does not fit beside the stored data, never because of memory that other writes, earlier or later,
-// hold only for a time. Refused twice, a write is resolved alone: it waits for the writes admitted
-// before it; it holds back the preparation of later writes, which are admitted and wait, and waits for
-// those already prepared or in the commit stage; it waits for the reads then in progress, frees what is
-// retired and retries once; then it goes on as any write, or it is WriteRejected with Limit Memory, and
-// in both cases the later writes go on at once. Two writes refused at the same time are resolved in the
-// order they were admitted, and the token of a write cancels its wait at any step. So, on an arena of
-// two segments of 4 MiB (EngineTestInputs, exception X3):
-// - The case the first reviewer found: an insert of 3 MiB that waited for its entity behind a delete,
-//   and is the oldest write once the delete is published, while a later replace of 3 MiB is prepared
-//   and held in the persistence step of the test (HeldPersistence), completes once the replace is
-//   published. The switch of a refused write (RefusedWriteWait) tells that it waits.
+// When a write is refused for memory (docs/decisions/write-admission.md, "Master writes under memory
+// pressure"; docs/decisions/mutation-commands.md, "Cancellation at the commit boundary"): a write is
+// refused only when it does not fit beside the stored data, never because of memory that other writes,
+// earlier or later, hold only for a time. Refused twice, a write is resolved alone: it waits for the writes
+// admitted before it; it holds back the preparation of later writes, which are admitted and wait, and waits
+// for those already prepared or in the commit stage; it waits for the reads then in progress, frees what is
+// retired and retries once; then it goes on as any write, or it is WriteRejected with Limit Memory, and in
+// both cases the later writes go on at once. Two writes refused at the same time are resolved in the order
+// they were admitted, and the token of a write cancels its wait at any step. So, on an arena of two
+// segments of 4 MiB (EngineTestInputs, exception X3):
+// - An insert of 3 MiB that waited for its entity behind a delete, and is the oldest write once the delete
+//   is published, while a later replace of 3 MiB is prepared and held in the persistence step of the test
+//   (HeldPersistence), completes once the replace is published. The switch of a refused write
+//   (RefusedWriteWait) tells that it waits.
 // - Without a hook: an insert of 5 MiB into the empty arena beside an insert of 9 MiB that can never fit,
 //   both started at once on threads of their own, round after round: the 5 MiB insert always completes
 //   and the 9 MiB one is always refused. As built before the fix, the 5 MiB insert was refused in 56 to
@@ -45,9 +45,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 //   write has left the coordinator. As built before the fix it kept retrying while the later replaces
 //   retired memory, for hundreds to tens of thousands of them.
 // - A later write of the entity of a refused write that waits for the writes admitted before it waits
-//   behind it, and runs after it (added by the implementer of S09, part 2).
-// Review round 1 of S09, part 2, on writes that waited forever when the write at the head of the chain
-// of their entity ended in a wait of a resolution, or when the database faulted during one:
+//   behind it, and runs after it.
+// No write is left waiting for ever behind a resolution: not when the write at the head of the chain of its
+// entity ends in a wait of a resolution, and not when the database faults during one:
 // - A write cancelled while it is held back by a resolution, or while it waits for the writes admitted
 //   before it, lets the later write of its entity, which waits behind it, run: that write completes.
 // - A fault of the persistence step while a write waits in step 2 of its resolution, a later write of
@@ -55,11 +55,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 //   IndeterminateOutcome for the group in the persistence step and Unavailable for the others.
 // - A close in the same situation, without a fault, completes once all of them have their outcomes,
 //   and the arena has returned every piece of native memory it obtained (CountingNativeAllocator).
-// Review round 2 of S09, part 2: a write that becomes the write being resolved while the next group is
-// formed, because the write before it was withdrawn there, waits for the writes of that group, which
-// hold prepared memory, and is not refused for memory they hold only for a time: once they are
-// published it completes. The cancellation comes inside the hold that forms the group, from the growth
-// of the primary index that the preparation of an insert makes there (EngineDatabase.ArmGrowthSwitch).
+// A write that becomes the write being resolved while the next group is formed, because the write before it
+// was withdrawn there, waits for the writes of that group, which hold prepared memory, and is not refused
+// for memory they hold only for a time: once they are published it completes. The cancellation comes inside
+// the hold that forms the group, from the growth of the primary index that the preparation of an insert
+// makes there (EngineDatabase.ArmGrowthSwitch).
 // Every wait is bounded; the storage of the test releases every commit when a test ends.
 public sealed class RefusalResolutionTests
 {
@@ -329,11 +329,11 @@ public sealed class RefusalResolutionTests
         }
     }
 
-    // Added by the implementer of S09, part 2: a refused write that waits for the writes admitted before
-    // it is not prepared, so a later write of its entity has to find it among the writes that wait, not
-    // among those prepared. Here the insert of entity 2 waits behind the delete of entity 1, held in the
-    // persistence step; a replace of entity 2 made after it waits behind it, and runs after it: had it run
-    // first, it would have found no entity 2 and been NotFound.
+    // A refused write that waits for the writes admitted before it is not prepared, so a later write of its
+    // entity has to find it among the writes that wait, not among those prepared. Here the insert of entity
+    // 2 waits behind the delete of entity 1, held in the persistence step; a replace of entity 2 made after
+    // it waits behind it, and runs after it: had it run first, it would have found no entity 2 and been
+    // NotFound.
     [Fact]
     public async Task Later_write_of_an_entity_waits_behind_an_earlier_write_of_it_that_waits_for_the_writes_admitted_before_it()
     {

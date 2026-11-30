@@ -6,7 +6,7 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 
-// The figures that Epic 1, sprint S06 reports ("Measured"): the time of a read by key on the engine
+// The figures of a read by key: the time of a read by key on the engine
 // database, for the 100,000 users of UserDatabase, on one thread, alone and while a writer runs.
 //
 // Each series is timed as ReadSeries says, with keys drawn from the generator of the fixture, the
@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 // key as an Int64, which neither boxes (Q51 of the open questions).
 //
 // The writer replaces users with the values they have, one after the other, on a thread of its own.
-// No figure here judges a gate: G2 is measured in S40 under a manifest of its own.
+// No figure here judges a gate: the target of a small local read (docs/design/performance-requirements.md,
+// "Accepted ordinary latency targets") is measured under a manifest of its own, at the load it names.
 internal static class ReadByKeyScenario
 {
     public const string Name = "read-by-key";

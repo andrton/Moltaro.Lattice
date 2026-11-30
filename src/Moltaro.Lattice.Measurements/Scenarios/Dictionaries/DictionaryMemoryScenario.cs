@@ -5,8 +5,8 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 
-// The memory that Epic 1, sprint S13 reports (brief of S13, "Measured"; the planner's decision after the
-// study, point 10), after a drain with no read in progress, as the counters of the engine give it: the
+// The memory of Dictionary strings against Plain ones, after a drain with no read in progress, as the
+// counters of the engine give it: the
 // bytes the arena retains (its live bytes and class slack, every entry of a text included), the managed
 // bytes of the text table, its entries, and the managed bytes of the primary indexes, which are the same
 // for both storages.

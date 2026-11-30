@@ -7,11 +7,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
-// What a master holds for delivery to its children (brief of Epic 1, sprint S11, Acceptance; the
-// planner's block of 15 November 2026; decided after the study, points 5 and 8). A committed transaction
-// is appended to one shared tail only while a child or a capture is registered, every child has its own
-// cursor, and the master releases the tail up to the lowest position among its children:
-// EngineCounters.PendingDeliveryBytes is what was appended less what was released.
+// What a master holds for delivery to its children (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading"). A committed transaction is appended to one shared tail only
+// while a child or a capture is registered, every child has its own cursor, and the master releases the
+// tail up to the lowest position among its children: EngineCounters.PendingDeliveryBytes is what was
+// appended less what was released.
 // - With no child connected and no capture registered the master retains nothing: PendingDeliveryBytes
 //   is 0 after every kind of write, on a master that accepts children and on one that does not.
 // - The master counts a change as acknowledged only when the child has applied it: while the child holds
@@ -22,8 +22,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 //   child made by hand (Peer), so that the test knows the master has taken its acknowledgment: it then
 //   sends one the master refuses, and the master ends its connection only after it has taken the one
 //   before, since it takes the frames of a connection in their order.
-// - Once its child has closed, the master holds nothing for it (NothingRegistered): this restates the
-//   test of S10 in which the master published writes again once its child had closed.
+// - Once its child has closed, the master holds nothing for it (NothingRegistered).
 public sealed class PendingDeliveryTests
 {
     [Fact]

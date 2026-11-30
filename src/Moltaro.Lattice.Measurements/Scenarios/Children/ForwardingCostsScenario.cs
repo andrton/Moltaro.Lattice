@@ -8,9 +8,8 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario forwarding-costs: what a write through a child costs beyond its latency (brief of Epic 1,
-// sprint S12, the planner's decision after the study, point 16). Blobs of LargeWritesScenario on a master
-// that accepts children on the loopback interface; in its order:
+// The scenario forwarding-costs: what a write through a child costs beyond its latency. Blobs of
+// LargeWritesScenario on a master that accepts children on the loopback interface; in its order:
 // - Large beside small. One caller forwards replaces of small blobs (100 bytes) through a child, alone and
 //   beside one caller that forwards replaces of a blob of 32 MiB through the same child: p50, p99 and the
 //   largest time of a small write. And how late the child's Applied arrives while a request of 32 MiB is

@@ -3,7 +3,8 @@ using static Moltaro.Lattice.Tests.DictionaryStrings.DictionarySchema;
 namespace Moltaro.Lattice.Tests.DictionaryStrings;
 
 // Text that is not well-formed, a surrogate without its pair, is refused in a field with Dictionary
-// storage as in a Plain field (the planner's answer to Q41; MalformedTextWriteTests and
+// storage as in a Plain field (decision on strings, Q04.5, "Input validity and preservation";
+// MalformedTextWriteTests and
 // MalformedTextKeyTests of ReadsAndWrites): ValidationFailed with the field named, through the class and
 // by name, also as the value of a Dictionary key, and when it is added to a batch. The validation of the
 // core makes the check before the engine sees the write, so the first test holds before the engine

@@ -10,10 +10,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
 // An entry is freed after the last reference and the last protected reader are gone, and not before
-// (brief of Epic 1, sprint S13, Acceptance; decision on strings, Q04.4; the planner's decision after the
-// study, points 4 and 5). There is no retirement of an entry on its own and no generation: a replaced or
-// deleted root is retired as before, its references go when the drain frees it, and an entry that reaches
-// zero leaves the table and is freed in the same pass. So:
+// (decision on strings, Q04.4; docs/design/milestone-1-engine-contract.md, "Collections and strings").
+// There is no retirement of an entry on its own and no generation: a replaced or deleted root is retired as
+// before, its references go when the drain frees it, and an entry that reaches zero leaves the table and is
+// freed in the same pass. So:
 // - an entry with two referrers survives the delete of one;
 // - an entry whose last referrer is replaced or deleted is freed by the next drain with no read in
 //   progress, and the arena holds what it held before the text was written;

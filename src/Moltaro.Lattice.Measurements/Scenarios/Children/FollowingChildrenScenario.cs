@@ -9,13 +9,12 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario following-children: what children that follow a master cost its writers and its readers
-// (brief of Epic 1, sprint S11, the planner's block of 17 November 2026, point 6, and his decision after
-// the study, point 12): writes a second and the time of a write of 1 and of 16 callers with no child, one
-// and two children following, and reads by key on 16 threads beside 16 callers. The series are those of
-// write-callers (WriteCallersScenario.Series), on the same database, accepting children on the loopback
-// interface; a master with no child encodes and retains nothing, which write-callers measures against the
-// engine before S11.
+// The scenario following-children: what children that follow a master cost its writers and its readers:
+// writes a second and the time of a write of 1 and of 16 callers with no child, one and two children
+// following, and reads by key on 16 threads beside 16 callers. The series are those of write-callers
+// (WriteCallersScenario.Series), on the same database, accepting children on the loopback interface; a
+// master with no child encodes and retains nothing, which write-callers measures against a build of the
+// engine that had no replication.
 //
 // The rounds alternate, no child, one, two, one and two in processes of their own, and again, so that each
 // is measured twice and a drift of the machine shows; a series of one caller with no child runs first and

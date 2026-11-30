@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.Tests.TextPolicies;
 
-// The engine stores the entities of a schema of the UTF-16 encoding from Epic 1, sprint S07 (Q04.1):
+// The engine stores the entities of a schema of the UTF-16 encoding (Q04.1):
 // the encoding decides how text is kept, never what is read back, so an entity written to a UTF-16
 // database reads back equal, through its class and by name. The texts are empty, short, of a block of
 // their own and in chunks of the arena, outside ASCII and outside the basic plane, with a chunk

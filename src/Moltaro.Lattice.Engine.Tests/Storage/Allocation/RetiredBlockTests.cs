@@ -2,11 +2,12 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// A live block that a write replaced or removed while reads may still reach it is retired (arena
-// protocol, "Deferred reclamation, 16 November 2026"; brief of Epic 1, sprint S08, "Counters and the
-// drain, part 1"): it stays valid and its bytes stay as they were, its whole slot counts in
-// RetiredBytes and nothing of it in LiveBytes or ClassSlackBytes, and a retired block that is freed
-// leaves RetiredBytes. Only a live block is retired. A block is counted in exactly one place.
+// A live block that a write replaced or removed while reads may still reach it is retired
+// (docs/design/arena-protocol.md, "Deferred reclamation, 16 November 2026";
+// docs/decisions/allocation-and-compaction.md, "Counters maintained as allocation state changes"):
+// it stays valid and its bytes stay as they were, its whole slot counts in RetiredBytes and nothing
+// of it in LiveBytes or ClassSlackBytes, and a retired block that is freed leaves RetiredBytes. Only
+// a live block is retired. A block is counted in exactly one place.
 public sealed class RetiredBlockTests
 {
     [Fact]

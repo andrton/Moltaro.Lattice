@@ -5,15 +5,15 @@ using Moltaro.Lattice.TestSupport.ApplicationCode;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
 
 // The engine runs no code of the application inside the protection of a read or the close barrier
-// (the planner's word on the first review of Epic 1, sprint S06; arena protocol, "Deferred
-// reclamation, 16 November 2026"): a read is inside the protection only while it looks up and
-// copies, and the constructor and the set accessors of a class run after it has left. What a read
-// returns while such code uses the database is stated by ApplicationCodeDuringReadsTests of
-// Moltaro.Lattice.Tests; here, what only the counters show: once the read has returned and a drain
-// has found no read in progress, nothing is prepared, nothing is retired, and the read holds nothing
-// that keeps the entry of a deleted entity in the table of root entries (the planner's answer to
-// Q32, as amended on 16 November 2026), so every test deletes the entity it read and then drains and
-// counts. The same holds after a constructor or a set accessor that throws.
+// (docs/design/arena-protocol.md, "Deferred reclamation, 16 November 2026"): a read is inside the
+// protection only while it looks up and copies, and the constructor and the set accessors of a class run
+// after it has left. What a read returns while such code uses the database is stated by
+// ApplicationCodeDuringReadsTests of Moltaro.Lattice.Tests; here, what only the counters show: once the
+// read has returned and a drain has found no read in progress, nothing is prepared, nothing is retired, and
+// the read holds nothing that keeps the entry of a deleted entity in the table of root entries (the entry
+// of a deleted root is retired and released once the reads that could see it have left, by the same
+// section), so every test deletes the entity it read and then drains and counts. The same holds after a
+// constructor or a set accessor that throws.
 //
 // While that code runs, the read has already left the protection: a delete the code makes of the
 // entity being read, and a drain after it, free the old root and release its entry as they do when

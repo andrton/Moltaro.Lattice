@@ -3,8 +3,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 // The schema declares text policies, the string encoding and enum types. An entity
 // type that states only the defaults, in a schema of the default encoding, is written as before.
 // Records and bound classes are held to the same rule. What the engine does with a comparison that
-// ignores case, a field of an enum type and the UTF-16 encoding, which it stores from Epic 1, sprint
-// S07, is stated by the tests of TextPolicies, EnumFields and Keys.
+// ignores case, a field of an enum type and the UTF-16 encoding, which it stores, is stated by the
+// tests of TextPolicies, EnumFields and Keys.
 public sealed class TextPolicyAndEnumWriteTests
 {
     private enum LevelEnum : byte

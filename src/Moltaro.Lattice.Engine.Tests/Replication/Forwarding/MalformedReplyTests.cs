@@ -4,19 +4,19 @@ using Moltaro.Lattice.TestSupport.Positions;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// What a child receives in a reply is checked before it is used (brief of Epic 1, sprint S12, the
-// planner's block of 15 November 2026: ForwardEncoding.ReadReply refuses a body that is truncated or
-// malformed with ValidationFailed; decided after the study, point 3: the correlation id pairs a reply with
-// its request, and 0 stays the load and the stream). A reply that is not valid is a frame of the master
-// that is not valid, so the child ends its connection, as it does for a frame or a transaction that is
-// not valid (S10, S11), and keeps serving its reads, Ready; its writes end by the two moments of point 7
-// (settled by the planner with the tests of S12): a write it had sent whole and whose reply it did not
-// take ends in IndeterminateOutcome. A relay (FrameRelay) changes the reply of the master on its
-// way: another correlation id, the id 0, a body one byte short, a refusal for a unique index that the
-// entity type of the write does not declare, UniqueConstraintViolation without its index, and another
-// refusal with one; or it passes a reply twice, after which the second is the reply of a request already
-// answered. The relay numbers the frames it passes again
-// where it adds one.
+// What a child receives in a reply is checked before it is used
+// (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database"):
+// ForwardEncoding.ReadReply refuses a body that is truncated or malformed with ValidationFailed, and the
+// correlation id pairs a reply with its request, while 0 stays the load and the stream. A reply that is
+// not valid is a frame of the master that is not valid, so the child ends its connection, as it does for a
+// frame or a transaction that is not valid, and keeps serving its reads, Ready; its writes end as at any
+// end of a connection without Closed: a write whose last frame the connection had not taken is not
+// executed and ends in Unavailable, and a write it had sent whole and whose reply it did not take ends in
+// IndeterminateOutcome. A relay (FrameRelay) changes the reply of the master on its way: another
+// correlation id, the id 0, a body one byte short, a refusal for a unique index that the entity type of
+// the write does not declare, UniqueConstraintViolation without its index, and another refusal with one;
+// or it passes a reply twice, after which the second is the reply of a request already answered. The relay
+// numbers the frames it passes again where it adds one.
 public sealed class MalformedReplyTests
 {
     public static IEnumerable<TheoryDataRow<string>> Damages =>

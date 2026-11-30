@@ -3,12 +3,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// A write a child refuses because it has no master keeps nothing reachable (decided at the review of
-// S12, point 4: such a write kept its encoded request reachable from the caller's token). A child whose
-// master has closed refuses 100 upserts of an entity of 1 MiB, every one made with the same live token,
-// each with Unavailable; afterwards the managed memory in use, after a full collection, has grown by far
-// less than the 100 MiB their requests took. The memory of the whole process is read
-// (GC.GetTotalMemory), so the test runs alone (WholeProcessAllocationCollection).
+// A write a child refuses because it has no master keeps nothing reachable from the caller's token, its
+// encoded request included. A child whose master has closed refuses 100 upserts of an entity of 1 MiB,
+// every one made with the same live token, each with Unavailable; afterwards the managed memory in use,
+// after a full collection, has grown by far less than the 100 MiB their requests took. The memory of the
+// whole process is read (GC.GetTotalMemory), so the test runs alone (WholeProcessAllocationCollection).
 [Collection<WholeProcessAllocationCollection>]
 public sealed class RefusedWriteMemoryTests
 {

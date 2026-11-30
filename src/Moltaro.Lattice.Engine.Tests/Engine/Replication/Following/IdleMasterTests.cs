@@ -3,13 +3,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// OpenTimeout bounds the waits of an open, not the life of a connection (brief of Epic 1, sprint S10, the
-// planner's decision of 17 November 2026 after the study, points 4 and 5): how long a child waits for its
-// master while it opens, and how long a master gives a connecting node to introduce itself. A master that
-// writes nothing and a child that has nothing to acknowledge are idle, not gone: a Ready child whose
-// master writes nothing for half as long again as the OpenTimeout of both keeps its connection and
-// applies the next write when it comes. The test waits on purpose for longer than the timeout: no event
-// marks a connection that was wrongly ended, and the behavior is about time.
+// OpenTimeout bounds the waits of an open, not the life of a connection (the documentation of
+// LatticeDatabaseOptions.OpenTimeout): how long a child waits for its master while it opens, and how long a
+// master gives a connecting node to introduce itself. A master that writes nothing and a child that has
+// nothing to acknowledge are idle, not gone: a Ready child whose master writes nothing for half as long
+// again as the OpenTimeout of both keeps its connection and applies the next write when it comes. The test
+// waits on purpose for longer than the timeout: no event marks a connection that was wrongly ended, and the
+// behavior is about time.
 public sealed class IdleMasterTests
 {
     // Long enough for the open of a small database on a loaded machine (ReplicationNodes.ShortOpenTimeout):

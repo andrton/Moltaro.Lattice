@@ -5,8 +5,9 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 
-// The figure that Epic 1, sprint S08 reports on the scaling of reads ("Measured", the owner's
-// decision on Q42; "Acceptance, part 1"): how many reads by key the engine database makes per second
+// The figure of the scaling of reads, which have to scale with the number of reading threads: what is
+// judged is the total, and more threads reading fewer entities a second in total than fewer threads did
+// is a defect. The figure is how many reads by key the engine database makes per second
 // in total, for the 100,000 users of UserDatabase, through the class, on 1, 2, 4, 8 and 16 threads
 // and, when there are more than 16 logical processors, on one thread fewer than there are and on as
 // many, alone and beside one writer on a thread of its own; and how many writes that writer makes
@@ -38,8 +39,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 // in the same way, which the writer does not write. The readers of the other database share nothing
 // of the engine with the writer, only the machine: its processors, their caches and the memory. The
 // writes of the writer beside readers of its own database divided by its writes beside readers of
-// the other database is the ratio the brief judges (brief of S08, "Acceptance, part 1", as restated on
-// 16 November 2026); each line says how many threads ran against how many logical processors, and a
+// the other database is the ratio that judges what the readers of its own database cost the writer;
+// each line says how many threads ran against how many logical processors, and a
 // point at which they are more than the processors is reported but not judged.
 //
 // A run takes about two and a half minutes on the development machine: the series take 2.5 s

@@ -3,14 +3,14 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Limits;
 
-// What the writer does when the arena has no room for the entity (brief of S05, "Where a value goes"
-// and "The size of an entity"; the memory of the arena is the only bound of an entity, decision O19):
+// What the writer does when the arena has no room for the entity (the memory of the arena is the only
+// bound of an entity: docs/decisions/write-admission.md, "Configurable root-object size limit"):
 // Complete is WriteRejected, no Set… member fails for it, and everything the writer allocated is
 // freed, so LiveBytes and ClassSlackBytes are as they were before the writer. Segments and
 // ReservedSegments may differ and are not read. An OutOfMemoryException of the native allocator
-// passes through whichever member meets it; met inside Complete it is a failed Complete, met inside
-// a Set… member the caller calls Abandon, and either way nothing the writer allocated is left. The
-// native allocator is failed through the fault point of S04 (exception X3).
+// passes through whichever member meets it; met inside Complete it is a failed Complete, met inside a
+// Set… member the caller calls Abandon, and either way nothing the writer allocated is left. The
+// native allocator is failed through the fault point of the arena (exception X3).
 public sealed class ArenaMemoryTests
 {
     private const string Fields = "{ 'Id': 2, 'Name': 'Payload', 'Type': 'Binary' }";

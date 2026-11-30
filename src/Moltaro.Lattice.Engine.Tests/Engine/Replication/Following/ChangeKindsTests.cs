@@ -3,14 +3,14 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// After it is Ready a child applies the changes of its master (brief of Epic 1, sprint S11, Goal and
-// Acceptance): an insert, a replace, a delete, a recreate — a delete and an insert of the same key —, an
-// upsert that inserts and one that replaces, each through a class or by name. After each of them the
-// child reaches the position of the master and holds what the master holds there, every entity with the
-// revision it has on the master (the planner's block of 17 November 2026, point 3: the sequence of a
-// transaction is the last mutation of what it wrote). A delete of a key the master does not hold changes
-// nothing and still has a position of its own (the owner's answer to Q39), and the child moves to it
-// (the planner's block of 15 November 2026, "Acceptance, added").
+// After it is Ready a child applies the changes of its master: an insert, a replace, a delete, a recreate —
+// a delete and an insert of the same key —, an upsert that inserts and one that replaces, each through a
+// class or by name. After each of them the child reaches the position of the master and holds what the
+// master holds there, every entity with the revision it has on the master
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading": the sequence of
+// a transaction is the last mutation of what it wrote). A delete of a key the master does not hold changes
+// nothing and still has a position of its own (docs/design/milestone-1-engine-contract.md, "Write
+// coordinator and revision semantics"), and the child moves to it.
 public sealed class ChangeKindsTests
 {
     [Fact]

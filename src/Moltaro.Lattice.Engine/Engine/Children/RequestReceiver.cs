@@ -112,7 +112,8 @@ internal sealed class RequestReceiver : IDisposable
                 }
                 catch (BudgetRefusedException exception)
                 {
-                    // A root of the request that the budget cannot hold (RootOf).
+                    // The catch covers the whole of Submit, in which only the checks of a root (RootOf) refuse
+                    // by memory: a root of the request that the budget cannot hold.
                     Refuse(correlationId, exception.Limit);
                 }
                 finally

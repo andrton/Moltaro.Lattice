@@ -1,9 +1,10 @@
 namespace Moltaro.Lattice.Tests.Database;
 
-// What an application sees of the positions of a master (brief of Epic 1, sprint S06, Acceptance):
-// a new database has a valid position before its first write, and the first write returns another
-// position, which is then the position of the database. That a write which changes nothing, a delete
-// of an absent key, has a position of its own as well (the owner's answer to Q39) is stated by
+// What an application sees of the positions of a master (docs/decisions/session-consistency.md,
+// "Meaning of a position"): a new database has a valid position before its first write, and the first
+// write returns another position, which is then the position of the database. That a write which
+// changes nothing, a delete of an absent key, has a position of its own as well
+// (docs/design/milestone-1-engine-contract.md, "Write coordinator and revision semantics") is stated by
 // ConsistencyTests.Every_result_carries_a_position; such a delete changes the revision of no entity, so a
 // condition on a revision read before it still holds.
 public sealed class PositionTests

@@ -5,10 +5,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
-// An enumeration while writers insert, replace, delete and delete and insert again other entities of
-// its entity type, and the primary index grows at least twice during the pass (brief of Epic 1,
-// sprint S08, Acceptance and "What every unchanged entity is measured against"; Q07.3.5 of the
-// decision on queries; arena protocol, "Deferred reclamation, 16 November 2026"):
+// An enumeration while writers insert, replace, delete and delete and insert again other entities of its
+// entity type, and the primary index grows at least twice during the pass (docs/decisions/queries.md,
+// Q07.3.5; docs/design/arena-protocol.md, "An enumeration" and "Deferred reclamation, 16 November 2026"):
 // - every entity of the first set, which nobody changes, is returned exactly once, in its one state;
 // - no key is returned twice, also one deleted and created again after the pass returned it;
 // - every returned entity is one written state of its key (StampSchema.NumberOf checks each value),

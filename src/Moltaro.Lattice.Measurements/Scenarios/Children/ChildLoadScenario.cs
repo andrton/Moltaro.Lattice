@@ -7,9 +7,8 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario child-load: what it takes a child to load the database of its master (brief of Epic 1,
-// sprint S10, "Measured", and the planner's decision of 17 November 2026 after the study, point 2): the
-// time from the open of the child to Ready, the bytes the load sends each way, as bytes on the wire per
+// The scenario child-load: what it takes a child to load the database of its master: the time from the
+// open of the child to Ready, the bytes the load sends each way, as bytes on the wire per
 // entity next to the bytes the master stores per entity, and the memory of both sides.
 //
 // The master is the database of the read scenarios (UserDatabase): the 100,000 users of the scalar

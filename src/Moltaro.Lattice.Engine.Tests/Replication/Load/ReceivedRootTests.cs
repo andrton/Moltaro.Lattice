@@ -13,19 +13,17 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 
-// What a child receives of a root is checked before it is used (brief of Epic 1, sprint S10, the
-// planner's decision of 17 November 2026 after the study, points 2 and 3): the type id and the layout
-// version against the schema, the kind of each descriptor against its length, the null bitmap against
-// the descriptors, the total of the bytes against the announced length of the root; and the number of
-// roots against the count LoadEnd announces. A child that receives an unknown type id or layout version,
-// a descriptor whose kind does not match its length, an inline value whose location runs past the end of
-// the root even where the sum of location and length wraps around — of a text and of a key (review round
-// 1 of S10) —, a null bitmap that contradicts the descriptors, fewer or more bytes than the root
-// announces, a key whose text is not well-formed, or fewer or more roots than LoadEnd announces fails its
-// open at once with Unavailable and
-// holds nothing; no received value is used as an address. So does a child whose schema, received in the
-// Schema frames, is not the one whose fingerprint the HelloReply of its master announced (review round 1
-// of S10).
+// What a child receives of a root is checked before it is used (docs/decisions/replication-and-hosting.md,
+// "Trust between the nodes of one database"): the type id and the layout version against the schema, the
+// kind of each descriptor against its length, the null bitmap against the descriptors, the total of the
+// bytes against the announced length of the root; and the number of roots against the count LoadEnd
+// announces. A child that receives an unknown type id or layout version, a descriptor whose kind does not
+// match its length, an inline value whose location runs past the end of the root even where the sum of
+// location and length wraps around — of a text and of a key —, a null bitmap that contradicts the
+// descriptors, fewer or more bytes than the root announces, a key whose text is not well-formed, or fewer or
+// more roots than LoadEnd announces fails its open at once with Unavailable and holds nothing; no received
+// value is used as an address. So does a child whose schema, received in the Schema frames, is not the one
+// whose fingerprint the HelloReply of its master announced.
 //
 // The master is real and holds one root that the test can find in a frame (MarkedRoot); a relay
 // (FrameRelay) damages that one thing on the way, in the first Blocks frame, and sends the frame with a
@@ -36,8 +34,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 public sealed class ReceivedRootTests
 {
     // The key Code of the root is text that is not well-formed: four bytes that are no UTF-8, in a database
-    // that stores UTF-8; a high surrogate with no low one after it, in a database that stores UTF-16 (review
-    // round 1 of S11: a received key is checked as a Delete's key is).
+    // that stores UTF-8; a high surrogate with no low one after it, in a database that stores UTF-16 (a
+    // received key is checked as the key of a Delete in the stream is).
     private const string KeyNotUtf8 = "a key that is not well-formed UTF-8";
 
     private const string KeyWithALoneSurrogate = "a key with a lone surrogate in UTF-16";

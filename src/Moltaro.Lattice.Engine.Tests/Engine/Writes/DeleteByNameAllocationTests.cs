@@ -3,15 +3,14 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 
-// A delete by name takes its key without a box, as a delete through a class does (brief of Epic 1,
-// sprint S09, part 2, the third of the findings of the outside review it carries, and Q51). A write
-// allocates on its way through the write coordinator, so the test does not state a number of bytes:
-// it states that a delete by name of an absent key, with an Int64 key given as itself and as an Int32
-// and with a Guid key, and with either key given as an object the caller holds, boxed before the
-// delete is measured, allocates no more managed memory than the same delete through a class. A box
-// would add one object to every delete by name. Each form is measured in many rounds after rounds
-// that took the one-time costs of its path, and the least of its rounds counts, so that what another
-// thread of the process allocates meanwhile, which the count of the whole process includes, adds to
+// A delete by name takes its key without a box, as a delete through a class does (AGENTS.md, principle 2:
+// access by name is not a second-class path). A write allocates on its way through the write coordinator,
+// so the test does not state a number of bytes: it states that a delete by name of an absent key, with an
+// Int64 key given as itself and as an Int32 and with a Guid key, and with either key given as an object the
+// caller holds, boxed before the delete is measured, allocates no more managed memory than the same delete
+// through a class. A box would add one object to every delete by name. Each form is measured in many rounds
+// after rounds that took the one-time costs of its path, and the least of its rounds counts, so that what
+// another thread of the process allocates meanwhile, which the count of the whole process includes, adds to
 // no form; the count is that of the whole process, because a write may run on threads of the engine.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class DeleteByNameAllocationTests

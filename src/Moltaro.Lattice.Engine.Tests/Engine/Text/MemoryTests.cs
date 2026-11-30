@@ -3,10 +3,10 @@ using Moltaro.Lattice.Storage.Allocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// The bytes of entries are bytes of the arena, counted as such, and the rule of a write refused for
-// memory covers a new entry (brief of Epic 1, sprint S13, the planner's decision after the study, point
-// 7; the rule of the refusal, brief of S09). The database is opened with an arena of two segments of the
-// default size, 8 MiB (EngineTestInputs, exception X3):
+// The bytes of entries are bytes of the arena, counted as such, and the rule of a write refused for memory
+// covers a new entry (docs/decisions/write-admission.md, "Master writes under memory pressure"). The
+// database is opened with an arena of two segments of the default size, 8 MiB (EngineTestInputs, exception
+// X3):
 // - a write that introduces a text the arena cannot hold beside what is stored is WriteRejected with
 //   Limit Memory, has no effect and leaves no entry;
 // - a write of a text the database holds takes no memory for it: the entry of 5 MiB serves a second

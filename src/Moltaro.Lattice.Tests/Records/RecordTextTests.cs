@@ -1,7 +1,8 @@
 namespace Moltaro.Lattice.Tests.Records;
 
-// A record does not check whether text is well-formed when a value is set into it (the planner's
-// answer to Q41): only a write, and adding an operation to a batch, check it, as MalformedTextWriteTests
+// A record does not check whether text is well-formed when a value is set into it (decision on
+// strings, Q04.5, which refuses such text before commit): only a write, and adding an operation to a
+// batch, check it, as MalformedTextWriteTests
 // states. A record takes text with a surrogate without its pair into a field, into an owned value and
 // into a collection, and returns it as it was given.
 public sealed class RecordTextTests

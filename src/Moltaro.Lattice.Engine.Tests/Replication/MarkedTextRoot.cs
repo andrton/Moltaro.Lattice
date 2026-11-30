@@ -10,15 +10,15 @@ namespace Moltaro.Lattice.Engine.Tests.Replication;
 
 // A root with a Dictionary text whose parts a test can find where it travels — in a Blocks frame of a
 // load, in a Write of a transaction, in the request of a write forwarded through a child — so that it can
-// damage the form of the text on its way, as MarkedRoot lets a test damage a root of Plain values. By the
-// planner's decision after the study of S13, point 8, text travels as bytes with each root: for a
-// Dictionary field a descriptor of the kind Text with its length and the location 0, and its bytes out of
-// line, in the order of the descriptors, as a Plain value out of line travels; the wire format is
-// otherwise that of S10. The entity type Regional has the key Code, a short Plain text, inline; Marker, an
-// Int64 whose eight bytes appear once, which marks where the root payload stands (MarkedRoot); Region, a
-// String with Dictionary storage; Data, a Binary value of 1,000 zero bytes in a block of its own, which
-// travels after the text and last. Region is the text RegionText unless a test gives another, which a
-// frame that holds one root holds once.
+// damage the form of the text on its way, as MarkedRoot lets a test damage a root of Plain values. Text
+// travels as bytes with each root (docs/design/milestone-1-engine-contract.md, "Replication transport and
+// initial loading"): for a Dictionary field a descriptor of the kind Text with its length and the location
+// 0, and its bytes out of line, in the order of the descriptors, as a Plain value out of line travels; the
+// wire format is otherwise that of every root (MarkedRoot). The entity type Regional has the key Code, a
+// short Plain text, inline; Marker, an Int64 whose eight bytes appear once, which marks where the root
+// payload stands (MarkedRoot); Region, a String with Dictionary storage; Data, a Binary value of 1,000
+// zero bytes in a block of its own, which travels after the text and last. Region is the text RegionText
+// unless a test gives another, which a frame that holds one root holds once.
 internal static class MarkedTextRoot
 {
     public const uint TypeId = 0x5EFE0002;

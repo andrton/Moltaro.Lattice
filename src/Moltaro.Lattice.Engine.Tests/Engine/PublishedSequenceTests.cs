@@ -2,13 +2,13 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// PublishedSequence is the sequence of the last published position: 0 for a database without a
-// write and 1 after the first (brief of Epic 1, sprint S06, the planner's answer to Q38). Every write
-// the engine accepts and executes is published at a position of its own, whether it changed the
-// database or not, so the sequence grows by one for every write, also for a delete that deleted
-// nothing (the owner's answer to Q39). A read publishes nothing. What an application sees of this,
-// the position, is stated by PositionTests of Moltaro.Lattice.Tests; that a write that fails
-// publishes nothing, by FailedWriteTests.
+// PublishedSequence is the sequence of the last published position: 0 for a database without a write and 1
+// after the first. Every write the engine accepts and executes is published at a position of its own,
+// whether it changed the database or not, so the sequence grows by one for every write, also for a delete
+// that deleted nothing (docs/design/milestone-1-engine-contract.md, "Write coordinator and revision
+// semantics": a no-op receives a result and a stream position). A read publishes nothing. What an
+// application sees of this, the position, is stated by PositionTests of Moltaro.Lattice.Tests; that a write
+// that fails publishes nothing, by FailedWriteTests.
 public sealed class PublishedSequenceTests
 {
     [Fact]

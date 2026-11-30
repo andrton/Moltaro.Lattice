@@ -2,8 +2,8 @@ using static Moltaro.Lattice.Tests.Keys.StringKeySchema;
 
 namespace Moltaro.Lattice.Tests.Keys;
 
-// A write forwarded through a child has no rule of its own for the spelling of a key (settled by the
-// planner with the implementation of S12, point 2): a replace and an upsert through a child under another
+// A write forwarded through a child has no rule of its own for the spelling of a key, since the master
+// executes it as it executes its own: a replace and an upsert through a child under another
 // spelling of a String key compared without case leave the stored entity with the key spelling the same
 // write made on the master directly leaves. The test compares the two paths and does not write the rule
 // down: on the master, Ada is replaced as ADA and Cid upserted as CID; through the child, Bob is replaced

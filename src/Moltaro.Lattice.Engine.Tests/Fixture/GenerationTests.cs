@@ -4,8 +4,8 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Fixture;
 
-// What ReferenceFixture.Generate yields (brief of S05, Acceptance and "The fixture"; milestone
-// contract, "Reproducible first fixture"): for a schema of either form, 121,000 records, with the
+// What ReferenceFixture.Generate yields (docs/design/milestone-1-engine-contract.md, "Reproducible
+// first fixture"): for a schema of either form, 121,000 records, with the
 // counts of the table for each entity type, every field set because none is nullable; the same
 // records in the same order on every run, which Digest confirms. A schema that is neither form is
 // ArgumentException, whether Generate refuses it at the call or when its records are first asked

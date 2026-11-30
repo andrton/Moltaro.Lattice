@@ -3,14 +3,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// A read by key with a session honors its token inside the wait for a slot of the epoch table, as a
-// step of an enumeration does (brief of Epic 1, sprint S09, part 2, the second of the findings of the
-// outside review it carries; exception X6: the wait for a slot has the token wherever the caller gave
-// one; the remarks of ILatticeSet: a cancellation takes effect while an operation is waiting). Every
-// slot is held (FullEpochTable), and a GetAsync of a stamp that exists, with a session that depends on
-// no position, waits for a slot; its token is cancelled after 500 ms. It ends in
-// OperationCanceledException while every slot is still held, through the class and by name. The
-// synchronous reads have no token; they wait for a slot as FullEpochTableTests states.
+// A read by key with a session honors its token inside the wait for a slot of the epoch table, as a step of
+// an enumeration does (exception X6: the wait for a slot has the token wherever the caller gave one; the
+// remarks of ILatticeSet: a cancellation takes effect while an operation is waiting). Every slot is held
+// (FullEpochTable), and a GetAsync of a stamp that exists, with a session that depends on no position,
+// waits for a slot; its token is cancelled after 500 ms. It ends in OperationCanceledException while every
+// slot is still held, through the class and by name. The synchronous reads have no token; they wait for a
+// slot as FullEpochTableTests states.
 public sealed class CancelledReadTests
 {
     private const int Keys = 4;

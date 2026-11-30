@@ -3,7 +3,7 @@ using static Moltaro.Lattice.Tests.Keys.StringKeySchema;
 
 namespace Moltaro.Lattice.Tests.Keys;
 
-// A String key compared without case (Q04; brief of Epic 1, sprint S07). It follows the case table of
+// A String key compared without case (Q04). It follows the case table of
 // Lattice's own (decision on strings, Q04, the addition of 15 November 2026; the owner's answer to
 // Q46): two keys are one key when they are equal scalar value by scalar value after the simple
 // uppercase mapping of Unicode 16.0.0, the same in every process and under every globalization mode.

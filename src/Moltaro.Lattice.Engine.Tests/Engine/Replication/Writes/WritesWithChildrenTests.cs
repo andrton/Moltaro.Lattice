@@ -5,11 +5,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Writes;
 
-// From Epic 1, sprint S11 a master of the engine accepts writes while children are connected or loading
-// (brief of S11, the planner's block of 15 November 2026; decided after the study, point 2: no write is
-// refused because of a child). This restates the tests of S10 that stated the refusal, which ends here:
+// A master of the engine accepts writes while children are connected or loading, and no write is refused
+// because of a child (docs/design/milestone-1-engine-contract.md, "Replication transport and initial
+// loading"):
 // - while a child is connected, every write is published, also a delete of an absent key, which takes a
-//   position of its own (the owner's answer to Q39), and the child applies each of them;
+//   position of its own, and the child applies each of them;
 // - while a child is loading, held in the middle of its load by a link (HeldLink), a write is published,
 //   and the child that completes its load has it;
 // - writes of several callers that race the registration of a child — the start of its capture, S, taken

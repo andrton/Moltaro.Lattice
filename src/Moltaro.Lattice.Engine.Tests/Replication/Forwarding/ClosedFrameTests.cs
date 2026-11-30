@@ -5,10 +5,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// What a child does with the frame Closed (decided at the review of S12, point 2; its shape in
-// ForwardPayload). A relay (FrameRelay) stands for a master that closes: in the place of the reply to a
-// write the child forwarded, it passes the frames of the row, and it passes nothing of the master after
-// them; it numbers every frame it passes again, in the order it passes them.
+// What a child does with the frame Closed (docs/design/milestone-1-engine-contract.md, "Replication
+// transport and initial loading"; its shape in ForwardPayload). A relay (FrameRelay) stands for a master
+// that closes: in the place of the reply to a write the child forwarded, it passes the frames of the row,
+// and it passes nothing of the master after them; it numbers every frame it passes again, in the order it
+// passes them.
 // - A valid Closed ends every request the child sent and has no reply for in Unavailable, "not
 //   executed", and the child ends its connection and stays Ready. A frame after it is malformed, and
 //   changes nothing of that: a reply to the request, which the child does not take, or a second Closed.

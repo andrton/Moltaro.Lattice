@@ -8,8 +8,8 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 
-// The writes that Epic 1, sprint S13 measures (the planner's decision after the study, point 10), for
-// 100,000 items of TextItems with a field of Plain or of Dictionary storage, texts of 9 bytes, which a
+// The writes of Dictionary strings against Plain ones, for 100,000 items of TextItems with a field of
+// Plain or of Dictionary storage, texts of 9 bytes, which a
 // Plain field keeps in the root, and of 100 bytes, which it keeps out of line:
 // - Writes a second: callers on threads of their own, 1 and 4, each replacing items of its own, each
 //   replace moving its item between two texts that other items hold, so that every Dictionary write

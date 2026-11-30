@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests;
 // of this test collection run alone, never in parallel with another test, and each runs inside a
 // region in which the runtime starts no garbage collection at all
 // (WithoutGarbageCollectionAttribute), so that no garbage collection, whichever thread causes it,
-// the test runner's included, falls inside a window. A test class that measures managed allocation
-// in a later sprint joins this test collection.
+// the test runner's included, falls inside a window. Every test class that measures managed
+// allocation joins this test collection.
 [CollectionDefinition(DisableParallelization = true)]
 [WithoutGarbageCollection]
 public sealed class ManagedAllocationCollection;

@@ -2,17 +2,16 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 
-// No managed copy of an input (brief of Epic 1, sprint S09, "No managed copy of an input", the
-// planner's answer to Q43 from the accepted decision "Stable write inputs until completion"): the
-// engine takes the values of a write from the object or the record as the caller gave them and copies
-// each once, into the arena, with no managed copy of a Binary value on the way. A write of an entity
-// with a Binary value of 32 MiB therefore allocates less managed memory, in the whole process, than
-// one copy of the value takes; through the class and by name, where the record holds the copy it made
-// when the value was set, before the write. What the documentation promises besides — do not change
-// the entity, its collections or its byte arrays until the write completes — is an obligation of the
-// caller: what a write of an input changed meanwhile stores is not a behavior a test can state, beyond
-// that a change after the write has completed changes nothing stored (DynamicSetTests of the scenario
-// tests). A first write of each form takes the one-time costs of the path.
+// No managed copy of an input (docs/decisions/mutation-commands.md, "Stable write inputs until
+// completion"): the engine takes the values of a write from the object or the record as the caller gave
+// them and copies each once, into the arena, with no managed copy of a Binary value on the way. A write of
+// an entity with a Binary value of 32 MiB therefore allocates less managed memory, in the whole process,
+// than one copy of the value takes; through the class and by name, where the record holds the copy it made
+// when the value was set, before the write. What the documentation promises besides — do not change the
+// entity, its collections or its byte arrays until the write completes — is an obligation of the caller:
+// what a write of an input changed meanwhile stores is not a behavior a test can state, beyond that a
+// change after the write has completed changes nothing stored (DynamicSetTests of the scenario tests). A
+// first write of each form takes the one-time costs of the path.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class InputCopyTests
 {

@@ -8,8 +8,7 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
 // The scenario child-under-writes: what it takes a child to load the database of a master that keeps
-// writing, and what the load costs the readers of the master (brief of Epic 1, sprint S11, "Measured",
-// and the planner's decision of 17 November 2026 after the study, point 12).
+// writing, and what the load costs the readers of the master.
 //
 // The master is the database of the read scenarios (UserDatabase): the 100,000 users of the scalar form of
 // the reference fixture, MemoryOnly, accepting children on the loopback interface. One writer replaces

@@ -14,8 +14,8 @@ namespace Moltaro.Lattice.Tests.TextPolicies;
 // - the one operation per entity of a write batch;
 // - the keys of a Map and the members of a Set compared without case, which a record holds under the
 //   comparison of the schema, in the core.
-// A field compared without case that is not a key shows its comparison only through an index, which
-// comes with S14, and a unique index with S16.
+// A field compared without case that is not a key shows its comparison only through an index and a
+// unique index, which the tests of Indexes state.
 //
 // The pairs: letters in ASCII and outside it; two that the globalization modes of .NET 10 disagree on,
 // Cyrillic Tje, new in Unicode 16.0, which ICU and NLS hold different, and Deseret, which NLS holds

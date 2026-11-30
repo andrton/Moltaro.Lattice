@@ -3,13 +3,12 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// What a child applies of a change round-trips every write the engine has so far (brief of Epic 1,
-// sprint S11, Acceptance: "the encoding of effects round-trips every write the engine has so far"; a
-// Write carries the root in the load format, decided after the study, point 6): for every scalar type,
-// in a UTF-8 and in a UTF-16 database, every value of every field of every entity the master inserts
-// and then replaces after the child is Ready is the value the child reads by name, as it is stored
-// (EveryTypeValues), with the extremes and the special values of each type and null in the nullable
-// fields, out of line and in chunks as well.
+// What a child applies of a change round-trips every write the engine has so far (a Write carries the root
+// in the load format: docs/design/milestone-1-engine-contract.md, "Replication transport and initial
+// loading"): for every scalar type, in a UTF-8 and in a UTF-16 database, every value of every field of
+// every entity the master inserts and then replaces after the child is Ready is the value the child reads
+// by name, as it is stored (EveryTypeValues), with the extremes and the special values of each type and
+// null in the nullable fields, out of line and in chunks as well.
 public sealed class EveryTypeChangeTests
 {
     private static readonly string[] EntityTypes = ["Item", "Twin"];

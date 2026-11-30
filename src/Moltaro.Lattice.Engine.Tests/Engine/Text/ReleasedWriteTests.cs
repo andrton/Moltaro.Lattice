@@ -6,10 +6,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
-// A write that takes texts and does not publish them releases what it took (brief of Epic 1, sprint S13,
-// point 3 of the block of 17 November; the planner's decision after the study, point 4: a write that is
-// withdrawn, cancelled or ended by a fault drops its references where its blocks are freed; decision on
-// strings, Q04.4, point 2: failed mutations leave no leaked counts):
+// A write that takes texts and does not publish them releases what it took: a write that is withdrawn,
+// cancelled or ended by a fault drops its references where its blocks are freed (decision on strings,
+// Q04.4, point 2: failed mutations leave no leaked counts):
 // - a write prepared with a new text and an existing one, withdrawn before its dispatch because its token
 //   was cancelled while the persistence step of the test (HeldPersistence) held the commit stage, leaves no
 //   entry of the new text and the count of the existing one as before;

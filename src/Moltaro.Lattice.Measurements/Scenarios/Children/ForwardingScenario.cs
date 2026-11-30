@@ -10,10 +10,9 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario forwarding: what a write through a child costs, and what it costs others (brief of Epic 1,
-// sprint S12, Measured, the planner's block of 17 November 2026, point 9, and his decision after the
-// study, point 16). A master of the users of UserDatabase accepts children on the loopback interface, and
-// one child in the same process loads it. In its order:
+// The scenario forwarding: what a write through a child costs, and what it costs others. A master of the
+// users of UserDatabase accepts children on the loopback interface, and one child in the same process
+// loads it. In its order:
 // - Latency. One caller replaces users through the child, one write after the other, 20,000 times after a
 //   warm-up: p50 and p99 of a write. Beside it the parts that can be measured apart without timing inside
 //   the engine: the same replace on the master; the round trip of 64 bytes between two sockets on

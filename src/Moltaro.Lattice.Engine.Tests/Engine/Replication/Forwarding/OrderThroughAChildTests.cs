@@ -4,14 +4,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// The guarantee of S09 holds through a child (brief of Epic 1, sprint S12, "Carried from S09", and the
-// planner's block of 17 November 2026, point 2): writes of one entity made through one child are executed
-// in the order of their calls. The child sends its requests in that order without waiting for replies, and
-// the receiver of the master submits each to the write path without awaiting the one before. The storage
-// step of the master is held (HeldPersistence): while the first write is in it, the second has been
-// submitted and waits behind it as a write of the same entity (EngineCounters.QueuedWrites is 2); released,
-// the first takes the earlier position, and the entity ends in the state the second wrote, on the master
-// and on the child.
+// The order of the writes of one entity holds through a child (docs/design/write-path.md, "Two writes to
+// one entity"): writes of one entity made through one child are executed in the order of their calls. The
+// child sends its requests in that order without waiting for replies, and the receiver of the master
+// submits each to the write path without awaiting the one before. The storage step of the master is held
+// (HeldPersistence): while the first write is in it, the second has been submitted and waits behind it as a
+// write of the same entity (EngineCounters.QueuedWrites is 2); released, the first takes the earlier
+// position, and the entity ends in the state the second wrote, on the master and on the child.
 public sealed class OrderThroughAChildTests
 {
     [Fact]

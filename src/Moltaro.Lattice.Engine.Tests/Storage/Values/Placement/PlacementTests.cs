@@ -4,12 +4,12 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Placement;
 
-// Where a value went, as far as the counters of the arena show it (brief of S05, "Where a value
-// goes"). LiveBytes is a 32-byte header and the payload of every block, so it tells how many
-// blocks a root has and what they hold: the root block, the fixed part and the inline values;
-// a value block, the bytes of its value; a chunk directory, 16 bytes for each chunk; a chunk, at
-// most ChunkPayload bytes of the value. These tests spell the sums out for one root each; the
-// thresholds are in ThresholdTests.
+// Where a value went, as far as the counters of the arena show it
+// (docs/design/milestone-1-engine-contract.md, "Native layout and allocation"). LiveBytes is a
+// 32-byte header and the payload of every block, so it tells how many blocks a root has and what
+// they hold: the root block, the fixed part and the inline values; a value block, the bytes of its
+// value; a chunk directory, 16 bytes for each chunk; a chunk, at most ChunkPayload bytes of the
+// value. These tests spell the sums out for one root each; the thresholds are in ThresholdTests.
 public sealed class PlacementTests
 {
     private const string Fields = """

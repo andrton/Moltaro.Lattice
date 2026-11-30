@@ -3,14 +3,13 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Layouts;
 
-// The fixed part of a root (brief of S05, "The fixed part"; milestone contract, "Native layout and
-// allocation"). FixedSize is the 32 bytes of the block header, a null bitmap of n / 8 bytes,
-// rounded up, for the n nullable fields, the fixed fields at the widths of the scalar catalog
-// (Q03.1, Q03.4.1) without padding, and one 16-byte descriptor for every String and Binary field.
-// A Boolean is one byte; an Enum has the width of its underlying type; a nullable fixed field keeps
-// its width. The expected sizes are added up here from that formula, never read from the layout.
-// Every entity type of these tests has the key Id, an Int64, so its fixed part starts with 32 + 8
-// bytes.
+// The fixed part of a root (docs/design/milestone-1-engine-contract.md, "Native layout and
+// allocation"). FixedSize is the 32 bytes of the block header, a null bitmap of n / 8 bytes, rounded
+// up, for the n nullable fields, the fixed fields at the widths of the scalar catalog (Q03.1,
+// Q03.4.1) without padding, and one 16-byte descriptor for every String and Binary field. A Boolean
+// is one byte; an Enum has the width of its underlying type; a nullable fixed field keeps its width.
+// The expected sizes are added up here from that formula, never read from the layout. Every entity
+// type of these tests has the key Id, an Int64, so its fixed part starts with 32 + 8 bytes.
 public sealed class FixedSizeTests
 {
     private const int HeaderAndKey = 32 + 8;

@@ -8,7 +8,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 
-// The figures that Epic 1, sprint S08, part 2 reports ("Measured"): how long one enumeration of the
+// The figures of an enumeration: how long one enumeration of the
 // 100,000 users of UserDatabase takes on the engine, through the class and by name, alone and while a
 // writer on a thread of its own changes the database; and how much memory a pass holds for the keys
 // it remembers, for an Int64, a Guid and a String key.

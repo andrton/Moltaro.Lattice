@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 // await completes at once — a read on a child that has reached its position, a write of a MemoryOnly
 // master — never gives its thread back: started on the pool, such loops hold its threads for as long as
 // they run, and the timers, sockets and continuations of the tests beside them wait for threads the pool
-// adds only slowly. On a machine of 4 processors the pool starts with 4 threads; the Linux runner of the
-// CI failed so in Epic 1, sprint S12. A loop given here is synchronous: it waits for an operation that
+// adds only slowly. On a machine of 4 processors the pool starts with 4 threads, and tests on the Linux
+// runner of the CI have failed so. A loop given here is synchronous: it waits for an operation that
 // does not complete at once by blocking its own thread (Wait), which takes nothing from the pool, and
 // the loops stay truly concurrent.
 internal static class OwnThread

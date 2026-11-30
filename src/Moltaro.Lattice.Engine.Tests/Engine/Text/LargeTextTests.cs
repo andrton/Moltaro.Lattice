@@ -5,12 +5,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
 // An entry above 4 KiB lies in chunks, a directory and its chunks, by the placement rule of a Plain value
-// (brief of Epic 1, sprint S13, the planner's decision after the study, point 2), and is shared, read back
-// and freed like a small one: two entities and two fields that hold one large text have one entry, which
-// the arena holds once, chunks and directory, beside their roots; it reads back as written, its characters
-// across the boundaries of the chunks included; it survives the delete of one referrer, stays while a read
-// is held across the replace of the last one, and is freed by the drain after the read has left. Texts of
-// 100,000 bytes, two chunks, and of 1 MiB, seventeen.
+// (docs/design/arena-protocol.md, "Where the bytes lie"), and is shared, read back and freed like a small
+// one: two entities and two fields that hold one large text have one entry, which the arena holds once,
+// chunks and directory, beside their roots; it reads back as written, its characters across the boundaries
+// of the chunks included; it survives the delete of one referrer, stays while a read is held across the
+// replace of the last one, and is freed by the drain after the read has left. Texts of 100,000 bytes, two
+// chunks, and of 1 MiB, seventeen.
 public sealed class LargeTextTests
 {
     public static IEnumerable<TheoryDataRow<int>> Lengths => [new(100_000), new(1024 * 1024)];

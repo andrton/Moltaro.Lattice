@@ -6,14 +6,14 @@ namespace Moltaro.Lattice.Tests.Schemas.SavedForm;
 // The binary form of a compiled schema, as far as it is fixed from outside: the four bytes
 // MLSC, the format version 5 and the length of the body, each an Int32 in little-endian order,
 // then the body, then 32 bytes of digest, SHA-256 over every byte before it. The encoding of
-// the body is the format's own. A form of another format, that of Epic 1, sprint 2 included,
+// the body is the format's own. A form of another format, the earlier format 4 included,
 // is not loaded: nothing was released, so such a schema is compiled again.
 public sealed class CompiledSchemaFormTests
 {
     private const int HeaderLength = 12;
     private const int DigestLength = 32;
 
-    // A schema saved in the form of Epic 1, sprint 2, format 4, which has no digest, compiled
+    // A schema saved in the earlier form of format 4, which has no digest, compiled
     // from this descriptor:
     //   { "EntityTypes": [ { "Id": 1, "Name": "Note",
     //     "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }, { "Id": 2, "Name": "Text", "Type": "String" } ],

@@ -3,7 +3,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Tests.Enumeration;
 
 // Nothing is held between two steps of an enumeration (the remarks of ILatticeSet<TEntity>.Enumerate;
-// brief of Epic 1, sprint S08, "Nothing is held between two steps"):
+// Q06 of the decision on memory and access, "DSL execution and result materialization"):
 // - The code of the application that consumes a pass, between two of its steps, may read and write
 //   the database, the entity just returned included, and enumerate it in a pass of its own; the pass
 //   goes on and returns every entity it had not returned once. The consumer changes an entity only

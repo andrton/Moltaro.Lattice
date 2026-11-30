@@ -3,25 +3,24 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// Asserted (brief of Epic 1, sprint S06, Measured; brief of S09, part 2, the third of the findings of
-// the outside review it carries, and Q51): a read by key allocates the returned copy and nothing else,
-// through a class and by name. The returned copy is the object or the record with everything reachable
-// from it ("The allocation of a read"): for the class Item, the object and its string; for a record,
-// the record with the array of its values, the boxed Int64 of its key and the string. A key is given
-// without a box by name as through a class: as its own type, as an integer of another width that fits,
-// and as an object that the caller holds, which the read does not box again; only the caller's own box
-// of such a key costs anything, and it is made before the reads are measured. A read that finds
-// nothing returns no copy and allocates nothing. The string lies inline, in a block of its own or in
-// chunks (brief of S05, "Where a value goes").
+// Asserted: a read by key allocates the returned copy and nothing else, through a class and by name; access
+// by name is not a second-class path, and a signature that forces a box per call on a read path is a defect
+// of the contract (AGENTS.md, principle 2 and "Quality Priorities"). The returned copy is the object or the
+// record with everything reachable from it ("The allocation of a read"): for the class Item, the object and
+// its string; for a record, the record with the array of its values, the boxed Int64 of its key and the
+// string. A key is given without a box by name as through a class: as its own type, as an integer of
+// another width that fits, and as an object that the caller holds, which the read does not box again; only
+// the caller's own box of such a key costs anything, and it is made before the reads are measured. A read
+// that finds nothing returns no copy and allocates nothing. The string lies inline, in a block of its own
+// or in chunks (docs/design/arena-protocol.md, "Where the bytes lie").
 //
 // What each part of the copy takes is measured, not computed, so that the test does not depend on
 // the object layout of the runtime. Each read is measured alone, after the same read warmed it up,
 // in the test collection of the tests that measure managed allocation.
 //
 // The same holds when the string is the text of a field with Dictionary storage, shared with another
-// entity, in an entry of one block or in chunks (brief of Epic 1, sprint S13, the planner's decision
-// after the study, point 1: a Dictionary read pays what a read of a Plain value stored out of line pays,
-// and no read touches the text table).
+// entity, in an entry of one block or in chunks: a Dictionary read pays what a read of a Plain value stored
+// out of line pays, and no read touches the text table.
 [Collection<ManagedAllocationCollection>]
 public sealed class ReadAllocationTests
 {

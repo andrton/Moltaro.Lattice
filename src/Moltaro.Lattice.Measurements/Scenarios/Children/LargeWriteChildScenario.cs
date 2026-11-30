@@ -18,10 +18,9 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario large-write-child: what an entity of 32 MiB costs a master with a child following (brief
-// of Epic 1, sprint S11, the planner's block of 17 November 2026, point 6, and his decision after the
-// study, point 12). The database and the series are those of large-writes (LargeWritesScenario), on a
-// master that accepts children on the loopback interface:
+// The scenario large-write-child: what an entity of 32 MiB costs a master with a child following. The
+// database and the series are those of large-writes (LargeWritesScenario), on a master that accepts
+// children on the loopback interface:
 // - with no child, then with one child following: one caller replaces the entity of 32 MiB, write after
 //   write, which holds the lock of the writes for the whole of a write, its copy for the child included;
 //   and one caller replaces small entities beside it;

@@ -9,9 +9,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 
 // Text of a Dictionary field travels with its root as bytes, and the child checks its form before it uses
-// it (brief of Epic 1, sprint S13, the planner's decision after the study, point 8: for a Dictionary field a
-// Text descriptor with location 0 and its bytes out of line; the child checks that form and builds its
-// own entries; no transfer ids, the wire format unchanged):
+// it (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading": each
+// Dictionary text reference carries the encoded text, which is resolved in the receiving node's text
+// table). For a Dictionary field the root carries a Text descriptor with location 0 and its bytes out of
+// line; the child checks that form and builds its own entries; no transfer ids travel, and the wire
+// format is otherwise that of every root:
 // - a master sends the text of a Dictionary field so: the kind Text, the length of the text, the location
 //   0, and the bytes of the text out of line, before the values out of line of later descriptors;
 // - a child that receives a Dictionary text in another form — a Text descriptor with a location that is

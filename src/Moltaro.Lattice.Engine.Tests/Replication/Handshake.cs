@@ -6,11 +6,11 @@ namespace Moltaro.Lattice.Engine.Tests.Replication;
 
 // The handshake of a real child with a real master, read from a relay between them (FrameRelay): the
 // Hello the child sent, which is the Hello of a child that holds nothing yet — an empty database
-// identity, history zero and an empty schema fingerprint (brief of Epic 1, sprint S10) — with the
-// formats and the case table version of this process; and the HelloReply of the master, which names its
-// database, its history and the fingerprint of its schema. A test that sends a Hello of its own starts
-// from the child's, and takes the identity of the master from its reply where a value has to be the
-// master's. The child loads and is closed before Record returns; the master sees it go a moment later.
+// identity, history zero and an empty schema fingerprint — with the formats and the case table version
+// of this process; and the HelloReply of the master, which names its database, its history and the
+// fingerprint of its schema. A test that sends a Hello of its own starts from the child's, and takes
+// the identity of the master from its reply where a value has to be the master's. The child loads and
+// is closed before Record returns; the master sees it go a moment later.
 internal sealed class Handshake
 {
     private Handshake(WireFrame hello, HelloBody child, HelloBody master)

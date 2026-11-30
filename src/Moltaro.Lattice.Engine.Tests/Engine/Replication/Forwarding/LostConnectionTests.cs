@@ -7,9 +7,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// A write through a child whose connection to its master ends (brief of Epic 1, sprint S12, the planner's
-// block of 15 November 2026 and his decisions after the study, points 7 and 12): the child tells by what
-// its socket accepted.
+// A write through a child whose connection to its master ends (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading"): the child tells by what its socket accepted.
 // - The connection ends while the child sends the request, before its last frame was accepted: the write
 //   was not executed, Unavailable, and the master executes nothing. A link holds what the child sends
 //   once a write of 32 MiB has begun (HeldChildLink) and is cut. That a master drops a request whose last
@@ -77,10 +76,11 @@ public sealed class LostConnectionTests
     }
 
     // An end in order of the connection alone says nothing about execution: a killed process can produce
-    // one, so without the frame Closed a write sent whole and not answered stays IndeterminateOutcome, never
-    // Unavailable "not executed" (decided at the review of S12, point 2). The link ends its side toward
-    // the child in order, the end of the stream without a reset and without Closed, while the persistence
-    // step of the master holds the write it received whole; released, the master executes it.
+    // one, so without the frame Closed a write sent whole and not answered stays IndeterminateOutcome,
+    // never Unavailable "not executed" (docs/design/milestone-1-engine-contract.md, "Replication transport
+    // and initial loading"). The link ends its side toward the child in order, the end of the stream
+    // without a reset and without Closed, while the persistence step of the master holds the write it
+    // received whole; released, the master executes it.
     [Fact]
     public async Task Connection_that_ends_in_order_without_Closed_after_the_master_received_the_whole_request_gives_IndeterminateOutcome()
     {
@@ -112,10 +112,9 @@ public sealed class LostConnectionTests
 
     // A write that holds its reply and waits for its application when the connection ends: the position
     // cannot arrive any more, so the wait ends at once, with SynchronizationTimeout and the position the
-    // master committed the write at, long before the timeout of an hour (settled by the planner with the
-    // tests of S12). A relay holds back the transaction of the write, so that the child takes the reply and
-    // waits; the next transaction of the master then does not follow the one the child applied last, the
-    // child refuses it and ends its connection.
+    // master committed the write at, long before the timeout of an hour. A relay holds back the transaction
+    // of the write, so that the child takes the reply and waits; the next transaction of the master then
+    // does not follow the one the child applied last, the child refuses it and ends its connection.
     [Fact]
     public async Task Write_that_has_its_reply_ends_at_once_in_SynchronizationTimeout_with_its_committed_position_when_the_connection_ends()
     {

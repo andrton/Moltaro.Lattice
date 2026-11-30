@@ -4,17 +4,17 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
 // A read by key through a class allocates the returned copy and nothing else with every key type
-// (brief of Epic 1, sprint S07, "Types and members"; ReadAllocationTests states it for an Int64 key,
-// StringKeyReadAllocationTests for a String key): with a key of a narrow integer type, of an unsigned
-// type whose value is above the largest value of the signed type of its width, and of a Guid, given as
-// its own type or as an integer of another width that fits, the key is converted without a box. The
-// entity has an Enum field, which is set into the object without a box as well. The returned copy is
-// the object and its string, measured as ReadAllocationTests measures it, in the test collection of
-// the tests that measure managed allocation. By name a Guid key is given without a box as well (brief
-// of S09, part 2, the third of the findings of the outside review it carries, and Q51), as a Guid or
-// as an object the caller holds, boxed before the reads are measured: a read allocates the returned
-// record with what it holds, the boxed Guid of its key, the boxed integer of its Enum field and the
-// string, and a read of an absent key allocates nothing.
+// (ReadAllocationTests states it for an Int64 key, StringKeyReadAllocationTests for a String key): with a
+// key of a narrow integer type, of an unsigned type whose value is above the largest value of the signed
+// type of its width, and of a Guid, given as its own type or as an integer of another width that fits, the
+// key is converted without a box. The entity has an Enum field, which is set into the object without a box
+// as well. The returned copy is the object and its string, measured as ReadAllocationTests measures it, in
+// the test collection of the tests that measure managed allocation. By name a Guid key is given without a
+// box as well, as a Guid or as an object the caller holds, boxed before the reads are measured: a read
+// allocates the returned record with what it holds, the boxed Guid of its key, the boxed integer of its
+// Enum field and the string, and a read of an absent key allocates nothing. Access by name is not a
+// second-class path, and a signature that forces a box per call on a read path is a defect of the contract
+// (AGENTS.md, principle 2 and "Quality Priorities").
 [Collection<ManagedAllocationCollection>]
 public sealed class KeyReadAllocationTests
 {

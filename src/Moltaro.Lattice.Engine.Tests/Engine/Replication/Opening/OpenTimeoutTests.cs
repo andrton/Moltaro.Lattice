@@ -7,9 +7,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
-// The open timeout of a child bounds a wait, not the load (brief of Epic 1, sprint S10, the planner's
-// decision of 17 November 2026 after the study, point 4): how long a child waits to reach its master and
-// be accepted by it, and afterwards for the next part of the database to arrive.
+// The open timeout of a child bounds a wait, not the load (the documentation of
+// LatticeDatabaseOptions.OpenTimeout): how long a child waits to reach its master and be accepted by it,
+// and afterwards for the next part of the database to arrive.
 // - A child whose master cannot be reached keeps trying and fails with Unavailable when OpenTimeout
 //   passes, and not before; it is closed and holds nothing (the allocator of the test counts its native
 //   memory, CountingNativeAllocator).

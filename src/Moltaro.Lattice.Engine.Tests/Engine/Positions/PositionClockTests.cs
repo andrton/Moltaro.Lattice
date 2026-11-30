@@ -2,15 +2,15 @@ using Moltaro.Lattice.Engine.Positions;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 
-// An operation that depends on a position waits for it or fails, and every wait has a timeout and
-// honors cancellation (AGENTS.md, principles 7 and 9; ILatticeDatabase.WaitForPositionAsync). On a
-// master every position it gave out is published, so a wait for one completes at once (brief of
-// Epic 1, sprint S06, "Sessions and the write batch"); a later position of its history, which only a
-// caller can make up, is waited for until a write publishes it, and the wait fails with
-// SynchronizationTimeout when none does in time. A close ends a wait with Unavailable, and a wait
-// after the close is ObjectDisposedException, as every operation after a close is. A position of
-// another history is HistoryMismatch. The clock is tested alone, because the public API gives out
-// no position that is not published yet.
+// An operation that depends on a position waits for it or fails, and every wait has a timeout and honors
+// cancellation (AGENTS.md, principles 7 and 9; ILatticeDatabase.WaitForPositionAsync). On a master every
+// position it gave out is published, so a wait for one completes at once
+// (docs/decisions/session-consistency.md, "Explicit local position wait"); a later position of its history,
+// which only a caller can make up, is waited for until a write publishes it, and the wait fails with
+// SynchronizationTimeout when none does in time. A close ends a wait with Unavailable, and a wait after the
+// close is ObjectDisposedException, as every operation after a close is. A position of another history is
+// HistoryMismatch. The clock is tested alone, because the public API gives out no position that is not
+// published yet.
 public sealed class PositionClockTests
 {
     private const ulong History = 0x1234_5678_9ABC_DEF0;

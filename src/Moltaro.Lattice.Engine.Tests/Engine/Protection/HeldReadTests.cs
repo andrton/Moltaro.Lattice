@@ -4,10 +4,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// Reads protected by epochs, with deferred reclamation (the owner's decision of 16 November 2026;
-// arena protocol, "Deferred reclamation, 16 November 2026"; brief of Epic 1, sprint S08, "Acceptance,
-// part 1"). A test holds one read by key inside the protection, after it has found its root and
-// before it copies it (HeldRead), and states what the one writer and the counters do meanwhile:
+// Reads protected by epochs, with deferred reclamation (docs/design/arena-protocol.md, "Deferred
+// reclamation, 16 November 2026"; docs/design/epoch-protection.md). A test holds one read by key inside the
+// protection, after it has found its root and before it copies it (HeldRead), and states what the one
+// writer and the counters do meanwhile:
 // - The writer never waits for the read: an insert, a replace and a delete, of the entity being read
 //   and of others, return while the read is held, and so does a growth of the primary index.
 // - What the read could still reach is retired, not freed, and stays retired through a drain while

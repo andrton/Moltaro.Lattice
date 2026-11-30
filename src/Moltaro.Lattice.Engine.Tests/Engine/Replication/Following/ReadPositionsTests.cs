@@ -4,17 +4,17 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// On a child a read never returns a state at a position at which the master did not have it (principle 7
-// of AGENTS.md, "never a stale or approximate success"; a read with a session returns the position of its
-// answer). Review round 1 of Epic 1, sprint S11 found a child that published the position of a delete
-// before the delete was visible, so that a read found the key at the position of its delete.
+// On a child a read never returns a state at a position at which the master did not have it (principle 7 of
+// AGENTS.md, "never a stale or approximate success"; a read with a session returns the position of its
+// answer). A child publishes the position of a delete only once the delete is visible, so that no read
+// finds the key at the position of its delete.
 //
-// No switch of the engine places a read between two stores of an application, so the test is a bounded
-// soak of the shape that showed it: the master inserts and deletes one key, again and again, and so knows
-// at every position of the run whether it held the key; readers on the child read the key with a session
-// all the while, and each answer, found or not, is compared with what the master held at its position.
-// Each reader runs on a thread of its own (OwnThread): a read on a child that has reached its position
-// completes at once, so a reader never gives its thread back while the run lasts.
+// No switch of the engine places a read between two stores of an application, so the test is a bounded soak
+// of the shape that would show such a read: the master inserts and deletes one key, again and again, and so
+// knows at every position of the run whether it held the key; readers on the child read the key with a
+// session all the while, and each answer, found or not, is compared with what the master held at its
+// position. Each reader runs on a thread of its own (OwnThread): a read on a child that has reached its
+// position completes at once, so a reader never gives its thread back while the run lasts.
 public sealed class ReadPositionsTests
 {
     private const int Pairs = 5_000;

@@ -4,11 +4,10 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// What a child refuses before it sends anything to its master (brief of Epic 1, sprint S12, the planner's
-// block of 15 November 2026, "What a caller of a child sees", and his decision after the study, point 9):
-// the arguments and the entity, validated in the order of Q25, and a position of another history, which
-// the child refuses before the request is queued. A relay (FrameRelay) reads what the child sends: after
-// its Hello only Applied frames, so no request reached the master.
+// What a child refuses before it sends anything to its master: the arguments and the entity, validated in
+// the order a write is validated, its arguments first and then the entity against the schema, and a
+// position of another history, which the child refuses before the request is queued. A relay (FrameRelay)
+// reads what the child sends: after its Hello only Applied frames, so no request reached the master.
 public sealed class BeforeSendingTests
 {
     [Fact]

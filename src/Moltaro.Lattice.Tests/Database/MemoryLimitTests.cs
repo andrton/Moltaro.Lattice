@@ -2,8 +2,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Tests.Database;
 
-// The memory budget of an instance, LatticeDatabaseOptions.MemoryLimit (brief of Epic 1, sprint S09,
-// Acceptance and "The refusal"); that Validate refuses a value set below 4 MiB is
+// The memory budget of an instance, LatticeDatabaseOptions.MemoryLimit (docs/decisions/write-admission.md,
+// "Q14: Write admission and resource pressure"); that Validate refuses a value set below 4 MiB is
 // stated by LatticeDatabaseOptionsTests, and what the limit in force is, by the tests of the engine:
 // - A write that the budget cannot hold is refused before it has any effect, with WriteRejected and
 //   Limit Memory, and it never runs later: it takes no position, the entity stays absent, and writes

@@ -21,7 +21,7 @@ internal static class HandWrittenForm
         return stream.ToArray();
     }
 
-    // The form of Epic 1, sprint 3, around the bytes of a body: the magic, format version 5,
+    // The form of the current format around the bytes of a body: the magic, format version 5,
     // the length of the body, the body, and the digest, SHA-256 over every byte before it.
     public static byte[] Form(byte[] body)
     {
@@ -36,7 +36,7 @@ internal static class HandWrittenForm
         return [.. beforeDigest, .. SHA256.HashData(beforeDigest)];
     }
 
-    // Writes the length and the digest of a form of Epic 1, sprint 3 again, after a test changed
+    // Writes the length and the digest of a form of the current format again, after a test changed
     // its body: the body is what lies between the 12 bytes of magic, format version and length,
     // and the 32 bytes of the digest.
     public static byte[] FitLengthAndDigest(byte[] form) => Form(form[12..^32]);

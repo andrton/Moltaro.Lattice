@@ -6,9 +6,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// The close of a child with writes in flight (brief of Epic 1, sprint S12, decided after the study, points
-// 7 and 8, and settled with the contract commit; the remarks of ILatticeDatabase.CloseAsync). The close is
-// one operation and does not wait for the master:
+// The close of a child with writes in flight (the remarks of ILatticeDatabase.CloseAsync). The close is one
+// operation and does not wait for the master:
 // - A write whose reply has arrived and that waits for the child to apply it returns its result, the
 //   position the master gave it, since a closed child serves no read. The child holds back its
 //   application (EngineDatabase.SuspendApplying) and forwards an entity of 32 MiB; once a relay

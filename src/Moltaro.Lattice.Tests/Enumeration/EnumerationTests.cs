@@ -2,8 +2,8 @@ namespace Moltaro.Lattice.Tests.Enumeration;
 
 // An enumeration of the entities of one entity type (ILatticeSet<TEntity>.Enumerate): each primary
 // key at most once per pass, and a completed pass includes every entity that existed unchanged
-// throughout it, so entities that nobody changes are each returned once (brief of Epic 1, sprint
-// S06, Acceptance). A replace, and a change of another entity type, do not end a pass.
+// throughout it, so entities that nobody changes are each returned once. A replace, and a change of
+// another entity type, do not end a pass.
 //
 // What a pass returns when entities are inserted, replaced or deleted between two of its steps is
 // stated by ChangeBetweenStepsTests, what the code of the application may do between two steps by

@@ -9,10 +9,10 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// The scenario clock-waiters: what waits for a position cost the thread that publishes positions (brief of
-// Epic 1, sprint S12, the planner's decision after the study, point 14). A child applies the transactions
-// of its master on one thread, and S12 puts every write through a child and every read with a session that
-// is ahead on the clock of the child. PositionClock woke every waiter at every publication until this
+// The scenario clock-waiters: what waits for a position cost the thread that publishes positions. A child
+// applies the transactions of its master on one thread, and an application may put every write through a
+// child and make every read with a session that is ahead on the clock of the child, so every such call
+// waits on that clock. PositionClock woke every waiter at every publication until this
 // scenario measured what that cost; it now wakes only the waiters a publication reaches (PositionClock).
 //
 // Two parts, each with 0, 100 and 10,000 waiters, at spread targets (each at a sequence of its own) and at

@@ -3,13 +3,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// A close waits for the reads and writes in progress before it frees the arena, and then every
-// operation is ObjectDisposedException (brief of Epic 1, sprint S06, "States"; milestone contract: a
-// close cannot free an arena until outstanding protected scopes release it). The database is opened
-// and closed in cycles; in each, readers through the class and by name and a writer that inserts,
-// replaces and deletes run on threads of their own, each until an operation of it fails, and the
-// close comes from another thread once each of them has made one operation. What every operation
-// may end with:
+// A close waits for the reads and writes in progress before it frees the arena, and then every operation is
+// ObjectDisposedException (the remarks of ILatticeDatabase.CloseAsync; milestone contract: a close cannot
+// free an arena until outstanding protected scopes release it). The database is opened and closed in
+// cycles; in each, readers through the class and by name and a writer that inserts, replaces and deletes
+// run on threads of their own, each until an operation of it fails, and the close comes from another thread
+// once each of them has made one operation. What every operation may end with:
 // - a read: an entity of its own key, whole and of one written state, or absence; a write: success;
 // - or ObjectDisposedException of the database itself. One that names another object comes from a
 //   part of the database the close has already freed, which an operation in progress never reaches.

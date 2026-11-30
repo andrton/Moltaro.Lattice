@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.Tests.Database;
 // Positions and sessions: an operation that depends on earlier ones waits until the node
 // that serves it has caught up, and never answers from older data. A write through a child
 // returns once that child has applied it, without waiting for another child, and a timeout
-// after the master committed it does not undo it (Q08.1.2; brief of Epic 1, sprint S12).
+// after the master committed it does not undo it (Q08.1.2 of the decision on replication and hosting,
+// "Completion of a write forwarded through a child").
 public sealed class ConsistencyTests
 {
     [Fact]
@@ -197,9 +198,10 @@ public sealed class ConsistencyTests
     }
 
     // The timeout of a session that sets one bounds the wait of a write through a child for its
-    // application there, in place of the option of the child (brief of Epic 1, sprint S12, settled with
-    // the contract commit): a shorter one ends the wait before the option would, a longer one lets it
-    // last beyond the option. The option of an hour is far beyond the bound of the test.
+    // application there, in place of the option of the child (the remarks of
+    // LatticeDatabaseOptions.SynchronizationTimeout): a shorter one ends the wait before the option
+    // would, a longer one lets it last beyond the option. The option of an hour is far beyond the bound
+    // of the test.
     [Fact]
     public async Task Timeout_of_the_session_ends_the_wait_of_a_write_through_a_child_before_the_timeout_of_the_options()
     {

@@ -1,14 +1,14 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
-// Keys of a structure do not cost more of the primary index than other keys (review round 1 of Epic 1,
-// sprint S08, part 1: keys (shard << 32) | id of 16 shards took 139 bytes of the index an entry,
-// against 22 to 28 for ordinary keys, because Int64.GetHashCode folded them onto few hashes). The
-// engine mixes every bit of an Int64 key into its hash, so such keys spread over the index as any
-// others do; the bounds hold even where hashes do collide, because the main table grows by the number
-// of entries, to twice the buckets once it holds four entries a main bucket, and the entries of one
-// hash that do not fit their bucket of one cache line, 64 bytes with seven entries and a link, grow its
-// chain of overflow buckets and nothing else (decision on index structures, the addition of 16
-// November 2026; chains of one hash given to the index directly: OneHashChainTests):
+// Keys of a structure do not cost more of the primary index than other keys. An index that hashed keys by
+// their hash codes, and doubled its table until its overflow held every chain, took 139 bytes an entry for
+// keys (shard << 32) | id of 16 shards, against 22 to 28 for ordinary keys, because Int64.GetHashCode folds
+// them onto few hashes. The engine mixes every bit of an Int64 key into its hash, so such keys spread over
+// the index as any others do; the bounds hold even where hashes do collide, because the main table grows by
+// the number of entries, to twice the buckets once it holds four entries a main bucket, and the entries of
+// one hash that do not fit their bucket of one cache line, 64 bytes with seven entries and a link, grow its
+// chain of overflow buckets and nothing else (docs/decisions/index-structures.md, "Selected implementation:
+// Arc.Collections UnorderedMapSlim"; chains of one hash given to the index directly: OneHashChainTests):
 //
 // - Composite keys, 16 shards of 125 ids, 2,000 entities, at most 64 bytes of the index an entity.
 //   After a growth the main table holds at least two entries a main bucket: at most 32 bytes an

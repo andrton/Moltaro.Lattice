@@ -5,12 +5,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Closing;
 
 // The close of a master or a child with a stream in flight completes, and only once its tasks have ended
-// (brief of Epic 1, sprint S11, the planner's block of 17 November 2026, point 7; the close is one
-// operation, S10). The stream is held in the middle of a transaction: a link lets the first frames of a
-// write of 1 MiB through and holds the rest (HeldLink), so that the master waits in a send to its child
-// and the child holds a part of a transaction it has not applied. The close of either completes within
-// the bound and returns every piece of native memory it obtained (CountingNativeAllocator); a master's
-// port is free once its close has completed.
+// (the remarks of ILatticeDatabase.CloseAsync; the close is one operation). The stream is held in the
+// middle of a transaction: a link lets the first frames of a write of 1 MiB through and holds the rest
+// (HeldLink), so that the master waits in a send to its child and the child holds a part of a transaction
+// it has not applied. The close of either completes within the bound and returns every piece of native
+// memory it obtained (CountingNativeAllocator); a master's port is free once its close has completed.
 public sealed class CloseWithAStreamInFlightTests
 {
     private const int OneMebibyte = 1024 * 1024;

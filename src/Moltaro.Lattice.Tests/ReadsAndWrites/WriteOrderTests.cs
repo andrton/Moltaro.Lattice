@@ -3,8 +3,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 
-// The order of writes (the remarks of ILatticeSet<TEntity> and ILatticeSet; brief of Epic 1, sprint
-// S09, Acceptance and "Order"): writes to one entity are executed in the order their calls were made,
+// The order of writes (the remarks of ILatticeSet<TEntity> and ILatticeSet): writes to one entity are
+// executed in the order their calls were made,
 // a call made after an earlier one has returned its task is executed after it, whether or not that
 // task was awaited, and writes to different entities have no order beyond their positions. A test
 // makes its calls from one thread, none awaited before the next is made, and awaits them afterwards.
@@ -16,8 +16,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 // - Writes submitted faster than they complete are not refused: ten thousand at once all complete,
 //   and those to one entity in the order of their calls.
 // - A write that first waits for the position of its session takes its place in that order when the
-//   wait ends, so a later call may be executed before it (brief of S09, "The order of writes and the
-//   wait of a session"): an insert whose session depends on a position ahead of the database waits,
+//   wait ends, so a later call may be executed before it: an insert whose session depends on a
+//   position ahead of the database waits,
 //   an insert of the same entity without a session made after it completes, its write reaches that
 //   position, and the first then meets the entity the second inserted and is DuplicateKey.
 // What a write that changed an entity returns is a position; of one entity, later calls have later

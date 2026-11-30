@@ -7,9 +7,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Faults;
 
-// What every write in progress sees when the publication of a group faults (brief of Epic 1, sprint
-// S09, the answers of the planner to the contract author, "After a fault"; the remarks of
-// LatticeDatabaseStateEnum.Faulted and LatticeErrorEnum.IndeterminateOutcome):
+// What every write in progress sees when the publication of a group faults (the remarks of
+// LatticeDatabaseStateEnum.Faulted and LatticeErrorEnum.IndeterminateOutcome;
+// docs/decisions/write-acknowledgment.md, "Failure outcomes that the implementation must distinguish"):
 // - A write of the group whose stores were all made before the fault gets its real result: it is
 //   published.
 // - The write whose publication faulted, and the writes of the group after it, fail with

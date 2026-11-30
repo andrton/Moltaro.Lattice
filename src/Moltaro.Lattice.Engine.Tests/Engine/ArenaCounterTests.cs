@@ -2,13 +2,12 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// By the planner's answer to Q30 (brief of Epic 1, sprint S06, Acceptance), as the owner's decision
-// on deferred reclamation of 16 November 2026 restates it (brief of S08, "Counters and the drain,
-// part 1"): when every write has returned and no read is in progress, after a drain, PreparedBytes
-// and RetiredBytes of the arena are 0, and the counters of the arena equal an independent tally of
-// what the entities hold. A block is counted in exactly one place: prepared from its allocation until
-// its write is published, then live, then retired while a read may still reach it, until it is
-// freed. The tally is PieceTally, from the rules of S05; it drains before it counts.
+// When every write has returned and no read is in progress, after a drain, PreparedBytes and RetiredBytes
+// of the arena are 0, and the counters of the arena equal an independent tally of what the entities hold
+// (docs/design/arena-protocol.md, "Ownership and addresses" and "Deferred reclamation, 16 November 2026").
+// A block is counted in exactly one place: prepared from its allocation until its write is published, then
+// live, then retired while a read may still reach it, until it is freed. The tally is PieceTally, from the
+// layout of the arena (docs/design/arena-protocol.md, "Where the bytes lie"); it drains before it counts.
 public sealed class ArenaCounterTests
 {
     [Fact]
@@ -21,8 +20,8 @@ public sealed class ArenaCounterTests
 
         tally.ExpectHeldBy(database);
 
-        // Inserted and upserted with values inline, in a block of their own, in one chunk, in two
-        // chunks, empty and null (brief of S05, "Where a value goes"), through the class.
+        // Inserted and upserted with values inline, in a block of their own, in one chunk, in two chunks,
+        // empty and null (docs/design/arena-protocol.md, "Where the bytes lie"), through the class.
         await WrittenAsync(pieces.InsertAsync, PieceSchema.Of(1, name: 10));
         await WrittenAsync(pieces.InsertAsync, PieceSchema.Of(2, name: 100, note: 5_000, data: 64));
         await WrittenAsync(pieces.UpsertAsync, PieceSchema.Of(3, name: 70_000, note: 0, data: 4_096));

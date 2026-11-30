@@ -2,8 +2,8 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Fixture;
 
-// The schemas of the reference fixture (brief of S05, "The fixture"; milestone contract,
-// "Reproducible first fixture"). The entity types, their field types and their indexes are those of
+// The schemas of the reference fixture (docs/design/milestone-1-engine-contract.md, "Reproducible
+// first fixture"). The entity types, their field types and their indexes are those of
 // the table: User, Group, Role and Setting. No field is nullable, and an index is unique only where
 // the table says so: Login of User and Name of Role. Strings are Plain, UTF-8 and Ordinal, except
 // the fields the table makes Dictionary. The scalar form has the same entity types and keeps every

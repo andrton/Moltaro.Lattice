@@ -5,12 +5,12 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Placement;
 
-// A chunk boundary is not a boundary of the value: a character may begin in one chunk and end in
-// the next, and it reads back undamaged (brief of S05, Acceptance; milestone contract, "Native
-// layout and allocation": decoders carry Unicode state across chunks; Q04.5: a chunk boundary must
-// not invalidate a valid sequence). In UTF-8 a character of two, three or four bytes is split after
-// each of its bytes; in UTF-16 every chunk holds whole code units, since ChunkPayload is even, and
-// the split falls between the two halves of a surrogate pair.
+// A chunk boundary is not a boundary of the value: a character may begin in one chunk and end in the
+// next, and it reads back undamaged (docs/design/milestone-1-engine-contract.md, "Native layout and
+// allocation": decoders carry Unicode state across chunks; Q04.5: a chunk boundary must not
+// invalidate a valid sequence). In UTF-8 a character of two, three or four bytes is split after each
+// of its bytes; in UTF-16 every chunk holds whole code units, since ChunkPayload is even, and the
+// split falls between the two halves of a surrogate pair.
 public sealed class ChunkBoundaryTests
 {
     [Theory]

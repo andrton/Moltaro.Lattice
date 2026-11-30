@@ -4,14 +4,15 @@ using Moltaro.Lattice.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Replication;
 
 // One frame of the replication transport as its bytes, for the tests that read, make and damage frames
-// apart from the codec of the engine. The form is the one the brief of Epic 1, sprint S10 and the
-// planner's decision of 17 November 2026 after its study give: a header of 32 bytes in little-endian
-// order — magic (4), protocol version (2), kind (2), flags (4), body length (4), correlation id (8),
-// stream sequence (8) — and then the body, whose last bytes are the check: the CRC32C (Crc32C) of the
-// header and of the body before it, 4 bytes, little-endian. Bit 0 of the flags marks the last frame of a
-// root. Where the brief leaves it open the tests assume that the body length counts the check with the
-// body, as MaxDataBody includes the check, so that a frame takes 32 bytes and its body length. The
-// payload is the body without its check: what FrameCodec.Write is given and FrameCodec.TryRead returns.
+// apart from the codec of the engine. The form is the one docs/design/milestone-1-engine-contract.md
+// gives ("Replication transport and initial loading" for the header, "Independent base, journal and
+// recovery" for the check): a header of 32 bytes in little-endian order — magic (4), protocol version
+// (2), kind (2), flags (4), body length (4), correlation id (8), stream sequence (8) — and then the
+// body, whose last bytes are the check: the CRC32C (Crc32C) of the header and of the body before it, 4
+// bytes, little-endian. Bit 0 of the flags marks the last frame of a root. Where the milestone contract
+// leaves it open the tests assume that the body length counts the check with the body, as MaxDataBody
+// includes the check, so that a frame takes 32 bytes and its body length. The payload is the body
+// without its check: what FrameCodec.Write is given and FrameCodec.TryRead returns.
 //
 // The With… members return a copy with one thing changed, wrong or moved, and, unless the check is the
 // thing, a check made again for what the copy holds, so that only that thing differs.

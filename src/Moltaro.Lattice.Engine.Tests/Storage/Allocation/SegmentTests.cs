@@ -3,15 +3,15 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Allocation;
 
-// Regions and segments (milestone contract, "Native layout and allocation"; Q17, "Size classes and
-// reusable slots" and "Empty-segment retention and release"; brief of S04, "Order and timing").
-// Several regions share a segment, each serving one size class. A region left without blocks
-// returns to its segment; a segment left without blocks enters the reserve while the reserve has
-// room and is freed at once otherwise, inside Free. An allocation takes a free slot of its class,
-// then a free region, then a reserved segment, and only then a new segment. The tests read where a
-// block went from the counters: FreeRegions counts the regions of the segments in use that serve
-// no class, ReservedSegments the empty segments kept, and Segments every segment held, the
-// reserved ones included.
+// Regions and segments (docs/design/milestone-1-engine-contract.md, "Native layout and allocation";
+// Q17 in docs/decisions/allocation-and-compaction.md, "Size classes and reusable slots" and
+// "Empty-segment retention and release"). Several regions share a segment, each serving one size
+// class. A region left without blocks returns to its segment; a segment left without blocks enters
+// the reserve while the reserve has room and is freed at once otherwise, inside Free. An allocation
+// takes a free slot of its class, then a free region, then a reserved segment, and only then a new
+// segment. The tests read where a block went from the counters: FreeRegions counts the regions of
+// the segments in use that serve no class, ReservedSegments the empty segments kept, and Segments
+// every segment held, the reserved ones included.
 public sealed class SegmentTests
 {
     [Fact]

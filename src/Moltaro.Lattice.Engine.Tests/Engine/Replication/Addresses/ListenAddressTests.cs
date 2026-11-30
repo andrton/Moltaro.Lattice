@@ -5,14 +5,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses;
 
-// The addresses of the engine (brief of Epic 1, sprint S10, "Types and members of S10"; the planner's
-// block of 15 November 2026, "The master's address"; settled by the planner with the contract commit of
-// S12, "An address already in use"):
+// The addresses of the engine (the remarks of LatticeDatabaseOptions.ListenUri and
+// LatticeDatabaseOptions.MasterUri):
 // - ListenUri and MasterUri use the scheme lattice and name a host and a TCP port. With port 0 the
 //   system chooses the port, and the open master reports it in ILatticeDatabase.ListenUri, which a child
 //   is given as its MasterUri; a child reports none. That a master without a ListenUri reports none, and
 //   that ListenUri is Unavailable before the open, is stated by the scenario tests (ListenUriTests).
-// - Another form of an address is refused by Validate, from S12 (LatticeDatabaseOptionsTests).
+// - Another form of an address is refused by Validate (LatticeDatabaseOptionsTests).
 // - A master that cannot listen at its address, because another socket listens at its port, fails its
 //   open with InvalidConfiguration, whose message gives the reason the system reports, is closed and
 //   holds nothing (CountingNativeAllocator).

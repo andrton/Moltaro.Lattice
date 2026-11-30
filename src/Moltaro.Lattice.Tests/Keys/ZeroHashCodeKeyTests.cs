@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.Tests.Keys;
 
-// Keys whose hash codes are all the same are keys like any other (review round 1 of Epic 1, sprint
-// S08, part 1: the primary index of the engine wrote past its table when many keys shared a hash).
+// Keys whose hash codes are all the same are keys like any other: many keys that share a hash must not
+// let the primary index of the engine write past its table.
 // Int64.GetHashCode is the exclusive or of the two halves of the value, so every key (i << 32) | i has
 // the hash code 0. The engine mixes every bit of an Int64 key into its hash, so keys of this structure
 // spread as any others do, and the chains of entries of one hash are tested on its index directly

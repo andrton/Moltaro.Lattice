@@ -3,13 +3,12 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// LatticeDatabase.Create, which opens the engine from Epic 1, sprint S12, makes an instance without
-// opening it and refuses in this order (brief of S06, "Create"): ArgumentNullException for null
-// options; then Validate, which gives InvalidConfiguration; then NotSupportedException for Durable
-// persistence (until S27). An instance is
-// a MemoryOnly master, with or without a ListenUri, or a child (S10); Validate refuses an address of
-// another form (LatticeDatabaseOptionsTests), and a master that cannot listen at its address fails its
-// open (ListenAddressTests).
+// LatticeDatabase.Create, which opens the engine, makes an instance without opening it and refuses in this
+// order: ArgumentNullException for null options; then Validate, which gives InvalidConfiguration; then
+// NotSupportedException for Durable persistence, which the engine does not serve yet. An instance is a
+// MemoryOnly master, with or without a ListenUri, or a child; Validate refuses an address of another form
+// (LatticeDatabaseOptionsTests), and a master that cannot listen at its address fails its open
+// (ListenAddressTests).
 public sealed class CreateTests
 {
     private static readonly LatticeSchema Schema = LatticeSchema.Compile("""

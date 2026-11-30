@@ -7,15 +7,16 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 
-// The figures of the primary index that Epic 1, sprint S08, part 1 reports ("Measured, part 1", and
-// the addition on the index of the engine's own): the bytes of the index for each entity, for an
+// The figures of the primary index, the index of the engine's own: the bytes of the index for each
+// entity, for an
 // Int64 key and for a String key, at 100,000 and at 1,000,000 entities; and how long the insert takes
 // that grows the index from the table that holds more than 100,000 entries, which is how long the
 // index mutations after it wait, the writes being executed one at a time.
 //
 // Each database holds one entity type, a key and one Int64 field, so that PrimaryIndexBytes is the
 // bytes of its one index: Int64 keys 1 to n; composite Int64 keys (shard << 32) | id of 16 shards, the
-// keys whose halves an exclusive or folds onto few hashes (review round 1 of S08, part 1); or String
+// keys whose halves an exclusive or folds onto few hashes, which the index has to spread as any
+// others; or String
 // keys "key-0000001" to the same count, compared
 // with Ordinal. The entities are inserted by name, one after the other, and the bytes are read after
 // the inserts and a drain, when nothing retired is left. A growth is timed in a database of Int64

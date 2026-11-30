@@ -4,8 +4,8 @@ using Moltaro.Lattice.Storage.Allocation;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Capacity;
 
 // The memory budget in force, fixed when the instance opens and shown by EngineCounters.MemoryLimit
-// (brief of Epic 1, sprint S09, Acceptance, the owner's decision O17 and the answers of the planner on
-// the computed default and on the internal Create with ArenaOptions):
+// (docs/decisions/write-admission.md, "Master writes under memory pressure", the default of the instance
+// budget):
 // - An instance opened without LatticeDatabaseOptions.MemoryLimit has half of
 //   GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, read when it opens, as its limit, and never less
 //   than one segment, 4 MiB. The test reads the figure before and after the open, so that a change of

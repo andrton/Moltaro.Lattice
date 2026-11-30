@@ -6,14 +6,14 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 
-// The waiters of the clock (brief of Epic 1, sprint S12, the planner's decision after the study, point
-// 14, and decided at the review, point 4): a wait for a later position registers its target, and the
-// waiters of one target share it. A publication completes the targets it reached, all their waiters at
-// once, and no target above it; a waiter that ends by its timeout or its token leaves its target, and the
-// other waiters of that target stay. The loss of the master ends every wait at once with
-// SynchronizationTimeout, and a later wait for a position not reached ends at once; a position reached
-// is reached also after the loss: reached wins over lost. Every wait of these tests has a timeout of an
-// hour, far beyond the bound of the test, so a wait that ends within the bound did not end by its time.
+// The waiters of the clock (docs/design/write-path.md, "Waiting for a published position"): a wait for a
+// later position registers its target, and the waiters of one target share it. A publication completes the
+// targets it reached, all their waiters at once, and no target above it; a waiter that ends by its timeout
+// or its token leaves its target, and the other waiters of that target stay. The loss of the master ends
+// every wait at once with SynchronizationTimeout, and a later wait for a position not reached ends at once;
+// a position reached is reached also after the loss: reached wins over lost. Every wait of these tests has
+// a timeout of an hour, far beyond the bound of the test, so a wait that ends within the bound did not end
+// by its time.
 public sealed class PositionClockWaitersTests
 {
     private const ulong History = 0x0FED_CBA9_8765_4321;

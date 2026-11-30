@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.Tests.Keys;
 
-// Every key type of the catalog is a primary key (Q03.4.1; brief of Epic 1, sprint S07): the eight
+// Every key type of the catalog is a primary key (Q03.4.1): the eight
 // integers, String and Guid. Under each an entity is inserted, read, replaced, upserted, deleted and
 // enumerated, through its class and by name. The keys stored
 // are the smallest and the largest value of an integer type, so that one of the UInt64 keys is above

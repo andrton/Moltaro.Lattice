@@ -2,11 +2,11 @@ using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
 
-// The capture of a load walks the slots of the root table of its master, not its primary index (brief of
-// Epic 1, sprint S10, the planner's block of 17 November 2026, point 3), so it meets slots that no read
-// meets: a slot that an insert took and gave back when the arena refused the entity holds no root and
-// carries no stamp of a published write. A child loads the database of a master that has such a slot,
-// and nothing of the refused insert is in it. Added by the implementer of S10.
+// The capture of a load walks the slots of the root table of its master, not its primary index
+// (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading": the capture
+// takes a fence of root slots), so it meets slots that no read meets: a slot that an insert took and gave
+// back when the arena refused the entity holds no root and carries no stamp of a published write. A child
+// loads the database of a master that has such a slot, and nothing of the refused insert is in it.
 public sealed class GivenBackSlotTests
 {
     [Fact]

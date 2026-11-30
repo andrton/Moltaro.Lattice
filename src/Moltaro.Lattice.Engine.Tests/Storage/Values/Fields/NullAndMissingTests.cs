@@ -3,12 +3,11 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Fields;
 
-// Null and missing values (brief of S05, "Null and missing"; Q03.2). A nullable field of every type
-// holds null, set by SetNull or never set; SetNull of a field that is not nullable is
-// ValidationFailed at the call; a field that is not nullable and was never set is ValidationFailed
-// at Complete. A Get… member and GetLength of a null field are InvalidOperationException: the
-// caller asks IsNull first. An empty String or Binary is a value, not null. The entity type has a
-// field of every type, see EveryType.
+// Null and missing values (Q03.2). A nullable field of every type holds null, set by SetNull or
+// never set; SetNull of a field that is not nullable is ValidationFailed at the call; a field that
+// is not nullable and was never set is ValidationFailed at Complete. A Get… member and GetLength of
+// a null field are InvalidOperationException: the caller asks IsNull first. An empty String or
+// Binary is a value, not null. The entity type has a field of every type, see EveryType.
 public sealed class NullAndMissingTests
 {
     [Fact]

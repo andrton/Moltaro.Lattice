@@ -4,8 +4,8 @@ using static Moltaro.Lattice.Tests.DictionaryStrings.DictionarySchema;
 namespace Moltaro.Lattice.Tests.DictionaryStrings;
 
 // Text of every length reads back as written from a field with Dictionary storage, as it does from a
-// Plain field (brief of Epic 1, sprint S13, Acceptance; the planner's decision after the study, point 2:
-// a Dictionary text may be as long as a value may be). Null in a nullable field, the empty text and a
+// Plain field, since a Dictionary text may be as long as a value may be. Null in a nullable field, the
+// empty text and a
 // text of one character; texts around each bound by which the engine places a value (RootLayout of the
 // engine): 64 bytes, the most a Plain value lies inline; 4,096 bytes, the most a value lies in one block;
 // 65,504 bytes, the payload of one chunk; a text of 1 MiB; and texts whose characters cross the

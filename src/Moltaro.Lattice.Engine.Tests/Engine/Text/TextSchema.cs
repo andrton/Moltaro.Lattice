@@ -7,10 +7,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // the classes of its two entity types:
 // - Place: the key Id, an Int64; Number, an Int64; Region, a String with Dictionary storage compared
 //   without case; Zone, a nullable String with Dictionary storage; Label, a String with the default
-//   storage, Plain. Its fixed part, by the formula of the brief of S05: the header of 32 bytes, a null
-//   bitmap of one byte for Zone, Id and Number of 8 bytes each and a descriptor of 16 bytes for each of
-//   the three String fields, 97 bytes. A Dictionary text takes nothing more of the root: its descriptor
-//   names its entry (the planner's decision after the study of S13, point 1).
+//   storage, Plain. Its fixed part, by the layout of a root (docs/design/arena-protocol.md, "Where the
+//   bytes lie"): the header of 32 bytes, a null bitmap of one byte for Zone, Id and Number of 8 bytes each
+//   and a descriptor of 16 bytes for each of the three String fields, 97 bytes. A Dictionary text takes
+//   nothing more of the root: its descriptor names its entry.
 // - Depot: the key Id, an Int64, and Area, a String with Dictionary storage; 56 bytes.
 // So a test can write equal text into two fields of one entity type and into a field of another.
 internal static class TextSchema

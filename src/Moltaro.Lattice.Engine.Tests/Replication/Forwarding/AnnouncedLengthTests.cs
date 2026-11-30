@@ -5,8 +5,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
-// What a master does with the length a request announces in its first frame (brief of Epic 1, sprint S12,
-// decided after the study, point 13), stated with a child made by hand (LoadedPeer):
+// What a master does with the length a request announces in its first frame, stated with a child made by
+// hand (LoadedPeer); what a node allocates grows with the bytes it has received
+// (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one database"):
 // - A length above the MemoryLimit of the master is refused at the first frame, with WriteRejected and
 //   Limit Memory, before the rest arrives; the master reads and drops the rest of that request and keeps
 //   the connection, so the next request is executed.

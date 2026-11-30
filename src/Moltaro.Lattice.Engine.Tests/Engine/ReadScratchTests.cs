@@ -3,9 +3,9 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// A read by class leaves no reference to what it returned in the pools it rents its scratch from
-// (the coordinator's decision after the second review of Epic 1, sprint S06): once the caller has
-// dropped the returned object, its strings and arrays are collected, whichever form the read took.
+// A read by class leaves no reference to what it returned in the pools it rents its scratch from: once the
+// caller has dropped the returned object, its strings and arrays are collected, whichever form the read
+// took.
 // The array of values a read rents references them until it goes back to the pool, cleared; an
 // array that went back uncleared would keep them alive, with values of up to 268,173,376 bytes each,
 // until it is rented again.

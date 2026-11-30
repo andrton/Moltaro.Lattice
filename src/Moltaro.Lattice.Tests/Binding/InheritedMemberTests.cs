@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.Tests.Binding;
 
-// By the owner's answer to Q29, as consequences of the rule of Q14 (the remarks of
-// ILatticeDatabase.Set<TEntity>(); brief of Epic 1, sprint S06): the accessors of the property of a
+// By the rule that the property of a field is an instance property with a get and a set accessor (the
+// remarks of ILatticeDatabase.Set<TEntity>()): the accessors of the property of a
 // field are those C# sees for the property on the class, inherited ones included. A class that
 // overrides only the get accessor of a virtual property binds, and its value is set through the
 // accessor of its base class; one that overrides only the set accessor is read through the get
@@ -10,8 +10,9 @@ namespace Moltaro.Lattice.Tests.Binding;
 // is BindingFailed with the member named: the hidden property is not bound in its place. Both rules
 // hold for the class of an owned type as for the class of an entity type.
 //
-// Both are fixes of the binding in the core library, made in S06: before them, a class that
-// overrode one accessor was BindingFailed and a hidden property bound.
+// Both rules are kept by the binding in the core library; a binding that looked only at the members the
+// class declares itself would refuse a class that overrides one accessor with BindingFailed and bind a
+// hidden property.
 public sealed class InheritedMemberTests
 {
     [Fact]

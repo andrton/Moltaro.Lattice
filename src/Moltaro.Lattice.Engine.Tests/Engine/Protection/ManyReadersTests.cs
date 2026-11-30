@@ -2,14 +2,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
-// Reads by key on many threads at once, without a writer, neither fail nor block each other, and
-// leave nothing behind (brief of Epic 1, sprint S08, "The scaling of reads"; milestone contract,
-// "Reader protection, publication and compaction"). Every reader on a thread of its own makes a fixed
-// number of reads of a few keys, so that the readers meet on the same roots and the same entries,
-// through the class and by name, and each read returns its entity whole. Afterwards the entities are
-// deleted and, after a drain, nothing of them is left, which a read that did not leave its
-// protection would prevent, and the database closes, which a read still counted as in progress
-// would prevent.
+// Reads by key on many threads at once, without a writer, neither fail nor block each other, and leave
+// nothing behind (milestone contract, "Reader protection, publication and compaction"). Every reader on a
+// thread of its own makes a fixed number of reads of a few keys, so that the readers meet on the same roots
+// and the same entries, through the class and by name, and each read returns its entity whole. Afterwards
+// the entities are deleted and, after a drain, nothing of them is left, which a read that did not leave its
+// protection would prevent, and the database closes, which a read still counted as in progress would
+// prevent.
 // Every wait is bounded. How fast the reads are, and how that grows with the threads, is a figure of
 // the measurement, not of this test.
 public sealed class ManyReadersTests
