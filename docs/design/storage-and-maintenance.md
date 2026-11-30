@@ -240,11 +240,18 @@ a test has an unlimited one.
   of the arena, the pages of the root table, the overflow pages of a primary index —, when
   its retirement is freed. A growth therefore holds both arrays for a moment, and a
   structure keeps the capacity it reached: a page, a leaf or an array that grew for a
-  write that is then refused or cancelled stays with its structure, charged and empty, for
-  the next write, until the maintenance of that structure, if it has one, trims it. The
-  objects that own those arrays are not charged by themselves; the headroom covers them.
-  This is the one rule of accounting; the comments of the engine say what each structure
-  charges and point here.
+  write that is then refused or cancelled stays with its structure, charged, for the next
+  write, until the structure lets it go by its own rule: the bounded maintenance that trims
+  the leaves and pages of the text table, the trim of the retirement queue and of a map of
+  the collection tails once it is empty again, or, for the publication scratch and a
+  child's key set above `ChangePublisher.KeptRoom`, the next publication on a master and
+  the end of the attempt on a child. A structure with no such rule, such as the table of a
+  primary index or the pages of the root table, keeps it. The fixed owner objects of the
+  structures are covered by the headroom; an object for each piece of a structure, a leaf
+  or a branch of the text table or a piece of a transfer, is not charged by itself, only by
+  its arrays, and the headroom holds one replaced leaf and one dropped branch for each slot
+  of reads. This is the one rule of accounting; the comments of the engine say what each
+  structure charges and point here.
 - *The root image of an ordinary write*: one workspace of the arena, charged at its size
   and grown under the writes lock when a wider root is written. A write whose image fits
   allocates none.
@@ -285,15 +292,15 @@ a test has an unlimited one.
 - *The headroom*, once, when the parts of the instance are made: at open on a master, when
   the schema arrives with the load on a child.
 
-Not charged: the owner objects of the structures (their arrays are), the working objects
-of a write under its estimate — edits, claims, decoded commands and keys, the key set of a
-batch, replies, the registration of a forwarded call —
+Not charged: the owner objects of the structures and of their pieces (their arrays are),
+the working objects of a write under its estimate — edits, claims, decoded commands and
+keys, the key set of a batch, replies, the registration of a forwarded call —
 application memory and garbage awaiting collection, the workspace of an enumeration,
 which the read budget bounds, and the delivery tail of a master, which is reported as its
 own figure until its retention policy is built.
 
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
-object — the owner objects of the structures, weak references, fixed directories, the
+object — the fixed owner objects of the structures, weak references, fixed directories, the
 headers of each entity type and each index — is covered by a headroom computed from the
 schema and the options (`Engine/Headroom`):
 
