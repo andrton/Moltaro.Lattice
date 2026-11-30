@@ -81,14 +81,17 @@ in the meantime.
 | **Until answered** | Writes are prepared one at a time under the lock of the writes. The owner chose on 17 November 2026, through the planner's session, not to build the parallel form now |
 | **Decides** | The owner, on the planner's proposal, with the figures of S27 and with the measurement of S09, part 2 of what an entity of 32 MiB costs other writers. Measured on 17 November 2026: one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
 
+## Answered
+
 ### Q67. A forwarded request refused for memory before the resolution
 
 | | |
 | --- | --- |
 | **Found** | 27 November 2026, review of the estimates of the write units, Epic 1, sprint S24B |
 | **Question** | A write a child forwards is refused on the master, before it is admitted, at three places: when a piece of its body cannot be held in the connection's buffers, when its estimate is reserved as the master starts to handle the request — `PerUnitBytes` and `PerMemberBytes` for each member, 3,328 B for one — and when the import grows to check its root. Each refusal is replied at once with `WriteRejected` and `Memory`, without the resolution of Q14 (free what is retired, wait for the reads that hold it, try once more alone), which the same write submitted on the master goes through. Should the refusals of the receiver go through the resolution? |
-| **Until answered** | Taken by the coordinator of S24B: the three refusals are replied at once, as since the first round of review of S24B |
-| **Decides** | The planner, with the contract of the memory gate (S25) |
+| **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. A write a child forwards is a write of the master, and an application meets it through the same interface as a write submitted there (principle 4). By O20, read with Q14 as amended on 16 November 2026, a write is refused only when it does not fit beside the stored data. Its estimate and the growth of its root check go through the resolution a write submitted on the master goes through, bounded as that wait is. A piece its connection's buffers cannot hold slows the reading of that connection instead of refusing the request, and is refused only when it cannot fit beside the stored data. The wait does not run in the loop that receives the child's requests: handled there, a refusal ended the child's connection in S24B, and that one connection carries every request of the child |
+| **What the code does** | Until S33, as S24B left it: the three refusals are replied at once with `WriteRejected` and `Memory`, and the connection stays open |
+| **Where the rule lives** | The brief of [S33](epic-1/sprints/s33.md), which owns the receiving of a child's requests |
 
 ### Q68. A growth refused while a child loads, before the drain
 
@@ -96,8 +99,9 @@ in the meantime.
 | --- | --- |
 | **Found** | 29 November 2026, the architect's review after S24B, Epic 1 |
 | **Question** | Before Ready, `ReceivedChanges.Place` tries a root the arena refused once more after a drain. A growth that the budget refuses inside the same preparation — the child's key set, the list of prepared roots, a page of the root table (`Child/Loading/ReceivedChanges.cs:623,646,654`) — throws `BudgetRefusedException`, and the open ends at once with `Unavailable` (`Child/Loading/ChildLoad.cs:54`), without the drain that could release replaced directories and empty segments. After Ready, `ApplyAttempt` treats both refusals alike. Should `Place` drain and try again after a refused growth as well? |
-| **Until answered** | Taken by the coordinator of S24BR: the code does what it does at `7127e778`; a refactoring sprint changes no behavior |
-| **Decides** | The planner, with the contract of the memory gate (S25) |
+| **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. A refusal by memory on a child has one resolution in both phases of its life. A growth the budget refuses while the child loads drains and is tried once more, as a root the arena refuses already is, and as both are after Ready. Q14 keeps maintenance and safe reclamation running while application waits for capacity, and principle 9 asks the database to wait where it can instead of refusing. If the second try is refused too, the open ends with `Unavailable` as now: a load never exposes incomplete data, and a refusal by capacity starts no loop of reloads |
+| **What the code does** | Until S34, as at `7127e778`: the refused growth ends the open at once with `Unavailable` |
+| **Where the rule lives** | The brief of [S34](epic-1/sprints/s34.md), which owns the load and the reload of a child |
 
 ### Q69. What the counter of the text table reports
 
@@ -105,10 +109,9 @@ in the meantime.
 | --- | --- |
 | **Found** | 29 November 2026, the architect's review after S24B, Epic 1 |
 | **Question** | The text table is still sized by the per-class field formulas of S24: 29 uses of `FieldBytes` and `ObjectBytes` in `Storage/Text`, for example `TextTable.cs:36,40`, `TextLocator.cs:27-38` and `TextPages.cs:24-29`. They feed `EngineCounters.TextTableBytes` and `TextTable.MeasureCapacity`, which the tests of the text metadata read, beside the charge of the same arrays by structure and their `ReportHeld`. Should the counter report what is charged, and the formulas and the measurement-only members of the text table go? That changes the counter and assertions of those tests. `TextLocator.HeldByOneRead`, which the headroom uses, stays either way |
-| **Until answered** | Taken by the coordinator of S24BR: the formulas, the counter and the measurement-only members stay as they are at `7127e778` |
-| **Decides** | The planner, with the memory gate (S25) |
-
-## Answered
+| **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. Since S24B, the owner's decision of 27 November 2026, memory is charged by structure, and the engine keeps one model of what it holds. The counter of the text table reports what the budget charges for the text table. The per-class field formulas of `Storage/Text` and the members of the text table that only measurements read go, and what read them reads the counter. `TextLocator.HeldByOneRead`, which the headroom uses, stays. The assertions of the text metadata tests on the counter change with it, tests first. This comes before the gate of S25, which counts the text tables on the side of the engine |
+| **What the code does** | Until S25, as at `7127e778`: the formulas feed the counter |
+| **Where the rule lives** | The brief of [S25](epic-1/sprints/s25.md) |
 
 ### Q54. What the binding of an index value does where the documents do not say
 

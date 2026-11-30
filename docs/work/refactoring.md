@@ -290,10 +290,11 @@ remove two statements. The others are entries of this list.
   the inventory through named internal members, and the move would only move code. The
   measurement-only members of the text table (`TextTable.MeasureCapacity`,
   `TryMeasureEntry`, `CaptureWriterPage`, `TryCaptureLocatorLeaf`, `TextCapacitySnapshot`,
-  `TextEntrySnapshot`) wait for the answer to [Q69](open-questions.md), since they read the
-  formulas it asks about.
+  `TextEntrySnapshot`) go in S25 with the formulas they read, by the answer to
+  [Q69](open-questions.md).
 
-**Questions for the planner:** [Q68 and Q69](open-questions.md), taken as the code does.
+**Questions for the planner:** [Q68 and Q69](open-questions.md), taken as the code does
+until answered. The planner answered them on 30 November 2026: Q68 in S34, Q69 in S25.
 
 **Sound, by the review:** the counter of `MemoryBudget` — a compare-and-swap that never
 passes the limit, the waiter read after the fence of a release, a lock only for the
@@ -340,7 +341,8 @@ closing measurement. What changed in the doing:
   bytes more and `Follower` 24, the budget and the hooks as fields; no charge changes, and
   the constants of the headroom keep their margin.
 
-Q68 and Q69 are the planner's, decided with S25 together with Q67.
+The planner answered Q67, Q68 and Q69 on 30 November 2026: Q67 in S33, Q68 in S34, Q69
+in S25 ([open questions](open-questions.md)).
 
 **Carried to S25.** The [brief of S25](epic-1/sprints/s25.md) carries two items.
 
