@@ -545,8 +545,8 @@ internal sealed class RetiredMemory
 
     // Tags the replaced directories handed over since the last look with the current epoch, so that they
     // wait for the reads of that epoch, and notes it as the newest retirement when there were any. Inlined
-    // so that the look and the release after a replaced directory make no call more than when each held
-    // this step itself: without it the JIT keeps it as a call of 54 bytes of code.
+    // into ReadsToWaitFor and ReleaseReplacedDirectories: left out of line it is a call of 54 bytes on every
+    // look after a directory was replaced.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void TagReplacedDirectories()
     {

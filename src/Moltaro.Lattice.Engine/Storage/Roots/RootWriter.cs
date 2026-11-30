@@ -18,35 +18,13 @@ namespace Moltaro.Lattice.Storage.Roots;
 // in chunks. docs/design/arena-protocol.md, "Writing a root", says whose blocks it allocates, how
 // the image and the values are made, how a root for a forwarded write is made, and what it counts.
 //
-// Every Set… member sets one field, of the entity type of the layout and of the field type the
-// member serves; SetNull serves every field. A field of another type, or of another entity type,
-// is refused with ArgumentException. A value outside the range of the field's width is refused
-// with LatticeException, ValidationFailed, at the call. A field is set once: a second Set… or
-// SetNull of a field that was set is InvalidOperationException. A call that was refused, for
-// malformed text, a value out of range, a value above the bound of one value or SetNull of a field
-// that is not nullable, did not set the field, and a valid value may follow.
-//
-// An entity has no size limit of its own: only the memory of the arena bounds it
-// (docs/decisions/write-admission.md, "Configurable root-object size limit"). Only Complete reports
-// the memory of the arena, with WriteRejected: no Set… member fails for it. One String or Binary
-// value is bounded by the storage format (ValueBlocks.MostValueBytes): a larger value is refused by
-// its Set… member with LatticeException, ValidationFailed, with the field named, before anything is
-// allocated for it. As the refusal of text that is not well-formed, it is the guard of the stored
-// form, for whoever calls the writer inside the engine, and not a second validation of the contract.
-//
-// An OutOfMemoryException of the native allocator passes through whichever member meets it. Met
-// inside Complete, it is a failed Complete: everything is freed before it passes. Met inside a Set…
-// member, it passes after the member has freed everything it allocated for that value: the field is
-// not set, as after any refused call, and the writer stays usable, so the caller may set the field
-// again, complete or abandon.
-//
-// A writer ends in one of two ways. Complete checks the root as a whole and returns the address of
-// its root block; the root then belongs to the caller, who publishes it with RootStorage.Publish,
-// until which its blocks count as prepared (Arena.TryAllocatePrepared), and frees it later with
-// RootStorage.Free. Abandon frees everything the writer allocated. After Complete, whether it
-// returned or failed, and after Abandon, every Set… member, SetNull and Complete are
-// InvalidOperationException, and so is Abandon after a Complete that returned. Abandon after a
-// failed Complete, and a second Abandon, do nothing.
+// What it guarantees. A call of a Set… member that is refused sets nothing and leaves the writer
+// usable; the rules of those members stand above SetNull. An entity has no size limit of its own:
+// only the memory of the arena bounds it (docs/decisions/write-admission.md, "Configurable
+// root-object size limit"), and only Complete reports it. A writer ends by Complete or by Abandon,
+// and either way nothing it allocated is left unowned: the root belongs to the caller, or every block
+// is freed. An OutOfMemoryException of the native allocator passes through whichever member meets
+// it, after that member has freed what it allocated.
 //
 // As a ref struct it lives on the stack of the method that writes the root: it cannot be kept on
 // the heap or across an await. It is passed by reference and never copied: a copy would share the
@@ -141,6 +119,22 @@ internal ref struct RootWriter
         // Omitted fields come from the validated predecessor.
         SetFields.Fill(byte.MaxValue);
     }
+
+    // The Set… members, SetNull to SetBinary. Each sets one field, of the entity type of the layout and
+    // of the field type the member serves; SetNull serves every field. A field of another type, or of
+    // another entity type, is refused with ArgumentException. A value outside the range of the field's
+    // width is refused with LatticeException, ValidationFailed, at the call. A field is set once: a
+    // second Set… or SetNull of a field that was set is InvalidOperationException. A call that was
+    // refused, for malformed text, a value out of range, a value above the bound of one value or SetNull
+    // of a field that is not nullable, did not set the field, and a valid value may follow. No Set…
+    // member fails for the memory of the arena. One String or Binary value is bounded by the storage
+    // format (ValueBlocks.MostValueBytes): a larger value is refused by its Set… member with
+    // LatticeException, ValidationFailed, with the field named, before anything is allocated for it. As
+    // the refusal of text that is not well-formed, it is the guard of the stored form, for whoever calls
+    // the writer inside the engine, and not a second validation of the contract. An OutOfMemoryException
+    // of the native allocator met inside a Set… member passes after the member has freed everything it
+    // allocated for that value: the field is not set, as after any refused call, and the writer stays
+    // usable, so the caller may set the field again, complete or abandon.
 
     // Sets the value of a nullable field, of any type, to null. A field that is not nullable is
     // refused with LatticeException, ValidationFailed, at the call.
@@ -350,7 +344,12 @@ internal ref struct RootWriter
     // since the limit of the arena of a database is its memory budget. When it fails,
     // everything the writer allocated is freed: LiveBytes, ClassSlackBytes and PreparedBytes of the
     // arena are as they were before the writer, while a segment the arena obtained for the writer
-    // may stay in its reserve, so Segments and ReservedSegments may differ.
+    // may stay in its reserve, so Segments and ReservedSegments may differ. An OutOfMemoryException of
+    // the native allocator met inside it is a failed Complete: everything is freed before it passes.
+    // The root it returns belongs to the caller, who publishes it with RootStorage.Publish, until which
+    // its blocks count as prepared (Arena.TryAllocatePrepared), and frees it later with RootStorage.Free.
+    // After Complete, whether it returned or failed, every Set… member, SetNull and Complete are
+    // InvalidOperationException, and so is Abandon after a Complete that returned.
     public ArenaAddress Complete()
     {
         ThrowIfEnded();
@@ -450,7 +449,9 @@ internal ref struct RootWriter
         End(WriterStateEnum.Completed);
     }
 
-    // Ends the writing without a root: frees everything the writer allocated so far.
+    // Ends the writing without a root: frees everything the writer allocated so far. After it, every
+    // Set… member, SetNull and Complete are InvalidOperationException. Abandon after a failed Complete,
+    // and a second Abandon, do nothing.
     public void Abandon()
     {
         switch (_state)
