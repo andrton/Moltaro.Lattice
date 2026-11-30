@@ -352,7 +352,7 @@ internal sealed class ReceivedChanges
         return pressure;
     }
 
-    // Under the lock of the writes: frees what is retired and gives back the reserves, before an attempt
+    // Takes the lock of the writes: frees what is retired and gives back the reserves, before an attempt
     // that tops nothing up.
     private void FreeRetiredAndGiveBackReserves()
     {
