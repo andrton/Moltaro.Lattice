@@ -234,7 +234,8 @@ older than this sprint.
 
 - [Q68 and Q69](../../open-questions.md) are decided by the planner with S25, together
   with Q67.
-- The p99 row of the follow-up of S24B, carried to the closing measurement of S25.
-- Two test findings: the exit code that `SdkViewProject` drops, and its fixed bound and the
-  `Dispose` that hides a timeout. A child process that never started in
-  `HeadroomOnManyProcessorsTests` is reported only by its exit code.
+- [Carried to S25](s25.md), with the planner's disposition:
+  - the p99 row of the follow-up of S24B;
+  - `SdkTypedViewTests`, whose exit code, output and timeout are to be reported before it
+    is run under load again;
+  - `HeadroomOnManyProcessorsTests`, whose cause is named but not proven.
