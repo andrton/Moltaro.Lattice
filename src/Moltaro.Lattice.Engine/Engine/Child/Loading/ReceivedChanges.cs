@@ -303,6 +303,7 @@ internal sealed class ReceivedChanges
             var epoch = EpochToWaitFor();
             if (epoch != 0)
             {
+                _retired.RunWaitSwitch();
                 _epochs.WaitForReadsBefore(epoch, cancellationToken);
             }
 
@@ -343,9 +344,9 @@ internal sealed class ReceivedChanges
         }
 
         var pressure = ApplyAttempt(sequence, effects, effectCount, topsUp: !retry);
-        if (pressure is not null)
+        if (pressure is not null && EpochToWaitFor() != 0)
         {
-            EpochToWaitFor();
+            _retired.RunWaitSwitch();
         }
 
         return pressure;
@@ -363,22 +364,14 @@ internal sealed class ReceivedChanges
     }
 
     // The epoch below which the reads still inside could reach retired memory, taken under the lock of the
-    // writes, or 0 when none can; when there is one, the wait switch of the tests runs first, outside the
-    // lock.
+    // writes, or 0 when none can. When there is one, the caller runs the wait switch of the tests next,
+    // outside the lock.
     private long EpochToWaitFor()
     {
-        long epoch;
         lock (_writes)
         {
-            epoch = _retired.ReadsToWaitFor();
+            return _retired.ReadsToWaitFor();
         }
-
-        if (epoch != 0)
-        {
-            _retired.RunWaitSwitch();
-        }
-
-        return epoch;
     }
 
     // One attempt with its estimate (docs/design/milestone-1-engine-contract.md, "Applying what a child
