@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
@@ -542,7 +543,10 @@ internal sealed class RetiredMemory
     }
 
     // Tags the replaced directories handed over since the last look with the current epoch, so that they
-    // wait for the reads of that epoch, and notes it as the newest retirement when there were any.
+    // wait for the reads of that epoch, and notes it as the newest retirement when there were any. Inlined
+    // so that the look and the release after a replaced directory make no call more than when each held
+    // this step itself: without it the JIT keeps it as a call of 54 bytes of code.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void TagReplacedDirectories()
     {
         if (Budget.TagAfterReads(_epochs.Current))
