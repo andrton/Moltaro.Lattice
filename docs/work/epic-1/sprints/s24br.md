@@ -133,7 +133,9 @@ and 4,096 texts the chain visits are 3,802, 7,554 and 14,980, and the migration 
     transaction that spans frames, removed by `853f79cc`;
   - the tagging of replaced directories out of line, removed by `92ca76f3`.
 
-**Rented ARM64 machine** (Linux, 16 cores, .NET 10.0.15). Six rotated rounds.
+**Rented ARM64 machine** (Linux, 16 cores, .NET 10.0.15). Six rotated rounds. The series
+ran from 06:08:26 to 06:38:38 UTC, and its end was seen only at 07:31. The end of a series
+is told by its result marker on the machine, not by an ssh session that is still open.
 
 - **Band.** The band of a row is max(1.03, the largest C/T or T/C of the six rounds).
 - **Slower.** A row is slower when its paired median is above the band and at least five
@@ -183,7 +185,17 @@ The p99 band comes from round 5, where C read 1,720 ns and its twin, the same bu
 read 1,400 ns. The p99 of a million reads near 1.5 µs varies by up to 23 % between
 processes of one build. The steady form removed the warm-up that widened the bands of
 S24B: in the form S24B ran, the bands are 2.42 at p95 and 2.15 at p99, with 445 read-path
-compiles inside the timed calls. The p99 row is left to the planner.
+compiles inside the timed calls.
+
+The planner's disposition:
+
+- The p99 row stays open.
+- JIT tiering is ruled out as its cause, since no read-path method compiled in a timed
+  call.
+- It is not a fall of the code but a width of the band whose cause is not found.
+- It moves to the closing measurement of S25, which finds the cause or brings the planner
+  the alternatives it tried.
+- S24BR runs no further series.
 
 ## Intermittent tests
 
@@ -222,7 +234,7 @@ older than this sprint.
 
 - [Q68 and Q69](../../open-questions.md) are decided by the planner with S25, together
   with Q67.
-- The p99 row of the follow-up of S24B.
+- The p99 row of the follow-up of S24B, carried to the closing measurement of S25.
 - Two test findings: the exit code that `SdkViewProject` drops, and its fixed bound and the
   `Dispose` that hides a timeout. A child process that never started in
   `HeadroomOnManyProcessorsTests` is reported only by its exit code.

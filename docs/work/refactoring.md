@@ -342,6 +342,21 @@ closing measurement. What changed in the doing:
 
 Q68 and Q69 are the planner's, decided with S25 together with Q67.
 
+**Two items move to the closing measurement of S25.**
+
+- **The S24B follow-up of reads of a class alone.** It closes at p95 and in total, and its
+  p99 row stays open.
+  - **The figures.** The band is 1.2286, against a band below 1.10, and C/B, 1.0406, lies
+    inside it.
+  - **JIT tiering is ruled out as the cause.** No method of the read path compiled in a
+    timed call in any of the 24 processes.
+  - **What it is.** It is not a fall of the code. It is a width of the band whose cause is
+    not found.
+  - **What S25 does.** It runs on the rented machine anyway. Its closing measurement finds
+    the cause or brings the planner the alternatives it tried.
+
+  The [record of S24BR](epic-1/sprints/s24br.md#closing-measurement) has the figures.
+
 ## Order
 
 Gone through by the planner and the coordinator on 18 November 2026.
