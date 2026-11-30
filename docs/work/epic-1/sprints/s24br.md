@@ -51,8 +51,9 @@ agents were:
 - the narrow reviewer, at high;
 - the investigator of three intermittent tests, at xhigh.
 
-**Tests.** A test file changed only how it reaches a value. The changes in all, across 258
-files:
+**Tests.** A test file changed only how it reaches a value. Over the sprint the test
+projects and TestSupport changed in 336 files, and the measurement program in 55. The
+changes:
 
 - the folder `Budgeting`;
 - named inspection members instead of fields read by name, so that `RootSlotBudgetTests`
@@ -126,7 +127,8 @@ and 4,096 texts the chain visits are 3,802, 7,554 and 14,980, and the migration 
   handles reached as base plus offset; their calls and inlining decisions are the same.
 - **Inlining.** One inlining is lost: `MasterLink.ConnectAsync`, in a child's load, once
   per open.
-- **Calls.** Ten methods gain a call, each on a refusal path.
+- **Calls.** Ten methods gain a call. One is the lost inlining above, and the other nine
+  are on a refusal path or at close.
 - **Removed before the measurement.** Two earlier forms added a call on a measured path,
   and both were gone before the measurement:
   - a wrapper around `TransferBuffer.PrepareAppend`, one call more on every frame of a
@@ -145,9 +147,9 @@ is told by its result marker on the machine, not by an ssh session that is still
 
 Verdict: PASS. No judged row is slower, and no bytes row falls.
 
-| Row | C/P | Band | Bytes, median C − P |
+| Row | C/P | Band | Judged bytes, median C − P |
 | --- | ---: | ---: | ---: |
-| Reads by key, steady form, four series, p50 and total | 1.000–1.041 | 1.046–1.092 | −1.09 to +1.00 |
+| Reads by key, steady form, four series, p50 and total | 1.000–1.041 | 1.046–1.092 | 0.00 |
 | Reads by key, steady form, four series, p95 and p99 | 1.000–1.111 | 1.032–1.229 | |
 | S16 indexed write, key changes and kept | 1.013–1.016 | 1.030–1.056 | 0.00 |
 | S23 text write, four profiles | 1.001–1.007 | 1.030–1.039 | 0.00 |
@@ -159,17 +161,18 @@ Verdict: PASS. No judged row is slower, and no bytes row falls.
 - **Wide bands.** Where a band is wide, a row supports only "not resolved slower". These are
   forwarded writes of 16, at 1.22 and 1.24, batches of 32, at 1.16 and 1.19, and the p99
   rows of reads.
-- **Bytes per read.** They are equal on B, P, C and T: 280.03 B for a class and 368.03 B by
-  name.
-- **One reported row is slower.** It is p50 of reads by name alone in the form S24B
-  measured, which is not judged: C/P is 1.054 against a band of 1.053. The cause is one
-  step of the 40 ns counter:
-  - P read 720–800 ns, and C, T and pre-S24 read 760–840 ns;
-  - C/B is 1.000;
-  - the diff changes no method of the read path; the types it reads through only gain
-    inspection members;
-  - in that form methods compile inside the timed calls, up to 43 of the read path in a
-    call of a class alone, and in the steady form the same row is C/P 1.000.
+- **Bytes per read alone.** They are equal on B, P, C and T: 280.03 B for a class and
+  368.03 B by name. The rows of the bytes column are the judged rows of bytes only; the
+  series of reads beside a writer and follow-8 are reported.
+- **One reported row is slower.** It is p50 of reads by name alone in read-s24b, the form
+  close to the one S24B ran, which is not judged. C/P is 1.054 against a band of 1.053. The
+  difference is one step of the 40 ns counter, and why P read one step lower is not found.
+  - P read 720–800 ns, and C, T and pre-S24 read 760–840 ns.
+  - C/B is 1.000.
+  - The diff changes no method of the read path; the types it reads through only gain
+    inspection members.
+  - In that form methods compile inside the timed calls, up to 20 of the read path in a
+    call by name alone. In the steady form the same row is C/P 1.000.
 
 **The follow-up of S24B is not closed.** It asks for reads of a class alone against
 pre-S24, in the steady form, where no read-path method compiled inside a timed call in any
@@ -184,15 +187,16 @@ of the 24 processes.
 The p99 band comes from round 5, where C read 1,720 ns and its twin, the same build,
 read 1,400 ns. The p99 of a million reads near 1.5 µs varies by up to 23 % between
 processes of one build. The steady form removed the warm-up that widened the bands of
-S24B: in the form S24B ran, the bands are 2.42 at p95 and 2.15 at p99, with 445 read-path
-compiles inside the timed calls.
+S24B: in read-s24b, close to the form S24B ran, the bands are 2.42 at p95 and 2.15 at p99,
+with 445 read-path compiles inside the timed calls.
 
 The planner's disposition:
 
 - The p99 row stays open.
-- JIT tiering is ruled out as its cause, since no read-path method compiled in a timed
-  call.
-- It is not a fall of the code but a width of the band whose cause is not found.
+- Compilation inside the timed calls is ruled out as its cause, since no read-path method
+  compiled in one.
+- It is not resolved slower. Its band is too wide to say more, and the cause of the width
+  is not found.
 - It moves to the closing measurement of S25, which finds the cause or brings the planner
   the alternatives it tried.
 - S24BR runs no further series.
@@ -214,9 +218,9 @@ older than this sprint.
   - **The fix.** `dc567e21` opens the master of the test with `DisableBackgroundMaintenance`,
     as the tests that place storage by hand do. No assertion changes, and it was reviewed
     as an item of its own.
-- **`HeadroomOnManyProcessorsTests`**, with 128 processors, is not caused by the test or
-  the engine.
-  - **What happened.** The child process exited after 36 ms with 0xC0000142
+- **`HeadroomOnManyProcessorsTests`**, with 128 processors, failed before its child reached
+  the test's code or the engine.
+  - **What happened.** The test ended after 36 ms. Its child exited with 0xC0000142
     (STATUS_DLL_INIT_FAILED) and no output, before any managed code ran.
   - **The named cause.** The start of a Windows process on a loaded workstation; it is
     named, not proven.
@@ -224,8 +228,8 @@ older than this sprint.
     did not fail.
 - **`SdkTypedViewTests`**, a generic model with aliased types, has an unknown cause.
   - **What happened.** The consumer's `dotnet build` ended non-zero with no output. The
-    test drops the exit code, so the record cannot tell a failed start of a process from a
-    kill.
+    test does not report the exit code, so the record cannot tell a failed start of a
+    process from a kill.
   - **A weakness of the test.** Its fixed bound of two minutes for each command was
     reached under heavy load, and its `Dispose` then hid the timeout behind an
     `IOException`.
