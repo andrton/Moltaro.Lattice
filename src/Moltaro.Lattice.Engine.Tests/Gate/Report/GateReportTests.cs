@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Measurements;
 using Moltaro.Lattice.Measurements.Report;
 
 namespace Moltaro.Lattice.Engine.Tests.Gate.Report;
@@ -93,6 +94,52 @@ public sealed class GateReportTests
         Assert.Contains("13.7", report, StringComparison.Ordinal);
         Assert.Contains(SyntheticResults.ManifestText, report, StringComparison.Ordinal);
         Assert.Contains("keeps no revision per entity", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Released_each_latency_is_said_to_include_the_lateness_of_its_wake_up_shown_under_the_lines_of_its_run()
+    {
+        var lines = GateReport.Render(SyntheticResults.Of(), releaseFigures: true).ToList();
+        var firstRun = lines.FindIndex(line => line.Contains("3210.9", StringComparison.Ordinal));
+        var firstLateness = lines.FindIndex(line => line.Contains("13.7", StringComparison.Ordinal));
+        var secondRun = lines.FindIndex(line => line.Contains("4321.7", StringComparison.Ordinal));
+
+        Assert.Contains(lines, line => line.Contains("includes the lateness of the wake-up", StringComparison.Ordinal));
+        Assert.True(firstRun < firstLateness && firstLateness < secondRun, "The lateness of run 1 is printed under the lines of run 1, before those of run 2.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_overhead_says_that_the_lateness_holds_pauses_of_the_runtime_and_the_scheduling_of_the_container(bool releaseFigures)
+    {
+        var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures));
+
+        Assert.Contains("pauses of the runtime", report, StringComparison.Ordinal);
+        Assert.Contains("scheduling of the container", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_release_the_overhead_prints_neither_the_count_of_wake_ups_nor_the_largest_lateness()
+    {
+        var withheld = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: false));
+        var released = Released();
+
+        // 1,000,000 wake-ups, the largest 432.1 microseconds late.
+        Assert.DoesNotContain("1000000", withheld, StringComparison.Ordinal);
+        Assert.DoesNotContain("432.1", withheld, StringComparison.Ordinal);
+        Assert.Contains("1000000", released, StringComparison.Ordinal);
+        Assert.Contains("432.1", released, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_report_prints_the_expected_digest_of_the_fixture_beside_the_digest_of_each_node(bool releaseFigures)
+    {
+        var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures));
+
+        Assert.Contains(ReferenceFixture.ExpectedDigest, report, StringComparison.Ordinal);
     }
 
     private static string Released() => string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: true));

@@ -91,7 +91,7 @@ internal static class LatencyRun
     // The operations of each class the timed part of the run offers at the rates given, with room for the
     // rounding of the schedules, so that the recorder's lists do not grow while the run is timed. The
     // shares of the read mix are those of one of its blocks (ReadMix).
-    private static Dictionary<LatencyClassEnum, int> Expected(int readsPerSecond, int viewsPerSecond, int cyclesPerSecond, TimeSpan duration)
+    public static Dictionary<LatencyClassEnum, int> Expected(int readsPerSecond, int viewsPerSecond, int cyclesPerSecond, TimeSpan duration)
     {
         int Of(double perSecond) => (int)Math.Ceiling(perSecond * duration.TotalSeconds * 1.01) + 64;
 

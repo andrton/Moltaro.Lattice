@@ -18,8 +18,10 @@ public sealed class DigestTests
     // The digests of the fixture of seed 42, as the generator produces them. A recorded
     // value that changes means the fixture changed: every figure measured on it before is no longer
     // comparable with one measured after. A value is therefore changed only on purpose, together
-    // with the coordinator of the epic, and never to make this test pass.
-    private const string FullFormDigest = "f8794f7d00404b4984e84770d564d525364a5b180ae99f9e0e552a1313d96e6e";
+    // with the coordinator of the epic, and never to make this test pass. The digest of the full form
+    // is the one the nodes of the single-node runs are held to, so it is recorded once, beside the
+    // fixture.
+    private const string FullFormDigest = ReferenceFixture.ExpectedDigest;
 
     // One digest for the scalar form with and without its Unique marks: the marks belong to the
     // indexes of the schema, not to the records, and the digest is taken over the values of the

@@ -29,6 +29,11 @@ internal static class ReferenceFixture
     // The seed of the generator, as the milestone contract gives it.
     public const int Seed = 42;
 
+    // The digest of the full form of the fixture of Seed, as the generator produces it (Digest). It
+    // changes only when the fixture changes, on purpose: every figure measured on the fixture before is
+    // then no longer comparable with one measured after.
+    public const string ExpectedDigest = "f8794f7d00404b4984e84770d564d525364a5b180ae99f9e0e552a1313d96e6e";
+
     // The schema descriptor of the full form, as JSON: User, Group, Role and Setting with their
     // fields and indexes as the milestone contract gives them.
     public static string SchemaJson => Descriptor(collections: true, unique: true);

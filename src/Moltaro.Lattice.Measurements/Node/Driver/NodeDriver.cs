@@ -65,6 +65,13 @@ internal static class NodeDriver
         return settings.Approved ? null : $"The owner has not approved the manifest {manifest.Name}; a gate run needs the approval it records.";
     }
 
+    // Whether the reports of the nodes of a run of the kind given are kept: only for a gate run whose
+    // figures are released.
+    public static bool KeepsReports(NodeRunKindEnum kind, bool releaseFigures) => throw new NotSupportedException();
+
+    // The name of the folder of an invocation of the kind given, started at the time given.
+    public static string FolderName(NodeRunKindEnum kind, DateTimeOffset started) => throw new NotSupportedException();
+
     // Why a gate run cannot use the image of the node, or null when it can: the base image present on the
     // machine has to be the one whose Id the manifest records, and the working tree has to be committed,
     // so that the tag of the image names what it holds.

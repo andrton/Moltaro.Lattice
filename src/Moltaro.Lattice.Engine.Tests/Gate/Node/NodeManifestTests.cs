@@ -63,16 +63,43 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
     }
 
-    [Fact]
-    public void A_smoke_run_needs_the_limits_and_nothing_else_of_the_manifest()
+    // A smoke run takes the same settings as a gate run, and runs without the owner's approval.
+    [Theory]
+    [InlineData("MachineCheck")]
+    [InlineData("Load")]
+    [InlineData("Runs")]
+    [InlineData("GcSettings")]
+    [InlineData("Image")]
+    public void A_smoke_run_needs_every_setting_of_a_gate_run_but_the_approval(string section)
     {
         var manifest = Edited(json =>
         {
             json["Approved"] = null;
-            json.Remove("MachineCheck");
+            json.Remove(section);
         });
 
-        Assert.Null(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
+        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
+    }
+
+    [Fact]
+    public async Task A_refused_run_ends_with_its_refusal_before_anything_runs()
+    {
+        var unapproved = Edited(json => json["Approved"] = null);
+
+        await Assert.ThrowsAsync<RunRefusedException>(() => NodeDriver.RunAsync(unapproved, NodeRunKindEnum.Gate, releaseFigures: false, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    public void The_bound_of_the_collections_that_settle_the_heap_is_refused_under_two(int mostCollections)
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json["Runs"]!["MostSettleCollections"] = mostCollections;
+        });
+
+        Assert.False(string.IsNullOrWhiteSpace(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate)));
     }
 
     [Fact]
