@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // of this process, which depends on the processors alone (ReadEpochs.SlotCount). The test gives the read
 // of each slot, by the number of the slot in the order the slots are held.
 //
-// A held read stays held until the test lets it go or its hold reaches TestWait.HoldBound (HeldRead),
+// A held read stays held until the test lets it go or its hold reaches HeldRead.HoldBound,
 // however long holding every slot takes, so a call that waits for a slot cannot find one given back
 // before the test gives it. ExpectWaiting states that such a call has not ended; a call that ended is
 // reported with how it ended and with the number of held reads that had left their slots and that went on

@@ -20,9 +20,9 @@ internal sealed class SdkViewProject : IDisposable
     // the commands end.
     private static readonly TimeSpan CommandBound = TimeSpan.FromMinutes(5);
 
-    // The bound of the stop of a command that reached CommandBound: the end of its killed tree and of its
-    // output. A process outside that tree may still hold the pipes of the output open, and the timeout must
-    // not turn into a hang; what was read by then is reported.
+    // The bound of the end of the output of a command that exited, and of the stop of a command that reached
+    // CommandBound: the end of its killed tree and of its output. A process outside that tree may still hold
+    // the pipes of the output open, and the wait must not turn into a hang; what was read by then is reported.
     private static readonly TimeSpan StopBound = TimeSpan.FromSeconds(30);
 
     private readonly string _root = Directory.CreateTempSubdirectory("lattice-view-").FullName;
@@ -86,8 +86,8 @@ internal sealed class SdkViewProject : IDisposable
         return [.. metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))];
     }
 
-    // A command stopped at its bound leaves the consumer behind: its killed tree may still hold the
-    // files, and the files show how far the command came.
+    // A command stopped at its bound, or whose output did not end, leaves the consumer behind: its killed tree
+    // or the process that holds its output may still hold the files, and the files show how far it came.
     public void Dispose()
     {
         if (!_stopped)
@@ -149,7 +149,18 @@ internal sealed class SdkViewProject : IDisposable
                     $"the consumer is kept in {_root}.{Environment.NewLine}{Report(standard, errors)}");
             }
 
-            await reading;
+            try
+            {
+                await reading.WaitAsync(StopBound);
+            }
+            catch (TimeoutException)
+            {
+                _stopped = true;
+
+                throw new TimeoutException($"{command} exited with {process.ExitCode} after {clock.ElapsedMilliseconds} ms, " +
+                    $"but its output did not end within {StopBound.TotalSeconds} s; the consumer is kept in {_root}." +
+                    $"{Environment.NewLine}{Report(standard, errors)}");
+            }
 
             var report = Report(standard, errors);
             return (process.ExitCode, $"{command} exited with {process.ExitCode} (0x{process.ExitCode:X8}) after {clock.ElapsedMilliseconds} ms.{Environment.NewLine}{report}");

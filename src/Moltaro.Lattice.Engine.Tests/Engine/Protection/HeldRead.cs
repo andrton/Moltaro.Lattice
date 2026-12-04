@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // (EngineDatabase.ArmReadSwitch): the read runs on a thread of its own, finds its root in the index
 // and stops before it copies it, until the test releases it. The waits of the test are bounded:
 // StartAsync fails when the read does not stop within the bound, and ReleaseAsync when the released
-// read does not end within it. The held read itself waits for the test within TestWait.HoldBound,
+// read does not end within it. The held read itself waits for the test within HoldBound,
 // counted from the start of the hold. That bound guards only against a test that forgets to let the
 // read go, and is far longer than a test that runs slowly under load counts on the hold: a read whose
 // hold reaches it goes on by itself, gives its slot back, and is marked so (WentOnByItself), which a
@@ -16,6 +16,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // read and read by the test, so it is volatile.
 internal sealed class HeldRead : IDisposable
 {
+    // The bound of the hold, counted from its start. It guards against a test that forgets to let go of a
+    // held read and against nothing else: the hold then ends by itself and the run goes on instead of
+    // hanging. A test lets go well before it. It is long because a hold has to outlast everything the test
+    // does while it counts on the hold, and holding every slot of the epoch table, one read after another,
+    // took up to 78 s on a machine under load.
+    public static readonly TimeSpan HoldBound = TimeSpan.FromMinutes(10);
+
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private Task<long?> _read = Task.FromResult<long?>(null);
@@ -29,7 +36,7 @@ internal sealed class HeldRead : IDisposable
     // The handle of the root entry the read found.
     public RootHandle Handle { get; private set; }
 
-    // The hold reached TestWait.HoldBound before the test let the read go, and the read went on by itself.
+    // The hold reached HoldBound before the test let the read go, and the read went on by itself.
     public bool WentOnByItself => _wentOnByItself;
 
     // The read has gone on and left the protection, and its slot of the epoch table with it, or it went on

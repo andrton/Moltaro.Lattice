@@ -10,12 +10,4 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 internal static class TestWait
 {
     public static readonly TimeSpan Bound = TimeSpan.FromMinutes(1);
-
-    // The bound of a hold that a test keeps inside the engine, such as a read held inside the protection of
-    // reads, counted from the start of the hold. It guards against a test that forgets to let go of what it
-    // holds and against nothing else: the hold then ends by itself and the run goes on instead of hanging. A
-    // test lets go well before it. It is long because a hold has to outlast everything the test does while
-    // it counts on the hold, and holding every slot of the epoch table, one read after another, took up to
-    // 78 s on a machine under load.
-    public static readonly TimeSpan HoldBound = TimeSpan.FromMinutes(10);
 }
