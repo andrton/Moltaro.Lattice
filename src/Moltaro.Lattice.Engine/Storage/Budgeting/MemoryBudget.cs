@@ -26,9 +26,14 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // (LetGoAfterReadsStore), and so does the close, so that nothing is charged at rest for nothing. Only
 // the thread that holds the lock of the writes uses the store.
 //
+// The reserve for one delete. A part of the headroom of a master that no structure takes, which the budget
+// lends beyond its limit to the publishing thread for the one try of a single delete that its resolution
+// refused for memory, and to nothing else (OpenReserve; docs/decisions/write-admission.md, "Master writes
+// under memory pressure"). It is whole again once the delete has ended and released its charge.
+//
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
-// never passes the limit, a release subtracts, and close replaces the counter by a closed mark, so
-// that neither changes it after close. The lock is taken only by the waiting child and by a release
+// never passes the limit, but by the reserve for one delete on the thread it is open on, a release
+// subtracts, and close replaces the counter by a closed mark, so that neither changes it after close. The lock is taken only by the waiting child and by a release
 // that finds the child's flag set, and it protects the count of frees and the signal of the wait. No
 // lock is held across an allocation, I/O or a wait.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
@@ -75,6 +80,13 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private int _afterReadsTagged;
 
+    // The reserve for one delete (see the class): the bytes of the headroom it may lend, and the managed id of
+    // the thread it is open on, 0 while it is closed. Only that thread opens and closes it; another thread
+    // reads 0 or that id, never its own.
+    private long _deleteReserve;
+
+    private int _reserveThread;
+
     public long Limit => Volatile.Read(ref _limit);
 
     // What is reserved now: native grants with their metadata, held arrays, the headroom and the
@@ -95,14 +107,18 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     public void ResetPeak() => Volatile.Write(ref _peak, Charged);
 
+    // Whether the reserve for one delete is open on the thread that asks (OpenReserve).
+    public bool IsReserveOpen => Volatile.Read(ref _reserveThread) == Environment.CurrentManagedThreadId;
+
     // Adds the bytes unless the charge would pass the limit or the budget is closed; nothing is
-    // written when it refuses.
+    // written when it refuses. While the reserve for one delete is open on this thread, the charge may
+    // pass the limit by the part of the headroom that is the reserve, and no more (OpenReserve).
     public bool TryReserve(long bytes)
     {
         var charged = Volatile.Read(ref _charged);
         while (true)
         {
-            if (charged == ClosedCharge || bytes > Volatile.Read(ref _limit) - charged)
+            if (charged == ClosedCharge || (bytes > Volatile.Read(ref _limit) - charged && !LendsReserve(bytes, charged)))
             {
                 return false;
             }
@@ -394,22 +410,30 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // The array of the store that many places after the oldest.
     private ref ReplacedArray AfterRead(int index) => ref _afterReads[(_afterReadsHead + index) % _afterReads.Length];
 
-    // Reserves the headroom once and makes it the figure Headroom.
-    public void ReserveHeadroom(long bytes)
+    // Reserves the headroom once and makes it the figure Headroom. Of those bytes, deleteReserve are the
+    // reserve for one delete, which no structure takes: the budget lends them only while the reserve is open
+    // (OpenReserve), none on a child.
+    public void ReserveHeadroom(long bytes, long deleteReserve)
     {
+        Debug.Assert(deleteReserve >= 0 && deleteReserve <= bytes, "The reserve for one delete is a part of the headroom.");
+
         Reserve(bytes);
         Headroom = bytes;
+        _deleteReserve = deleteReserve;
     }
 
-    // Reserves the headroom once, of which the bytes of the reserve for one delete are a part.
-    public void ReserveHeadroom(long bytes, long deleteReserve) =>
-        throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+    // For the publishing thread, under the lock of the writes, for the one try of a single delete that the
+    // last ordinary try of its resolution refused for memory (docs/design/write-path.md, "The refusal"):
+    // until CloseReserve, a reservation of this thread that the limit refuses is made when the charge stays
+    // within the limit and the part of the headroom that is the reserve. Every other thread is refused as
+    // before. The bytes lent are charged as any other, so the charge and Peak may read above the limit by
+    // the part at most; the part is in the headroom, which no structure takes, so what the structures hold
+    // stays within the limit. Nothing waits, and a closed budget still refuses.
+    public void OpenReserve() => Volatile.Write(ref _reserveThread, Environment.CurrentManagedThreadId);
 
-    // Opens the reserve for one delete to the thread that calls it.
-    public void OpenReserve() => throw new NotSupportedException("The reserve for one delete is not implemented yet.");
-
-    // Closes the reserve for one delete.
-    public void CloseReserve() => throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+    // Closes the reserve for one delete, in a finally after its try: from here on this thread is refused at
+    // the limit too.
+    public void CloseReserve() => Volatile.Write(ref _reserveThread, 0);
 
     // The wait of the one child of the instance. Sets the waiter's flag and the thread of its next
     // attempt with an interlocked write and returns a ticket, the count of frees so far.
@@ -472,6 +496,12 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             _freed = null;
         }
     }
+
+    // In the branch of TryReserve that would refuse: whether the reserve for one delete is open on this thread
+    // and the bytes fit the limit and the reserve beside the charge given. Written as a difference, so that an
+    // unlimited budget does not overflow.
+    private bool LendsReserve(long bytes, long charged) =>
+        IsReserveOpen && bytes - _deleteReserve <= Volatile.Read(ref _limit) - charged;
 
     private void RaisePeak(long charged)
     {

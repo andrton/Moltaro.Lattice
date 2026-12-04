@@ -589,7 +589,9 @@ internal sealed class NodePool
     // The usual estimate reads only the arena counters. If it fails, a required reservation may
     // discount ready collection slots because those slots can be returned. A reservation that
     // cannot fit even then takes nothing, and the arena still checks classes and regions before
-    // allocating any node.
+    // allocating any node. While the reserve for one delete is open on this thread the estimate refuses
+    // nothing: the blocks the arena holds for that delete count as in use, and its allocations decide
+    // (Storage.Arena.HoldNodeBlocks).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool Fits(long nodes)
     {
@@ -602,7 +604,7 @@ internal sealed class NodePool
         var inUse = arena.LiveBytes + arena.ClassSlackBytes + arena.PreparedBytes + arena.RetiredBytes;
 
         var deficit = nodes * _layout.NodeBytes - (_arena.MemoryLimit - inUse);
-        return deficit <= 0 || _arena.HasReadyCollectionBytes(deficit);
+        return deficit <= 0 || _arena.HasReadyCollectionBytes(deficit) || _arena.Budget.IsReserveOpen;
     }
 
     // Takes a prepared node from the arena into the pool; false when the arena refuses it. Inlined into the

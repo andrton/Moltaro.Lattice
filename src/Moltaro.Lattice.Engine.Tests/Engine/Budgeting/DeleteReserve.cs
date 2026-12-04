@@ -22,9 +22,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 // are ever inserted into one index, so a tree has at most 2 + 64 / log2(c + 1) levels, 66 in every index.
 internal static class DeleteReserve
 {
-    // The one reason of the tests that need the reserve.
-    public const string NotImplemented = "The reserve for one delete is not implemented yet.";
-
     // The most levels of the tree of any index.
     public const int Levels = 66;
 

@@ -29,7 +29,7 @@ public sealed class HeadroomOnManyProcessorsTests
     // The run of the method in a process of its own, its start and its stop included.
     private static readonly TimeSpan RunBound = TimeSpan.FromMinutes(3);
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task On_a_host_of_128_processors_the_headroom_covers_what_a_master_a_listener_and_a_child_retain()
     {
         var host = Environment.ProcessPath!;

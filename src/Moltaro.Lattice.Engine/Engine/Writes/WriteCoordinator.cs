@@ -1267,7 +1267,8 @@ internal sealed class WriteCoordinator
     }
 
     // Under the lock: the last try of a resolved write, with no other write holding prepared memory:
-    // into the queue of the prepared writes, or refused for memory.
+    // into the queue of the prepared writes, or refused for memory. A single delete that it refuses for
+    // memory has one try more, with the reserve for one delete (TryPrepareReserved).
     private void TryPrepareResolved(PendingWrite write, ref Hold hold)
     {
         try
@@ -1279,6 +1280,12 @@ internal sealed class WriteCoordinator
             _changes.GiveBackReserves();
 
             var preparation = TryPrepare(write, ref hold, out var prepared, out var refusal);
+
+            if (preparation == PreparationEnum.RefusedForMemory && write.Kind == WriteKindEnum.Delete && write.Members is null)
+            {
+                write.Token.ThrowIfCancellationRequested();
+                preparation = TryPrepareReserved(write, ref hold, out prepared, out refusal);
+            }
 
             if (preparation == PreparationEnum.Prepared)
             {
@@ -1292,13 +1299,39 @@ internal sealed class WriteCoordinator
                 return;
             }
 
-            // A token cancelled while it was tried ends it as cancelled, not refused.
+            // A token cancelled while it was tried ends it as cancelled, not refused. A single delete refused
+            // with the reserve open is refused as any write is: the bytes of the reserve bound what a single
+            // delete of the schema can charge, and the blocks the arena holds the nodes it can take
+            // (Headroom.DeleteReserveBytes, Storage.Arena.HoldNodeBlocks), so that only what they do not
+            // count can bring it here.
             write.Token.ThrowIfCancellationRequested();
             DecideFailure(write, refusal!, ref hold);
         }
         catch (Exception exception)
         {
             DecideFailure(write, exception, ref hold);
+        }
+    }
+
+    // Under the lock, on the publishing thread: the one try of a single delete that the last ordinary try of
+    // its resolution refused for memory, with the reserve for one delete open (docs/design/write-path.md, "The
+    // refusal"): the budget lends this thread up to the bytes of the reserve beyond its limit
+    // (Storage.Budgeting.MemoryBudget.OpenReserve), and the arena gives its held blocks to the nodes of the
+    // indexes (Storage.Arena.HoldNodeBlocks). The reserve is closed in a finally, before anything else of
+    // the hold runs, so that no other write, and nothing of this one after its preparation, takes from it.
+    // It is whole again once the delete has ended and what it retired is freed, which a later delete that
+    // needs it waits for in its own resolution.
+    private PreparationEnum TryPrepareReserved(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
+    {
+        _budget.OpenReserve();
+
+        try
+        {
+            return TryPrepare(write, ref hold, out prepared, out refusal);
+        }
+        finally
+        {
+            _budget.CloseReserve();
         }
     }
 

@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Roots;
@@ -233,9 +234,11 @@ internal sealed partial class EngineDatabase
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,
     // docs/work/exceptions.md): the bytes of the nodes the secondary indexes of every entity type the engine
     // stores hold reserved for their publications and as their standing reserves, prepared blocks that no
-    // tree names (Indexes.NodePool), each node a block of the node size of its index. Taken as TextReferences
-    // is, under the lock of the writes between two changes of the engine, on a master and on a child; it does
-    // not drain. Unavailable before the open and once Faulted, ObjectDisposedException after the close.
+    // tree names (Indexes.NodePool), each node a block of the node size of its index, and of the blocks the
+    // arena of a master holds for the index nodes of one delete (Storage.Arena.HoldNodeBlocks). Taken as
+    // TextReferences is, under the lock of the writes between two changes of the engine, on a master and on a
+    // child; it does not drain. Unavailable before the open and once Faulted, ObjectDisposedException after the
+    // close.
     public long ReservedNodeBytes() => InTestWriteLock(static parts =>
     {
         var bytes = 0L;
@@ -248,13 +251,28 @@ internal sealed partial class EngineDatabase
             }
         }
 
+        foreach (var held in parts.Arena.HeldBlocks)
+        {
+            bytes += (long)held.Count * SizeClasses.SizeOf(held.SizeClass);
+        }
+
         return bytes;
     });
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the blocks the arena holds for the
-    // index nodes of one delete, by their size.
-    public List<(int BlockSize, int Held)> HeldNodeBlocks() =>
-        throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+    // index nodes of one delete (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their
+    // sizes were first given; none on a child. Taken as ReservedNodeBytes is.
+    public List<(int BlockSize, int Held)> HeldNodeBlocks() => InTestWriteLock(static parts =>
+    {
+        var blocks = new List<(int BlockSize, int Held)>();
+
+        foreach (var held in parts.Arena.HeldBlocks)
+        {
+            blocks.Add((SizeClasses.SizeOf(held.SizeClass), held.Count));
+        }
+
+        return blocks;
+    });
 
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,
     // docs/work/exceptions.md): calls the action once for every live root of every entity type the engine

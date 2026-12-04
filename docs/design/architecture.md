@@ -165,7 +165,8 @@ changes. A successful update reports each command's outcome in its original orde
 
 A master refuses a write before publication if it cannot reserve the required memory
 or address a usable root slot. The exception reports `WriteRejected` with `Memory` or
-`RootSlots`, respectively. A resource failure of a batch has no operation index. While
+`RootSlots`, respectively. A single delete takes a reserve the master keeps for it, bytes
+in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index. While
 PostgreSQL is unavailable, a durable write may wait a bounded time. The journal can
 also refuse a durable write at its configured hard limit.
 

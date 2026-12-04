@@ -41,7 +41,7 @@ public sealed class DeleteReservePartTests
     private static readonly LatticeSchema FixtureWithFillers = LatticeSchema.Compile(
         ReferenceFixture.SchemaJson.Replace("\"EntityTypes\": [", "\"EntityTypes\": [ " + FullArena.FillerType + ",", StringComparison.Ordinal));
 
-    [Theory(Skip = DeleteReserve.NotImplemented)]
+    [Theory]
     [InlineData(nameof(ReferenceFixture), 32_320)]
     [InlineData(nameof(TreeSchema), 3_544)]
     public async Task Headroom_of_a_master_holds_the_part_for_one_delete_that_its_schema_gives(string schemaName, long part)
@@ -63,7 +63,7 @@ public sealed class DeleteReservePartTests
         Assert.Equal(HeadroomParts(Fixture, LatticeRoleEnum.Child) + Headroom.ReadSlotArrayBytes(), child.InspectHeld().Headroom);
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task Master_of_the_reference_fixture_holds_six_blocks_of_1_KiB_for_the_index_nodes_of_one_delete()
     {
         await using var master = await OpenAsync(Limit, new CountingNativeAllocator(), schema: Fixture);
@@ -80,7 +80,7 @@ public sealed class DeleteReservePartTests
         OwnershipAudit.Expect(master);
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task Delete_of_a_user_whose_index_nodes_find_no_free_slot_takes_no_more_than_the_part_for_one_delete()
     {
         Assert.Equal(DeleteReserve.Part(Fixture), DeleteReserve.Part(FixtureWithFillers));

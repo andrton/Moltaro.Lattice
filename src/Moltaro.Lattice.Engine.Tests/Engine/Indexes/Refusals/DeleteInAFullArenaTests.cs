@@ -51,7 +51,7 @@ public sealed class DeleteInAFullArenaTests
         }
         """);
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task Delete_whose_index_nodes_find_no_free_slot_commits_and_once_what_it_retired_is_released_a_second_such_delete_commits()
     {
         await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new NativeAllocator());
@@ -78,7 +78,7 @@ public sealed class DeleteInAFullArenaTests
         OwnershipAudit.Expect(database);
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task Delete_whose_index_has_nodes_wider_than_1_KiB_commits_in_an_arena_full_of_blocks_of_that_size()
     {
         Assert.True(Quads.TryGetEntityType("Quad", out var quad));
@@ -99,7 +99,7 @@ public sealed class DeleteInAFullArenaTests
         OwnershipAudit.Expect(database);
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public async Task Database_closed_after_a_delete_that_took_the_reserve_leaves_its_budget_at_zero_and_returns_every_native_block()
     {
         var allocator = new CountingNativeAllocator();

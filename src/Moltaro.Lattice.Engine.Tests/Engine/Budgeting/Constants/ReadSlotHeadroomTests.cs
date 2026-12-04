@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // until the reads have left.
 public sealed class ReadSlotHeadroomTests
 {
-    [Theory(Skip = DeleteReserve.NotImplemented)]
+    [Theory]
     [InlineData(nameof(PieceSchema))]
     [InlineData(nameof(TextSchema))]
     public async Task The_headroom_holds_the_bytes_of_the_read_slots_of_the_host_beside_its_measured_parts(string schemaName)

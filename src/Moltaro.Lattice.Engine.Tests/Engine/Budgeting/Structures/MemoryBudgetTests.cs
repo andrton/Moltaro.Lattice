@@ -95,7 +95,7 @@ public sealed class MemoryBudgetTests
     public void Close_clears_the_charge_ends_admission_and_ignores_a_later_release()
     {
         var budget = new MemoryBudget(1024 * 1024);
-        budget.ReserveHeadroom(4_096);
+        budget.ReserveHeadroom(4_096, deleteReserve: 0);
         Assert.Equal(4_096, budget.Headroom);
         var array = budget.Allocate<byte>(100);
         Assert.True(budget.TryReserve(500));
@@ -184,7 +184,7 @@ public sealed class MemoryBudgetTests
         }
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public void Reserve_for_one_delete_lends_its_part_beyond_the_limit_and_not_a_byte_more()
     {
         var budget = new MemoryBudget(ReserveLimit);
@@ -207,7 +207,7 @@ public sealed class MemoryBudgetTests
         }
     }
 
-    [Fact(Skip = DeleteReserve.NotImplemented)]
+    [Fact]
     public void Reserve_for_one_delete_open_on_one_thread_lends_nothing_to_another_thread_and_once_closed_nothing_to_its_own()
     {
         var budget = new MemoryBudget(ReserveLimit);

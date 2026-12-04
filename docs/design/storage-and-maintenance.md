@@ -344,6 +344,7 @@ schema and the options (`Engine/Headroom`):
 | Each index: the primary index of each entity type and each secondary index | 1,344 |
 | A child | 15,360 |
 | A master that listens for children | 3,584 |
+| The reserve for one delete, on a master | computed from the schema (below) |
 
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
@@ -360,14 +361,53 @@ cases, the parts measured before it at their constants; each constant is 10 to 2
 its figure, the margin for a host that was not measured, and the constants in the code
 state each figure. A child retains more for each type and index than a master, and the
 parts of a type and of an index follow the child. For the schema of the reference fixture,
-four entity types and six secondary indexes, the headroom with 128 slots is 41,112 bytes
-on a master, 44,696 on a master that listens and 56,472 on a child.
+four entity types and six secondary indexes, the headroom with 128 slots is 73,432 bytes
+on a master, of which 32,320 are the reserve for one delete, 77,016 on a master that
+listens and 56,472 on a child.
+
+**The reserve for one delete.** A single delete, one entity in one call, is not refused for
+memory, so that an application can free memory by deleting
+([write admission](../decisions/write-admission.md), "Master writes under memory
+pressure"). A master keeps a reserve for it in two parts, which only the last try of the
+resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
+
+- *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
+  estimate of one write, 3,328 bytes, and the growth of the queue of what is retired to the
+  places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
+  has the most. The queue grows by doubling, once for each index, and while it grows the old
+  ring and the new are charged together, so it takes at most a ring of 2P − 2 places beside
+  one of P − 1; an empty queue grows to four places at once. 67 is one more than the most
+  levels an index can have, 66: an inner node is never merged and splits only after c + 1
+  separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
+  into one index. The reserve is 32,320 bytes for the reference fixture, whose User has
+  three secondary indexes, and 3,544 bytes for a schema without a secondary index. A child,
+  which admits no write, holds none. The budget lends these bytes beyond its limit only to
+  the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
+  charge and its peak may read above the limit by the reserve at most, while what the
+  structures hold stays within the limit.
+- *Blocks held in the arena* (`Arena.HoldNodeBlocks`): an index node needs a slot of its
+  size class, which bytes alone do not give once the arena has no free slot of the class,
+  no free region and no segment it may obtain. The arena of a master holds prepared blocks
+  of the size of the index nodes, two for each index of the entity type with the most
+  indexes of a node size, for each size, since one remove takes at most two nodes from an
+  index: six blocks of 1 KiB for the reference fixture. It allocates none for them: a block
+  of the class freed while the class holds fewer than its target is held in its place, so
+  the held blocks fill from the first nodes and blocks of their size that the database
+  frees, and fill again after a delete took them. They are prepared blocks in the segments
+  the budget charged, counted in `PreparedBytes`; only a required allocation of an index
+  node takes one, while the reserve is open on its thread and nothing else of the arena can
+  be had.
+
+The reserve is whole again once the delete that took it has completed, which releases its
+estimate, and what it retired is freed after the reads, which gives the arena back its
+blocks; a later delete that needs it waits for both in its own resolution.
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch alive — the charge equals the native grants with their metadata, the arrays the
 structures hold, those waiting for the reads and their store among them, and the headroom;
 while batches or writes are alive it exceeds that by at
-most their estimates. The tests of the engine check it through an inspection of what the
+most their estimates, and it reads above the limit only while a single delete has the
+reserve for one delete, by the bytes of the reserve at most. The tests of the engine check it through an inspection of what the
 instance holds (`EngineDatabase.InspectHeld`). The counter of the text table
 (`EngineCounters.TextTableBytes`) is its part of that charge: the arrays the text table
 reports to the inspection, each at its charge, and no object; a figure of one structure of
