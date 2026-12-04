@@ -219,7 +219,18 @@ public sealed class OwnershipAfterChurnTests
         storage.Hold();
 
         var held = items.DeleteAsync((long)random.Next(Keys)).AsTask();
-        var commit = await storage.NextAsync();
+        var next = storage.NextAsync();
+
+        // A delete commits also when its key is gone, at a position of its own (IPersistence), so a delete
+        // that ends before its commit comes has ended without one: refused or failed. No write can then be
+        // withdrawn behind it, and how it ended is the failure, not the bound of a wait for a commit that
+        // cannot come.
+        if (await Task.WhenAny(next, held) == held)
+        {
+            Assert.Fail($"Round {round}: the delete to hold ended without a commit: {EndOf(held)}.");
+        }
+
+        var commit = await next;
 
         using var cancellation = new CancellationTokenSource();
         var withdrawn = items.UpsertAsync(TreeSchema.RecordOf(items, random.Next(Keys), 1, round), cancellation.Token).AsTask();
@@ -231,5 +242,19 @@ public sealed class OwnershipAfterChurnTests
 
         await held.WaitAsync(Bound);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => withdrawn.WaitAsync(Bound));
+    }
+
+    // How a write that ended went: the error and the limit of a LatticeException with its message, another
+    // exception, or the state of its task.
+    private static string EndOf(Task<LatticeWriteResult> write)
+    {
+        var failure = write.Exception?.GetBaseException();
+
+        return failure switch
+        {
+            LatticeException lattice => $"LatticeException {lattice.Error}, limit {lattice.Limit?.ToString() ?? "none"}: {lattice.Message}",
+            null => $"its task is {write.Status}",
+            _ => failure.ToString(),
+        };
     }
 }
