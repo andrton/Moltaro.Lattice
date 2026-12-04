@@ -30,7 +30,8 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 //   dotnet run -c Release --project Moltaro.Lattice.Measurements -- single-node <gate|smoke> <manifest> [--release-figures]
 //
 // Their figures are printed as withheld unless --release-figures is given to a gate run. A manifest the
-// driver does not allow is refused with exit code 2; a run that fails ends with exit code 1. Inside a
+// driver does not allow (NodeDriver.Refusal) is refused with exit code 2; every other failure of a run
+// ends with exit code 1. Inside a
 // container the program runs as a node (NodeProgram).
 const string Usage = "Usage: Moltaro.Lattice.Measurements <scenario> <manifest> [scenario arguments], " +
     "or Moltaro.Lattice.Measurements single-node <gate|smoke> <manifest> [--release-figures]";
@@ -83,13 +84,15 @@ if (args is ["single-node", var runKind, var runManifest, .. var runFlags])
     {
         nodeReport = await NodeDriver.RunAsync(single, kind.Value, runFlags is ["--release-figures"], stop.Token);
     }
-    catch (ArgumentException refusal)
+    catch (RunRefusedException refusal)
     {
         return Refuse(refusal.Message);
     }
-    catch (InvalidOperationException failure)
+    catch (Exception failure)
     {
-        Console.Error.WriteLine(failure.Message);
+        // Every other failure of the driver, a cancellation and a failure inside a run included, ends the
+        // invocation with its message.
+        Console.Error.WriteLine($"{failure.GetType().Name}: {failure.Message}");
 
         return 1;
     }

@@ -129,6 +129,12 @@ internal sealed record NodeSettings(
             missing = "a utilization limit under 1, MachineCheck.MostProcessorUtilization";
         }
 
+        // Settling needs two readings to compare, so a bound under two could never settle.
+        if (missing is null && mostCollections < 2)
+        {
+            missing = "a bound of at least two collections to settle the heap, Runs.MostSettleCollections";
+        }
+
         if (missing is not null)
         {
             return null;
@@ -157,17 +163,6 @@ internal sealed record NodeSettings(
             TimeSpan.FromSeconds(scalingDuration),
             scalingRounds,
             Text(json, "Approved") is not null);
-    }
-
-    // The limits of the node's container the manifest states, or null with the reason when it does not
-    // state them both.
-    public static ContainerLimits? ReadLimits(RunManifest manifest, out string? missing)
-    {
-        ArgumentNullException.ThrowIfNull(manifest);
-
-        var json = Parse(manifest, out missing);
-
-        return json is null ? null : LimitsOf(json, out missing);
     }
 
     private static JsonObject? Parse(RunManifest manifest, out string? missing)

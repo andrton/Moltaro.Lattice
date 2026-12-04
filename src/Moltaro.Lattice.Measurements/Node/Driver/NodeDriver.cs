@@ -40,37 +40,36 @@ internal static class NodeDriver
     // The sides of the memory gate, in the order of a round.
     private static readonly string[] Sides = [EngineSide.SideName, nameof(TextVariantEnum.String), nameof(TextVariantEnum.Utf8)];
 
-    // Why a run of the kind given cannot start under the manifest, or null when the manifest allows it. A
-    // gate run is refused under a manifest that does not state every setting of NodeSettings, the virtual
-    // machine, the limits of the container, the thresholds of the check of the machine and the load among
-    // them, or that the owner has not approved; a smoke run under one that does not state the limits.
+    // Why a run of the kind given cannot start under the manifest, or null when the manifest allows it.
+    // One rule for both kinds: a run is refused under a manifest that does not state every setting of
+    // NodeSettings, the virtual machine, the base image, the limits of the container, the thresholds of
+    // the check of the machine, the load and the runs among them, since the driver reads every one of
+    // them. A gate run is refused as well until the owner has approved the manifest; a smoke run, whose
+    // figures are never printed, runs without the approval.
     public static string? Refusal(RunManifest manifest, NodeRunKindEnum kind)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-
-        if (kind == NodeRunKindEnum.Smoke)
-        {
-            return NodeSettings.ReadLimits(manifest, out var limitsMissing) is null
-                ? $"The manifest {manifest.Name} does not state {limitsMissing}; a smoke run needs the limits of the node's container."
-                : null;
-        }
 
         var settings = NodeSettings.Read(manifest, out var missing);
 
         if (settings is null)
         {
-            return $"The manifest {manifest.Name} does not state {missing}; a gate run needs every setting of the single-node runs.";
+            return $"The manifest {manifest.Name} does not state {missing}; a run needs every setting of the single-node runs.";
         }
 
-        return settings.Approved ? null : $"The owner has not approved the manifest {manifest.Name}; a gate run needs the approval it records.";
+        return kind == NodeRunKindEnum.Smoke || settings.Approved
+            ? null
+            : $"The owner has not approved the manifest {manifest.Name}; a gate run needs the approval it records.";
     }
 
     // Whether the reports of the nodes of a run of the kind given are kept: only for a gate run whose
     // figures are released.
-    public static bool KeepsReports(NodeRunKindEnum kind, bool releaseFigures) => throw new NotSupportedException();
+    public static bool KeepsReports(NodeRunKindEnum kind, bool releaseFigures) => kind == NodeRunKindEnum.Gate && releaseFigures;
 
-    // The name of the folder of an invocation of the kind given, started at the time given.
-    public static string FolderName(NodeRunKindEnum kind, DateTimeOffset started) => throw new NotSupportedException();
+    // The name of the folder of an invocation of the kind given, started at the time given: the kind in
+    // lowercase and the time in UTC to the second.
+    public static string FolderName(NodeRunKindEnum kind, DateTimeOffset started) =>
+        $"{kind.ToString().ToLowerInvariant()}-{started.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}";
 
     // Why a gate run cannot use the image of the node, or null when it can: the base image present on the
     // machine has to be the one whose Id the manifest records, and the working tree has to be committed,
@@ -136,7 +135,7 @@ internal static class NodeDriver
         [$"{kind} run", .. GateReport.Render(results, releaseFigures && kind == NodeRunKindEnum.Gate)];
 
     // Makes the runs of the kind given under the manifest and returns the report. A manifest that Refusal
-    // does not allow is refused with ArgumentException; a gate run whose image ImageRefusal does not allow
+    // does not allow is refused with RunRefusedException; a gate run whose image ImageRefusal does not allow
     // fails with InvalidOperationException before anything runs. The report of the invocation is written
     // into a folder of its own under .local/node/reports, named by the kind and the time. A run that fails,
     // or that a container does not complete in its time, fails the whole invocation: a figure is never
@@ -149,13 +148,13 @@ internal static class NodeDriver
 
         if (Refusal(manifest, kind) is { } refusal)
         {
-            throw new ArgumentException(refusal);
+            throw new RunRefusedException(refusal);
         }
 
-        var settings = NodeSettings.Read(manifest, out var missing)
-            ?? throw new ArgumentException($"The manifest {manifest.Name} does not state {missing}; the driver takes the settings of every run from it.");
+        // Refusal has read every setting.
+        var settings = NodeSettings.Read(manifest, out _)!;
         var gate = kind == NodeRunKindEnum.Gate;
-        var keepReports = gate && releaseFigures;
+        var keepReports = KeepsReports(kind, releaseFigures);
 
         if (!gate)
         {
@@ -163,8 +162,7 @@ internal static class NodeDriver
         }
 
         var image = await BuildImageAsync(settings, gate, cancellationToken);
-        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var folder = Path.GetFullPath(Path.Combine(".local", "node", "reports", $"{kind.ToString().ToLowerInvariant()}-{stamp}"));
+        var folder = Path.GetFullPath(Path.Combine(".local", "node", "reports", FolderName(kind, DateTimeOffset.UtcNow)));
         var checks = new List<MachineVerdict>();
         var observed = new List<ObservedConditions>();
 
@@ -189,18 +187,23 @@ internal static class NodeDriver
         IReadOnlyList<string> Refused() =>
             Finish(folder, Report(new GateResults(manifest.Name, manifest.Text, image, checks, observed, [], [], []), kind, releaseFigures));
 
-        // Runs one node and reads its report, which is deleted once read unless it is to be kept.
+        // Runs one node and takes its report, which is deleted unless it is to be kept: once read, when it
+        // does not read, and when the node failed or ran out of its time after writing it.
         async Task<T> NodeAsync<T>(IReadOnlyList<string> programArguments, string file, TimeSpan runTime)
         {
-            await RunNodeAsync(settings, image, folder, programArguments, runTime, cancellationToken);
-
             var path = Path.Combine(folder, file);
-            var report = NodeJson.Read<NodeReport<T>>(path);
 
-            if (!keepReports)
+            try
             {
-                File.Delete(path);
+                await RunNodeAsync(settings, image, folder, programArguments, runTime, cancellationToken);
             }
+            catch
+            {
+                NodeJson.Drop(path, keepReports);
+                throw;
+            }
+
+            var report = NodeJson.Take<NodeReport<T>>(path, keepReports);
 
             observed.Add(report.Observed);
 

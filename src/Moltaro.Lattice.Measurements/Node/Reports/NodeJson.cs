@@ -18,11 +18,25 @@ internal static class NodeJson
     public static void Write<T>(string path, T report) => File.WriteAllText(path, JsonSerializer.Serialize(report, Options));
 
     // Reads the report at the path and deletes it unless it is kept, whether it read or not.
-    public static T Take<T>(string path, bool keep) => throw new NotSupportedException();
+    public static T Take<T>(string path, bool keep)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? throw new InvalidDataException($"The report {path} is empty.");
+        }
+        finally
+        {
+            Drop(path, keep);
+        }
+    }
 
-    // Deletes the report at the path, when there is one, unless it is kept.
-    public static void Drop(string path, bool keep) => throw new NotSupportedException();
-
-    public static T Read<T>(string path) =>
-        JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? throw new InvalidDataException($"The report {path} is empty.");
+    // Deletes the report at the path, when there is one, unless it is kept: the way out of a report whose
+    // node failed after writing it, and of every report taken.
+    public static void Drop(string path, bool keep)
+    {
+        if (!keep)
+        {
+            File.Delete(path);
+        }
+    }
 }
