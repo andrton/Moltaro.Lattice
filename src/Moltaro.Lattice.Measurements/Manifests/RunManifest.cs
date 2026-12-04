@@ -29,6 +29,10 @@ internal sealed class RunManifest
         return new RunManifest(name, File.ReadAllText(PathOf(name)));
     }
 
+    // A manifest of the name and text given that is no file of the program, for a test that states how
+    // the driver treats a manifest that lacks what it needs.
+    public static RunManifest FromText(string name, string text) => new(name, text);
+
     // The names of the manifests the program has.
     public static IReadOnlyList<string> Available() =>
         [.. Directory.EnumerateFiles(Folder, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal)];

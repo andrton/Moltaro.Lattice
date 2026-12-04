@@ -1,0 +1,46 @@
+{
+  "Name": "single-node",
+  "Purpose": "The single-node runs of the gates of Epic 1 on the reference machine (docs/work/epic-1/decisions.md, O11): the retained memory gate G1, engine against the optimized managed reference in both text variants, after load and after the churn trace; the early figure of the small-read gate G2 on one MemoryOnly node; the scaling of reads with threads. The driver reads the limits of the container, the thresholds of the check of the machine and the load from this file and from nowhere else.",
+  "Status": "Draft for the owner's approval. The driver refuses a gate run under it until Approved records the approval; a smoke run, whose figures are withheld, may run under it.",
+  "Approved": null,
+  "Machine": {
+    "Processor": "Intel Core i9-13900H, 14 cores, 20 logical processors",
+    "Memory": "64 GiB DDR5, two modules of 32 GiB at 5,200 MT/s"
+  },
+  "OperatingSystem": "Windows 11 Pro 10.0.26300, x64",
+  "Virtualization": "Docker Desktop's Linux engine (Docker Engine 29.9.3, linux/amd64) in a WSL2 virtual machine of the workstation, kernel 6.18.33.1-microsoft-standard-WSL2, which sees 20 processors and 33,513,168,896 bytes of memory. The containers run inside that virtual machine, so these results are not compared with figures taken on the host or with prototype timings.",
+  "Image": {
+    "Base": "mcr.microsoft.com/dotnet/aspnet:10.0",
+    "BaseId": "sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21",
+    "Pull": "Never: the base image is present locally and the driver builds on it without pulling",
+    "Node": "The measurement program published for linux-x64 in the Release configuration on top of the base, tagged with the commit it was built from"
+  },
+  "DotNet": {
+    "Sdk": "10.0.404, on the host, which publishes the program",
+    "Runtime": "10.0.15, in the image"
+  },
+  "GcMode": "Workstation GC with background collection, the default of a console program, set explicitly with DOTNET_gcServer=0 and DOTNET_gcConcurrent=1 in every container, the same for the engine and for both variants of the managed reference",
+  "Node": {
+    "Cpus": 8,
+    "MemoryBytes": 2147483648,
+    "MemorySwapBytes": 2147483648
+  },
+  "Issue": "One side runs at a time, each in a container of its own with the limits of Node. Reads and writes are issued inside the node process, because a local read can only be issued there; the driver on the host only checks the machine, builds the image, starts the containers one after another and collects their reports through a folder under src/.local mounted into each.",
+  "Load": {
+    "OfferedReadsPerSecond": 10000,
+    "OfferedViewsPerSecond": 1000,
+    "WriteCyclesPerSecond": 4,
+    "WriteCallers": 16,
+    "WarmUpSeconds": 120,
+    "DurationSeconds": 600,
+    "ScalingThreads": [ 1, 2, 4, 8 ]
+  },
+  "MachineCheck": {
+    "MemoryMarginBytes": 2147483648,
+    "QuietWindowSeconds": 30,
+    "SampleIntervalMilliseconds": 1000,
+    "MostProcessorUtilization": 0.15,
+    "Readings": "Free memory of the host from GlobalMemoryStatusEx and of the virtual machine from MemAvailable of /proc/meminfo, read in a throwaway container of the node's image; the utilization of the host's processors from GetSystemTimes, one sample a second; the running containers from docker ps, those of this run marked by a label"
+  },
+  "Fit": "The topology of the later gates fits into the memory of the virtual machine together: a master and ten children at the 2 GiB of Node each make 22 GiB, PostgreSQL 18 at most 4 GiB and the load driver at most 2 GiB, 28 GiB in all, under the 31.2 GiB the virtual machine sees and the 64 GiB of the machine. The limits of that topology are fixed by its own manifest."
+}
