@@ -183,6 +183,7 @@ public sealed class LoadedSides : IAsyncDisposable
             (long)held.GrantedSegments * held.SegmentBytes,
             counters.Arena.RetiredBytes,
             counters.Arena.PreparedBytes,
+            engine.Database.ReservedNodeBytes(),
             counters.RetiredIndexBytes,
             counters.QueuedWrites,
             counters.PendingDeliveryBytes);
@@ -206,14 +207,19 @@ public sealed class LoadedSides : IAsyncDisposable
 
             var moved = RoundTripChurn.Moved(holder);
 
-            result.Add((read.EntityType, read.Index) switch
+            // Every read of the mix has an arm of its own: an exact read carries its values in First and
+            // Second, a range read its leading value in First and its bound in From. A read of no arm is
+            // refused, so that no read is left unmoved.
+            result.Add((read.Class, read.EntityType, read.Index) switch
             {
-                ("User", "ByLogin") => read with { First = (string)moved["Login"]! },
-                ("User", "ByEmail") => read with { First = (string)moved["Email"]! },
-                ("User", "ByRegionAndLogin") => read with { First = (string)moved["Region"]!, From = (string)moved["Login"]! },
-                ("Setting", "BySectionAndName") when read.Second is not null => read with { First = (string)moved["Section"]!, Second = (string)moved["Name"]! },
-                ("Setting", "BySectionAndName") => read with { First = (string)moved["Section"]! },
-                _ => read with { From = (string)moved["Name"]! },
+                (ReadClassEnum.ExactIndex, "User", "ByLogin") => read with { First = (string)moved["Login"]! },
+                (ReadClassEnum.ExactIndex, "User", "ByEmail") => read with { First = (string)moved["Email"]! },
+                (ReadClassEnum.ExactIndex, "Setting", "BySectionAndName") => read with { First = (string)moved["Section"]!, Second = (string)moved["Name"]! },
+                (ReadClassEnum.ExactIndex, "Group" or "Role", "ByName") => read with { First = (string)moved["Name"]! },
+                (ReadClassEnum.Range, "User", "ByRegionAndLogin") => read with { First = (string)moved["Region"]!, From = (string)moved["Login"]! },
+                (ReadClassEnum.Range, "Setting", "BySectionAndName") => read with { First = (string)moved["Section"]! },
+                (ReadClassEnum.Range, "Group" or "Role", "ByName") => read with { From = (string)moved["Name"]! },
+                _ => throw new InvalidOperationException($"No moved form is known for the read {read}."),
             });
         }
 

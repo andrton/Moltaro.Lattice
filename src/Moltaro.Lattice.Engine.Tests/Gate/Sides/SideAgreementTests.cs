@@ -159,7 +159,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
     }
 
     [Fact]
-    public async Task At_the_points_the_gate_compares_nothing_of_the_engine_is_retired_prepared_queued_or_pending()
+    public async Task At_the_points_the_gate_compares_nothing_of_the_engine_is_retired_queued_or_pending_and_nothing_is_prepared_beyond_the_standing_reserve_of_the_indexes()
     {
         var states = await sides.States;
 
@@ -167,7 +167,9 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         {
             Assert.NotNull(rest);
             Assert.Equal(0, rest.RetiredBytes);
-            Assert.Equal(0, rest.PreparedBytes);
+            // At rest the prepared bytes are the nodes the pools of the indexes keep as their standing
+            // reserve (docs/design/ordered-index.md, "The standing reserve"), and no write is half-prepared.
+            Assert.Equal(rest.ReservedNodeBytes, rest.PreparedBytes);
             Assert.Equal(0, rest.RetiredIndexBytes);
             Assert.Equal(0, rest.QueuedWrites);
             Assert.Equal(0, rest.PendingDeliveryBytes);
