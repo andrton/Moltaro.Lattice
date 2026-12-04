@@ -29,8 +29,9 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // The reserve for one delete. A part of the headroom of a master that no structure takes, which the budget
 // lends beyond its limit to the publishing thread for the one try of a single delete that its resolution
 // refused for memory, and to nothing else (OpenReserve; docs/decisions/write-admission.md, "Master writes
-// under memory pressure"). It lends nothing to a segment of the arena, which the part does not count
-// (TryReserveWithinLimit). It is whole again once the delete has ended and released its charge.
+// under memory pressure"). It lends nothing to a segment of the arena or to the growth of its table of
+// segments, which the part does not count (TryReserveWithinLimit, TryReserveAfterReadsWithinLimit). It is
+// whole again once the delete has ended and released its charge.
 //
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
 // never passes the limit, but by the reserve for one delete on the thread it is open on, a release
@@ -256,7 +257,13 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // Under the lock of the writes, before a structure replaces or drops arrays a read may hold: makes room
     // for that many more arrays released after the reads (see the class). False when the budget cannot hold
     // the room; room made stays for the next change, or until a look finds the store holding no array.
-    public bool TryReserveAfterReads(int count)
+    public bool TryReserveAfterReads(int count) => TryReserveAfterReads(count, lendsReserve: true);
+
+    // TryReserveAfterReads without the reserve for one delete, as TryReserveWithinLimit: for the growth of the
+    // table of segments of the arena, which the part of the headroom that is the reserve does not count.
+    public bool TryReserveAfterReadsWithinLimit(int count) => TryReserveAfterReads(count, lendsReserve: false);
+
+    private bool TryReserveAfterReads(int count, bool lendsReserve)
     {
         if (_afterReadsCount + count <= _afterReads.Length)
         {
@@ -270,7 +277,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
 
         var bytes = ArrayBytes<ReplacedArray>(length);
-        if (!TryReserve(bytes))
+        if (!TryReserve(bytes, lendsReserve))
         {
             return false;
         }

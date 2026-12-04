@@ -18,10 +18,12 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // the base of a ledger leaves after what was taken and used since the base. The bound by levels counts the
 // splits each level can make from the progress of its nodes, which the pool keeps from what the tree reports
 // of every node it publishes and replaces (Added, Removed). Once a preparation has touched the index it also
-// keeps the standing reserve, but after the changes of a single delete reserved with the reserve for one
-// delete open: their publication, or their withdrawal, gives back every node above the bound of the changes
-// still waiting, so that the nodes the delete took from the blocks the arena holds for it and did not use go
-// back to them (Storage.Arena.HoldNodeBlocks) and no other write takes them. A publication takes its nodes from
+// keeps the standing reserve, but not after a reservation made with the reserve for one delete open: the next
+// publication of the pool, or the next withdrawal of any of its changes, gives back every node above the bound
+// of the changes still waiting, and from then on the pool keeps the standing reserve again. Only a single
+// delete is prepared while the reserve is open, so that is the publication or the withdrawal of the delete,
+// and the nodes it took from the blocks the arena holds for it and did not use go back to them
+// (Storage.Arena.HoldNodeBlocks), so that no other write takes them. A publication takes its nodes from
 // the pool and allocates nothing; a reservation that is refused, or meets an OutOfMemoryException, leaves the
 // pool as it was. A Debug build asserts after every change that the pool holds the lesser bound and no more
 // than the larger of it and the reserve (AssertReserved).
@@ -85,8 +87,8 @@ internal sealed class NodePool
 
     private long _reserve;
 
-    // Whether changes were reserved while the reserve for one delete was open on this thread and are not
-    // published or withdrawn yet (see the class).
+    // Whether a reservation was made while the reserve for one delete was open on this thread, and the pool
+    // has published or withdrawn no change since (see the class).
     private bool _reservedForOneDelete;
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): whether the next growth of the

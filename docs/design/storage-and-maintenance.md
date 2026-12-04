@@ -392,8 +392,9 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
   charge and its peak may read above the limit by the reserve at most, while what the
   structures hold stays within the limit. The bytes count no segment, so the budget lends
-  nothing to one (`MemoryBudget.TryReserveWithinLimit`): the nodes of the delete take the
-  blocks below.
+  nothing to one or to the growth of the table of segments
+  (`MemoryBudget.TryReserveWithinLimit`, `TryReserveAfterReadsWithinLimit`): the nodes of
+  the delete take the blocks below.
 - *Blocks held in the arena* (`Arena.HoldNodeBlocks`): an index node needs a slot of its
   size class, which bytes alone do not give once the arena has no free slot of the class,
   no free region and no segment it may obtain. The arena of a master holds prepared blocks
@@ -412,8 +413,11 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   in `PreparedBytes`. Only a required allocation of an index node takes one, while the
   reserve is open on its thread and the class has no free slot, before any region or
   segment, and it is then prepared for that delete. The nodes the pools of the delete took
-  and did not use go back to them when the delete is published or withdrawn, never into a
-  standing reserve (`Indexes.NodePool`), so no other write takes them.
+  and did not use go back to them, never into a standing reserve, so no other write takes
+  them: after a reservation made with the reserve open, the next publication of a pool, or
+  the next withdrawal of any of its changes, gives back every node above the bound of the
+  changes still waiting (`Indexes.NodePool`). Only the delete is prepared while the reserve
+  is open, so that is its own publication or withdrawal.
 
   A held block holds no data, but it is a prepared block and counts among the index nodes
   of its segment, so compaction never moves it and never evacuates its segment, as it
