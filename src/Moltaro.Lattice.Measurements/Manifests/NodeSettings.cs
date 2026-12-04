@@ -11,9 +11,9 @@ namespace Moltaro.Lattice.Measurements.Manifests;
 // the check of the machine, the load and the runs of the gates, and whether the owner approved the
 // manifest.
 // - The node's image holds the program published for RuntimeIdentifier and is built on BaseImage, whose
-//   Id has to be BaseId for a gate run. A container that
-//   does not end within the time its run is set to take and LoadAllowance is ended. A memory run settles
-//   the heap with at most MostSettleCollections collections.
+//   Id has to be BaseId for a gate run. A container that does not end within the time its run is set to
+//   take and LoadAllowance is ended. A memory run settles the heap with at most MostSettleCollections
+//   collections.
 // - The read mix is offered open-loop at OfferedReadsPerSecond by ReaderThreads threads together, the
 //   views at OfferedViewsPerSecond on top of it, and the write trace at WriteCyclesPerSecond cycles by
 //   WriteCallers concurrent callers, after WarmUp for Duration, LatencyRuns times.
