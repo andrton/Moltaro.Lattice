@@ -1,10 +1,12 @@
 using System.Numerics;
 using System.Reflection;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Text;
+using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
@@ -29,10 +31,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 // published, is reached by no read, and its arrays are released at once. And the store that keeps the
 // arrays released after the reads returns to its initial capacity once it is empty again, so that one large
 // write leaves nothing behind it.
+//
+// Freeing a text hands nothing over: it runs where retired memory is reclaimed, which allocates nothing and
+// cannot be refused, so a leaf whose IDs are all given back stays, charged, until a maintenance step drops
+// it. And the headroom holds nothing for what reads keep of the text table, since all of it is charged.
 public sealed class ReplacedTextLeafTests
 {
     private const string NotReleasedAfterReads =
-        "Replaced text leaves and dropped branches are not released after the reads yet, and the store of those arrays does not trim.";
+        "Replaced text leaves and dropped branches are not released after the reads yet: the headroom still holds room for them, freeing a text still drops an emptied leaf, and the store of those arrays does not trim.";
 
     private const long Limit = 64L * Segment;
 
@@ -45,9 +51,14 @@ public sealed class ReplacedTextLeafTests
     // The pages after the first that a batch fills with new texts, each from no leaf to a leaf of 64 IDs.
     private const int FreshPages = 16;
 
-    // The pages that a batch fills again, each from a leaf of one published text to a leaf of 64 IDs: enough
-    // copies, two arrays each, to grow the store of the arrays released after the reads past 1,000 places.
+    // The pages after the first that a batch fills again, each from a leaf of one published text to a leaf of
+    // 64 IDs: enough copies, two arrays each, to grow the store of the arrays released after the reads past
+    // 1,000 places.
     private const int RefilledPages = 160;
+
+    // The capacities a leaf of one ID passes on its way to 64 IDs, doubling (TextLocator.CapacityFor): one
+    // copy from each, each copy letting go of the two arrays of the leaf it replaces.
+    private static readonly int[] Outgrown = [1, 2, 4, 8, 16, 32];
 
     // The first key of the new texts that fill those pages again, above every key before them.
     private const int FirstNewKey = 1_000_000;
@@ -179,7 +190,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task After_a_batch_of_new_texts_on_fresh_pages_no_leaf_it_replaced_is_still_charged_though_a_read_is_in()
     {
         var allocator = new CountingNativeAllocator();
@@ -217,12 +228,12 @@ public sealed class ReplacedTextLeafTests
         node.DrainRetired();
         var initial = StoreCapacity(ExpectAtRest(node, allocator));
 
-        // Each page p keeps one published text, the ID 64p + 1 of the depot with that key, so that a read can
-        // reach its leaf; the trim shrinks the leaf to that one ID.
-        var texts = (RefilledPages * 64) - 1;
+        // The first page stays full, and each page p after it keeps one published text, the ID 64p + 1 of the
+        // depot with that key, so that a read can reach its leaf; the trim shrinks the leaf to that one ID.
+        var texts = FirstPageTexts + (RefilledPages * 64);
         await WriteAsync(node, 1, texts, delete: false);
         var delete = node.CreateWriteBatch();
-        foreach (var key in Enumerable.Range(1, texts).Where(key => key % 64 != 1))
+        foreach (var key in Enumerable.Range(FirstPageTexts + 1, RefilledPages * 64).Where(key => key % 64 != 1))
         {
             delete.Delete<TextSchema.Depot>(key);
         }
@@ -231,21 +242,114 @@ public sealed class ReplacedTextLeafTests
         Settle(node);
         node.DrainRetired();
 
-        // While a read is in, one batch of new texts takes the free IDs of those pages again, and every copy of
-        // their leaves waits for the read.
+        // While a read is in, one batch of new texts takes the 63 free IDs of each of those pages again, and
+        // every leaf it lets go waits for the read: on each page the two arrays of each capacity it outgrows.
         HeldMemory during;
         using (var reader = await HeldRead.StartAsync(node, () => depots.Get(1L)?.Id))
         {
-            await WriteAsync(node, FirstNewKey, FirstNewKey + (RefilledPages * 63) - 2, delete: false);
+            await WriteAsync(node, FirstNewKey, FirstNewKey + (RefilledPages * 63) - 1, delete: false);
             during = ExpectAtRest(node, allocator);
-            var handedOver = Waiting(during).Count(IsOfTheLocator);
-            Assert.True(handedOver >= 1_000, $"The batch handed over {handedOver} arrays of the locator.");
+            List<HeldArray> outgrown =
+            [
+                .. from capacity in Outgrown
+                   from type in new[] { typeof(long), typeof(int) }
+                   from array in Enumerable.Repeat(new HeldArray("", type, capacity), RefilledPages)
+                   select array,
+            ];
+            var handedOver = Shapes(Waiting(during).Where(IsOfTheLocator));
+            Assert.Equal(RefilledPages * Outgrown.Length * 2, handedOver.Count);
+            Assert.True(Added(handedOver, outgrown).Count == 0, $"The batch handed over {Describe(handedOver)}, not {Describe(outgrown)}.");
             Assert.True(StoreCapacity(during) > initial);
             await reader.ReleaseAsync();
         }
 
         ExpectReleasedOnce(node, allocator, during);
         Assert.Equal(initial, StoreCapacity(ExpectAtRest(node, allocator)));
+    }
+
+    [Fact(Skip = NotReleasedAfterReads)]
+    public async Task A_leaf_whose_IDs_a_drain_gives_back_stays_charged_until_a_maintenance_step_drops_it()
+    {
+        var allocator = new CountingNativeAllocator();
+        await using var node = await OpenAsync(Limit, allocator, schema: TextSchema.Utf8);
+
+        // The texts of the first two pages, then the deletes of the second, whose texts the drain frees.
+        await WriteAsync(node, 1, FirstPageTexts + 64, delete: false);
+        await WriteAsync(node, FirstPageTexts + 1, FirstPageTexts + 64, delete: true);
+        node.DrainRetired();
+
+        // Every ID of the second page is free again, and its leaf stays: two leaves, two arrays each, charged.
+        Assert.Null(UnderWrites(node, parts => parts.Arena.Texts.Locator.LeafOf(64)));
+        Assert.Equal(4, TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count);
+        ExpectAccounting(node);
+        ExpectAtRest(node, allocator);
+
+        // A maintenance step drops it, and the leaf of the first page is left alone.
+        for (var step = 0; TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count == 4; step++)
+        {
+            Assert.True(step < 10_000, "No maintenance step dropped the leaf with no ID.");
+            Assert.Equal(1, Maintain(node, 1));
+        }
+
+        Assert.Equal(2, TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count);
+        ExpectAccounting(node);
+        node.DrainRetired();
+        ExpectAtRest(node, allocator);
+    }
+
+    [Fact(Skip = NotReleasedAfterReads)]
+    public async Task At_the_memory_limit_with_no_room_in_the_store_the_drain_frees_the_texts_of_a_page_and_hands_nothing_over()
+    {
+        var allocator = new CountingNativeAllocator();
+        await using var node = await OpenAsync(Limit, allocator, schema: TextSchema.Utf8);
+        var depots = node.Set<TextSchema.Depot>();
+
+        // The texts of the first two pages, and a drain, so that the store keeps nothing the writes handed over.
+        // Then those of the second page are deleted under a read, so that a drain can free them while a later
+        // read is in.
+        await WriteAsync(node, 1, FirstPageTexts + 64, delete: false);
+        node.DrainRetired();
+        using var reader = await DeleteUnderAReadAsync(node, FirstPageTexts + 1, FirstPageTexts + 64);
+
+        // Texts written one at a time take a third page: its first leaf is published with the first of them, and
+        // each copy after it waits for the read, until the store holds arrays and has no room for the two of
+        // another leaf. Everything the store holds then waits for that read, so the drain cannot make room in it.
+        var key = FirstNewKey;
+        while (StoreRoom(node) is var (count, capacity) && (count == 0 || capacity - count >= 2))
+        {
+            Assert.True(key < FirstNewKey + 63, "The store kept room for the arrays of a leaf.");
+            await depots.InsertAsync(CounterDepot(key)).AsTask().WaitAsync(Bound);
+            key++;
+        }
+
+        // Three leaves, two arrays each, and in the store the arrays of the leaves the third page outgrew alone.
+        var before = StoreRoom(node);
+        Assert.Equal(before.Count, Waiting(ExpectAtRest(node, allocator)).Count(IsOfTheLocator));
+        Assert.Equal(6, TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count);
+        using (LeaveAbout(node, 0, out _))
+        {
+            node.DrainRetired();
+        }
+
+        Assert.Equal(before, StoreRoom(node));
+        Assert.Null(UnderWrites(node, parts => parts.Arena.Texts.Locator.LeafOf(64)));
+        Assert.Equal(6, TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count);
+        ExpectAccounting(node);
+        ExpectAtRest(node, allocator);
+        await reader.ReleaseAsync();
+    }
+
+    [Fact(Skip = NotReleasedAfterReads)]
+    public async Task The_headroom_of_a_schema_with_texts_holds_nothing_for_what_reads_keep_of_the_text_table()
+    {
+        var schema = TextSchema.Utf8;
+        await using var node = await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema);
+
+        var types = schema.EntityTypes.Count;
+        var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
+        var parts = Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
+        var slots = new ReadEpochs(new object()).SlotCount;
+        Assert.Equal(parts + RuntimeLayout.ArrayBytes(typeof(EpochSlot), slots), node.InspectHeld().Headroom);
     }
 
     // Inserts the texts, then, while a read keeps the deletes retired, deletes all but the first 32. Then a
@@ -255,26 +359,43 @@ public sealed class ReplacedTextLeafTests
     private static async Task<(HeldRead Reader, object Root, TextLocator.Leaf Leaf, List<HeldArray> AtEntry)>
         DeleteAllButTheFirstPageUnderAReadAsync(EngineDatabase node, int texts)
     {
-        var depots = node.Set<TextSchema.Depot>();
         await WriteAsync(node, 1, texts, delete: false);
         Settle(node);
 
+        var reader = await DeleteUnderAReadAsync(node, Kept + 1, texts);
+        try
+        {
+            var (root, leaf, atEntry) = UnderWrites(node, parts =>
+                (LocatorRoot(parts.Arena.Texts)!, parts.Arena.Texts.Locator.LeafOf(1)!, LocatorArrays(parts.Arena.Texts)));
+            Assert.IsType<TextPages<TextLocator.Leaf>.Branch>(root);
+            Assert.Equal(64, leaf.Capacity);
+            return (reader, root, leaf, atEntry);
+        }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
+    }
+
+    // While a first read keeps them retired, deletes the depots with the keys from first to last. Then a second
+    // read enters, after the deletes, and the first leaves, so that a drain can free the deleted texts while the
+    // second is in. The caller lets the second read go.
+    private static async Task<HeldRead> DeleteUnderAReadAsync(EngineDatabase node, int first, int last)
+    {
+        var depots = node.Set<TextSchema.Depot>();
         HeldRead? reader = null;
         using var keeper = await HeldRead.StartAsync(node, () => depots.Get(1L)?.Id);
         try
         {
-            await WriteAsync(node, Kept + 1, texts, delete: true);
+            await WriteAsync(node, first, last, delete: true);
 
             // The drain frees nothing while the first read is in, but moves the epoch on, so that the second
             // read enters after the deletes and does not keep them retired.
             node.DrainRetired();
             reader = await HeldRead.StartAsync(node, () => depots.Get(2L)?.Id);
-            var (root, leaf, atEntry) = UnderWrites(node, parts =>
-                (LocatorRoot(parts.Arena.Texts)!, parts.Arena.Texts.Locator.LeafOf(1)!, LocatorArrays(parts.Arena.Texts)));
-            Assert.IsType<TextPages<TextLocator.Leaf>.Branch>(root);
-            Assert.Equal(64, leaf.Capacity);
             await keeper.ReleaseAsync();
-            return (reader, root, leaf, atEntry);
+            return reader;
         }
         catch
         {
@@ -340,6 +461,17 @@ public sealed class ReplacedTextLeafTests
 
     private static IEnumerable<HeldArray> Store(HeldMemory held) =>
         held.Arrays.Where(array => array.Owner == "RetiredMemory" && array.ElementType == typeof(ReplacedArray));
+
+    // The arrays the store keeps and its places, under the lock of the writes. The inspection reports the arrays
+    // among the retired tables of the primary indexes, so they are read from the fields of the budget.
+    private static (int Count, int Capacity) StoreRoom(EngineDatabase node) => UnderWrites(node, parts =>
+    {
+        const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var budget = parts.Arena.Budget;
+        var count = (int)typeof(MemoryBudget).GetField("_afterReadsCount", Fields)!.GetValue(budget)!;
+        var store = (Array)typeof(MemoryBudget).GetField("_afterReads", Fields)!.GetValue(budget)!;
+        return (count, store.Length);
+    });
 
     // Whether an array has the shape of one the locator reports (TextCapacity): a leaf is an array of addresses
     // and one of ordinals, for a power of two of IDs up to 64, a branch of its pages an array of 32 references.
