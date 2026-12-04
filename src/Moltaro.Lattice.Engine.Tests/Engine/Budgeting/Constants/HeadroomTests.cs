@@ -28,7 +28,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // returns, and the work of other tests. And earlier tests let go of what they held. So each window
 // runs from a still heap, two readings in a row that agree, to a still heap with the instance open,
 // and each figure is the median of MeasuredOpens windows: what other work does falls into some of
-// them, what the instance retains is in every one.
+// them, what the instance retains is in every one. Each reading follows a compacting full collection,
+// so that the kind of the collection does not move it (Retained).
 [Collection<WholeProcessAllocationCollection>]
 public sealed class HeadroomTests
 {
@@ -178,11 +179,17 @@ public sealed class HeadroomTests
         ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, Limit),
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
 
+    // The heap after a forced, blocking and compacting full collection, once the finalizers that the
+    // collection before it queued have run. The kind of the last collection is fixed because the runtime,
+    // left to choose, may alternate between sweeping and compacting full collections; with a pinned object
+    // holding a gap, GC.GetTotalMemory then read up to about 210 KB less after a compacting one than after
+    // a sweeping one, with the same live bytes and nothing allocated, and two readings in a row did not agree
+    // for as long as the alternation went on.
     private static long Retained()
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        GC.Collect();
-        return GC.GetTotalMemory(forceFullCollection: true);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        return GC.GetTotalMemory(forceFullCollection: false);
     }
 }
