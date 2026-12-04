@@ -119,7 +119,8 @@ public sealed class ReplacedDirectoryTests
 
     // A read is held across the growths of the directory: with it held the charge is the inventory with
     // each old directory, which the retirement reports; after the read has left and a look has run, the
-    // charge beside the store is lower by exactly the old directories, which are no longer reported.
+    // old directories are no longer reported, the store that kept them is given back, and the charge
+    // beside the store is lower by exactly the old directories.
     private static async Task ExpectHeldUntilTheReadLeavesAsync(EngineDatabase node, CountingNativeAllocator allocator, HeldArray directory,
         int growths, Func<Task> grow, long readKey = 1)
     {
@@ -141,6 +142,7 @@ public sealed class ReplacedDirectoryTests
         node.DrainRetired();
         var after = ExpectAtRest(node, allocator);
         Assert.All(replaced, array => Assert.DoesNotContain(array, after.Arrays));
+        Assert.Empty(Store(after));
         Assert.Equal(held.Charged - StoreBytes(held) - replaced.Sum(ArrayBytes), after.Charged - StoreBytes(after));
     }
 
