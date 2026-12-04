@@ -74,6 +74,9 @@ internal readonly record struct EngineCounters(
     // was deleted. The bytes of the entries themselves are bytes of the arena, in its counters: an entry is
     // live, or prepared while no published block refers to it yet, and never retired on its own.
     int TextEntries,
-    // The managed bytes of the text table, its slots and its bucket table: like PrimaryIndexBytes, backing
-    // governed by the instance budget.
+    // What the memory budget charges for the text table (Storage.Text.TextTable): the bytes of the arrays it
+    // holds and reports to the inspection of the instance, the leaves of its locator and their branches, the
+    // pages of its writer entries and their branches, and the pages of its active and its old bucket set,
+    // each charged by MemoryBudget.ArrayBytes. No object is counted (docs/design/storage-and-maintenance.md,
+    // "The memory budget").
     long TextTableBytes);

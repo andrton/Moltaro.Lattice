@@ -340,8 +340,11 @@ on a master, 195,224 on a master that listens and 207,000 on a child.
 and no batch alive — the charge equals the native grants with their metadata, the arrays the
 structures hold and the headroom; while batches or writes are alive it exceeds that by at
 most their estimates. The tests of the engine check it through an inspection of what the
-instance holds (`EngineDatabase.InspectHeld`). After close the charge is zero and every
-native grant is returned.
+instance holds (`EngineDatabase.InspectHeld`). The counter of the text table
+(`EngineCounters.TextTableBytes`) is its part of that charge: the arrays the text table
+reports to the inspection, each at its charge, and no object; a figure of one structure of
+the table is read from the arrays that structure reports, never from a formula. After close
+the charge is zero and every native grant is returned.
 
 **What a refusal returns.** A write whose reservation does not fit is refused with
 `WriteRejected` and `Memory` before commit and before any effect; a new entity that finds

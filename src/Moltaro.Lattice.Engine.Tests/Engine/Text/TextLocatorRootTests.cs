@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // changes between a direct leaf and a radix directory.
 public sealed class TextLocatorRootTests
 {
-    [Fact(Skip = CounterByStructure)]
+    [Fact]
     public async Task Borrowed_text_survives_locator_root_growth_and_contraction()
     {
         const long Anchor = 1;

@@ -19,7 +19,7 @@ public sealed class TextMetadataMigrationTests
     private const ulong Seed = 18041;
     private const int ChainSize = 24;
 
-    [Theory(Skip = CounterByStructure)]
+    [Theory]
     [MemberData(nameof(TextSchema.Encodings), MemberType = typeof(TextSchema))]
     public async Task Texts_stay_unique_and_allocate_nothing_per_hit_while_colliding_entries_migrate(string encoding)
     {

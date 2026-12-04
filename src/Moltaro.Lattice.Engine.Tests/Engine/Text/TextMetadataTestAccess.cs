@@ -11,10 +11,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // These observations run at phase boundaries under Writes, outside ordinary hits.
 internal static class TextMetadataTestAccess
 {
-    // The one reason of the tests that read the counter of the text table until it reports the arrays the
-    // budget charges for the table.
-    public const string CounterByStructure = "The counter of the text table does not report the arrays the budget charges for it yet.";
-
     public static TextCapacity Capacity(EngineDatabase node) =>
         UnderWrites(node, static parts => TextCapacity.Of(parts.Arena.Texts));
 

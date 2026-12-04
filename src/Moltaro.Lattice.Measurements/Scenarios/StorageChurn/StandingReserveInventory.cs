@@ -138,13 +138,10 @@ internal sealed class StandingReserveInventory
                 }
             }
 
-            var textCapacity = texts.MeasureCapacity();
-            long previousTextBytes = new[] { textCapacity.LocatorDirectory, textCapacity.LocatorLeaves, textCapacity.WriterMetadata,
-                textCapacity.ActiveBuckets, textCapacity.OldBuckets, textCapacity.RetiredLocator }.SelectMany(group => group)
-                .Sum(item => item.InstanceCount * Align(item.ArrayElementBytes == 0
-                    ? 2L * IntPtr.Size + item.ObjectFieldBytes
-                    : 3L * IntPtr.Size + (long)item.ArrayElementBytes * item.ArrayLength));
-            ChurnAudit.Require(managed[TextMetadata] == previousTextBytes, "The physical text fields did not reconcile with the raw text census.");
+            // The counter of the text table is the bytes of the arrays it holds, which the census finds as arrays.
+            long censusArrays = shape.Values.Where(backing => backing.Category == TextMetadata && backing.Length is not null)
+                .Sum(backing => backing.AccountedBytes);
+            ChurnAudit.Require(censusArrays == node.Counters.TextTableBytes, "The physical text arrays did not reconcile with the counter of the text table.");
 
             var regions = segments.OfType<ArenaSegment>().SelectMany(segment => segment.Regions)
                 .Select(region => new Region(region.Allocated == 0 ? 0 : SizeClasses.SizeOf(region.SizeClass),
@@ -177,8 +174,6 @@ internal sealed class StandingReserveInventory
             ? $"{type.GetGenericTypeDefinition().FullName}[{string.Join(",", type.GetGenericArguments().Select(ConcreteType))}]"
             : type.FullName!;
     }
-
-    private static long Align(long bytes) => (bytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
 
     internal sealed record Snapshot(ChurnLedger.Totals Native, ArenaCounters Arena, long EffectiveLimit, int RootCount, int LiveIndexNodes,
         long StandingTarget, ulong[] Pool, Region[] Regions, IReadOnlyDictionary<string, long> ManagedBackingBytes,

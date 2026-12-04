@@ -41,12 +41,10 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
 
     internal TextBucketSet? OldBuckets => _old;
 
-    // The fields above: six references, the seed and the cursor.
-    private static readonly int FieldBytes = 6 * IntPtr.Size + sizeof(ulong) + sizeof(int);
-
     public int Count => _slots.Count;
 
-    public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + _locator.Bytes + _slots.Bytes + _active.Bytes + (_old?.Bytes ?? 0);
+    // What the budget charges for the table: the arrays it reports (EngineCounters.TextTableBytes).
+    public long Bytes => ReportHeld(null);
 
     public ArenaAddress AddressOf(ulong id) => _locator.Address((uint)id);
 
@@ -94,57 +92,6 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         return work;
     }
 
-    public TextCapacitySnapshot MeasureCapacity()
-    {
-        AssertWrites();
-        var directory = new List<TextAllocationShape>();
-        var leaves = new List<TextAllocationShape>();
-        _locator.Measure(directory, leaves);
-        var slots = new List<TextAllocationShape> { new(1, FieldBytes, 0, 0) };
-        _slots.Measure(slots);
-        var active = new List<TextAllocationShape>();
-        var old = new List<TextAllocationShape>();
-        _active.Measure(active);
-        _old?.Measure(old);
-        return new TextCapacitySnapshot(directory, leaves, slots, active, old, []);
-    }
-
-    public bool TryMeasureEntry(uint id, out TextEntrySnapshot entry)
-    {
-        AssertWrites();
-        var ordinal = _locator.Ordinal(id);
-        if (ordinal < 0)
-        {
-            entry = default;
-            return false;
-        }
-
-        ref var slot = ref _slots.At((uint)ordinal + 1);
-        var table = TableOf(slot.Next);
-        var depth = 0;
-        for (var previous = slot.Previous; previous != 0; previous = _slots.At(previous).Previous)
-        {
-            depth++;
-        }
-
-        entry = new TextEntrySnapshot(id, AddressOf(id), ordinal, ReferenceEquals(table, _active) ? TextBucketSetEnum.Active : TextBucketSetEnum.Old,
-            table.Bucket(slot.Hash), depth, slot.References);
-        return true;
-    }
-
-    // Under Writes, observes the actual page identity without changing its lifetime in the table.
-    public object? CaptureWriterPage(uint page)
-    {
-        AssertWrites();
-        return _slots.CapturePage(page);
-    }
-
-    public bool TryCaptureLocatorLeaf(uint id, out IReadOnlyList<TextLocatorAllocation> actual)
-    {
-        AssertWrites();
-        return _locator.TryCapture(id, out actual);
-    }
-
     public bool TryAcquire(ReadOnlySpan<char> text, LatticeStringEncodingEnum encoding, int length, out ValueDescriptor descriptor, out long newBytes)
     {
         Span<byte> scratch = stackalloc byte[ScratchBytes];
@@ -179,14 +126,11 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         _locator.Return(number, keepsLeaf: unpublished);
     }
 
-    // Adds the arrays of the locator, the writer entries and both bucket sets.
-    public void ReportHeld(List<HeldArray> held)
-    {
-        _locator.ReportHeld(held);
-        _slots.ReportHeld(held);
-        _active.ReportHeld(held);
-        _old?.ReportHeld(held);
-    }
+    // Adds the arrays of the locator, the writer entries and both bucket sets to held, when it is given, and
+    // returns the bytes the budget charges for them: the one walk behind both the inspection of what the
+    // instance holds and the counter of the table.
+    public long ReportHeld(List<HeldArray>? held) =>
+        _locator.ReportHeld(held) + _slots.ReportHeld(held) + _active.ReportHeld(held) + (_old?.ReportHeld(held) ?? 0);
 
     public bool ReleaseStep(ref TextReclamation work)
     {

@@ -17,23 +17,21 @@ internal sealed class TextLocator(MemoryBudget budget)
     public const uint MostId = int.MaxValue;
     private readonly MemoryBudget _budget = budget;
     private readonly TextPages<Leaf> _pages = new(budget);
-    private long _leafBytes;
     private uint _trimFrom;
     private bool _trimming;
 
-    // The fields above: two references, the bytes of the leaves, where trimming goes on and whether it does.
-    private static readonly int FieldBytes = 2 * IntPtr.Size + sizeof(long) + sizeof(uint) + sizeof(bool);
-
-    public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + _pages.Bytes + _leafBytes;
-
     // A leaf maps the IDs of one page.
     private const int LeafIds = 64;
+
+    // The object of a leaf on a 64-bit runtime: a header and a method table, 16 bytes, two references and
+    // two masks, 32 bytes. The budget charges a leaf by its arrays; only HeldByOneRead needs its object.
+    private const int LeafObjectBytes = 48;
 
     // What one read can hold of the locator after the charge of it was released: the largest leaf, its
     // object and its arrays for 64 IDs, that a change replaced, and the branch of the pages it read that
     // leaf through, which a change dropped (ReplaceCharged, TextPages.Set). 864 and 312 bytes, 1,176
     // together; the headroom holds it once for each slot of the protection of reads (Engine.Headroom).
-    public static long HeldByOneRead => TextAllocationShape.ObjectBytes(Leaf.FieldBytes) + LeafArrayBytes(LeafIds) + TextPages<Leaf>.DroppedBranchBytes;
+    public static long HeldByOneRead => LeafObjectBytes + LeafArrayBytes(LeafIds) + TextPages<Leaf>.DroppedBranchBytes;
 
     public ArenaAddress Address(uint id)
     {
@@ -165,41 +163,11 @@ internal sealed class TextLocator(MemoryBudget budget)
         return true;
     }
 
-    public void Measure(List<TextAllocationShape> directory, List<TextAllocationShape> leaves)
-    {
-        directory.Add(new TextAllocationShape(1, FieldBytes, 0, 0));
-        _pages.Measure(directory);
-
-        for (var cursor = 0u; _pages.TryNext(cursor, out var page, out var leaf); cursor = page + 1)
-        {
-            leaves.Add(new TextAllocationShape(1, Leaf.FieldBytes, 0, 0));
-            leaves.Add(new TextAllocationShape(1, 0, 8, leaf.Capacity));
-            leaves.Add(new TextAllocationShape(1, 0, 4, leaf.Capacity));
-        }
-    }
-
     // For the tests of the engine: the leaf that maps the ID while the ID is taken, null otherwise.
     public Leaf? LeafOf(uint id)
     {
         var leaf = _pages.Get(id >> 6);
         return leaf is not null && (leaf.Taken & Bit(id)) != 0 ? leaf : null;
-    }
-
-    public bool TryCapture(uint id, out IReadOnlyList<TextLocatorAllocation> objects)
-    {
-        var leaf = _pages.Get(id >> 6);
-        if (leaf is null || (leaf.Taken & Bit(id)) == 0)
-        {
-            objects = [];
-            return false;
-        }
-
-        objects = [
-            new TextLocatorAllocation(leaf, new TextAllocationShape(1, Leaf.FieldBytes, 0, 0)),
-            new TextLocatorAllocation(leaf.Addresses, new TextAllocationShape(1, 0, 8, leaf.Capacity)),
-            new TextLocatorAllocation(leaf.Ordinals, new TextAllocationShape(1, 0, 4, leaf.Capacity)),
-        ];
-        return true;
     }
 
     // Puts the new leaf, charged by Copy, in place of the old one and releases the old one's arrays.
@@ -221,8 +189,6 @@ internal sealed class TextLocator(MemoryBudget budget)
             throw;
         }
 
-        _leafBytes += (current?.Bytes ?? 0) - (old?.Bytes ?? 0);
-
         // Released at once, though a read may still hold the old leaf, unlike a replaced directory
         // (MemoryBudget.ReleaseAfterReads): a leaf is copied whenever its IDs outgrow it or leave it half
         // empty, so a retirement for each would add work to the writes that take or free texts. A read
@@ -235,15 +201,18 @@ internal sealed class TextLocator(MemoryBudget budget)
         }
     }
 
-    public void ReportHeld(List<HeldArray> held)
+    // Adds the two arrays of each leaf and the branches of the pages to held, when it is given, and returns
+    // the bytes the budget charges for them.
+    public long ReportHeld(List<HeldArray>? held)
     {
+        var bytes = 0L;
         for (var cursor = 0u; _pages.TryNext(cursor, out var page, out var leaf); cursor = page + 1)
         {
-            held.Add(new HeldArray(nameof(TextTable), typeof(long), leaf.Capacity));
-            held.Add(new HeldArray(nameof(TextTable), typeof(int), leaf.Capacity));
+            bytes += HeldArray.Report<long>(held, nameof(TextTable), leaf.Capacity);
+            bytes += HeldArray.Report<int>(held, nameof(TextTable), leaf.Capacity);
         }
 
-        _pages.ReportHeld(held);
+        return bytes + _pages.ReportHeld(held);
     }
 
     private static long LeafArrayBytes(int capacity) => MemoryBudget.ArrayBytes<long>(capacity) + MemoryBudget.ArrayBytes<int>(capacity);
@@ -295,12 +264,7 @@ internal sealed class TextLocator(MemoryBudget budget)
         public readonly ulong Allocated = allocated;
         public ulong Taken = taken;
 
-        // The fields above: two references and two masks.
-        public static readonly int FieldBytes = 2 * IntPtr.Size + 2 * sizeof(ulong);
-
         public int Capacity => Addresses.Length;
-
-        public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + LeafArrayBytes(Capacity);
 
         public int IndexOf(uint id)
         {
