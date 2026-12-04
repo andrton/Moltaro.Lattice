@@ -1,5 +1,7 @@
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Storage;
+using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
@@ -33,6 +35,8 @@ public sealed class PublishingLookTests
     private static readonly int Segment = new ArenaOptions().SegmentSize;
 
     private static readonly EngineTestInputs WithoutBackgroundMaintenance = new() { DisableBackgroundMaintenance = true };
+
+    private const string NotCountedTowardTheLook = "Arrays handed over to wait for the reads do not count toward the look yet.";
 
     [Fact]
     public async Task Replaces_that_retire_as_many_roots_as_the_epoch_table_has_slots_free_them_without_a_drain()
@@ -216,6 +220,90 @@ public sealed class PublishingLookTests
 
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
     }
+
+    // An array a structure lets go while a read may hold it waits for the reads as a retired thing does, and
+    // counts toward the next look as one does, so what waits between two looks, the arrays handed over
+    // included, stays below the thresholds beside what reads hold. Inserts of new texts copy the leaves of
+    // the text locator as their pages fill, and a leaf a read could reach is handed over to wait; the inserts
+    // retire nothing. The arrays are small, so the number of slots is the threshold that binds. With no read
+    // in progress, after every insert fewer things wait than the epoch table has slots, and what waited is
+    // freed without a drain.
+    [Fact(Skip = NotCountedTowardTheLook)]
+    public async Task Arrays_that_inserts_of_new_texts_hand_over_count_toward_the_look_and_are_freed_without_a_drain()
+    {
+        var slots = new ReadEpochs(new object()).SlotCount;
+
+        await using var database = await EngineMaster.OpenAsync(TextSchema.Utf8, WithoutBackgroundMaintenance);
+        var depots = database.Set<TextSchema.Depot>();
+
+        var freed = false;
+        var previous = 0;
+
+        for (var key = 1; key <= HandingInserts(slots); key++)
+        {
+            await depots.InsertAsync(Depot(key));
+            var (retired, handedOver) = Waiting(database);
+
+            Assert.True(retired + handedOver < slots,
+                $"After insert {key}, {retired} retired things and {handedOver} arrays handed over wait, a table's worth of {slots} or more.");
+
+            freed |= handedOver < previous;
+            previous = handedOver;
+        }
+
+        Assert.True(freed, $"No array handed over was freed during {HandingInserts(slots)} inserts of new texts without a drain.");
+    }
+
+    // A look that leaves arrays handed over behind, because a read still holds them, arms the count of the
+    // writes that retire nothing, as a look that leaves retired things behind does: once the read has left,
+    // the next look comes within one window of writes of any kind. Inserts of new texts under a held read hand
+    // over more arrays than the epoch table has slots, so looks run and leave them behind. After the read has
+    // left, deletes of a key that is absent, which retire nothing and hand nothing over, bring the look that
+    // frees them within as many deletes as the table has slots.
+    [Fact(Skip = NotCountedTowardTheLook)]
+    public async Task Arrays_a_held_read_kept_from_looks_are_freed_within_one_window_of_writes_after_it_left_also_when_they_hand_nothing_over()
+    {
+        var slots = new ReadEpochs(new object()).SlotCount;
+
+        Assert.True(slots > 1, $"The epoch table has {slots} slot, so a window of writes is one write.");
+
+        await using var database = await EngineMaster.OpenAsync(TextSchema.Utf8, WithoutBackgroundMaintenance);
+        var depots = database.Set<TextSchema.Depot>();
+        await depots.InsertAsync(Depot(1));
+        database.DrainRetired();
+
+        using (var held = await HeldRead.StartAsync(database, () => depots.Get(1L)?.Id))
+        {
+            for (var key = 2; key <= HandingInserts(slots); key++)
+            {
+                await depots.InsertAsync(Depot(key));
+            }
+
+            Assert.True(Waiting(database).HandedOver >= slots, "Fewer arrays than a window were handed over while the read was held.");
+            await held.ReleaseAsync();
+        }
+
+        var deletes = 0;
+
+        while (Waiting(database).HandedOver > 0 && deletes < AbsentDeletes)
+        {
+            Assert.False((await depots.DeleteAsync(404_404L)).Changed);
+            deletes++;
+        }
+
+        Assert.True(
+            Waiting(database).HandedOver == 0 && deletes <= slots,
+            $"After {deletes} deletes of an absent key {Waiting(database).HandedOver} arrays handed over wait; one window of writes is {slots} of them.");
+    }
+
+    // Inserts of new texts enough to hand over several windows of arrays: about one array for every five texts.
+    private static int HandingInserts(int slots) => 16 * slots;
+
+    private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"handed-over-{key:D6}" };
+
+    // The retired things that wait in the queue, and the arrays handed over that wait in the budget.
+    private static (int Retired, int HandedOver) Waiting(EngineDatabase database) =>
+        UnderWrites(database, parts => (parts.Retired.Items.Count, parts.Arena.Budget.AfterReadsRoom.Count));
 
     // The live bytes and the class slack of the arena: what the entities hold, after a drain.
     private static long HeldBytes(EngineDatabase database)
