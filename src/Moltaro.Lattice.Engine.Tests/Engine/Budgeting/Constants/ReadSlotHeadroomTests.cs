@@ -22,9 +22,7 @@ public sealed class ReadSlotHeadroomTests
         var schema = schemaName == nameof(TextSchema) ? TextSchema.Utf8 : PieceSchema.Schema;
         await using var node = await OpenAsync(16L * Segment, new CountingNativeAllocator(), schema: schema);
 
-        var types = schema.EntityTypes.Count;
-        var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
-        var parts = Headroom.InstanceBytes + types * Headroom.EntityTypeBytes + indexes * Headroom.IndexBytes;
+        var parts = HeadroomParts(schema);
         var slots = new ReadEpochs(new object()).SlotCount;
         Assert.Equal(parts + ArrayBytes(typeof(EpochSlot), slots), node.InspectHeld().Headroom);
     }

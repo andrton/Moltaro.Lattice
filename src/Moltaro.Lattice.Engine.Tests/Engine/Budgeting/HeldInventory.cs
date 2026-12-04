@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Updates;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
@@ -58,6 +59,16 @@ internal static class HeldInventory
     {
         var regions = segmentBytes / ArenaSegment.RegionSize;
         return RuntimeLayout.ArrayBytes(typeof(ArenaRegion), regions) + 3 * RuntimeLayout.ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
+    }
+
+    // The parts of the headroom measured on one host (Headroom): InstanceBytes, EntityTypeBytes for each entity
+    // type, and IndexBytes for each entity type and each secondary index.
+    public static long HeadroomParts(LatticeSchema schema)
+    {
+        var types = schema.EntityTypes.Count;
+        var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
+
+        return Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
     }
 
     // The native bytes the allocator granted, the reserve included.

@@ -42,7 +42,7 @@ public sealed class HeadroomTests
 
     private static readonly LatticeSchema ManyTypes = Types(32);
 
-    private static readonly LatticeSchema ManyIndexes = Indexes(32);
+    private static readonly LatticeSchema ManyIndexes = ManyIndexesSchema.Of("Indexed", 32);
 
     [Fact]
     public async Task Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain()
@@ -129,16 +129,6 @@ public sealed class HeadroomTests
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"A {node} ({schema.EntityTypes.Count} entity types, {schema.EntityTypes.Sum(type => type.Indexes.Count)} secondary indexes) retains {beside} bytes beside its arrays; its headroom is {headroom}.");
         Assert.True(beside <= headroom, $"A {node} retains {beside} bytes beside its arrays; its headroom is {headroom}.");
-    }
-
-    // A schema of one entity type with its key and the given number of Int64 fields, each in a secondary
-    // index of its own.
-    private static LatticeSchema Indexes(int count)
-    {
-        var fields = Enumerable.Range(2, count).Select(field => $"{{ \"Id\": {field}, \"Name\": \"Value{field}\", \"Type\": \"Int64\" }}");
-        var indexes = Enumerable.Range(2, count).Select(field => $"{{ \"Id\": {field - 1}, \"Name\": \"ByValue{field}\", \"Fields\": [{field}] }}");
-        return LatticeSchema.Compile($"{{ \"EntityTypes\": [ {{ \"Id\": 1, \"Name\": \"Indexed\", \"Fields\": [ {{ \"Id\": 1, \"Name\": \"Id\", \"Type\": \"Int64\" }}, " +
-            $"{string.Join(", ", fields)} ], \"PrimaryKey\": [1], \"Indexes\": [ {string.Join(", ", indexes)} ] }} ] }}");
     }
 
     // A schema of the given number of entity types, each with its key and one Int64 field.
