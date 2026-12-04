@@ -3,10 +3,13 @@ using Moltaro.Lattice.Measurements.Footprint;
 using Moltaro.Lattice.Measurements.Host;
 using Moltaro.Lattice.Measurements.Machine;
 using Moltaro.Lattice.Measurements.Manifests;
+using Moltaro.Lattice.Measurements.Node.Reports;
+using Moltaro.Lattice.Measurements.Node.Runs;
 using Moltaro.Lattice.Measurements.Reference;
 using Moltaro.Lattice.Measurements.Report;
+using Moltaro.Lattice.Measurements.Sides;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Driver;
 
 // The driver of the single-node runs, on the host: it reads the manifest, publishes the program for
 // linux-x64, builds the image of the node tagged with the commit on the local base image, checks the
@@ -25,9 +28,6 @@ internal static class NodeDriver
     // foreign ones.
     public const string RunLabel = "moltaro.lattice.node";
 
-    // Where the program inside the container writes its report: the folder of the host mounted there.
-    public const string ReportMount = "/reports";
-
     // The image the node is built on. It is present locally and never pulled.
     private const string BaseImage = "mcr.microsoft.com/dotnet/aspnet:10.0";
 
@@ -39,7 +39,7 @@ internal static class NodeDriver
     private static readonly TimeSpan LoadAllowance = TimeSpan.FromMinutes(15);
 
     // The sides of the memory gate, in the order of a round.
-    private static readonly string[] Sides = [MemoryRun.Engine, nameof(TextVariantEnum.String), nameof(TextVariantEnum.Utf8)];
+    private static readonly string[] Sides = [EngineSide.SideName, nameof(TextVariantEnum.String), nameof(TextVariantEnum.Utf8)];
 
     // Why a run of the kind given cannot start under the manifest, or null when the manifest allows it. A
     // gate run is refused under a manifest that does not state every setting of NodeSettings, the virtual
@@ -93,7 +93,7 @@ internal static class NodeDriver
             "--label",
             RunLabel,
             "--volume",
-            $"{reportFolder}:{ReportMount}",
+            $"{reportFolder}:{NodeProgram.ReportMount}",
         };
 
         foreach (var (name, value) in settings.GcSettings.OrderBy(pair => pair.Key, StringComparer.Ordinal))

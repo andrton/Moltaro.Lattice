@@ -1,4 +1,6 @@
 using Moltaro.Lattice.Measurements.Footprint;
+using Moltaro.Lattice.Measurements.Reference;
+using Moltaro.Lattice.Measurements.Sides;
 
 namespace Moltaro.Lattice.Measurements.Report;
 
@@ -35,9 +37,9 @@ internal static class MemoryGate
     }
 
     // The side of the engine and the variants of the reference, by the names of their sides.
-    private const string Engine = "engine";
+    private const string Engine = EngineSide.SideName;
 
-    private static readonly string[] References = ["String", "Utf8"];
+    private static readonly string[] References = [nameof(TextVariantEnum.String), nameof(TextVariantEnum.Utf8)];
 
     // The totals of every run of the side at the phase; refused when there is none.
     private static List<long> Totals(IReadOnlyList<SideFootprint> footprints, string side, FootprintPhaseEnum phase)

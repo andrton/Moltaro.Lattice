@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Measurements.Footprint;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Reports;
 
 // What a memory run reports of its side at one phase, as the node writes it for the driver: the managed
 // bytes retained beyond the baseline, the native bytes granted, GC.GetTotalMemory beyond its own baseline

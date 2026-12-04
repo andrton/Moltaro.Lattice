@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Reports;
 
 // How a node writes its report and the driver reads it back: JSON with the names of enum values, so that
 // a report kept under src/.local can be read without the program.

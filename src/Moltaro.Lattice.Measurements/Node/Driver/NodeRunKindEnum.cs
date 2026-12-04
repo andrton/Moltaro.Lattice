@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Driver;
 
 // The runs of a node in a container that the driver starts.
 internal enum NodeRunKindEnum

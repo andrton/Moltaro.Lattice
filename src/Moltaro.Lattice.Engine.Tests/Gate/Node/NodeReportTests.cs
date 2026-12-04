@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Measurements.Node;
+using Moltaro.Lattice.Measurements.Node.Driver;
 
 namespace Moltaro.Lattice.Engine.Tests.Gate.Node;
 

@@ -2,12 +2,13 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Footprint;
+using Moltaro.Lattice.Measurements.Node.Reports;
 using Moltaro.Lattice.Measurements.Reference;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // One memory run of the gate G1, in a process of its own for the side it measures: the engine, opened
 // MemoryOnly with an independent counting allocator, or one text variant of the managed reference.
@@ -26,10 +27,6 @@ namespace Moltaro.Lattice.Measurements.Node;
 // (EngineFootprint); a reference's is its managed bytes, attributed by its layout count.
 internal static class MemoryRun
 {
-    // The name of the engine side on the command line and in the report; a reference is named by its text
-    // variant.
-    public const string Engine = "engine";
-
     // The roots of each entity type the warm-up side holds.
     private const int WarmUpRoots = 64;
 
@@ -95,7 +92,7 @@ internal static class MemoryRun
 
     private static async Task<IFixtureSide> LoadAsync(string side, LatticeSchema schema, IEnumerable<LatticeRecord> records,
         CountingAllocator allocator, CancellationToken cancellationToken) =>
-        side == Engine
+        side == EngineSide.SideName
             ? await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = allocator }, cancellationToken)
             : ManagedReference.Load(Enum.Parse<TextVariantEnum>(side), schema, records);
 

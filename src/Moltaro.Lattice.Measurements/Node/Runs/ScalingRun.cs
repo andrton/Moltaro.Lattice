@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Node.Reports;
 using Moltaro.Lattice.Measurements.Report;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // The scaling of reads with threads, on one MemoryOnly engine that holds the fixture and has settled: the
 // read mix in closed loop, each reader issuing its next read when the one before returns, from a

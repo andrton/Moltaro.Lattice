@@ -1,5 +1,3 @@
-using Moltaro.Lattice.TestSupport.Memory;
-
 namespace Moltaro.Lattice.Measurements.Reference;
 
 // The text of the String variant: a .NET string, compared ordinally.
@@ -18,5 +16,7 @@ internal sealed class StringForm : ITextForm<string>
 
     public static int Hash(string text) => string.GetHashCode(text, StringComparison.Ordinal);
 
-    public static long Bytes(string text) => RuntimeLayout.StringBytes(text.Length);
+    // A string on a 64-bit runtime is an object header and a method table, its length of 4 bytes and its
+    // characters of 2 bytes each with a terminating one, rounded up to 8 bytes.
+    public static long Bytes(string text) => (2L * IntPtr.Size + sizeof(int) + 2L * (text.Length + 1) + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
 }

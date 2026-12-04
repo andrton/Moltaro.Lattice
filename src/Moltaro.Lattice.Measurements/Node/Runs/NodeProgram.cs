@@ -1,11 +1,13 @@
 using System.Globalization;
 using Moltaro.Lattice.Measurements.Manifests;
+using Moltaro.Lattice.Measurements.Node.Reports;
 using Moltaro.Lattice.Measurements.Reference;
+using Moltaro.Lattice.Measurements.Sides;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // The program of a node inside its container, which the driver starts with the run to make and the name
-// of the file of its report, written into the folder of the host mounted at NodeDriver.ReportMount:
+// of the file of its report, written into the folder of the host mounted at ReportMount:
 //
 //   node memory <side> <report>              the side engine, String or Utf8 (MemoryRun)
 //   node latency <reads a second> <readers> <views a second> <cycles a second> <callers> <warm-up seconds>
@@ -18,6 +20,9 @@ internal static class NodeProgram
 {
     // The first argument of the program that starts a node.
     public const string Mode = "node";
+
+    // Where the node writes its report: the folder of the host that the driver mounts there.
+    public const string ReportMount = "/reports";
 
     public static IReadOnlyList<string> MemoryArguments(string side, string report) => [Mode, "memory", side, report];
 
@@ -52,7 +57,7 @@ internal static class NodeProgram
     {
         switch (arguments)
         {
-            case ["memory", var side, var report] when side is MemoryRun.Engine or nameof(TextVariantEnum.String) or nameof(TextVariantEnum.Utf8):
+            case ["memory", var side, var report] when side is EngineSide.SideName or nameof(TextVariantEnum.String) or nameof(TextVariantEnum.Utf8):
                 NodeJson.Write(ReportPath(report), await MemoryRun.RunAsync(side, CancellationToken.None));
                 return 0;
 
@@ -73,7 +78,7 @@ internal static class NodeProgram
     }
 
     // A report is a file name in the mounted folder, never a path elsewhere.
-    private static string ReportPath(string report) => Path.Combine(NodeDriver.ReportMount, Path.GetFileName(report));
+    private static string ReportPath(string report) => Path.Combine(ReportMount, Path.GetFileName(report));
 
     private static int Count(string text) => int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture);
 

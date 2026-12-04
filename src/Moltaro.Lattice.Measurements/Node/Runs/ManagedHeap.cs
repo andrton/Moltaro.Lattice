@@ -1,6 +1,6 @@
 using System.Runtime;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // The managed heap of a side's process as the memory gate counts it, the same way for every side: the
 // finalizers that are pending run, then one forced, blocking, compacting collection of every generation

@@ -25,7 +25,10 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
             .ToDictionary(pair => pair, pair => _sets[pair.Item1].Index(pair.Item2));
     }
 
-    public string Name => "engine";
+    // The name of the engine side in a command line and in a report.
+    public const string SideName = "engine";
+
+    public string Name => SideName;
 
     // The database of this side.
     public EngineDatabase Database { get; }

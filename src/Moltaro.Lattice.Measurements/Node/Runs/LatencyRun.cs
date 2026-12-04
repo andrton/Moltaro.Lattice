@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Node.Reports;
 using Moltaro.Lattice.Measurements.Report;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // One latency run of the early figure of the gate G2, on one MemoryOnly engine that holds the fixture and
 // has settled. Every operation is issued open-loop (OpenLoop) by threads of this process, each stream on

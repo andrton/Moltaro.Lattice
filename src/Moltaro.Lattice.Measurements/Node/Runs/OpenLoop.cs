@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Measurements.Report;
 
-namespace Moltaro.Lattice.Measurements.Node;
+namespace Moltaro.Lattice.Measurements.Node.Runs;
 
 // The open-loop issue of a timed run: each stream issues its operations on a schedule of its own, the
 // k-th at its first start plus k intervals, whether the one before has ended or not, so that a slow
