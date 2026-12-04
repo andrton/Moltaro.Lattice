@@ -211,6 +211,29 @@ have completed, frees what is retired and retries once alone. The wait is bounde
 token of the write cancels it. This resolution is the planner's reading of O20, reported
 to the owner.
 
+**Amended by the owner on 4 December 2026 (Q70 of the open questions).** An application
+can always delete. A single delete, one entity in one call, is never
+refused for memory: when ordinary admission refuses it after the resolution above, it
+takes a reserve the engine keeps for one delete. While another delete holds the reserve,
+it waits for it, bounded and cancellable, as O20 waits instead of refusing. The reserve
+is a part of the headroom, computed from the schema when the parts are made: what one
+delete of the largest entity type needs — its estimate, its index nodes in every index
+and the growth of the retired list — measured like the other parts of the headroom. It
+is whole again once the memory the delete freed is released after the reads. An insert
+or an update never takes it; a batch of deletes follows ordinary admission, so an
+application that cannot submit one deletes one entity at a time; a delete of an absent
+key is a result, never a refusal. A refusal that remains names what was refused. The
+engine has always needed memory for a delete, as said above; the reserve is what pays
+for it when nothing else can.
+
+What a delete frees is not bytes of the budget. The slots it frees inside segments are
+reused by later writes of their size class; the budget gets bytes back only when
+maintenance empties a segment beyond the one it keeps
+([automatic incremental compaction](allocation-and-compaction.md#automatic-incremental-compaction)),
+not with each delete. So an insert refused at a full budget can still be refused right
+after deletes, until compaction has emptied a segment. Whether such a write should wait
+for that compaction is Q71 of the open questions.
+
 Reserve/prepare the state needed for publication before durable commit. No root gate
 spans journal I/O. A reservation does not guarantee that the OS will satisfy every
 allocation; preparation failures are different from failures after a durable commit.
