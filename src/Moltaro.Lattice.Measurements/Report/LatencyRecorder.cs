@@ -17,12 +17,29 @@ internal sealed class LatencyRecorder
     // wait.
     private readonly Lock _gate = new();
 
-    private readonly Dictionary<long, (LatencyClassEnum Class, TimeSpan Scheduled)> _inFlight = [];
+    // The operations in flight by ticket: the class of each, the line of its own kind for a judged read,
+    // and its scheduled start.
+    private readonly Dictionary<long, (LatencyClassEnum Class, LatencyClassEnum? Kind, TimeSpan Scheduled)> _inFlight;
 
-    private readonly Dictionary<LatencyClassEnum, ClassLatencies> _classes =
-        Enum.GetValues<LatencyClassEnum>().ToDictionary(latencyClass => latencyClass, _ => new ClassLatencies());
+    private readonly Dictionary<LatencyClassEnum, ClassLatencies> _classes;
 
     private long _nextTicket;
+
+    // A recorder whose lists grow as operations are recorded.
+    public LatencyRecorder()
+        : this(new Dictionary<LatencyClassEnum, int>(), 0)
+    {
+    }
+
+    // A recorder sized for a run: room for the operations of each class given, and for the operations
+    // in flight at once, so that no list grows under the lock while the run is timed.
+    public LatencyRecorder(IReadOnlyDictionary<LatencyClassEnum, int> expected, int inFlight)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+
+        _inFlight = new(inFlight);
+        _classes = Enum.GetValues<LatencyClassEnum>().ToDictionary(latencyClass => latencyClass, latencyClass => new ClassLatencies(expected.GetValueOrDefault(latencyClass)));
+    }
 
     // The class a read of the class given is reported in.
     public static LatencyClassEnum ClassOf(ReadClassEnum read) => read switch
@@ -43,23 +60,22 @@ internal sealed class LatencyRecorder
 
     // Counts an operation of the class as offered at its scheduled start and returns the ticket by which
     // its end is recorded.
-    public long Offer(LatencyClassEnum latencyClass, TimeSpan scheduledStart)
-    {
-        lock (_gate)
-        {
-            var ticket = _nextTicket++;
-
-            _inFlight.Add(ticket, (latencyClass, scheduledStart));
-            _classes[latencyClass].Offered++;
-
-            return ticket;
-        }
-    }
+    public long Offer(LatencyClassEnum latencyClass, TimeSpan scheduledStart) => Offer(latencyClass, null, scheduledStart);
 
     // Counts a read of the class given as offered at its scheduled start, in the class it is reported in
     // and, for a read by identifier or by exact index, on the line of its own kind beside the judged reads
     // as well, and returns the ticket by which its end is recorded in both.
-    public long Offer(ReadClassEnum read, TimeSpan scheduledStart) => throw new NotSupportedException();
+    public long Offer(ReadClassEnum read, TimeSpan scheduledStart)
+    {
+        LatencyClassEnum? kind = read switch
+        {
+            ReadClassEnum.Identifier => LatencyClassEnum.IdentifierReads,
+            ReadClassEnum.ExactIndex => LatencyClassEnum.ExactIndexReads,
+            _ => null,
+        };
+
+        return Offer(ClassOf(read), kind, scheduledStart);
+    }
 
     // Records how the operation of the ticket ended, and when.
     public void Record(long ticket, OperationOutcomeEnum outcome, TimeSpan ended)
@@ -71,7 +87,7 @@ internal sealed class LatencyRecorder
                 throw new ArgumentException($"The ticket {ticket} names no operation in flight.", nameof(ticket));
             }
 
-            _classes[operation.Class].Add(outcome, ended - operation.Scheduled);
+            Add(operation, outcome, ended);
         }
     }
 
@@ -81,9 +97,9 @@ internal sealed class LatencyRecorder
     {
         lock (_gate)
         {
-            foreach (var (latencyClass, scheduled) in _inFlight.Values)
+            foreach (var operation in _inFlight.Values)
             {
-                _classes[latencyClass].Add(OperationOutcomeEnum.Uncertain, end - scheduled);
+                Add(operation, OperationOutcomeEnum.Uncertain, end);
             }
 
             _inFlight.Clear();
@@ -99,10 +115,39 @@ internal sealed class LatencyRecorder
         }
     }
 
-    // What one class has recorded. Under the lock of the recorder.
-    private sealed class ClassLatencies
+    private long Offer(LatencyClassEnum latencyClass, LatencyClassEnum? kind, TimeSpan scheduledStart)
     {
-        private readonly List<long> _ticks = [];
+        lock (_gate)
+        {
+            var ticket = _nextTicket++;
+
+            _inFlight.Add(ticket, (latencyClass, kind, scheduledStart));
+            _classes[latencyClass].Offered++;
+
+            if (kind is { } line)
+            {
+                _classes[line].Offered++;
+            }
+
+            return ticket;
+        }
+    }
+
+    // Under the lock: records the end of the operation in its class and on the line of its kind.
+    private void Add((LatencyClassEnum Class, LatencyClassEnum? Kind, TimeSpan Scheduled) operation, OperationOutcomeEnum outcome, TimeSpan ended)
+    {
+        _classes[operation.Class].Add(outcome, ended - operation.Scheduled);
+
+        if (operation.Kind is { } line)
+        {
+            _classes[line].Add(outcome, ended - operation.Scheduled);
+        }
+    }
+
+    // What one class has recorded. Under the lock of the recorder.
+    private sealed class ClassLatencies(int capacity)
+    {
+        private readonly List<long> _ticks = new(capacity);
 
         private long _completed;
 

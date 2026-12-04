@@ -29,9 +29,11 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 //
 //   dotnet run -c Release --project Moltaro.Lattice.Measurements -- single-node <gate|smoke> <manifest> [--release-figures]
 //
-// Their memory figures and latencies are printed as withheld unless --release-figures is given to a gate
-// run. Inside a container the program runs as a node (NodeProgram).
-const string Usage = "Usage: Moltaro.Lattice.Measurements <scenario> <manifest>";
+// Their figures are printed as withheld unless --release-figures is given to a gate run. A manifest the
+// driver does not allow is refused with exit code 2; a run that fails ends with exit code 1. Inside a
+// container the program runs as a node (NodeProgram).
+const string Usage = "Usage: Moltaro.Lattice.Measurements <scenario> <manifest> [scenario arguments], " +
+    "or Moltaro.Lattice.Measurements single-node <gate|smoke> <manifest> [--release-figures]";
 
 // A child in a process of its own, which the scenario following-children starts (RemoteChild).
 if (args is [RemoteChild.Mode, var masterUri])
@@ -64,12 +66,7 @@ if (args is ["single-node", var runKind, var runManifest, .. var runFlags])
 
     if (kind is null || single is null || runFlags is not ([] or ["--release-figures"]))
     {
-        return Refuse($"Usage: Moltaro.Lattice.Measurements single-node <gate|smoke> <manifest> [--release-figures]. Manifests: {string.Join(", ", RunManifest.Available())}.");
-    }
-
-    if (NodeDriver.Refusal(single, kind.Value) is { } refusal)
-    {
-        return Refuse(refusal);
+        return Refuse($"{Usage}. Manifests: {string.Join(", ", RunManifest.Available())}.");
     }
 
     using var stop = new CancellationTokenSource();
@@ -80,7 +77,24 @@ if (args is ["single-node", var runKind, var runManifest, .. var runFlags])
         stop.Cancel();
     };
 
-    foreach (var line in await NodeDriver.RunAsync(single, kind.Value, runFlags is ["--release-figures"], stop.Token))
+    IReadOnlyList<string> nodeReport;
+
+    try
+    {
+        nodeReport = await NodeDriver.RunAsync(single, kind.Value, runFlags is ["--release-figures"], stop.Token);
+    }
+    catch (ArgumentException refusal)
+    {
+        return Refuse(refusal.Message);
+    }
+    catch (InvalidOperationException failure)
+    {
+        Console.Error.WriteLine(failure.Message);
+
+        return 1;
+    }
+
+    foreach (var line in nodeReport)
     {
         Console.WriteLine(line);
     }

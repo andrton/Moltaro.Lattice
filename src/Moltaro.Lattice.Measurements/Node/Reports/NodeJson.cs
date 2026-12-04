@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 
 namespace Moltaro.Lattice.Measurements.Node.Reports;
 
-// How a node writes its report and the driver reads it back: JSON with the names of enum values, so that
-// a report kept under src/.local can be read without the program.
+// How a node writes its report and the driver reads it back: indented JSON with the names of enum values.
+// The file is the way from the container to the driver, which deletes it as soon as it has read it unless
+// the figures of a gate run were released, so that no figure is left readable before then; a released
+// report is kept beside the report of the run.
 internal static class NodeJson
 {
     private static readonly JsonSerializerOptions Options = new()

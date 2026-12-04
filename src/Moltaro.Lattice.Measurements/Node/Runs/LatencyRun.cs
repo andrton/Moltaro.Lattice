@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using Moltaro.Lattice.Engine;
-using Moltaro.Lattice.Measurements.Node.Reports;
 using Moltaro.Lattice.Measurements.Report;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
@@ -17,8 +15,9 @@ namespace Moltaro.Lattice.Measurements.Node.Runs;
 // - the write trace at its cycles a second, the 49 calls of a cycle spread evenly over its share of the
 //   second, by the write callers in turn: the call of number n of the whole trace is made by caller n
 //   modulo their count. A caller waits for its write on its own thread, which nothing else needs.
-// A write the engine refuses is Refused; a read is not refused, and any other failure ends the process,
-// and with it the run.
+// A write whose outcome the engine reports as indeterminate is Uncertain, a write it refuses otherwise is
+// Refused; a read refused with ReadLimitExceeded is Refused and the run goes on. Any other failure ends
+// the process, and with it the run.
 internal static class LatencyRun
 {
     // The seed of the first reader; every reader adds its number, and the views take it as it is.
@@ -26,9 +25,10 @@ internal static class LatencyRun
 
     // How an operation that the engine failed with the code given ended: uncertain when the outcome of a
     // write is indeterminate, refused otherwise.
-    public static OperationOutcomeEnum OutcomeOf(LatticeErrorEnum code) => throw new NotSupportedException();
+    public static OperationOutcomeEnum OutcomeOf(LatticeErrorEnum code) =>
+        code == LatticeErrorEnum.IndeterminateOutcome ? OperationOutcomeEnum.Uncertain : OperationOutcomeEnum.Refused;
 
-    public static async Task<LatencyReport> RunAsync(int readsPerSecond, int readers, int viewsPerSecond, int cyclesPerSecond,
+    public static async Task<LatencyRunResult> RunAsync(int readsPerSecond, int readers, int viewsPerSecond, int cyclesPerSecond,
         int callers, TimeSpan warmUp, TimeSpan duration, CancellationToken cancellationToken)
     {
         var schema = LatticeSchema.Compile(ReferenceFixture.SchemaJson);
@@ -37,10 +37,10 @@ internal static class LatencyRun
         await using var engine = await EngineSide.LoadAsync(schema, ReferenceFixture.Generate(schema), new EngineTestInputs(), cancellationToken);
         await engine.SettleAsync(cancellationToken);
 
-        var recorder = new LatencyRecorder();
-        var clock = Stopwatch.StartNew();
-        var start = clock.Elapsed;
-        var loop = new OpenLoop(recorder, clock, start + warmUp, start + warmUp + duration);
+        var streamCount = readers + 1 + callers;
+        var recorder = new LatencyRecorder(Expected(readsPerSecond, viewsPerSecond, cyclesPerSecond, duration), streamCount);
+        var start = TimeSpan.Zero;
+        var loop = new OpenLoop(recorder, MonotonicClock.Now(), warmUp, warmUp + duration);
         var readInterval = TimeSpan.FromTicks(TimeSpan.TicksPerSecond * readers / readsPerSecond);
         var callInterval = TimeSpan.FromTicks(TimeSpan.TicksPerSecond / ((long)cyclesPerSecond * WriteTrace.CallsPerCycle));
         var streams = new List<Action>();
@@ -83,7 +83,30 @@ internal static class LatencyRun
 
         Run(streams, loop);
 
-        return new LatencyReport(Enum.GetValues<LatencyClassEnum>().ToDictionary(latencyClass => latencyClass, recorder.Summary));
+        var classes = Enum.GetValues<LatencyClassEnum>().ToDictionary(latencyClass => latencyClass, recorder.Summary);
+
+        return new LatencyRunResult(classes, loop.Overhead(warmUp + duration));
+    }
+
+    // The operations of each class the timed part of the run offers at the rates given, with room for the
+    // rounding of the schedules, so that the recorder's lists do not grow while the run is timed. The
+    // shares of the read mix are those of one of its blocks (ReadMix).
+    private static Dictionary<LatencyClassEnum, int> Expected(int readsPerSecond, int viewsPerSecond, int cyclesPerSecond, TimeSpan duration)
+    {
+        int Of(double perSecond) => (int)Math.Ceiling(perSecond * duration.TotalSeconds * 1.01) + 64;
+
+        double Share(int reads) => (double)readsPerSecond * reads / ReadMix.BlockLength;
+
+        return new Dictionary<LatencyClassEnum, int>
+        {
+            [LatencyClassEnum.JudgedReads] = Of(Share(ReadMix.IdentifierReads + ReadMix.ExactReads)),
+            [LatencyClassEnum.IdentifierReads] = Of(Share(ReadMix.IdentifierReads)),
+            [LatencyClassEnum.ExactIndexReads] = Of(Share(ReadMix.ExactReads)),
+            [LatencyClassEnum.RangeReads] = Of(Share(ReadMix.RangeReads)),
+            [LatencyClassEnum.ViewReads] = Of(viewsPerSecond),
+            [LatencyClassEnum.SingleRootWrites] = Of((double)cyclesPerSecond * (WriteTrace.UserAssignments + WriteTrace.SettingSaves)),
+            [LatencyClassEnum.Batches] = Of(cyclesPerSecond),
+        };
     }
 
     // Starts every stream on a thread of its own, closes the run at its end, and waits for the streams to
@@ -101,7 +124,7 @@ internal static class LatencyRun
         threads.ForEach(thread => thread.Join());
     }
 
-    private static (LatencyClassEnum, Func<OperationOutcomeEnum>) Read(EngineSide engine, IEnumerator<ReadRequest> reads)
+    private static (LatencyClassEnum, ReadClassEnum?, Func<OperationOutcomeEnum>) Read(EngineSide engine, IEnumerator<ReadRequest> reads)
     {
         reads.MoveNext();
 
@@ -109,14 +132,21 @@ internal static class LatencyRun
 
         OperationOutcomeEnum Operation()
         {
-            engine.Run(read);
-            return OperationOutcomeEnum.Completed;
+            try
+            {
+                engine.Run(read);
+                return OperationOutcomeEnum.Completed;
+            }
+            catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.ReadLimitExceeded)
+            {
+                return OperationOutcomeEnum.Refused;
+            }
         }
 
-        return (LatencyRecorder.ClassOf(read.Class), Operation);
+        return (LatencyRecorder.ClassOf(read.Class), read.Class, Operation);
     }
 
-    private static (LatencyClassEnum, Func<OperationOutcomeEnum>) Write(EngineSide engine, WriteCall call, CancellationToken cancellationToken)
+    private static (LatencyClassEnum, ReadClassEnum?, Func<OperationOutcomeEnum>) Write(EngineSide engine, WriteCall call, CancellationToken cancellationToken)
     {
         // The caller's thread waits for the write: it is a thread of its own that nothing else needs.
         OperationOutcomeEnum Operation()
@@ -126,12 +156,12 @@ internal static class LatencyRun
                 engine.WriteAsync(call.Changes, cancellationToken).AsTask().GetAwaiter().GetResult();
                 return OperationOutcomeEnum.Completed;
             }
-            catch (LatticeException)
+            catch (LatticeException exception)
             {
-                return OperationOutcomeEnum.Refused;
+                return OutcomeOf(exception.Error);
             }
         }
 
-        return (LatencyRecorder.ClassOf(call.Kind), Operation);
+        return (LatencyRecorder.ClassOf(call.Kind), null, Operation);
     }
 }

@@ -1,6 +1,6 @@
 {
   "Name": "single-node",
-  "Purpose": "The single-node runs of the gates of Epic 1 on the reference machine (docs/work/epic-1/decisions.md, O11): the retained memory gate G1, engine against the optimized managed reference in both text variants, after load and after the churn trace; the early figure of the small-read gate G2 on one MemoryOnly node; the scaling of reads with threads. The driver reads the virtual machine, the limits of the container, the settings of the garbage collector, the thresholds of the check of the machine, the load and the runs from this file and from nowhere else.",
+  "Purpose": "The single-node runs of the gates of Epic 1 on the reference machine (docs/work/epic-1/decisions.md, O11): the retained memory gate G1, engine against the optimized managed reference in both text variants, after load and after the churn trace; the early figure of the small-read gate G2 on one MemoryOnly node; the scaling of reads with threads. For a gate run the driver reads the virtual machine, the base image, the limits of the container, the settings of the garbage collector, the thresholds of the check of the machine, the load and the runs from this file and from nowhere else. A smoke run takes the base image, the limits, the settings of the garbage collector, the rates and the bounds of Runs from it, and its short durations from constants of the driver (NodeDriver.Smoke): 5 seconds of warm-up and 10 of measurement, one memory run, one latency run, and one round of the scaling at 1 and 2 readers, each for 3 seconds after 1 second of warm-up.",
   "Status": "Draft for the owner's approval, together with the departure below. The driver refuses a gate run under it until Approved records the approval; a smoke run, whose figures are withheld, may run under it.",
   "Approved": null,
   "Machine": {
@@ -35,6 +35,7 @@
     "Departure": "In these runs the reads and the writes are issued by threads inside the node's process, in its container.",
     "Reason": "A local read can only be issued in the process that holds the data; it is what the small-read gate measures. In one MemoryOnly node the writes are local calls of the same process as well; there is no child and no network between a caller and the master.",
     "Cost": "The issuing threads share the node's CPUs and its memory scope. What they allocate is not in any component of G1, which counts only what each side retains after it has settled, but it is in the totals of the container, the RSS and memory.current and memory.peak of its cgroup, which are reported beside the ratio and not in it.",
+    "Overhead": "The issuing threads sleep to each scheduled start with clock_nanosleep on CLOCK_MONOTONIC at an absolute time and never spin, so that they take no CPU of the container while they wait, and each operation is still timed from its scheduled start. Their own cost is measured inside the container in every latency run and reported beside its figures: how late each wake-up came after its scheduled start, and the CPU time the issuing threads used outside their operations.",
     "Approval": "This departure is approved with the manifest or not at all."
   },
   "Load": {
@@ -54,6 +55,9 @@
     "MemoryRuns": 3,
     "LatencyRuns": 3,
     "ScalingRounds": 3,
+    "LoadAllowanceSeconds": 900,
+    "MostSettleCollections": 10,
+    "Bounds": "A container that does not end within the time its run is set to take and LoadAllowanceSeconds, 15 minutes to load and settle the fixture, is ended and the run fails. The managed heap of a memory run is collected until two readings in a row agree, at most MostSettleCollections times; a heap that has not settled by then fails the run.",
     "Order": "First the memory runs: three rounds, each round the engine, then the String variant, then the Utf8 variant of the managed reference, every side in a fresh container that loads, settles and measures after load, applies the churn trace, settles and measures after churn. Then the three latency runs of the engine, one after another, each in a fresh container. Then the scaling: the read mix closed-loop at 1, 2, 4 and 8 reader threads for 30 seconds each after 10 seconds of warm-up, three rounds in rotation, in one container.",
     "Spread": "Every run is reported. For the memory gate the spread of each side and phase is its smallest and its largest total; the verdict takes the engine's largest and each variant's smallest. For the early figure of G2 each run's percentiles are reported with the smallest and the largest p99 of each class, and the early figure is the largest. For the scaling each number of threads is reported with the smallest and the largest total of its rounds.",
     "Scaling": "The scaling is judged up to 4 readers, half of the 8 CPUs of the container; 8 is reported. The check against what S08 reached compares the shape of the scaling, whether the total grows with the threads, never absolute figures across the host and the container."

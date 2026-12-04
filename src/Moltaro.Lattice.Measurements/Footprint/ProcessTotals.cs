@@ -1,4 +1,5 @@
 using System.Globalization;
+using Moltaro.Lattice.Measurements.Host;
 
 namespace Moltaro.Lattice.Measurements.Footprint;
 
@@ -9,14 +10,8 @@ namespace Moltaro.Lattice.Measurements.Footprint;
 // where the process runs in no such group.
 internal sealed record ProcessTotals(long ResidentBytes, long? GroupCurrentBytes, long? GroupPeakBytes)
 {
-    private const string Group = "/sys/fs/cgroup";
+    public static ProcessTotals Read() => new(Environment.WorkingSet, GroupBytes("memory.current"), GroupBytes("memory.peak"));
 
-    public static ProcessTotals Read() => new(Environment.WorkingSet, GroupValue("memory.current"), GroupValue("memory.peak"));
-
-    private static long? GroupValue(string name)
-    {
-        var path = Path.Combine(Group, name);
-
-        return File.Exists(path) ? long.Parse(File.ReadAllText(path).Trim(), CultureInfo.InvariantCulture) : null;
-    }
+    private static long? GroupBytes(string name) =>
+        ControlGroup.Value(name) is { } value ? long.Parse(value, CultureInfo.InvariantCulture) : null;
 }

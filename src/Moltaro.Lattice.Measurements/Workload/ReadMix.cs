@@ -12,8 +12,9 @@ namespace Moltaro.Lattice.Measurements.Workload;
 // blocks has them exactly and a short sample has them nearly: a block holds 1,600 reads by identifier,
 // 80 of them of a missing key, 300 exact lookups and 100 range lookups, each class split by the type mix,
 // in an order the seed shuffles. The keys and values are drawn from the seed within the fixture's own
-// value sets, so a key that is not missing names an entity of the fixture and every exact lookup finds
-// at least one.
+// value sets, so a key that is not missing names an entity of the fixture. An exact lookup is sure to
+// find at least one only at the fixture state: once writes have changed the values it draws from, it may
+// find none.
 //
 // The indexes each class uses:
 // - Identifier: the primary key of every type; a missing key is an identity past the last of its type,
@@ -31,6 +32,16 @@ internal static class ReadMix
 {
     // The reads of one block, in which every proportion of the mix is exact.
     public const int BlockLength = 2_000;
+
+    // The reads by identifier of one block, the missing keys among them, the exact lookups and the range
+    // lookups.
+    public const int IdentifierReads = 1_600;
+
+    public const int MissingReads = 80;
+
+    public const int ExactReads = 300;
+
+    public const int RangeReads = 100;
 
     // The Limit of a range read.
     public const int RangeLimit = 20;
@@ -88,10 +99,10 @@ internal static class ReadMix
 
         foreach (var (entityType, percent) in TypeMix)
         {
-            var identifiers = 1_600 * percent / 100;
-            var missing = 80 * percent / 100;
-            var exact = 300 * percent / 100;
-            var ranges = 100 * percent / 100;
+            var identifiers = IdentifierReads * percent / 100;
+            var missing = MissingReads * percent / 100;
+            var exact = ExactReads * percent / 100;
+            var ranges = RangeReads * percent / 100;
 
             for (var read = 0; read < identifiers; read++)
             {

@@ -12,7 +12,7 @@ internal static class MachineCheck
     // Every refusal the readings give against the thresholds, for containers whose memory limits add up
     // to the bytes given; none when the machine admits the run. Free memory has to reach the limits and the
     // margin on the host and in the virtual machine alike. The processor needs at least as many samples as
-    // the window holds intervals, each under the threshold.
+    // the window holds intervals, and at least one, each under the threshold.
     public static MachineVerdict Decide(MachineReadings readings, MachineThresholds thresholds, long limitsBytes)
     {
         ArgumentNullException.ThrowIfNull(readings);
@@ -36,7 +36,8 @@ internal static class MachineCheck
         var samples = (int)(thresholds.QuietWindow.Ticks / thresholds.SampleInterval.Ticks);
         var busy = readings.ProcessorUtilization.Count(utilization => utilization >= thresholds.MostProcessorUtilization);
 
-        if (readings.ProcessorUtilization.Count < samples)
+        // A window shorter than one interval holds no sample, and no sample shows no quiet processor.
+        if (readings.ProcessorUtilization.Count == 0 || readings.ProcessorUtilization.Count < samples)
         {
             refusals.Add(new MachineRefusal(MachineRefusalEnum.Processor,
                 $"{readings.ProcessorUtilization.Count} samples of the processor do not cover the quiet window of {samples}"));

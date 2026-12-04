@@ -51,7 +51,8 @@ internal sealed class SideFootprint
 
         if (attributed.Values.Any(bytes => bytes < 0) || reached > total)
         {
-            throw new ArgumentException($"The attribution of {side} reaches {reached} bytes, beyond the measured {total}: the measurement and the attribution disagree.", nameof(attributed));
+            // No figure in the message: no total is shown before the figures are released.
+            throw new ArgumentException($"The attribution of {side} reaches beyond its measured total: the measurement and the attribution disagree.", nameof(attributed));
         }
 
         var components = Enum.GetValues<FootprintComponentEnum>()

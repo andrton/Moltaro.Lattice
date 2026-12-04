@@ -14,14 +14,25 @@ namespace Moltaro.Lattice.Measurements.Footprint;
 //   indexes (docs/design/ordered-index.md, "The standing reserve"), and the reserved segments are Reserve;
 //   the rest of the segments, the slack of the size classes and the free regions, is UnusedCapacity;
 // - managed, when a managed figure is given: the arrays the budget charges, each sized by its length,
-//   those of the text table as TextTables, of the primary index as Indexes, the others as
-//   ControlAndGateMetadata.
+//   by the exact name of their owner (ComponentOf): those of the text table as TextTables, of the
+//   primary index as Indexes, the others as ControlAndGateMetadata.
 internal static class EngineFootprint
 {
     // The component that a managed array of the engine is counted in, by the exact name of its owner in
     // the charge of the budget. An owner of no known name is refused with InvalidOperationException, so
     // that a new structure of the engine is never counted where it does not belong.
-    public static FootprintComponentEnum ComponentOf(string owner) => throw new NotSupportedException();
+    // The owners are the structures that report their arrays to InspectHeld: the arena's segments, the
+    // root table, the change publisher, the retired queue and retired memory, the collection tails, the
+    // engine's hash set, and those of a child and of replication, which a MemoryOnly master does not hold.
+    public static FootprintComponentEnum ComponentOf(string owner) => owner switch
+    {
+        "TextTable" => FootprintComponentEnum.TextTables,
+        "PrimaryIndex" => FootprintComponentEnum.Indexes,
+        "Arena" or "RootTable" or "ChangePublisher" or "RetiredQueue" or "RetiredMemory" or "CollectionTails" or "ChargedSet"
+            or "HeldBudgetBacking" or "ReceivedChanges" or "BlockImport" or "TransferBuffer" or "FrameConnection" or "MessageAssembler"
+            => FootprintComponentEnum.ControlAndGateMetadata,
+        _ => throw new InvalidOperationException($"The engine charges arrays to the owner {owner}, which the footprint does not know."),
+    };
 
     // The footprint of the settled engine side at the phase given; with managedRetainedBytes of zero, as a
     // test that measures no managed heap gives it, only the native component is attributed. Refused with
@@ -38,17 +49,16 @@ internal static class EngineFootprint
         var native = allocator.Snapshot().Held;
         var arena = counters.Arena;
 
+        // The messages name what disagrees and never a figure: no total is shown before the figures are
+        // released.
         if (arena.RetiredBytes != 0 || counters.RetiredIndexBytes != 0 || counters.QueuedWrites != 0 || counters.PendingDeliveryBytes != 0)
         {
-            throw new InvalidOperationException(
-                $"The engine is not at rest: {arena.RetiredBytes} bytes retired, {counters.RetiredIndexBytes} of indexes retired, " +
-                $"{counters.QueuedWrites} writes queued, {counters.PendingDeliveryBytes} bytes pending delivery.");
+            throw new InvalidOperationException("The engine is not at rest: something is retired, queued or pending delivery.");
         }
 
         if (native != (long)arena.Segments * held.SegmentBytes || native != (long)held.GrantedSegments * held.SegmentBytes)
         {
-            throw new InvalidOperationException(
-                $"The counting allocator holds {native} bytes, the arena {arena.Segments} segments and the budget {held.GrantedSegments} of {held.SegmentBytes} bytes.");
+            throw new InvalidOperationException("The counting allocator, the arena and the budget count different segments.");
         }
 
         var reserve = arena.PreparedBytes + (long)arena.ReservedSegments * held.SegmentBytes;
@@ -63,12 +73,7 @@ internal static class EngineFootprint
         {
             foreach (var array in held.Arrays)
             {
-                var component = array.Owner switch
-                {
-                    "TextTable" => FootprintComponentEnum.TextTables,
-                    var owner when owner.Contains("Index", StringComparison.Ordinal) || owner.Contains("Primary", StringComparison.Ordinal) => FootprintComponentEnum.Indexes,
-                    _ => FootprintComponentEnum.ControlAndGateMetadata,
-                };
+                var component = ComponentOf(array.Owner);
 
                 attributed[component] = attributed.GetValueOrDefault(component) + RuntimeLayout.ArrayBytes(array.ElementType, array.Length);
             }

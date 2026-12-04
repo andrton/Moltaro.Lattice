@@ -10,4 +10,10 @@ internal sealed record LatencySummary(
     TimeSpan P50,
     TimeSpan P95,
     TimeSpan P99,
-    TimeSpan Maximum);
+    TimeSpan Maximum)
+{
+    // The operations the database took on: every offered one it did not refuse. One MemoryOnly node
+    // refuses an operation only when the operation is made, and has no queue that drops one later, so an
+    // operation it did not refuse was admitted, whether it completed or ended uncertain.
+    public long Admitted => Offered - Refused;
+}
