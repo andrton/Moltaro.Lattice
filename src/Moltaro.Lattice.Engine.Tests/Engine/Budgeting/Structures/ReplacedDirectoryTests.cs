@@ -18,7 +18,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 // of the overflow pages of a primary index. The old one is a generation a reader may still hold, so it
 // stays charged, and reported among the retired generations, until that read has left and a look has
 // run; then the charge is lower by exactly that array (docs/design/storage-and-maintenance.md, the
-// memory budget). Each case grows one directory once, and nothing else, while a read is held.
+// memory budget), beside the store that kept it, which is let go with its own charge once it is empty.
+// Each case grows one directory once, and nothing else, while a read is held.
 public sealed class ReplacedDirectoryTests
 {
     private const long Limit = 64L * Segment;
@@ -118,7 +119,7 @@ public sealed class ReplacedDirectoryTests
 
     // A read is held across the growths of the directory: with it held the charge is the inventory with
     // each old directory, which the retirement reports; after the read has left and a look has run, the
-    // charge is lower by exactly the old directories, which are no longer reported.
+    // charge beside the store is lower by exactly the old directories, which are no longer reported.
     private static async Task ExpectHeldUntilTheReadLeavesAsync(EngineDatabase node, CountingNativeAllocator allocator, HeldArray directory,
         int growths, Func<Task> grow, long readKey = 1)
     {
@@ -140,7 +141,7 @@ public sealed class ReplacedDirectoryTests
         node.DrainRetired();
         var after = ExpectAtRest(node, allocator);
         Assert.All(replaced, array => Assert.DoesNotContain(array, after.Arrays));
-        Assert.Equal(held.Charged - replaced.Sum(ArrayBytes), after.Charged);
+        Assert.Equal(held.Charged - StoreBytes(held) - replaced.Sum(ArrayBytes), after.Charged - StoreBytes(after));
     }
 
     private static LatticeRecord Holder(ILatticeSet holders, long id) =>

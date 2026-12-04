@@ -17,6 +17,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Boundaries;
 // The inserts before it grow other arrays of the text table by a copy, which holds the old and the new
 // array for a moment. They are replayed with the room of a held array beside the boundary, which the
 // test then holds, so that the room left is exactly the boundary and the limit gives its byte.
+//
+// An array of the text table that a read may hold waits for the reads after a change lets it go, and a
+// refused write frees what waits before it tries again (docs/design/storage-and-maintenance.md, "The
+// memory budget"). So the test drains before every measurement at rest and before the insert at the
+// boundary: at rest nothing waits, and the room left is the boundary alone.
 public sealed class TextTableBoundaryTests
 {
     private const int MostInserts = 4_096;
@@ -43,8 +48,10 @@ public sealed class TextTableBoundaryTests
             before = 0;
             for (var key = 1; key <= MostInserts && found is null; key++)
             {
+                control.DrainRetired();
                 var earlier = ExpectAtRest(control, witness);
                 await depots.InsertAsync(Depot(key));
+                control.DrainRetired();
                 var later = ExpectAtRest(control, witness);
                 var more = Added(later.Arrays, earlier.Arrays);
                 if (key > 2 && more.Count == 1 && Added(earlier.Arrays, later.Arrays).Count == 0)
@@ -71,6 +78,7 @@ public sealed class TextTableBoundaryTests
             await set.InsertAsync(Depot(key));
         }
 
+        node.DrainRetired();
         Assert.Equal(before, ExpectAtRest(node, allocator).Charged);
         using var hold = node.HoldBudgetBacking(HeldLength);
         var texts = node.Counters.TextEntries;
@@ -80,12 +88,14 @@ public sealed class TextTableBoundaryTests
             await RefusedAsync(insert, LatticeLimitEnum.Memory);
             Assert.Null(set.Get((long)growing));
             Assert.Equal(texts, node.Counters.TextEntries);
+            node.DrainRetired();
             Assert.Equal(before + held, ExpectAtRest(node, allocator).Charged);
         }
         else
         {
             await insert;
             Assert.Equal(Text(growing), set.Get((long)growing)?.Area);
+            node.DrainRetired();
             Assert.Equal(before + held + ArrayBytes(added), ExpectAtRest(node, allocator).Charged);
         }
     }
