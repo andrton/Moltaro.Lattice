@@ -80,14 +80,13 @@ internal abstract class ReferenceTable<TText, TForm>(LatticeEntityType entityTyp
 
     // The slots of the entries of a non-unique index whose key equals the one given, in the order of the
     // index.
-    protected static IEnumerable<int> Matching<TKey>(RankedSet<(TKey Key, int Slot)> index, TKey key)
+    protected static IEnumerable<int> Matching<TKey>(RankedMap<TKey, int> index, TKey key)
         where TKey : IComparable<TKey> =>
-        From(index, key).TakeWhile(entry => entry.Key.CompareTo(key) == 0).Select(entry => entry.Slot);
+        index.ElementsFrom(key).TakeWhile(entry => entry.Key.CompareTo(key) == 0).Select(entry => entry.Value);
 
-    // The entries of a non-unique index from the first whose key is at least the one given, in the order of
-    // the index.
-    protected static IEnumerable<(TKey Key, int Slot)> From<TKey>(RankedSet<(TKey Key, int Slot)> index, TKey key) =>
-        index.ElementsFrom((key, int.MinValue));
+    // Removes the entry of the key and the slot given from a non-unique index, which has to hold it.
+    protected void Remove<TKey>(RankedMap<TKey, int> index, TKey key, int slot, string name) =>
+        Removed(((ICollection<KeyValuePair<TKey, int>>)index).Remove(new(key, slot)), name);
 
     // The text the values of a row hold, not shared: each instance with its own size.
     protected static long Bytes(params TText?[] texts) => texts.Sum(text => text is null ? 0 : TForm.Bytes(text));

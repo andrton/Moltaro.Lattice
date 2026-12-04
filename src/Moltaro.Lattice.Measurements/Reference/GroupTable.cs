@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Measurements.Reference;
 
 // The groups of the reference: their rows; the primary index, a Dictionary presized to the groups of the
 // fixture, the smaller of the two hash maps of the reference at that count (ManagedReference); and
-// ByName, a RankedSet of the Name and the slot of the row.
+// ByName, a RankedMap from the Name to the slot of the row.
 internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
@@ -18,7 +18,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
     private readonly Dictionary<long, int> _primary = new(FixtureRecords.Groups);
 
-    private readonly RankedSet<(TextKey<TText, TForm> Key, int Slot)> _byName = new();
+    private readonly RankedMap<TextKey<TText, TForm>, int> _byName = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -34,7 +34,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
         Fill(ref row, record);
         _primary.TryAdd(id, slot);
-        _byName.Add((new(row.Name), slot));
+        _byName.Add(new(row.Name), slot);
     }
 
     public override void Save(LatticeRecord record)
@@ -48,9 +48,9 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
         ref var row = ref _rows[slot];
 
-        Removed(_byName.Remove((new(row.Name), slot)), "ByName");
+        Remove(_byName, new(row.Name), slot, "ByName");
         Fill(ref row, record);
-        _byName.Add((new(row.Name), slot));
+        _byName.Add(new(row.Name), slot);
     }
 
     public override void Delete(object key)
@@ -60,7 +60,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
             throw Refused($"no group {key}");
         }
 
-        Removed(_byName.Remove((new(_rows[slot].Name), slot)), "ByName");
+        Remove(_byName, new(_rows[slot].Name), slot, "ByName");
         _rows.Free(slot);
     }
 
@@ -70,7 +70,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
         [.. Matching(_byName, Key(first)).Select(Record)];
 
     public override List<LatticeRecord> Range(string index, string? first, string? from, int limit) =>
-        [.. From(_byName, Key(from!)).Take(limit).Select(entry => Record(entry.Slot))];
+        [.. _byName.ElementsFrom(Key(from!)).Take(limit).Select(entry => Record(entry.Value))];
 
     public override IEnumerable<LatticeRecord> Records()
     {

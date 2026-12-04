@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Measurements.Reference;
 // The users of the reference: their rows; the primary index, a Dictionary presized to the users of the
 // fixture, the smaller of the two hash maps of the reference at that count (ManagedReference); the unique
 // index ByLogin, a RankedDictionary from the Login to the slot of the row; and ByEmail and
-// ByRegionAndLogin, RankedSets of their key and the slot.
+// ByRegionAndLogin, RankedMaps from their key to the slot.
 internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
@@ -22,9 +22,9 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
 
     private readonly RankedDictionary<TextKey<TText, TForm>, int> _byLogin = new();
 
-    private readonly RankedSet<(TextKey<TText, TForm> Key, int Slot)> _byEmail = new();
+    private readonly RankedMap<TextKey<TText, TForm>, int> _byEmail = new();
 
-    private readonly RankedSet<(TextPair<TText, TForm> Key, int Slot)> _byRegionAndLogin = new();
+    private readonly RankedMap<TextPair<TText, TForm>, int> _byRegionAndLogin = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -115,13 +115,13 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
             case "ByRegionAndLogin":
                 var region = TForm.From(first!);
                 var lower = new TextPair<TText, TForm>(region, from is null ? TForm.Empty : TForm.From(from));
-                var ofRegion = From(_byRegionAndLogin, lower).TakeWhile(entry => TForm.Equal(entry.Key.First, region));
+                var ofRegion = _byRegionAndLogin.ElementsFrom(lower).TakeWhile(entry => TForm.Equal(entry.Key.First, region));
 
-                return [.. ofRegion.Take(limit).Select(entry => Record(entry.Slot))];
+                return [.. ofRegion.Take(limit).Select(entry => Record(entry.Value))];
             case "ByLogin":
                 return [.. _byLogin.ElementsFrom(Key(from!)).Take(limit).Select(entry => Record(entry.Value))];
             default:
-                return [.. From(_byEmail, Key(from!)).Take(limit).Select(entry => Record(entry.Slot))];
+                return [.. _byEmail.ElementsFrom(Key(from!)).Take(limit).Select(entry => Record(entry.Value))];
         }
     }
 
@@ -184,15 +184,15 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
     private void AddIndexes(ref UserRow<TText> row, int slot)
     {
         _byLogin.Add(new(row.Login), slot);
-        _byEmail.Add((new(row.Email), slot));
-        _byRegionAndLogin.Add((new(row.Region, row.Login), slot));
+        _byEmail.Add(new(row.Email), slot);
+        _byRegionAndLogin.Add(new(row.Region, row.Login), slot);
     }
 
     private void RemoveIndexes(ref UserRow<TText> row, int slot)
     {
         Removed(_byLogin.Remove(new(row.Login)), "ByLogin");
-        Removed(_byEmail.Remove((new(row.Email), slot)), "ByEmail");
-        Removed(_byRegionAndLogin.Remove((new(row.Region, row.Login), slot)), "ByRegionAndLogin");
+        Remove(_byEmail, new(row.Email), slot, "ByEmail");
+        Remove(_byRegionAndLogin, new(row.Region, row.Login), slot, "ByRegionAndLogin");
     }
 
     private LatticeRecord Record(int slot)
