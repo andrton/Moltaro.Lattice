@@ -19,7 +19,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // first is full; the first page has no ID 0, which is no text, and its leaf is shaped by that.
 public sealed class TextLocatorTrimTests
 {
-    private const string TrimmedAtTheNextPowerOfTwo = "A leaf is still trimmed as soon as its IDs fit a smaller power of two, not once they fall to a quarter of it.";
+    internal const string TrimmedAtTheNextPowerOfTwo = "A leaf is still trimmed as soon as its IDs fit a smaller power of two, not once they fall to a quarter of it.";
 
     // The IDs of the first page, 1 to 63, which the depots with the keys 1 to 63 take.
     private const int FirstPageTexts = 63;

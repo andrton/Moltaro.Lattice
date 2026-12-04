@@ -4,6 +4,7 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
+using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
@@ -89,4 +90,14 @@ internal static class TextMetadataTestAccess
     }
 
     public static long Bytes(IReadOnlyList<HeldArray> arrays) => arrays.Sum(HeldInventory.ArrayBytes);
+
+    // A leaf of the locator that grew and was trimmed back to one ID keeps room for two, where a fresh leaf of
+    // one ID has room for one: the trim halves a leaf only once its IDs fall to a quarter of it (TextLocator).
+    // These are the bytes it keeps beyond the fresh leaf, so that a table whose page grew and is left with one
+    // text holds them beyond a fresh table with that text.
+    public static long KeptByALeafTrimmedToOneId => LeafBytes(2) - LeafBytes(1);
+
+    // The two arrays of a leaf of the locator with room for this many IDs, sized by the layout of the runtime.
+    public static long LeafBytes(int capacity) =>
+        RuntimeLayout.ArrayBytes(typeof(long), capacity) + RuntimeLayout.ArrayBytes(typeof(int), capacity);
 }

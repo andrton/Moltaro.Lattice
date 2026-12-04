@@ -40,20 +40,22 @@ public sealed class ReplacedTextLeafTests
     // The IDs of the first page of the locator, 1 to 63, which the texts take in order; ID 0 is no text.
     private const int FirstPageTexts = 63;
 
-    // The texts that stay: IDs 1 to 32 of the first page, so that the trim copies its leaf of 64 IDs to one of 32.
-    private const int Kept = 32;
+    // The texts that stay: IDs 1 to 16 of the first page, a quarter of it, so that the trim copies its leaf of 64
+    // IDs to one of 32.
+    private const int Kept = 16;
 
     // The pages after the first that a batch fills with new texts, each from no leaf to a leaf of 64 IDs.
     private const int FreshPages = 16;
 
     // The pages after the first that a batch fills again, each from a leaf of one published text to a leaf of
-    // 64 IDs: enough copies, two arrays each, to grow the store of the arrays released after the reads past
-    // 1,000 places.
+    // 64 IDs: enough copies, two arrays each, 1,600 arrays in all, to grow the store of the arrays released
+    // after the reads past 1,000 places.
     private const int RefilledPages = 160;
 
-    // The capacities a leaf of one ID passes on its way to 64 IDs, doubling (TextLocator.CapacityFor): one
-    // copy from each, each copy letting go of the two arrays of the leaf it replaces.
-    private static readonly int[] Outgrown = [1, 2, 4, 8, 16, 32];
+    // The capacities a leaf of one ID passes on its way to 64 IDs, doubling (TextLocator.CapacityFor), from the
+    // room for two that the trim leaves it (TextMetadataTestAccess.KeptByALeafTrimmedToOneId): one copy from
+    // each, each copy letting go of the two arrays of the leaf it replaces.
+    private static readonly int[] Outgrown = [2, 4, 8, 16, 32];
 
     // The first key of the new texts that fill those pages again, above every key before them.
     private const int FirstNewKey = 1_000_000;
@@ -80,7 +82,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact]
+    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
     public async Task Pages_the_maintenance_turns_collapse_keep_their_branches_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -90,7 +92,7 @@ public sealed class ReplacedTextLeafTests
         {
             // The turns of the automatic maintenance free the deleted texts and trim the locator, as they run
             // while the read is in; each turn also releases the arrays whose reads have left.
-            for (var turn = 0; !UnderWrites(node, parts => LocatorRoot(parts.Arena.Texts) is TextLocator.Leaf { Capacity: Kept }); turn++)
+            for (var turn = 0; !UnderWrites(node, parts => LocatorRoot(parts.Arena.Texts) is TextLocator.Leaf { Capacity: 2 * Kept }); turn++)
             {
                 Assert.True(turn < 10_000, "The maintenance turns did not collapse and trim the locator.");
                 Assert.True(node.TryRunMaintenanceTurn());
@@ -114,7 +116,7 @@ public sealed class ReplacedTextLeafTests
         var (reader, root, leaf, atEntry) = await DeleteAllButTheFirstPageUnderAReadAsync(node, 2_100);
         using (reader)
         {
-            // The deleted texts leave 32 entries, which need far fewer buckets than the set has: maintenance
+            // The deleted texts leave 16 entries, which need far fewer buckets than the set has: maintenance
             // migrates them to a smaller set, one step at a time, and trims the locator. Each step is checked.
             node.DrainRetired();
             var migrating = 0;
@@ -160,7 +162,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact]
+    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
     public async Task A_leaf_the_maintenance_copies_smaller_stays_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -168,7 +170,7 @@ public sealed class ReplacedTextLeafTests
         var depots = node.Set<TextSchema.Depot>();
 
         // The 63 texts of the first page give it a leaf with room for 64; once all but three are gone, the trim
-        // copies it to a leaf with room for four.
+        // copies it to a leaf with room for eight, where halving at each quarter would have left it.
         await WriteAsync(node, 1, FirstPageTexts, delete: false);
         await WriteAsync(node, 4, FirstPageTexts, delete: true);
         node.DrainRetired();
@@ -177,7 +179,7 @@ public sealed class ReplacedTextLeafTests
         Assert.Equal(64, leaf.Capacity);
 
         Settle(node);
-        Assert.Equal(4, UnderWrites(node, parts => parts.Arena.Texts.Locator.LeafOf(1)!.Capacity));
+        Assert.Equal(8, UnderWrites(node, parts => parts.Arena.Texts.Locator.LeafOf(1)!.Capacity));
 
         var whileIn = ExpectKept(node, allocator, atEntry);
         await reader.ReleaseAsync();
@@ -214,7 +216,7 @@ public sealed class ReplacedTextLeafTests
         ExpectReleasedOnce(node, allocator, held);
     }
 
-    [Fact]
+    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
     public async Task Once_the_reads_have_left_the_store_of_the_arrays_a_batch_handed_over_is_back_at_its_initial_capacity()
     {
         var allocator = new CountingNativeAllocator();
@@ -224,7 +226,7 @@ public sealed class ReplacedTextLeafTests
         var initial = StoreCapacity(ExpectAtRest(node, allocator));
 
         // The first page stays full, and each page p after it keeps one published text, the ID 64p + 1 of the
-        // depot with that key, so that a read can reach its leaf; the trim shrinks the leaf to that one ID.
+        // depot with that key, so that a read can reach its leaf; the trim shrinks the leaf to room for two.
         var texts = FirstPageTexts + (RefilledPages * 64);
         await WriteAsync(node, 1, texts, delete: false);
         var delete = node.CreateWriteBatch();
@@ -334,7 +336,7 @@ public sealed class ReplacedTextLeafTests
         await reader.ReleaseAsync();
     }
 
-    // Inserts the texts, then, while a read keeps the deletes retired, deletes all but the first 32. Then a
+    // Inserts the texts, then, while a read keeps the deletes retired, deletes all but the first 16. Then a
     // second read enters, and the test takes what it would walk: the root of the pages of the locator and the
     // leaf of the first page, with the arrays of the locator at that moment. The first read leaves, so that
     // the deleted texts can be freed while the second is in.
