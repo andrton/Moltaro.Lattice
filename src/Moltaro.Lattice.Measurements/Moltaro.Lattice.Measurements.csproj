@@ -17,8 +17,10 @@
     <ProjectReference Include="..\Moltaro.Lattice.TestSupport\Moltaro.Lattice.TestSupport.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The ordered and hashed containers of the optimized managed reference (Reference). -->
+    <!-- The containers of the optimized managed reference (Reference): hash maps of Arc.Collections and
+         the B+trees of Kaos.Collections. -->
     <PackageReference Include="Arc.Collections" />
+    <PackageReference Include="Kaos.Collections" />
   </ItemGroup>
   <ItemGroup>
     <!-- The manifests are committed files that a run names; the program reads them next to itself. -->

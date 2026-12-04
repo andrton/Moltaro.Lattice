@@ -1,4 +1,4 @@
-using Arc.Collections;
+using Kaos.Collections;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Footprint;
@@ -7,18 +7,18 @@ using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Measurements.Reference;
 
-// The groups of the reference: their rows; the primary index, a hash map of Arc.Collections presized to
-// the groups of the fixture; and ByName, an ordered multimap of Arc.Collections from the Name to the slot
-// of the row.
+// The groups of the reference: their rows; the primary index, a Dictionary presized to the groups of the
+// fixture, the smaller of the two hash maps of the reference at that count (ManagedReference); and
+// ByName, a RankedSet of the Name and the slot of the row.
 internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
 {
     private readonly RowTable<GroupRow<TText>> _rows = new(FixtureRecords.Groups);
 
-    private readonly UnorderedMapSlim<long, int> _primary = new(FixtureRecords.Groups);
+    private readonly Dictionary<long, int> _primary = new(FixtureRecords.Groups);
 
-    private readonly OrderedMultiMap<TextKey<TText, TForm>, int> _byName = new();
+    private readonly RankedSet<(TextKey<TText, TForm> Key, int Slot)> _byName = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -34,7 +34,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
         Fill(ref row, record);
         _primary.TryAdd(id, slot);
-        _byName.Add(new(row.Name), slot);
+        _byName.Add((new(row.Name), slot));
     }
 
     public override void Save(LatticeRecord record)
@@ -48,9 +48,9 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
         ref var row = ref _rows[slot];
 
-        _byName.RemoveNode(_byName.FindNode(new(row.Name), slot)!);
+        _byName.Remove((new(row.Name), slot));
         Fill(ref row, record);
-        _byName.Add(new(row.Name), slot);
+        _byName.Add((new(row.Name), slot));
     }
 
     public override void Delete(object key)
@@ -60,35 +60,17 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
             throw Refused($"no group {key}");
         }
 
-        _byName.RemoveNode(_byName.FindNode(new(_rows[slot].Name), slot)!);
+        _byName.Remove((new(_rows[slot].Name), slot));
         _rows.Free(slot);
     }
 
     public override LatticeRecord? Find(object key) => _primary.TryGetValue((long)key, out var slot) ? Record(slot) : null;
 
-    public override List<LatticeRecord> Exact(string index, string first, string? second)
-    {
-        var records = new List<LatticeRecord>();
+    public override List<LatticeRecord> Exact(string index, string first, string? second) =>
+        [.. Matching(_byName, Key(first)).Select(Record)];
 
-        foreach (var slot in _byName.EnumerateValues(Key(first)))
-        {
-            records.Add(Record(slot));
-        }
-
-        return records;
-    }
-
-    public override List<LatticeRecord> Range(string index, string? first, string? from, int limit)
-    {
-        var records = new List<LatticeRecord>();
-
-        for (var node = _byName.GetLowerBound(Key(from!)); node is not null && records.Count < limit; node = node.Next)
-        {
-            records.Add(Record(node.Value));
-        }
-
-        return records;
-    }
+    public override List<LatticeRecord> Range(string index, string? first, string? from, int limit) =>
+        [.. From(_byName, Key(from!)).Take(limit).Select(entry => Record(entry.Slot))];
 
     public override IEnumerable<LatticeRecord> Records()
     {
@@ -122,7 +104,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
         ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.OrderedMap(_byName, typeof(OrderedMultiMap<TextKey<TText, TForm>, int>.Node), _byName.Count));
+            ReferenceLayout.Tree(_byName));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }
 

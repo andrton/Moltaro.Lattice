@@ -1,3 +1,4 @@
+using Kaos.Collections;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Footprint;
 using Moltaro.Lattice.Schema;
@@ -8,6 +9,13 @@ namespace Moltaro.Lattice.Measurements.Reference;
 // has: a write of a whole record, a delete, a read by the primary key, by a declared index, of a range,
 // and every record in the order of the key. A write keeps the indexes current. The reference is used by
 // one thread at a time.
+//
+// A declared index is a B+tree of Kaos.Collections: a unique one a RankedDictionary from its key to the
+// slot of the row, any other a RankedSet of its key and the slot, so that the entries of one key are
+// distinct and ordered by their slots. Every read of a range, an exact read of a non-unique index
+// included, starts with ElementsFrom at its lower bound and stops at its upper bound itself:
+// ElementsBetween of Kaos.Collections 4.1.0 threw ArgumentOutOfRangeException on a range of 300 entries
+// (docs/design/prototype-evidence.md), so it is not used.
 internal abstract class ReferenceTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool)
     where TText : class
     where TForm : ITextForm<TText>
@@ -59,6 +67,17 @@ internal abstract class ReferenceTable<TText, TForm>(LatticeEntityType entityTyp
 
     protected static InvalidOperationException Refused(string reason) =>
         new($"The managed reference refuses the change: {reason}. The traces never make it refuse; the harness is at fault.");
+
+    // The slots of the entries of a non-unique index whose key equals the one given, in the order of the
+    // index.
+    protected static IEnumerable<int> Matching<TKey>(RankedSet<(TKey Key, int Slot)> index, TKey key)
+        where TKey : IComparable<TKey> =>
+        From(index, key).TakeWhile(entry => entry.Key.CompareTo(key) == 0).Select(entry => entry.Slot);
+
+    // The entries of a non-unique index from the first whose key is at least the one given, in the order of
+    // the index.
+    protected static IEnumerable<(TKey Key, int Slot)> From<TKey>(RankedSet<(TKey Key, int Slot)> index, TKey key) =>
+        index.ElementsFrom((key, int.MinValue));
 
     // The text the values of a row hold, not shared: each instance with its own size.
     protected static long Bytes(params TText?[] texts) => texts.Sum(text => text is null ? 0 : TForm.Bytes(text));

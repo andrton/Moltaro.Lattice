@@ -1,4 +1,5 @@
 using Arc.Collections;
+using Kaos.Collections;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Footprint;
@@ -7,9 +8,10 @@ using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Measurements.Reference;
 
-// The roles of the reference: their rows; the primary index, a hash map of Arc.Collections presized to
-// the roles of the fixture; and the unique index ByName, an ordered map of Arc.Collections from the Name
-// to the slot of the row.
+// The roles of the reference: their rows; the primary index, an UnorderedMapSlim of Arc.Collections
+// presized to the roles of the fixture, the smaller of the two hash maps of the reference at that count
+// (ManagedReference); and the unique index ByName, a RankedDictionary from the Name to the slot of the
+// row.
 internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
@@ -18,7 +20,7 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
 
     private readonly UnorderedMapSlim<long, int> _primary = new(FixtureRecords.Roles);
 
-    private readonly OrderedMap<TextKey<TText, TForm>, int> _byName = new();
+    private readonly RankedDictionary<TextKey<TText, TForm>, int> _byName = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -75,17 +77,8 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
     public override List<LatticeRecord> Exact(string index, string first, string? second) =>
         _byName.TryGetValue(Key(first), out var slot) ? [Record(slot)] : [];
 
-    public override List<LatticeRecord> Range(string index, string? first, string? from, int limit)
-    {
-        var records = new List<LatticeRecord>();
-
-        for (var node = _byName.GetLowerBound(Key(from!)); node is not null && records.Count < limit; node = node.Next)
-        {
-            records.Add(Record(node.Value));
-        }
-
-        return records;
-    }
+    public override List<LatticeRecord> Range(string index, string? first, string? from, int limit) =>
+        [.. _byName.ElementsFrom(Key(from!)).Take(limit).Select(entry => Record(entry.Value))];
 
     public override IEnumerable<LatticeRecord> Records()
     {
@@ -134,7 +127,7 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
         ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.OrderedMap(_byName, typeof(OrderedMap<TextKey<TText, TForm>, int>.Node), _byName.Count));
+            ReferenceLayout.Tree(_byName));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }
 

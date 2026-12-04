@@ -12,6 +12,13 @@ namespace Moltaro.Lattice.Measurements.Reference;
 // comparers, against which the retained footprint of the engine is measured.
 //
 // Description says what it holds and how, and the report of the gate prints it beside the figures.
+//
+// The primary map of each table is the smaller of the two hash maps presized to the fixture's count of
+// the table, fixed here from their layout before any run. Both hold a slot of a 4-byte bucket and a
+// 24-byte entry for a key of 8 bytes; Dictionary rounds the capacity up to a prime, UnorderedMapSlim of
+// Arc.Collections to a power of two. For 100,000 users that is 108,631 slots against 131,072, for 10,000
+// groups or settings 10,103 against 16,384, and for 1,000 roles 1,103 against 1,024: a Dictionary for
+// User, Group and Setting, an UnorderedMapSlim for Role.
 // It applies the calls of the write trace and the changes of the churn trace and keeps its indexes current.
 // It is used by one thread at a time: it is measured, and its reads are compared, never timed.
 internal abstract class ManagedReference : IFixtureSide
@@ -22,7 +29,9 @@ internal abstract class ManagedReference : IFixtureSide
         "Rows: an array of row structs per entity type, presized to the fixture's counts, with a free list of the rows that deletes left.",
         "Text: in the variant of the side; the values of a Dictionary field, and the Plain values that repeat, such as the 16 option pairs of a setting, are shared as one instance each.",
         "Collections: arrays of exactly their length; a Set keeps its members distinct; a List of references holds the keys it references in their key type.",
-        "Indexes: a hash map of Arc.Collections (UnorderedMapSlim) for every primary key, an ordered map of Arc.Collections for every declared index, OrderedMap for a unique one and OrderedMultiMap for the others; text compares ordinally, a compound key by its parts in order.",
+        "Primary keys: per table the smaller of a presized Dictionary and an UnorderedMapSlim of Arc.Collections at the fixture's count, by the layout count of both: a Dictionary for User, Group and Setting, an UnorderedMapSlim for Role; the slots beyond the entries are unused capacity.",
+        "Declared indexes: B+trees of Kaos.Collections, a RankedDictionary from the key to the row for a unique index (User ByLogin, Role ByName) and a RankedSet of the key and the row for the others; a B+tree has no presizing, its nodes are made as entries arrive. Text compares ordinally, a compound key by its parts in order.",
+        "The pool of shared text: an UnorderedMapSlim of Arc.Collections from the content to its instance.",
         "It keeps no revision per entity, which the engine keeps: that makes it 8 to 16 bytes a row leaner, an omission that favors the reference and so leaves the comparison conservative.",
     ];
 

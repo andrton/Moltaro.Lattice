@@ -1,4 +1,4 @@
-using Arc.Collections;
+using Kaos.Collections;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Footprint;
@@ -8,22 +8,23 @@ using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Measurements.Reference;
 
-// The users of the reference: their rows; the primary index, a hash map of Arc.Collections presized to
-// the users of the fixture; the unique index ByLogin, an ordered map, and ByEmail and ByRegionAndLogin,
-// ordered multimaps of Arc.Collections, each from its key to the slot of the row.
+// The users of the reference: their rows; the primary index, a Dictionary presized to the users of the
+// fixture, the smaller of the two hash maps of the reference at that count (ManagedReference); the unique
+// index ByLogin, a RankedDictionary from the Login to the slot of the row; and ByEmail and
+// ByRegionAndLogin, RankedSets of their key and the slot.
 internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
 {
     private readonly RowTable<UserRow<TText>> _rows = new(FixtureRecords.Users);
 
-    private readonly UnorderedMapSlim<long, int> _primary = new(FixtureRecords.Users);
+    private readonly Dictionary<long, int> _primary = new(FixtureRecords.Users);
 
-    private readonly OrderedMap<TextKey<TText, TForm>, int> _byLogin = new();
+    private readonly RankedDictionary<TextKey<TText, TForm>, int> _byLogin = new();
 
-    private readonly OrderedMultiMap<TextKey<TText, TForm>, int> _byEmail = new();
+    private readonly RankedSet<(TextKey<TText, TForm> Key, int Slot)> _byEmail = new();
 
-    private readonly OrderedMultiMap<TextPair<TText, TForm>, int> _byRegionAndLogin = new();
+    private readonly RankedSet<(TextPair<TText, TForm> Key, int Slot)> _byRegionAndLogin = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -99,47 +100,29 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
             case "ByLogin":
                 return _byLogin.TryGetValue(key, out var slot) ? [Record(slot)] : [];
             case "ByEmail":
-                return [.. Slots(_byEmail.EnumerateValues(key)).Select(Record)];
+                return [.. Matching(_byEmail, key).Select(Record)];
             default:
                 var pair = new TextPair<TText, TForm>(key.Text, TForm.From(second!));
 
-                return [.. Slots(_byRegionAndLogin.EnumerateValues(pair)).Select(Record)];
+                return [.. Matching(_byRegionAndLogin, pair).Select(Record)];
         }
     }
 
     public override List<LatticeRecord> Range(string index, string? first, string? from, int limit)
     {
-        var records = new List<LatticeRecord>();
-
         switch (index)
         {
             case "ByRegionAndLogin":
                 var region = TForm.From(first!);
                 var lower = new TextPair<TText, TForm>(region, from is null ? TForm.Empty : TForm.From(from));
+                var ofRegion = From(_byRegionAndLogin, lower).TakeWhile(entry => TForm.Equal(entry.Key.First, region));
 
-                for (var node = _byRegionAndLogin.GetLowerBound(lower); node is not null && records.Count < limit && TForm.Equal(node.Key.First, region); node = node.Next)
-                {
-                    records.Add(Record(node.Value));
-                }
-
-                break;
+                return [.. ofRegion.Take(limit).Select(entry => Record(entry.Slot))];
             case "ByLogin":
-                for (var node = _byLogin.GetLowerBound(Key(from!)); node is not null && records.Count < limit; node = node.Next)
-                {
-                    records.Add(Record(node.Value));
-                }
-
-                break;
+                return [.. _byLogin.ElementsFrom(Key(from!)).Take(limit).Select(entry => Record(entry.Value))];
             default:
-                for (var node = _byEmail.GetLowerBound(Key(from!)); node is not null && records.Count < limit; node = node.Next)
-                {
-                    records.Add(Record(node.Value));
-                }
-
-                break;
+                return [.. From(_byEmail, Key(from!)).Take(limit).Select(entry => Record(entry.Slot))];
         }
-
-        return records;
     }
 
     public override IEnumerable<LatticeRecord> Records()
@@ -181,9 +164,7 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
         ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.OrderedMap(_byLogin, typeof(OrderedMap<TextKey<TText, TForm>, int>.Node), _byLogin.Count) +
-            ReferenceLayout.OrderedMap(_byEmail, typeof(OrderedMultiMap<TextKey<TText, TForm>, int>.Node), _byEmail.Count) +
-            ReferenceLayout.OrderedMap(_byRegionAndLogin, typeof(OrderedMultiMap<TextPair<TText, TForm>, int>.Node), _byRegionAndLogin.Count));
+            ReferenceLayout.Tree(_byLogin) + ReferenceLayout.Tree(_byEmail) + ReferenceLayout.Tree(_byRegionAndLogin));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }
 
@@ -203,15 +184,15 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
     private void AddIndexes(ref UserRow<TText> row, int slot)
     {
         _byLogin.Add(new(row.Login), slot);
-        _byEmail.Add(new(row.Email), slot);
-        _byRegionAndLogin.Add(new(row.Region, row.Login), slot);
+        _byEmail.Add((new(row.Email), slot));
+        _byRegionAndLogin.Add((new(row.Region, row.Login), slot));
     }
 
     private void RemoveIndexes(ref UserRow<TText> row, int slot)
     {
         _byLogin.Remove(new(row.Login));
-        _byEmail.RemoveNode(_byEmail.FindNode(new(row.Email), slot)!);
-        _byRegionAndLogin.RemoveNode(_byRegionAndLogin.FindNode(new(row.Region, row.Login), slot)!);
+        _byEmail.Remove((new(row.Email), slot));
+        _byRegionAndLogin.Remove((new(row.Region, row.Login), slot));
     }
 
     private LatticeRecord Record(int slot)
@@ -228,29 +209,5 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
             ["IsActive"] = row.IsActive,
             ["Groups"] = row.Groups.ToList(),
         };
-    }
-
-    private static List<int> Slots(OrderedMultiMap<TextKey<TText, TForm>, int>.MatchedValueEnumerable values)
-    {
-        var slots = new List<int>();
-
-        foreach (var slot in values)
-        {
-            slots.Add(slot);
-        }
-
-        return slots;
-    }
-
-    private static List<int> Slots(OrderedMultiMap<TextPair<TText, TForm>, int>.MatchedValueEnumerable values)
-    {
-        var slots = new List<int>();
-
-        foreach (var slot in values)
-        {
-            slots.Add(slot);
-        }
-
-        return slots;
     }
 }

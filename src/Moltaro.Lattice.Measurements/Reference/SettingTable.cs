@@ -1,4 +1,4 @@
-using Arc.Collections;
+using Kaos.Collections;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Footprint;
@@ -7,18 +7,19 @@ using Moltaro.Lattice.TestSupport.Memory;
 
 namespace Moltaro.Lattice.Measurements.Reference;
 
-// The settings of the reference: their rows; the primary index, a hash map of Arc.Collections from the
-// Key, presized to the settings of the fixture; and BySectionAndName, an ordered multimap of
-// Arc.Collections from the Section and the Name, compared in that order, to the slot of the row.
+// The settings of the reference: their rows; the primary index, a Dictionary from the Key presized to the
+// settings of the fixture, the smaller of the two hash maps of the reference at that count
+// (ManagedReference); and BySectionAndName, a RankedSet of the Section and the Name, compared in that
+// order, and the slot of the row.
 internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool) : ReferenceTable<TText, TForm>(entityType, pool)
     where TText : class
     where TForm : ITextForm<TText>
 {
     private readonly RowTable<SettingRow<TText>> _rows = new(FixtureRecords.Settings);
 
-    private readonly UnorderedMapSlim<TextKey<TText, TForm>, int> _primary = new(FixtureRecords.Settings);
+    private readonly Dictionary<TextKey<TText, TForm>, int> _primary = new(FixtureRecords.Settings);
 
-    private readonly OrderedMultiMap<TextPair<TText, TForm>, int> _bySectionAndName = new();
+    private readonly RankedSet<(TextPair<TText, TForm> Key, int Slot)> _bySectionAndName = new();
 
     public override void Insert(LatticeRecord record)
     {
@@ -34,7 +35,7 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
 
         Fill(ref row, record);
         _primary.TryAdd(new(row.Key), slot);
-        _bySectionAndName.Add(new(row.Section, row.Name), slot);
+        _bySectionAndName.Add((new(row.Section, row.Name), slot));
     }
 
     public override void Save(LatticeRecord record)
@@ -48,9 +49,9 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
 
         ref var row = ref _rows[slot];
 
-        _bySectionAndName.RemoveNode(_bySectionAndName.FindNode(new(row.Section, row.Name), slot)!);
+        _bySectionAndName.Remove((new(row.Section, row.Name), slot));
         Fill(ref row, record);
-        _bySectionAndName.Add(new(row.Section, row.Name), slot);
+        _bySectionAndName.Add((new(row.Section, row.Name), slot));
     }
 
     public override void Delete(object key)
@@ -62,36 +63,22 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
 
         ref var row = ref _rows[slot];
 
-        _bySectionAndName.RemoveNode(_bySectionAndName.FindNode(new(row.Section, row.Name), slot)!);
+        _bySectionAndName.Remove((new(row.Section, row.Name), slot));
         _rows.Free(slot);
     }
 
     public override LatticeRecord? Find(object key) => _primary.TryGetValue(Key((string)key), out var slot) ? Record(slot) : null;
 
-    public override List<LatticeRecord> Exact(string index, string first, string? second)
-    {
-        var records = new List<LatticeRecord>();
-
-        foreach (var slot in _bySectionAndName.EnumerateValues(new(TForm.From(first), TForm.From(second!))))
-        {
-            records.Add(Record(slot));
-        }
-
-        return records;
-    }
+    public override List<LatticeRecord> Exact(string index, string first, string? second) =>
+        [.. Matching(_bySectionAndName, new TextPair<TText, TForm>(TForm.From(first), TForm.From(second!))).Select(Record)];
 
     public override List<LatticeRecord> Range(string index, string? first, string? from, int limit)
     {
-        var records = new List<LatticeRecord>();
         var section = TForm.From(first!);
         var lower = new TextPair<TText, TForm>(section, from is null ? TForm.Empty : TForm.From(from));
+        var ofSection = From(_bySectionAndName, lower).TakeWhile(entry => TForm.Equal(entry.Key.First, section));
 
-        for (var node = _bySectionAndName.GetLowerBound(lower); node is not null && records.Count < limit && TForm.Equal(node.Key.First, section); node = node.Next)
-        {
-            records.Add(Record(node.Value));
-        }
-
-        return records;
+        return [.. ofSection.Take(limit).Select(entry => Record(entry.Slot))];
     }
 
     public override IEnumerable<LatticeRecord> Records()
@@ -157,7 +144,7 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
         ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.OrderedMap(_bySectionAndName, typeof(OrderedMultiMap<TextPair<TText, TForm>, int>.Node), _bySectionAndName.Count));
+            ReferenceLayout.Tree(_bySectionAndName));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }
 
