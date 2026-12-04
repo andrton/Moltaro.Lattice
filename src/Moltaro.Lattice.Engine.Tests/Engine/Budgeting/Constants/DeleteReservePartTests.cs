@@ -20,6 +20,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 //   delete, 3,328 bytes, a ring of 402 places, 19,320 bytes, and one of 201, 9,672 bytes: 32,320 bytes.
 // - TreeSchema, without a secondary index: one place; 3,328 bytes and a ring of 4 places, 216 bytes: 3,544
 //   bytes.
+// The node blocks of the reserve: two for each index of the entity type with the most indexes of a node size.
+// Every index of the fixture has nodes of 1 KiB, and User has the most, three: a master holds six blocks of
+// 1 KiB once its writes have freed that many, which the audit of the ownership of blocks counts.
 // The worst take measured is that of a delete of a User whose indexes find no free slot of the size of their
 // nodes, in an arena filled to the end (FullArena), once the queue of what is retired holds nothing: the most
 // the budget charged during the delete beyond what it held before, which the test reports, is within the part.
@@ -28,6 +31,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 public sealed class DeleteReservePartTests
 {
     private const long Limit = 64L * Segment;
+
+    // Users written before the held blocks are counted: each after the first replaces a leaf of each of the
+    // three indexes of User, so that their writes free more than six nodes once drained.
+    private const int HeldBlocksUsers = 8;
 
     private static readonly LatticeSchema Fixture = LatticeSchema.Compile(ReferenceFixture.SchemaJson);
 
@@ -54,6 +61,23 @@ public sealed class DeleteReservePartTests
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
 
         Assert.Equal(HeadroomParts(Fixture, LatticeRoleEnum.Child) + Headroom.ReadSlotArrayBytes(), child.InspectHeld().Headroom);
+    }
+
+    [Fact(Skip = DeleteReserve.NotImplemented)]
+    public async Task Master_of_the_reference_fixture_holds_six_blocks_of_1_KiB_for_the_index_nodes_of_one_delete()
+    {
+        await using var master = await OpenAsync(Limit, new CountingNativeAllocator(), schema: Fixture);
+        var users = master.Set("User");
+
+        for (var id = 1L; id <= HeldBlocksUsers; id++)
+        {
+            await users.InsertAsync(ChurnTrace.User(users.EntityType, id, version: 0, size: 16, region: "north")).AsTask().WaitAsync(Bound);
+        }
+
+        master.DrainRetired();
+
+        Assert.Equal<(int, int)>([(1_024, 6)], master.HeldNodeBlocks());
+        OwnershipAudit.Expect(master);
     }
 
     [Fact(Skip = DeleteReserve.NotImplemented)]

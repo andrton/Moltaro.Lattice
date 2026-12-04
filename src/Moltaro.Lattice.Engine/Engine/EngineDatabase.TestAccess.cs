@@ -251,6 +251,11 @@ internal sealed partial class EngineDatabase
         return bytes;
     });
 
+    // For the tests of the engine (exception X3, docs/work/exceptions.md): the blocks the arena holds for the
+    // index nodes of one delete, by their size.
+    public List<(int BlockSize, int Held)> HeldNodeBlocks() =>
+        throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,
     // docs/work/exceptions.md): calls the action once for every live root of every entity type the engine
     // stores, with the arena, the layout of its entity type, the handle of its root entry and the address of

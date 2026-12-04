@@ -401,6 +401,16 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         Headroom = bytes;
     }
 
+    // Reserves the headroom once, of which the bytes of the reserve for one delete are a part.
+    public void ReserveHeadroom(long bytes, long deleteReserve) =>
+        throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+
+    // Opens the reserve for one delete to the thread that calls it.
+    public void OpenReserve() => throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+
+    // Closes the reserve for one delete.
+    public void CloseReserve() => throw new NotSupportedException("The reserve for one delete is not implemented yet.");
+
     // The wait of the one child of the instance. Sets the waiter's flag and the thread of its next
     // attempt with an interlocked write and returns a ticket, the count of frees so far.
     public long BeginRetry()
