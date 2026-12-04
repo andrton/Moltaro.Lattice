@@ -329,9 +329,9 @@ at once. Freeing a text gives its ID back and keeps its leaf, even an emptied on
 freeing allocates nothing and cannot be refused; the bounded maintenance trims or drops
 that leaf later. A leaf grows to the smallest power of two its IDs fit, and the maintenance
 halves it only once its IDs fall to a quarter of it, as a dynamic table contracts (Cormen
-et al., *Introduction to Algorithms*, section 17.4): between the two a leaf is neither grown
-nor trimmed, so that IDs taken and given back around a power of two do not copy it back and
-forth. IDs that fell further before the maintenance came to their leaf get in one copy the
+et al., *Introduction to Algorithms*, section 17.4): between the two its capacity stays, so
+that IDs taken and given back around a power of two do not copy it back and forth between
+two sizes. IDs that fell further before the maintenance came to their leaf get in one copy the
 leaf that halving at each quarter would have left, with room for twice the smallest power of
 two they fit; a leaf of one ID that grew therefore keeps room for two. The pages of the
 bucket sets and of the writer entries of the text table are walked only by the thread that

@@ -28,9 +28,9 @@ namespace Moltaro.Lattice.Storage.Text;
 //
 // A leaf grows to the smallest power of two its IDs fit, and is trimmed only once
 // its IDs fall to a quarter of it, to half, as a dynamic table contracts (Cormen et
-// al., Introduction to Algorithms, section 17.4): between the two it is neither
-// grown nor trimmed, so IDs taken and given back around a power of two do not copy
-// it back and forth.
+// al., Introduction to Algorithms, section 17.4): between the two its capacity
+// stays, so IDs taken and given back around a power of two do not copy it back and
+// forth between two sizes.
 internal sealed class TextLocator(Arena arena)
 {
     public const uint MostId = int.MaxValue;
