@@ -439,11 +439,6 @@ public sealed class ReplacedTextLeafTests
     // The store of the arrays released after the reads: its places, none when it has no array, and its bytes.
     private static int StoreCapacity(HeldMemory held) => Store(held).Sum(array => array.Length);
 
-    private static long StoreBytes(HeldMemory held) => Store(held).Sum(ArrayBytes);
-
-    private static IEnumerable<HeldArray> Store(HeldMemory held) =>
-        held.Arrays.Where(array => array.Owner == "RetiredMemory" && array.ElementType == typeof(ReplacedArray));
-
     // The arrays the store keeps and its places. The inspection reports the arrays among the retired tables of
     // the primary indexes, so they are taken from the budget, under the lock of the writes.
     private static (int Count, int Capacity) StoreRoom(EngineDatabase node) => UnderWrites(node, parts => parts.Arena.Budget.AfterReadsRoom);

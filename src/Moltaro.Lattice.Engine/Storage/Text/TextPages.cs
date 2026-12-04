@@ -66,9 +66,10 @@ internal sealed class TextPages<T>(MemoryBudget budget, bool walkedByReads) wher
 
     // The budget charges the branches as _branches times BranchBytes, and the two move together: the change
     // reserves the bytes of the branches it adds before it makes any, and counts them once they are in place;
-    // each branch it drops leaves the count and gives back its charge in Drop. A refusal by the budget changes
-    // nothing. Only a change that sets a page to null drops a branch, and only a change that sets one adds a
-    // branch, so a change does one or the other.
+    // each branch it drops leaves the count in Drop, which gives its charge back at once, or, for pages walked
+    // by reads, hands its array over with the charge to be released after the reads. A refusal by the budget
+    // changes nothing. Only a change that sets a page to null drops a branch, and only a change that sets one
+    // adds a branch, so a change does one or the other.
     public void Set(uint index, T? page, bool full = false)
     {
         var original = _root;

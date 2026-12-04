@@ -86,6 +86,14 @@ internal static class HeldInventory
 
     public static long Inventory(HeldMemory held) => Native(held) + Arrays(held);
 
+    // The store of the arrays released after the reads, as the retirement reports it: its one array, none when
+    // it holds nothing, and its bytes. It is let go with its charge when it empties, so a charge before and
+    // after a drain is compared beside it.
+    public static IEnumerable<HeldArray> Store(HeldMemory held) =>
+        held.Arrays.Where(array => array.Owner == "RetiredMemory" && array.ElementType == typeof(ReplacedArray));
+
+    public static long StoreBytes(HeldMemory held) => Store(held).Sum(ArrayBytes);
+
     // The arrays of one inspection that an earlier one did not have, counted with their repetitions.
     public static List<HeldArray> Added(IReadOnlyList<HeldArray> arrays, IReadOnlyList<HeldArray> earlier)
     {

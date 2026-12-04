@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
@@ -31,9 +30,12 @@ namespace Moltaro.Lattice.Engine.Protection;
 // maintenance worker drains a bounded safe prefix. When it looks, and what that bounds, is in the arena
 // protocol. A write that will retire something reserves its place in the queue while it is prepared
 // (Reserve), so that retiring it after its publication allocates nothing; the places are charged as the
-// memory budget says (docs/design/storage-and-maintenance.md, "The memory budget"). A directory a
-// structure replaced by a larger copy waits in the budget for the reads of the epoch of the look that
-// tags it, not in the queue (MemoryBudget.ReleaseAfterReads).
+// memory budget says (docs/design/storage-and-maintenance.md, "The memory budget"). An array a structure
+// replaced or dropped while a read may hold it (a directory grown larger, a leaf of the text locator or a
+// branch of its pages) is handed over to the budget and waits there, not in the queue, first in, first
+// out as the queue (MemoryBudget, the arrays released after the reads). The publication after it, or the
+// next look, tags it with the current epoch, and from then on it counts toward the next look as a thing
+// retired does, with its bytes, and is released from the oldest as the queue is freed.
 internal sealed class RetiredMemory
 {
     // A bounded first allocation for maintenance. A nonempty queue is never copied by a step.
@@ -60,8 +62,9 @@ internal sealed class RetiredMemory
 
     private bool _releaseHandle;
 
-    // The things and the bytes retired since the last look, a write that retired nothing counted as one
-    // thing while the count of such writes is armed, and how many of each make a look (see the class).
+    // The things and the bytes retired since the last look, each array handed over counted as one thing
+    // retired, a write that retired nothing counted as one thing while the count of such writes is armed,
+    // and how many of each make a look (see the class).
     private readonly int _itemsPerLook;
 
     private readonly long _bytesPerLook;
@@ -70,13 +73,13 @@ internal sealed class RetiredMemory
 
     private long _bytesSinceLook;
 
-    // Whether the last look left retired things behind, which arms the count of the writes that retire
-    // nothing until a look leaves nothing behind (docs/design/arena-protocol.md, "Deferred reclamation, 16
-    // November 2026", which explains this second trigger).
+    // Whether the last look left retired things or arrays handed over behind, which arms the count of the
+    // writes that retire nothing until a look leaves nothing behind (docs/design/arena-protocol.md,
+    // "Deferred reclamation, 16 November 2026", which explains this second trigger).
     private bool _leftBehind;
 
-    // Whether anything was retired since the last publication (AfterWrite): by that publication, or by
-    // a preparation before it, as an insert whose reservation grew a primary index.
+    // Whether anything was retired or handed over since the last publication (AfterWrite): by that
+    // publication, or by a preparation before it, as an insert whose reservation grew a primary index.
     private bool _retiredSincePublication;
 
     // The epoch of the last thing retired.
@@ -117,8 +120,8 @@ internal sealed class RetiredMemory
     // The bytes of the retired tables of the primary indexes, counted as an index counts its table.
     public long IndexBytes { get; private set; }
 
-    // Adds the ring of the queue and the arrays of the retired generations not freed yet, the replaced
-    // directories among them.
+    // Adds the ring of the queue, the arrays of the retired tables not freed yet, and the store of the arrays
+    // released after the reads with the arrays that wait in it.
     public void ReportHeld(List<HeldArray> held)
     {
         _items.ReportHeld(held);
@@ -226,9 +229,12 @@ internal sealed class RetiredMemory
 
     // After the publication of one position, or of one root of a load: looks when enough was counted
     // since the last look, a publication after which nothing was retired since the one before it
-    // counting one thing while the last look left something behind (see the class).
+    // counting one thing while the last look left something behind (see the class). The arrays the
+    // publication handed over are tagged and counted first, as the things it retired were.
     public void AfterWrite()
     {
+        TagHandedOver();
+
         if (_leftBehind && !_retiredSincePublication)
         {
             _itemsSinceLook++;
@@ -248,13 +254,8 @@ internal sealed class RetiredMemory
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(workLimit);
 
-        // The replaced directories are a few arrays at most, and their release is not a unit of the work.
-        if (Budget.HasAfterReads)
-        {
-            ReleaseReplacedDirectories();
-        }
-
-        var spent = 0;
+        // Each array handed over that is released is one unit of the work, as each retired thing freed is.
+        var spent = Budget.HasAfterReadsStore ? ReleaseHandedOver(workLimit) : 0;
 
         long? safe = null;
         while (spent < workLimit && _items.Count != 0)
@@ -294,7 +295,11 @@ internal sealed class RetiredMemory
 
         if (_items.Count == 0)
         {
-            ForgetLook();
+            // Nothing waits any more only when no array handed over waits either.
+            if (!Budget.HasAfterReads)
+            {
+                ForgetLook();
+            }
 
             if (spent < workLimit && CanTrimEmptyQueue())
             {
@@ -390,15 +395,18 @@ internal sealed class RetiredMemory
 
     private bool DrainAndCanTrim()
     {
+        if (Budget.HasAfterReadsStore)
+        {
+            ReleaseHandedOver(int.MaxValue);
+        }
+
+        // The count toward the next look starts here, after what this look tagged.
         _itemsSinceLook = 0;
         _bytesSinceLook = 0;
-        if (Budget.HasAfterReads)
-        {
-            ReleaseReplacedDirectories();
-        }
 
         if (_items.Count == 0)
         {
+            _leftBehind = Budget.HasAfterReads;
             return false;
         }
 
@@ -421,7 +429,7 @@ internal sealed class RetiredMemory
             }
         }
 
-        _leftBehind = _items.Count > 0;
+        _leftBehind = _items.Count > 0 || Budget.HasAfterReads;
 
         // The list keeps the capacity of its peak, 48 bytes a place, which reads held long can make
         // large: a read held for a second beside a million writes a second leaves a million places.
@@ -459,7 +467,7 @@ internal sealed class RetiredMemory
     // drain after it frees everything retired up to now.
     public long ReadsToWaitFor()
     {
-        TagReplacedDirectories();
+        TagHandedOver();
 
         if (_items.Count == 0 && !Budget.HasAfterReads)
         {
@@ -534,26 +542,39 @@ internal sealed class RetiredMemory
         _retiredSincePublication = true;
     }
 
-    // The replaced directories handed over since the last look wait for the reads of the current epoch,
-    // and those no read inside can still hold are released (see the class).
-    private void ReleaseReplacedDirectories()
+    // The arrays handed over since the last tag wait for the reads of the current epoch, and of those that
+    // wait, the oldest that no read inside can still hold are released, at most limit of them; returns how
+    // many. With no array waiting the reads are not looked at, and the store, which holds only room then,
+    // is let go (see the class).
+    private int ReleaseHandedOver(int limit)
     {
-        TagReplacedDirectories();
+        if (!Budget.HasAfterReads)
+        {
+            Budget.LetGoAfterReadsStore();
+            return 0;
+        }
 
-        Budget.ReleaseAfterReadsUpTo(_epochs.Advance());
+        TagHandedOver();
+
+        return Budget.ReleaseAfterReadsUpTo(_epochs.Advance(), limit);
     }
 
-    // Tags the replaced directories handed over since the last look with the current epoch, so that they
-    // wait for the reads of that epoch, and notes it as the newest retirement when there were any. Inlined
-    // into ReadsToWaitFor and ReleaseReplacedDirectories: left out of line it is a call of 54 bytes on every
-    // look after a directory was replaced.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TagReplacedDirectories()
+    // Tags the arrays handed over since the last tag with the current epoch, so that they wait for the reads
+    // of that epoch, and counts them toward the next look as things retired, with their bytes; the newest
+    // retirement is then now. It touches only the arrays not tagged yet, so it costs a comparison when
+    // nothing was handed over (MemoryBudget.TagAfterReads).
+    private void TagHandedOver()
     {
-        if (Budget.TagAfterReads(_epochs.Current))
+        var (arrays, bytes) = Budget.TagAfterReads(_epochs.Current);
+        if (arrays == 0)
         {
-            _newest = _epochs.Current;
+            return;
         }
+
+        _newest = _epochs.Current;
+        _itemsSinceLook += arrays;
+        _bytesSinceLook += bytes;
+        _retiredSincePublication = true;
     }
 
     private void Free(in RetiredItem item)

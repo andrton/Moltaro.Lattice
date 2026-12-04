@@ -117,7 +117,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     {
         AssertWrites();
         var number = (uint)id;
-        if (!TryDetachLastReference(number, out var address, out var length, out _))
+        if (!TryDetachLastReference(number, out var address, out var length))
         {
             return;
         }
@@ -137,7 +137,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         AssertWrites();
         if (!work.Detached)
         {
-            if (!TryDetachLastReference(work.Id, out work.Address, out var length, out _))
+            if (!TryDetachLastReference(work.Id, out work.Address, out var length))
             {
                 work = default;
                 return true;
@@ -178,13 +178,11 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     // only after the reads (TextLocator).
     public void Publish(ulong id)
     {
-        var address = AddressOf(id);
+        var address = _locator.Reach((uint)id);
         if (_arena.IsPrepared(address))
         {
             ValueBlocks.PublishText(_arena, address, _slots.At(ReferenceOf((uint)id)).Length);
         }
-
-        _locator.Reach((uint)id);
     }
 
     public List<(byte[] Text, long References)> References()
@@ -369,7 +367,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
 
     // Unlinking leaves the ID reserved until its caller finishes freeing the native blocks.
     // A text whose block was never published is unpublished: its removal keeps the capacity it grew.
-    private bool TryDetachLastReference(uint id, out ArenaAddress address, out uint length, out bool unpublished)
+    private bool TryDetachLastReference(uint id, out ArenaAddress address, out uint length)
     {
         var reference = ReferenceOf(id);
         ref var slot = ref _slots.At(reference);
@@ -377,13 +375,12 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         {
             address = default;
             length = 0;
-            unpublished = false;
             return false;
         }
 
         length = slot.Length;
         address = AddressOf(id);
-        unpublished = _arena.IsPrepared(address);
+        var unpublished = _arena.IsPrepared(address);
         Remove(reference, unpublished);
         return true;
     }
