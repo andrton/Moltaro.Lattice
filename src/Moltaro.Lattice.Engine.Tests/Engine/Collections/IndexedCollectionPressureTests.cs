@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -94,7 +95,7 @@ public sealed class IndexedCollectionPressureTests
         var original = await DeclineAsync(node, time);
         var blobs = database.Set("Blob");
         var indexRegion = Assert.Single(Regions(database), region => region.Bytes == IndexNodeBytes);
-        Assert.Equal(3, indexRegion.Used);
+        Assert.Equal(3 + HeldForOneDelete.Blocks(database, IndexNodeBytes), indexRegion.Used);
         Assert.Equal(2 * IndexNodeBytes, database.ReservedNodeBytes());
         for (var key = 1; key <= WholeChunk / IndexNodeBytes - indexRegion.Used; key++)
         {
@@ -276,7 +277,7 @@ public sealed class IndexedCollectionPressureTests
         Assert.Equal(expectedRetired, retired);
         Assert.Equal(retired, arena.RetiredBytes);
         var allocated = regions.Sum(region => region.Bytes * (long)region.Used);
-        Assert.Equal(allocated, arena.LiveBytes + arena.ClassSlackBytes + arena.PreparedBytes + arena.RetiredBytes);
+        Assert.Equal(allocated, arena.LiveBytes + arena.ClassSlackBytes + arena.PreparedBytes + arena.RetiredBytes + arena.HeldBytes);
         return allocated;
     }
 }

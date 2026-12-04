@@ -15,7 +15,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Indexes;
 // nodes it cannot hold is such a change: the child gives back the roots and the text entries it placed
 // with every node an index reserved, and holds what it held (HeldState). The child has the arena of
 // FullArena and its master the default memory limit. The master writes First and as many fillers as a
-// master with that arena holds beside it, which fill the arena of the child; then a replace of First that
+// master with that arena holds beside it, and one more for each block that master holds for one delete in a
+// slot of their size (HeldForOneDelete), which a child does not hold: they fill the arena of the child, the
+// same slots the master fills. Then a replace of First that
 // moves its entry in ByNumber, and the insert of Second, which a relay (FrameRelay) hands to the child as
 // one transaction (MergedTransaction). The two changes of that transaction wait together in the same
 // indexes and need more nodes than one change of key, the most the pool of an index holds while nothing
@@ -28,13 +30,13 @@ public sealed class RefusedChildChangeTests
     public async Task Child_whose_arena_holds_the_roots_of_a_received_transaction_and_not_their_index_nodes_gives_back_what_it_placed_and_pauses_at_its_position()
     {
         // How many fillers the arena of the child holds beside First: as many as a master with that arena
-        // holds before it refuses one.
+        // holds before it refuses one, and the slots that master holds for one delete.
         int fillers;
 
         await using (var probe = await EngineMaster.OpenAsync(FullArena.Schema,
             new EngineTestInputs { Arena = FullArena.Options, DisableBackgroundMaintenance = true }))
         {
-            fillers = await FullArena.FillAsync(probe);
+            fillers = await FullArena.FillAsync(probe) + HeldForOneDelete.Blocks(probe, IndexSchema.NodeBytes);
         }
 
         // Once merging is set, the next transaction is held back and merged with the one after it.
