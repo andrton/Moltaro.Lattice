@@ -212,8 +212,8 @@ public sealed class OwnershipAfterChurnTests
     }
 
     // A write admitted and prepared behind a commit the persistence step holds, withdrawn by its token before
-    // its dispatch; the held commit, a delete, which needs no memory, is then released and completes. The
-    // withdrawn write is of shape 1, which a full arena still holds.
+    // its dispatch; the held commit, a delete, which is never refused for memory, is then released and
+    // completes. The withdrawn write is of shape 1, which a full arena still holds.
     private static async Task WithdrawAsync(EngineDatabase database, HeldPersistence storage, ILatticeSet items, Random random, int round)
     {
         storage.Hold();
