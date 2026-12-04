@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 
 // The bytes part of the reserve for one delete (DeleteReserve) is computed from the schema and held in the
 // headroom of a master, beside its measured parts and the slots of the protection of reads (HeadroomParts,
-// Headroom.ReadSlotArrayBytes). A child admits no write and holds no part. The figures:
+// Headroom.ReadSlotArrayBytes). A child admits no write and holds no part, only ChildBytes beside the
+// measured parts. The figures:
 // - The reference fixture: User has three secondary indexes, 1 + 3 x 67 = 202 places; the estimate of a
 //   delete, 3,328 bytes, a ring of 402 places, 19,320 bytes, and one of 201, 9,672 bytes: 32,320 bytes.
 // - TreeSchema, without a secondary index: one place; 3,328 bytes and a ring of 4 places, 216 bytes: 3,544
@@ -42,7 +43,7 @@ public sealed class DeleteReservePartTests
         await using var master = await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema);
 
         Assert.Equal(part, DeleteReserve.Part(schema));
-        Assert.Equal(HeadroomParts(schema) + Headroom.ReadSlotArrayBytes() + part, master.InspectHeld().Headroom);
+        Assert.Equal(HeadroomParts(schema, LatticeRoleEnum.Master) + Headroom.ReadSlotArrayBytes(), master.InspectHeld().Headroom);
     }
 
     [Fact]
@@ -52,7 +53,7 @@ public sealed class DeleteReservePartTests
         await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, Limit),
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
 
-        Assert.Equal(HeadroomParts(Fixture) + Headroom.ReadSlotArrayBytes() + Headroom.ChildBytes, child.InspectHeld().Headroom);
+        Assert.Equal(HeadroomParts(Fixture, LatticeRoleEnum.Child) + Headroom.ReadSlotArrayBytes(), child.InspectHeld().Headroom);
     }
 
     [Fact(Skip = DeleteReserve.NotImplemented)]

@@ -61,14 +61,17 @@ internal static class HeldInventory
         return RuntimeLayout.ArrayBytes(typeof(ArenaRegion), regions) + 3 * RuntimeLayout.ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
     }
 
-    // The parts of the headroom measured on one host (Headroom): InstanceBytes, EntityTypeBytes for each entity
-    // type, and IndexBytes for each entity type and each secondary index.
-    public static long HeadroomParts(LatticeSchema schema)
+    // The headroom of a node that does not listen, beside the array of the slots of the protection of reads:
+    // the parts measured on one host (Headroom), InstanceBytes, EntityTypeBytes for each entity type and
+    // IndexBytes for each entity type and each secondary index; and for a master the part for one delete
+    // (DeleteReserve), for a child ChildBytes, since a child admits no write.
+    public static long HeadroomParts(LatticeSchema schema, LatticeRoleEnum role)
     {
         var types = schema.EntityTypes.Count;
         var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
+        var measured = Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
 
-        return Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
+        return measured + (role == LatticeRoleEnum.Child ? Headroom.ChildBytes : DeleteReserve.Part(schema));
     }
 
     // The native bytes the allocator granted, the reserve included.

@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Access;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 
 // A replace that changes a key and a delete of an entity with indexes take nodes of its indexes, as an
@@ -7,10 +9,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // with Limit Memory, and the write has had no effect). In an arena full but for the room of a root and its
 // texts, whose fill ends by a refusal of a filler and leaves no free slot of the class of the nodes
 // (FullArena), a replace of the first entity of Ranked that gives it new keys in all three indexes,
-// a new long Login and a new Region among them, and a delete of it, are each refused for memory: the
-// entity keeps its state, a search of each index finds it by the keys it had and nothing by the keys of
-// the replace, the database holds what it held, its text entries and the nodes of its indexes included
-// (HeldState), and the instance stays Ready. Once memory is freed, the same write succeeds.
+// a new long Login and a new Region among them, and a write batch of one delete of it, are each refused
+// for memory: the entity keeps its state, a search of each index finds it by the keys it had and nothing
+// by the keys of the replace, the database holds what it held, its text entries and the nodes of its
+// indexes included (HeldState), and the instance stays Ready. Once memory is freed, the same write
+// succeeds. A batch follows ordinary admission; a single delete, which the reserve for one delete serves,
+// is never refused for memory (DeleteInAFullArenaTests).
 public sealed class RefusedReplaceAndDeleteTests
 {
     [Fact]
@@ -45,7 +49,7 @@ public sealed class RefusedReplaceAndDeleteTests
     }
 
     [Fact]
-    public async Task Delete_whose_index_nodes_the_arena_cannot_hold_is_refused_for_memory_keeps_the_entity_and_its_entries_and_succeeds_once_memory_is_freed()
+    public async Task Batch_of_one_delete_whose_index_nodes_the_arena_cannot_hold_is_refused_for_memory_keeps_the_entity_and_its_entries_and_succeeds_once_memory_is_freed()
     {
         await using var database = await FullArena.OpenAsync();
         var ranked = database.Set<IndexSchema.Ranked>();
@@ -53,7 +57,7 @@ public sealed class RefusedReplaceAndDeleteTests
         FullArena.ExpectFull(database);
         var held = HeldState.Of(database);
 
-        await FullArena.ExpectRefusedAsync(ranked.DeleteAsync(1L).AsTask());
+        await FullArena.ExpectRefusedAsync(DeleteInABatchAsync(database, 1L));
 
         Assert.Equal(LatticeDatabaseStateEnum.Ready, database.State);
         held.ExpectHeldBy(database);
@@ -61,9 +65,18 @@ public sealed class RefusedReplaceAndDeleteTests
         RankedSearch.ExpectFound(database, FullArena.First, [1L]);
 
         await FullArena.FreeAsync(database, 1, 10);
-        await ranked.DeleteAsync(1L);
+        await DeleteInABatchAsync(database, 1L);
 
         Assert.Null(ranked.Get(1L));
         RankedSearch.ExpectFound(database, FullArena.First, []);
+    }
+
+    // Commits a write batch of one delete of the entity of Ranked of the key.
+    private static Task<LatticeWriteResult> DeleteInABatchAsync(EngineDatabase database, long key)
+    {
+        var batch = database.CreateWriteBatch();
+        batch.Delete<IndexSchema.Ranked>(key);
+
+        return batch.CommitAsync().AsTask();
     }
 }
