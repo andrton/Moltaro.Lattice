@@ -11,9 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // For the tests of a cancellation inside that wait, ExpectCancelledWhileHeldAsync runs a call on a
 // thread of its own, lets it wait for the time given, cancels its token and states that it ends in
 // OperationCanceledException while every slot is still held: within ten seconds, far longer than a
-// wait that looks at its token takes to see it, and far shorter than the minute after which a held
-// read goes on by itself, so that the call cannot end because a slot was given back. A call that does
-// not end is let go with the slots, and waited for within the bound, before the failure is reported.
+// wait that looks at its token takes to see it. A held read stays held until the test lets it go
+// (HeldRead), however long holding every slot takes, so the call cannot end because a slot was given
+// back; a call that ends before its token is cancelled is reported with how it ended and with the
+// number of held reads that had left their slots. A call that does not end is let go with the slots,
+// and waited for within the bound, before the failure is reported.
 // A test that needs one slot given back to a waiting read lets one held read go (ReleaseOneAsync) and
 // holds the slot again once it is free (HoldOneAsync). Dispose lets every held read go, also when a test
 // fails before.
@@ -88,7 +90,7 @@ internal sealed class FullEpochTable : IDisposable
         {
             Assert.True(started.Wait(Bound), "The call did not start.");
             await Task.Delay(wait);
-            Assert.False(running.IsCompleted, "The call ended while every slot of the epoch table was held.");
+            Assert.False(running.IsCompleted, EndedWhileHeld(running));
 
             await cancellation.CancelAsync();
 
@@ -105,6 +107,22 @@ internal sealed class FullEpochTable : IDisposable
                 await Record.ExceptionAsync(() => running.WaitAsync(Bound));
             }
         }
+    }
+
+    // The failure of a call that ended while every slot was held: how it ended, and how many held reads
+    // had left their slots, which tells a call that ended by itself from one that found a slot given back.
+    private string EndedWhileHeld(Task<object?> call)
+    {
+        var thrown = call.Exception?.GetBaseException();
+        var ending = call.Status switch
+        {
+            TaskStatus.RanToCompletion => $"it returned {call.Result ?? "null"}",
+            TaskStatus.Faulted => $"it threw {thrown!.GetType().Name}: {thrown.Message}",
+            _ => $"its task is {call.Status}",
+        };
+
+        return $"The call ended while every slot of the epoch table was held: {ending}; " +
+            $"{_held.Count(read => read.HasLeft)} of {_held.Count} held reads had left their slots.";
     }
 
     public void Dispose()

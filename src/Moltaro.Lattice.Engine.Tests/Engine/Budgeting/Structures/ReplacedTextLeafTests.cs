@@ -90,6 +90,13 @@ public sealed class ReplacedTextLeafTests
         }
         finally
         {
+            // Every read is let go before any is waited for: a read that does not end within the bound
+            // must not keep the others held, since the close of the node waits for every read inside.
+            foreach (var read in reads)
+            {
+                read.Dispose();
+            }
+
             foreach (var read in reads)
             {
                 await read.ReleaseAsync();
