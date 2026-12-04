@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
@@ -9,7 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // nothing can reach it any more, and every operation afterwards is ObjectDisposedException, so nothing of
 // the open database is used again). An application may keep a closed instance alive, as a field of an
 // object that outlives it; the instance then holds none of its parts: not its sets, not the primary index
-// of an entity type, not its write coordinator, not its table of root entries and not its text table.
+// of an entity type, not its write coordinator, not its table of root entries, not its text table and
+// nothing of the store of the arrays released after the reads.
 // - The parts a test can reach are held by weak references: the sets the instance gives out, and two
 //   delegates of the switches of the tests, which only the part they are given to references until it
 //   runs them, the hold of the next growth in the primary index of Place and the hold of the next refused
@@ -19,6 +21,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 //   garbage collection, with the instance open, closed and let go of. 200,000 places, each with a text of
 //   its own, take several MiB of managed memory in the table of root entries, the primary index and the
 //   slots and buckets of the text table; once closed, the instance holds less than one MiB more than none.
+// - The store of the arrays released after the reads, which keeps an array a structure replaced until the
+//   reads that could hold it have left, belongs to the budget, which the closed instance keeps; the test
+//   asks the budget how many places the store has. Under a held read the store grows with every leaf of
+//   the text locator a write replaces, and a close that follows the read's leaving with no look and no
+//   maintenance step in between finds all of them still waiting: it releases them and lets the store go,
+//   so that it has no place left.
 //
 // The memory is measured in a process where nothing else runs: the test starts this executable for the one
 // measurement and asserts how it ended. In a process that runs other tests, the shared array pools
@@ -33,6 +41,11 @@ public sealed class NothingHeldAfterCloseTests
     private const int Places = 200_000;
 
     private const long Mebibyte = 1024 * 1024;
+
+    // The pages of 64 text IDs the depots written under the held read fill, one text at a time.
+    private const int HandingPages = 64;
+
+    private const string StoreKeptAfterClose = "The close releases the arrays in the store of the arrays released after the reads but keeps the store.";
 
     // What the console runner of xUnit reports when it ran one test and the test passed.
     private const string OneTestPassed = "Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0";
@@ -57,6 +70,34 @@ public sealed class NothingHeldAfterCloseTests
 
         Assert.True(held.Count == 0, $"The closed instance still holds {string.Join("; ", held)}.");
         GC.KeepAlive(database);
+    }
+
+    // Each depot is written on its own, so that its text is published before the next one copies the leaf of
+    // its page: every leaf a page outgrows on its way to 64 IDs could be held by a read and is handed over to
+    // wait. No look and no maintenance step runs between the last write and the close.
+    [Fact(Skip = StoreKeptAfterClose)]
+    public async Task Closed_instance_that_is_kept_alive_holds_nothing_of_the_store_of_the_arrays_that_waited_for_the_reads()
+    {
+        var database = await EngineMaster.OpenAsync(TextSchema.Utf8, new EngineTestInputs { DisableBackgroundMaintenance = true });
+        var depots = database.Set<TextSchema.Depot>();
+        await depots.InsertAsync(Depot(0)).AsTask().WaitAsync(Bound);
+
+        using (var reader = await HeldRead.StartAsync(database, () => depots.Get(0L)?.Id))
+        {
+            for (var key = 1; key <= HandingPages * 64; key++)
+            {
+                await depots.InsertAsync(Depot(key)).AsTask().WaitAsync(Bound);
+            }
+
+            await reader.ReleaseAsync();
+        }
+
+        var store = TextMetadataTestAccess.UnderWrites(database, parts => parts.Arena.Budget.AfterReadsRoom);
+        Assert.True(store.Count >= HandingPages, $"The store keeps {store.Count} arrays at the close, too few for the test to tell anything.");
+
+        await database.CloseAsync();
+
+        Assert.Equal((0, 0), database.Budget.AfterReadsRoom);
     }
 
     [Fact]
@@ -139,6 +180,8 @@ public sealed class NothingHeldAfterCloseTests
             ("the write coordinator, which keeps the hold of the next refused write", new WeakReference(refusal)),
         ];
     }
+
+    private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"area-{key:D6}" };
 
     // A delegate of its own that does nothing: it closes over an object made for it, so the compiler does
     // not cache it, and nothing but the part it is given to references it.
