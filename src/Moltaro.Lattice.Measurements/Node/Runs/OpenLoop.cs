@@ -12,8 +12,9 @@ namespace Moltaro.Lattice.Measurements.Node.Runs;
 // an end recorded after it is dropped, and the operations a late stream had not reached by then are
 // offered and recorded as uncertain, without running, with the time from their scheduled start to the end.
 //
-// A stream sleeps to each scheduled start on the monotonic clock (MonotonicClock) and never spins, so
-// that issuing takes no processor of the container from the engine while it waits. Its own cost is
+// A stream sleeps to each scheduled start on the monotonic clock (MonotonicClock), with the least timer
+// slack, and never spins, so that issuing takes no processor of the container from the engine while it
+// waits. Its own cost is
 // measured beside the figures: how late each wake-up came after its scheduled start, and the processor
 // time of the stream's thread outside its operations. The processor time of an operation is read after
 // the stream woke, so each timed latency holds the one read of that clock that precedes the operation.
@@ -71,6 +72,8 @@ internal sealed class OpenLoop
         var latest = 0L;
         var inOperations = 0L;
         var threadStart = MonotonicClock.ThreadTime();
+
+        MonotonicClock.TightenTimerSlack();
 
         for (var k = 0L; ; k++)
         {
@@ -146,6 +149,7 @@ internal sealed class OpenLoop
     // Waits until the end of the run and closes it.
     public void End()
     {
+        MonotonicClock.TightenTimerSlack();
         Wait(_end);
 
         lock (_gate)
