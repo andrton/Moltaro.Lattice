@@ -87,6 +87,12 @@ internal static class NodeDriver
         return dirty ? "The working tree has changes that are not committed; a gate run needs an image whose tag names the commit it holds." : null;
     }
 
+    // The arguments of docker that build the node's image, tagged as given, on the manifest's base image
+    // passed as BASE, which it never pulls, from the Dockerfile of the program, with the published program
+    // given as the context of the build.
+    public static IReadOnlyList<string> BuildArguments(NodeSettings settings, string image, string publishFolder) =>
+        throw new NotSupportedException();
+
     // The arguments of docker that run one node of the image given with the manifest's limits: --cpus,
     // --memory and --memory-swap from the limits, the settings of the garbage collector as variables of the
     // environment, the folder given mounted for the report, the label of this run, then the image and the

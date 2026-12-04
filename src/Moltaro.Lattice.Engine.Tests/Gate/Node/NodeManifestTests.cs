@@ -18,19 +18,10 @@ public sealed class NodeManifestTests
 
     private const string Approval = "approved for this test";
 
-    [Theory]
-    [InlineData(nameof(NodeRunKindEnum.Gate))]
-    [InlineData(nameof(NodeRunKindEnum.Smoke))]
-    public void A_run_is_refused_under_a_manifest_without_the_limits_of_the_container(string kind)
-    {
-        var manifest = Edited(json =>
-        {
-            json["Approved"] = Approval;
-            json.Remove("Node");
-        });
-
-        Assert.NotNull(NodeDriver.Refusal(manifest, Enum.Parse<NodeRunKindEnum>(kind)));
-    }
+    // The sections of the manifest the driver reads, every one of them for both kinds of run.
+    public static MatrixTheoryData<string, string> KindsAndSections { get; } = new(
+        [nameof(NodeRunKindEnum.Gate), nameof(NodeRunKindEnum.Smoke)],
+        ["Node", "MachineCheck", "Load", "Runs", "GcSettings", "Virtualization", "Image"]);
 
     [Theory]
     [InlineData("Cpus")]
@@ -46,39 +37,20 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
     }
 
+    // One rule for both kinds: a run needs every section the driver reads. A gate run is given the
+    // approval and a smoke run is not, as each would be started.
     [Theory]
-    [InlineData("MachineCheck")]
-    [InlineData("Load")]
-    [InlineData("Runs")]
-    [InlineData("GcSettings")]
-    [InlineData("Virtualization")]
-    public void A_gate_run_is_refused_under_a_manifest_without_a_section_the_driver_reads(string section)
+    [MemberData(nameof(KindsAndSections))]
+    public void A_run_of_either_kind_is_refused_under_a_manifest_without_a_section_the_driver_reads(string kind, string section)
     {
+        var runKind = Enum.Parse<NodeRunKindEnum>(kind);
         var manifest = Edited(json =>
         {
-            json["Approved"] = Approval;
+            json["Approved"] = runKind == NodeRunKindEnum.Gate ? Approval : null;
             json.Remove(section);
         });
 
-        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
-    }
-
-    // A smoke run takes the same settings as a gate run, and runs without the owner's approval.
-    [Theory]
-    [InlineData("MachineCheck")]
-    [InlineData("Load")]
-    [InlineData("Runs")]
-    [InlineData("GcSettings")]
-    [InlineData("Image")]
-    public void A_smoke_run_needs_every_setting_of_a_gate_run_but_the_approval(string section)
-    {
-        var manifest = Edited(json =>
-        {
-            json["Approved"] = null;
-            json.Remove(section);
-        });
-
-        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
+        Assert.NotNull(NodeDriver.Refusal(manifest, runKind));
     }
 
     [Fact]
@@ -174,6 +146,24 @@ public sealed class NodeManifestTests
         var image = arguments.IndexOf("lattice-node:test");
         Assert.True(image > arguments.IndexOf("--memory-swap"));
         Assert.Equal(["node", "engine"], arguments.Skip(image + 1));
+    }
+
+    [Fact]
+    public void The_driver_builds_the_image_on_the_manifests_base_image_without_pulling_it()
+    {
+        var settings = NodeSettings.Read(Edited(json => json["Approved"] = Approval), out _)!;
+        var publish = Path.Combine("published", "node");
+
+        var arguments = NodeDriver.BuildArguments(settings, "lattice-node:test", publish).ToList();
+
+        Assert.Equal("build", arguments[0]);
+        Assert.Contains("--pull=false", arguments);
+        Assert.Equal($"BASE={settings.BaseImage}", After(arguments, "--build-arg"));
+        Assert.Equal(Path.Combine("Moltaro.Lattice.Measurements", "Dockerfile"), After(arguments, "--file"));
+        Assert.Equal("lattice-node:test", After(arguments, "--tag"));
+
+        // The published program is the context of the build, the last argument.
+        Assert.Equal(publish, arguments[^1]);
     }
 
     [Fact]
