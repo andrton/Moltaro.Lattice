@@ -391,27 +391,44 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   which admits no write, holds none. The budget lends these bytes beyond its limit only to
   the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
   charge and its peak may read above the limit by the reserve at most, while what the
-  structures hold stays within the limit.
+  structures hold stays within the limit. The bytes count no segment, so the budget lends
+  nothing to one (`MemoryBudget.TryReserveWithinLimit`): the nodes of the delete take the
+  blocks below.
 - *Blocks held in the arena* (`Arena.HoldNodeBlocks`): an index node needs a slot of its
   size class, which bytes alone do not give once the arena has no free slot of the class,
   no free region and no segment it may obtain. The arena of a master holds prepared blocks
   of the size of the index nodes, two for each index of the entity type with the most
   indexes of a node size, for each size, since one remove takes at most two nodes from an
   index: six blocks of 1 KiB for the reference fixture. The open takes nothing for them:
-  the first index node of their class brings them, from the free slots of the class, the
-  rest of the region that gave the node, without taking a region or a segment. A delete
-  copies only nodes of a class its indexes already use, so a class with no node yet is one
-  no delete needs, and the blocks are there however the arena fills afterwards. A block of
-  the class freed while the class holds fewer than its target is held in its place, so the
-  held blocks fill again after a delete took them, and also when the first node found too
-  few free slots beside it. They are prepared blocks in the segments the
-  budget charged, counted in a counter of their own, `HeldBytes`, not in `PreparedBytes`;
-  only a required allocation of an index node takes one, while the reserve is open on its
-  thread and nothing else of the arena can be had, and it is then prepared for that delete.
+  the first index node of their class is allocated together with all of them, which take
+  free slots, regions and segments as any allocation does (`Arena.TryHoldBesideFirstNode`).
+  When they cannot all be had, that node is refused as any allocation that does not fit:
+  the write is refused for memory, and nothing is held. A delete copies only nodes of a
+  class its indexes already use, so a class with no node yet is one no delete needs, and
+  every class that has a node holds all its blocks, however the arena fills afterwards. A
+  block of the class freed while the class holds fewer than its target is held in its
+  place, so the held blocks fill again after a delete took them. They are prepared blocks
+  in the segments the budget charged, counted in a counter of their own, `HeldBytes`, not
+  in `PreparedBytes`. Only a required allocation of an index node takes one, while the
+  reserve is open on its thread and the class has no free slot, before any region or
+  segment, and it is then prepared for that delete. The nodes the pools of the delete took
+  and did not use go back to them when the delete is published or withdrawn, never into a
+  standing reserve (`Indexes.NodePool`), so no other write takes them.
+
+  A held block holds no data, but it is a prepared block and counts among the index nodes
+  of its segment, so compaction never moves it and never evacuates its segment, as it
+  never moves an index node. The held blocks can therefore keep as many segments from
+  being emptied as there are held blocks, two for each index of the entity type with the
+  most indexes of a node size, for each size: six segments for the reference fixture, when
+  each of its six blocks is the last block of its segment. Moving a held block during an
+  evacuation, as a block without data, is not built.
 
 The reserve is whole again once the delete that took it has completed, which releases its
 estimate, and what it retired is freed after the reads, which gives the arena back its
-blocks; a later delete that needs it waits for both in its own resolution.
+blocks; a later delete that needs it waits for both in its own resolution. A ring of the
+queue of what is retired that grew while the reserve was open goes back to the length it had
+before once a drain empties the queue, so the bytes the reserve lent to it are free again
+(`RetiredQueue.ReturnLentGrowth`).
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch alive — the charge equals the native grants with their metadata, the arrays the
