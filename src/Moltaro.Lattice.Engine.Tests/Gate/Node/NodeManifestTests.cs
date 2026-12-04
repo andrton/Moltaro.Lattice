@@ -102,7 +102,8 @@ public sealed class NodeManifestTests
         Assert.Null(missing);
         Assert.NotNull(settings);
 
-        Assert.Contains("WSL2", settings.Virtualization, StringComparison.Ordinal);
+        Assert.Contains("Docker Engine native", settings.Virtualization, StringComparison.Ordinal);
+        Assert.Equal("linux-arm64", settings.RuntimeIdentifier);
         Assert.True(settings.Limits.Cpus > 0);
         Assert.True(settings.Limits.MemoryBytes > 0);
         Assert.Equal(settings.Limits.MemoryBytes, settings.Limits.MemorySwapBytes);
@@ -222,6 +223,19 @@ public sealed class NodeManifestTests
         Assert.Null(NodeDriver.ImageRefusal(settings, "sha256:recorded", dirty: false));
         Assert.NotNull(NodeDriver.ImageRefusal(settings, "sha256:another", dirty: false));
         Assert.NotNull(NodeDriver.ImageRefusal(settings, "sha256:recorded", dirty: true));
+    }
+
+    [Fact]
+    public void A_run_is_refused_under_a_manifest_that_does_not_name_the_runtime_identifier_of_the_image()
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json["Image"]!.AsObject().Remove("RuntimeIdentifier");
+        });
+
+        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
+        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
     }
 
     // The committed single-node manifest with the edit given, as a manifest that is no file.
