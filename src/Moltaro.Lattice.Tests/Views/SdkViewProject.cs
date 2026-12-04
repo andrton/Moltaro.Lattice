@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -10,7 +11,13 @@ internal sealed class SdkViewProject : IDisposable
 {
     public const string Version = "0.0.0-s22-sdk-test";
 
+    // The bound of one command, its start and its stop included. A command that reaches it fails the test
+    // with a timeout.
+    private static readonly TimeSpan CommandBound = TimeSpan.FromMinutes(2);
+
     private readonly string _root = Directory.CreateTempSubdirectory("lattice-view-").FullName;
+
+    private bool _stopped;
 
     public SdkViewProject()
     {
@@ -69,8 +76,18 @@ internal sealed class SdkViewProject : IDisposable
         return [.. metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))];
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    // A command stopped at its bound leaves the consumer behind: its killed tree may still hold the
+    // files, and the files show how far the command came.
+    public void Dispose()
+    {
+        if (!_stopped)
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
 
+    // The output of a command begins with the command, its exit code and its duration, so that a failed
+    // assertion on it names how the command ended even when the command wrote nothing.
     private async Task<(int ExitCode, string Output)> DotNetAsync(string project, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
@@ -82,28 +99,48 @@ internal sealed class SdkViewProject : IDisposable
         start.Environment["NUGET_PACKAGES"] = Path.Combine(_root, "packages");
         start.Environment["LATTICE_BUILD_MARKER"] = Path.Combine(_root, "model-executed");
 
-
         foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(start)!;
-        var standard = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-
+        var command = $"'dotnet {string.Join(' ', arguments)}' in {start.WorkingDirectory}";
+        var clock = Stopwatch.StartNew();
+        Process process;
         try
         {
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2));
+            process = Process.Start(start)!;
         }
-        catch (TimeoutException)
+        catch (Win32Exception error)
         {
-            process.Kill(entireProcessTree: true);
-            throw;
+            throw new InvalidOperationException($"{command} did not start: {error.Message}", error);
         }
 
-        return (process.ExitCode, await standard + Environment.NewLine + await errors);
+        using (process)
+        {
+            var standard = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            using var bound = new CancellationTokenSource(CommandBound);
+            try
+            {
+                await process.WaitForExitAsync(bound.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                _stopped = true;
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+                throw new TimeoutException($"{command} did not exit within {CommandBound.TotalSeconds} s and was stopped; " +
+                    $"the consumer is kept in {_root}.{Environment.NewLine}{Report(await standard, await errors)}");
+            }
+
+            var report = Report(await standard, await errors);
+            return (process.ExitCode, $"{command} exited with {process.ExitCode} (0x{process.ExitCode:X8}) after {clock.ElapsedMilliseconds} ms.{Environment.NewLine}{report}");
+        }
     }
+
+    private static string Report(string output, string errors) =>
+        $"Standard output:{Environment.NewLine}{output}{Environment.NewLine}Standard error:{Environment.NewLine}{errors}";
 
     private static string FindSource(DirectoryInfo directory)
     {
