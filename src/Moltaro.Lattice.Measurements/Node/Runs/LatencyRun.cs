@@ -139,7 +139,7 @@ internal static class LatencyRun
             }
             catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.ReadLimitExceeded)
             {
-                return OperationOutcomeEnum.Refused;
+                return OutcomeOf(exception.Error);
             }
         }
 

@@ -8,14 +8,17 @@ namespace Moltaro.Lattice.Measurements.Report;
 // The report of the single-node runs: the check of the machine before each container, what each node
 // observed of its conditions, what the managed reference holds; per side and phase the total and the
 // components, the ratios against each text variant and the verdict of the memory gate; every latency run
-// by class, the early figure and the counts of all runs; the overhead of the harness; the scaling by
-// round; and the whole manifest. Bytes are written as whole numbers without separators, times in
-// microseconds with one decimal.
+// by class with the lateness of its wake-ups, which is inside each of its latencies, then the early
+// figure and the counts of all runs; the processor time of the issuing threads; the scaling by round; and
+// the whole manifest. Bytes are written as whole numbers without separators, times in microseconds with
+// one decimal.
 //
 // No measured figure of a side is printed before the managed reference has been reviewed as an honest
 // baseline: without releaseFigures the report writes "withheld" in place of every figure, the bytes, the
-// ratios, the verdict, the latencies, the counts and the scaling alike. What describes the harness and its
-// conditions is printed either way: the observed conditions, the overhead of issuing and the manifest.
+// ratios, the verdict, the latencies, the counts and the scaling alike, and of the lateness of the
+// wake-ups the count and the maximum. What describes the harness and its conditions is printed either
+// way: the observed conditions, the median and the p99 of the lateness, the processor time of issuing
+// and the manifest.
 internal static class GateReport
 {
     // What the report writes in place of a figure before the figures are released.
@@ -51,21 +54,18 @@ internal static class GateReport
 
         lines.AddRange(Verdict(results, releaseFigures));
         lines.Add("");
-        lines.Add("Early figure of the small-read gate G2, latencies in microseconds from the scheduled start:");
-
-        foreach (var latencyClass in Enum.GetValues<LatencyClassEnum>())
-        {
-            lines.AddRange(releaseFigures ? Latencies(latencyClass, results.LatencyRuns) : [$"  {latencyClass}: {Withheld}"]);
-        }
-
+        lines.Add("Early figure of the small-read gate G2, latencies in microseconds from the scheduled start. Each latency includes " +
+            "the lateness of the wake-up that issued it, which is given under the lines of each run:");
+        lines.AddRange(Runs(results.LatencyRuns, releaseFigures));
         lines.Add("  Admitted: the operations the node did not refuse. One MemoryOnly node refuses an operation only when it is made " +
             "and keeps no queue that drops one later, so every admitted operation either completed or ended uncertain.");
         lines.Add("");
-        lines.Add("Overhead of the harness inside the container, which describes the harness and not the engine:");
+        lines.Add("Overhead of the issuing threads inside the container. The lateness of the wake-ups under each run holds the wake-up " +
+            "of the harness, pauses of the runtime and the scheduling of the container; the processor time below is the harness's alone:");
 
         for (var run = 0; run < results.LatencyRuns.Count; run++)
         {
-            lines.Add(Overhead(run + 1, results.LatencyRuns[run].Overhead));
+            lines.Add(Processor(run + 1, results.LatencyRuns[run].Overhead));
         }
 
         lines.Add("");
@@ -119,7 +119,7 @@ internal static class GateReport
     private static string Observed(ObservedConditions observed) =>
         $"  {observed.Run}: {observed.Runtime}, {observed.OperatingSystem}, {observed.Processors} processors, " +
         $"memory.max {Group(observed.MemoryMax)}, memory.swap.max {Group(observed.SwapMax)}, cpu.max {Group(observed.CpuMax)}, " +
-        $"fixture digest {observed.FixtureDigest}";
+        $"fixture digest {observed.FixtureDigest}, expected {ReferenceFixture.ExpectedDigest}";
 
     private static string Group(string? value) => value ?? "not in a control group";
 
@@ -152,48 +152,79 @@ internal static class GateReport
         yield return $"  G1 {(verdict.Passed ? "passes" : "fails")}";
     }
 
-    // Every run of the class, the early figure, which is the run with the largest p99 (the first of equal
-    // ones), and the counts of all runs with the largest maximum.
-    private static IEnumerable<string> Latencies(LatencyClassEnum latencyClass, IReadOnlyList<LatencyRunResult> runs)
+    // Each run with the lines of its classes and the lateness of its wake-ups under them; then, over all
+    // runs, each class's early figure, which is the run with the largest p99 (the first of equal ones), and
+    // the counts of all runs with the largest maximum.
+    private static IEnumerable<string> Runs(IReadOnlyList<LatencyRunResult> runs, bool releaseFigures)
     {
-        yield return $"  {latencyClass}:";
-
         if (runs.Count == 0)
         {
-            yield return "    no latency run";
+            yield return "  no latency run";
             yield break;
         }
 
-        var summaries = runs.Select(run => run.Classes[latencyClass]).ToList();
-        var early = 0;
-
-        for (var run = 0; run < summaries.Count; run++)
+        for (var run = 0; run < runs.Count; run++)
         {
-            var summary = summaries[run];
+            yield return $"  Run {run + 1}:";
 
-            yield return $"    run {run + 1}: offered {summary.Offered}, admitted {summary.Admitted}, completed {summary.Completed}, " +
-                $"refused {summary.Refused}, uncertain {summary.Uncertain}; p50 {Micro(summary.P50)}, p95 {Micro(summary.P95)}, " +
-                $"p99 {Micro(summary.P99)}, max {Micro(summary.Maximum)}";
-
-            if (summary.P99 > summaries[early].P99)
+            foreach (var (latencyClass, summary) in runs[run].Classes.OrderBy(pair => pair.Key))
             {
-                early = run;
+                yield return releaseFigures
+                    ? $"    {latencyClass}: offered {summary.Offered}, admitted {summary.Admitted}, completed {summary.Completed}, " +
+                      $"refused {summary.Refused}, uncertain {summary.Uncertain}; p50 {Micro(summary.P50)}, p95 {Micro(summary.P95)}, " +
+                      $"p99 {Micro(summary.P99)}, max {Micro(summary.Maximum)}"
+                    : $"    {latencyClass}: {Withheld}";
             }
+
+            yield return "    " + Lateness(runs[run].Overhead, releaseFigures);
         }
 
-        yield return $"    early figure: run {early + 1}, the largest p99 of {summaries.Count} runs";
-        yield return $"    all runs: offered {summaries.Sum(summary => summary.Offered)}, admitted {summaries.Sum(summary => summary.Admitted)}, " +
-            $"completed {summaries.Sum(summary => summary.Completed)}, refused {summaries.Sum(summary => summary.Refused)}, " +
-            $"uncertain {summaries.Sum(summary => summary.Uncertain)}; the largest maximum {Micro(summaries.Max(summary => summary.Maximum))}";
+        yield return "  All runs:";
+
+        foreach (var latencyClass in Enum.GetValues<LatencyClassEnum>())
+        {
+            if (!releaseFigures)
+            {
+                yield return $"    {latencyClass}: {Withheld}";
+                continue;
+            }
+
+            var summaries = runs.Select(run => run.Classes[latencyClass]).ToList();
+            var early = 0;
+
+            for (var run = 1; run < summaries.Count; run++)
+            {
+                if (summaries[run].P99 > summaries[early].P99)
+                {
+                    early = run;
+                }
+            }
+
+            yield return $"    {latencyClass}: early figure: run {early + 1}, the largest p99 of {summaries.Count} runs; " +
+                $"offered {summaries.Sum(summary => summary.Offered)}, admitted {summaries.Sum(summary => summary.Admitted)}, " +
+                $"completed {summaries.Sum(summary => summary.Completed)}, refused {summaries.Sum(summary => summary.Refused)}, " +
+                $"uncertain {summaries.Sum(summary => summary.Uncertain)}; the largest maximum {Micro(summaries.Max(summary => summary.Maximum))}";
+        }
     }
 
-    private static string Overhead(int run, IssuingOverhead overhead)
+    // How late the wake-ups of a run came. The count of wake-ups and the largest lateness say something of
+    // the engine, how many operations a stream reached in time and the longest pause, so they wait for the
+    // release; the median and the p99 are printed either way.
+    private static string Lateness(IssuingOverhead overhead, bool releaseFigures)
+    {
+        var ranks = $"late by p50 {Micro(overhead.LatenessP50)}, p99 {Micro(overhead.LatenessP99)}";
+
+        return releaseFigures
+            ? $"Wake-ups: {overhead.WakeUps}, {ranks}, max {Micro(overhead.LatenessMaximum)}"
+            : $"Wake-ups: {ranks}";
+    }
+
+    private static string Processor(int run, IssuingOverhead overhead)
     {
         var share = overhead.RunTime > TimeSpan.Zero ? 100.0 * overhead.IssuingProcessorTime / overhead.RunTime : 0;
 
-        return $"  run {run}: {overhead.WakeUps} wake-ups, late by p50 {Micro(overhead.LatenessP50)}, p99 {Micro(overhead.LatenessP99)}, " +
-            $"max {Micro(overhead.LatenessMaximum)}; the issuing threads used {Seconds(overhead.IssuingProcessorTime)} s of processor " +
-            $"outside their operations over {Seconds(overhead.RunTime)} s of run, {share.ToString("0.00", CultureInfo.InvariantCulture)}% of one processor";
+        return $"  run {run}: the issuing threads used {Seconds(overhead.IssuingProcessorTime)} s of processor outside their operations " +
+            $"over {Seconds(overhead.RunTime)} s of run, {share.ToString("0.00", CultureInfo.InvariantCulture)}% of one processor";
     }
 
     // Each number of threads in the order it was first measured, with its smallest and its largest round.

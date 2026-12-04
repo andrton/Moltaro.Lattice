@@ -2,8 +2,8 @@ using Moltaro.Lattice.Measurements.Workload;
 
 namespace Moltaro.Lattice.Measurements.Report;
 
-// The latencies of a timed run, by class. An operation is counted as offered when its scheduled start
-// comes, and recorded when it ends with its outcome; its latency is the time from its scheduled start to
+// The latencies of a timed run, by class. An operation is counted as offered when its stream reaches it,
+// before the stream sleeps to its scheduled start, and recorded when it ends with its outcome; its latency is the time from its scheduled start to
 // its end, both given as times from the start of the run. A refused or uncertain operation stays in the
 // denominator of every percentile with the time it took: a slow or failed operation is never discarded.
 // An operation still in flight when the run ends is recorded by EndRun as uncertain, with the time from
@@ -12,9 +12,9 @@ namespace Moltaro.Lattice.Measurements.Report;
 // and EndRun may be called from any number of threads at once.
 internal sealed class LatencyRecorder
 {
-    // Protects the tickets in flight and the latencies of every class. Recording takes it for a few
-    // instructions, against the hundreds of microseconds an operation takes, and is never held across a
-    // wait.
+    // Protects the tickets in flight and the latencies of every class. Offering and recording take it for
+    // a few instructions, short against the interval between two operations of a stream, and it is never
+    // held across a wait or an operation.
     private readonly Lock _gate = new();
 
     // The operations in flight by ticket: the class of each, the line of its own kind for a judged read,

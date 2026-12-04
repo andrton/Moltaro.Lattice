@@ -14,10 +14,11 @@ namespace Moltaro.Lattice.Measurements.Node.Runs;
 //
 // A stream sleeps to each scheduled start on the monotonic clock (MonotonicClock), with the least timer
 // slack, and never spins, so that issuing takes no processor of the container from the engine while it
-// waits. Its own cost is
-// measured beside the figures: how late each wake-up came after its scheduled start, and the processor
-// time of the stream's thread outside its operations. The processor time of an operation is read after
-// the stream woke, so each timed latency holds the one read of that clock that precedes the operation.
+// waits. Its own cost is measured beside the figures: how late each wake-up came after its scheduled
+// start (WakeUpLateness), and the processor time of the stream's thread outside its operations. That
+// lateness is inside the latency of the operation the wake-up issued, which is timed from its scheduled
+// start. The processor time of the thread is read before the wait, so that the read is in no timed
+// latency; the processor time of the wake-up itself is then counted with the operation, not the issuing.
 //
 // The lock of the loop orders the offers, the records and the end, so that no operation is offered after
 // the end without being recorded; it is held for the few instructions of the recorder, never across an
@@ -25,10 +26,6 @@ namespace Moltaro.Lattice.Measurements.Node.Runs;
 // taken first.
 internal sealed class OpenLoop
 {
-    // The lateness of the wake-ups is counted in buckets of one microsecond up to this many; a later
-    // wake-up falls in the last bucket, and the exact maximum is kept apart.
-    private const int LatenessBuckets = 10_000;
-
     private readonly Lock _gate = new();
 
     private readonly LatencyRecorder _recorder;
@@ -39,14 +36,10 @@ internal sealed class OpenLoop
 
     private readonly TimeSpan _end;
 
-    // Under the lock: the wake-ups of every stream that has stopped, by lateness in microseconds.
-    private readonly long[] _lateness = new long[LatenessBuckets + 1];
+    // Under the lock: the wake-ups of every stream that has stopped.
+    private readonly WakeUpLateness _lateness = new();
 
     private bool _ended;
-
-    private long _wakeUps;
-
-    private long _latestWakeUp;
 
     private long _issuingNanoseconds;
 
@@ -67,9 +60,7 @@ internal sealed class OpenLoop
     // intervals, until the first one scheduled at the end or later. An operation returns how it ended.
     public void Issue(TimeSpan first, TimeSpan interval, Func<long, (LatencyClassEnum Class, ReadClassEnum? Read, Func<OperationOutcomeEnum> Operation)> next)
     {
-        var lateness = new long[LatenessBuckets + 1];
-        var wakeUps = 0L;
-        var latest = 0L;
+        var lateness = new WakeUpLateness();
         var inOperations = 0L;
         var threadStart = MonotonicClock.ThreadTime();
 
@@ -88,9 +79,8 @@ internal sealed class OpenLoop
 
             if (scheduled < _warmUp)
             {
-                Wait(scheduled);
-
                 var untimed = MonotonicClock.ThreadTime();
+                Wait(scheduled);
                 operation();
                 inOperations += MonotonicClock.ThreadTime() - untimed;
                 continue;
@@ -109,14 +99,13 @@ internal sealed class OpenLoop
                 }
             }
 
+            var before = MonotonicClock.ThreadTime();
+
             if (Wait(scheduled) is { } late)
             {
-                wakeUps++;
-                latest = Math.Max(latest, late);
-                lateness[(int)Math.Min(late / 1_000, LatenessBuckets)]++;
+                lateness.Add(late);
             }
 
-            var before = MonotonicClock.ThreadTime();
             var outcome = operation();
             var ended = Elapsed;
 
@@ -135,13 +124,7 @@ internal sealed class OpenLoop
 
         lock (_gate)
         {
-            for (var bucket = 0; bucket <= LatenessBuckets; bucket++)
-            {
-                _lateness[bucket] += lateness[bucket];
-            }
-
-            _wakeUps += wakeUps;
-            _latestWakeUp = Math.Max(_latestWakeUp, latest);
+            _lateness.Merge(lateness);
             _issuingNanoseconds += issuing;
         }
     }
@@ -166,33 +149,9 @@ internal sealed class OpenLoop
     {
         lock (_gate)
         {
-            return new IssuingOverhead(_wakeUps, Rank(50), Rank(99), TimeSpan.FromTicks(_latestWakeUp / 100),
+            return new IssuingOverhead(_lateness.Count, _lateness.Rank(50), _lateness.Rank(99), _lateness.Maximum,
                 TimeSpan.FromTicks(_issuingNanoseconds / 100), runTime);
         }
-    }
-
-    // Under the lock: the nearest rank of the lateness, to the microsecond.
-    private TimeSpan Rank(int percent)
-    {
-        if (_wakeUps == 0)
-        {
-            return TimeSpan.Zero;
-        }
-
-        var rank = (_wakeUps * percent + 99) / 100;
-        var counted = 0L;
-
-        for (var bucket = 0; bucket <= LatenessBuckets; bucket++)
-        {
-            counted += _lateness[bucket];
-
-            if (counted >= rank)
-            {
-                return TimeSpan.FromMicroseconds(bucket);
-            }
-        }
-
-        return TimeSpan.FromMicroseconds(LatenessBuckets);
     }
 
     // Sleeps until the time of the run given. Returns how late, in nanoseconds, the thread woke after it,
