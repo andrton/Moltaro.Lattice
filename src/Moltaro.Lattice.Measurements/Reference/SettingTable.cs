@@ -49,7 +49,7 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
 
         ref var row = ref _rows[slot];
 
-        _bySectionAndName.Remove((new(row.Section, row.Name), slot));
+        Removed(_bySectionAndName.Remove((new(row.Section, row.Name), slot)), "BySectionAndName");
         Fill(ref row, record);
         _bySectionAndName.Add((new(row.Section, row.Name), slot));
     }
@@ -63,7 +63,7 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
 
         ref var row = ref _rows[slot];
 
-        _bySectionAndName.Remove((new(row.Section, row.Name), slot));
+        Removed(_bySectionAndName.Remove((new(row.Section, row.Name), slot)), "BySectionAndName");
         _rows.Free(slot);
     }
 

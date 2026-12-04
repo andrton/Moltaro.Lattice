@@ -190,9 +190,9 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
 
     private void RemoveIndexes(ref UserRow<TText> row, int slot)
     {
-        _byLogin.Remove(new(row.Login));
-        _byEmail.Remove((new(row.Email), slot));
-        _byRegionAndLogin.Remove((new(row.Region, row.Login), slot));
+        Removed(_byLogin.Remove(new(row.Login)), "ByLogin");
+        Removed(_byEmail.Remove((new(row.Email), slot)), "ByEmail");
+        Removed(_byRegionAndLogin.Remove((new(row.Region, row.Login), slot)), "ByRegionAndLogin");
     }
 
     private LatticeRecord Record(int slot)

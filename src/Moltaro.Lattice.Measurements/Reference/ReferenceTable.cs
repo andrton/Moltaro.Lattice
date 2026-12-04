@@ -68,6 +68,16 @@ internal abstract class ReferenceTable<TText, TForm>(LatticeEntityType entityTyp
     protected static InvalidOperationException Refused(string reason) =>
         new($"The managed reference refuses the change: {reason}. The traces never make it refuse; the harness is at fault.");
 
+    // Requires that a removal from an index found its entry. An entry missed would stay in the index and
+    // enlarge the reference unseen, since the digest of a side covers its rows and not its indexes.
+    protected void Removed(bool removed, string index)
+    {
+        if (!removed)
+        {
+            throw Refused($"the index {index} of {EntityType.Name} has no entry for the row");
+        }
+    }
+
     // The slots of the entries of a non-unique index whose key equals the one given, in the order of the
     // index.
     protected static IEnumerable<int> Matching<TKey>(RankedSet<(TKey Key, int Slot)> index, TKey key)

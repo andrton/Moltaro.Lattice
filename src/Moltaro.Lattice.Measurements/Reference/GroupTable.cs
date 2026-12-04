@@ -48,7 +48,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
 
         ref var row = ref _rows[slot];
 
-        _byName.Remove((new(row.Name), slot));
+        Removed(_byName.Remove((new(row.Name), slot)), "ByName");
         Fill(ref row, record);
         _byName.Add((new(row.Name), slot));
     }
@@ -60,7 +60,7 @@ internal sealed class GroupTable<TText, TForm>(LatticeEntityType entityType, Tex
             throw Refused($"no group {key}");
         }
 
-        _byName.Remove((new(_rows[slot].Name), slot));
+        Removed(_byName.Remove((new(_rows[slot].Name), slot)), "ByName");
         _rows.Free(slot);
     }
 

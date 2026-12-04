@@ -56,7 +56,7 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
             throw Refused($"another role holds the Name {record["Name"]}");
         }
 
-        _byName.Remove(new(row.Name));
+        Removed(_byName.Remove(new(row.Name)), "ByName");
         Fill(ref row, record);
         _byName.Add(new(row.Name), slot);
     }
@@ -68,7 +68,7 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
             throw Refused($"no role {key}");
         }
 
-        _byName.Remove(new(_rows[slot].Name));
+        Removed(_byName.Remove(new(_rows[slot].Name)), "ByName");
         _rows.Free(slot);
     }
 
