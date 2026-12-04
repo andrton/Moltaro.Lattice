@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Measurements.Manifests;
+using Moltaro.Lattice.Measurements.Node;
 using Moltaro.Lattice.Measurements.Scenarios.Children;
 using Moltaro.Lattice.Measurements.Scenarios.Collections;
 using Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
@@ -21,6 +22,14 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 // .local/measurements in the current directory: from src, that is src/.local, which Git ignores,
 // because raw output is never committed. Exit code 0 is a completed run, 2 a command line it does
 // not understand.
+//
+// The single-node runs of the gates have a command of their own, which drives containers from the host
+// (NodeDriver) and writes under .local/node:
+//
+//   dotnet run -c Release --project Moltaro.Lattice.Measurements -- single-node <gate|smoke> <manifest> [--release-figures]
+//
+// Their memory figures and latencies are printed as withheld unless --release-figures is given to a gate
+// run. Inside a container the program runs as a node (NodeProgram).
 const string Usage = "Usage: Moltaro.Lattice.Measurements <scenario> <manifest>";
 
 // A child in a process of its own, which the scenario following-children starts (RemoteChild).
@@ -34,6 +43,48 @@ if (args is [RemoteChild.Mode, var masterUri])
 if (args is [RemoteForwarder.Mode, var forwardTo, var writes])
 {
     return RemoteForwarder.Serve(new Uri(forwardTo), int.Parse(writes, CultureInfo.InvariantCulture));
+}
+
+// A node of the single-node runs, in its container.
+if (args is [NodeProgram.Mode, .. var nodeArguments])
+{
+    return await NodeProgram.RunAsync(nodeArguments);
+}
+
+if (args is ["single-node", var runKind, var runManifest, .. var runFlags])
+{
+    NodeRunKindEnum? kind = runKind switch
+    {
+        "gate" => NodeRunKindEnum.Gate,
+        "smoke" => NodeRunKindEnum.Smoke,
+        _ => null,
+    };
+    var single = RunManifest.Find(runManifest);
+
+    if (kind is null || single is null || runFlags is not ([] or ["--release-figures"]))
+    {
+        return Refuse($"Usage: Moltaro.Lattice.Measurements single-node <gate|smoke> <manifest> [--release-figures]. Manifests: {string.Join(", ", RunManifest.Available())}.");
+    }
+
+    if (NodeDriver.Refusal(single, kind.Value) is { } refusal)
+    {
+        return Refuse(refusal);
+    }
+
+    using var stop = new CancellationTokenSource();
+
+    Console.CancelKeyPress += (_, press) =>
+    {
+        press.Cancel = true;
+        stop.Cancel();
+    };
+
+    foreach (var line in await NodeDriver.RunAsync(single, kind.Value, runFlags is ["--release-figures"], stop.Token))
+    {
+        Console.WriteLine(line);
+    }
+
+    return 0;
 }
 
 if (args.Length < 2)

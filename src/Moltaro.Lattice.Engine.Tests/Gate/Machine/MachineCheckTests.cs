@@ -21,7 +21,7 @@ public sealed class MachineCheckTests
     // A margin of 3 GiB, a window of 40 samples half a second apart, each under 25% of the machine.
     private static readonly MachineThresholds Thresholds = new(3 * GiB, TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(500), 0.25);
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_quiet_machine_with_enough_free_memory_and_no_foreign_container_is_admitted()
     {
         var verdict = MachineCheck.Decide(Quiet(), Thresholds, Limits);
@@ -30,7 +30,7 @@ public sealed class MachineCheckTests
         Assert.Empty(verdict.Refusals);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Free_memory_that_exactly_covers_the_limits_and_the_margin_is_enough()
     {
         var readings = Quiet() with { HostAvailableBytes = Limits + Thresholds.MemoryMarginBytes, VirtualMachineAvailableBytes = Limits + Thresholds.MemoryMarginBytes };
@@ -38,7 +38,7 @@ public sealed class MachineCheckTests
         Assert.True(MachineCheck.Decide(readings, Thresholds, Limits).Admitted);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Too_little_free_memory_on_the_host_is_refused()
     {
         var readings = Quiet() with { HostAvailableBytes = Limits + Thresholds.MemoryMarginBytes - 1 };
@@ -46,7 +46,7 @@ public sealed class MachineCheckTests
         AssertRefused(MachineCheck.Decide(readings, Thresholds, Limits), MachineRefusalEnum.HostMemory);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Too_little_free_memory_in_the_virtual_machine_of_the_containers_is_refused()
     {
         var readings = Quiet() with { VirtualMachineAvailableBytes = Limits + Thresholds.MemoryMarginBytes - 1 };
@@ -54,7 +54,7 @@ public sealed class MachineCheckTests
         AssertRefused(MachineCheck.Decide(readings, Thresholds, Limits), MachineRefusalEnum.VirtualMachineMemory);
     }
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData(0)]
     [InlineData(17)]
     [InlineData(Samples - 1)]
@@ -66,7 +66,7 @@ public sealed class MachineCheckTests
         AssertRefused(MachineCheck.Decide(Quiet() with { ProcessorUtilization = samples }, Thresholds, Limits), MachineRefusalEnum.Processor);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_sample_just_under_the_threshold_is_admitted()
     {
         var readings = Quiet() with { ProcessorUtilization = Enumerable.Repeat(0.2499, Samples).ToArray() };
@@ -74,7 +74,7 @@ public sealed class MachineCheckTests
         Assert.True(MachineCheck.Decide(readings, Thresholds, Limits).Admitted);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Samples_that_do_not_cover_the_quiet_window_are_refused()
     {
         var readings = Quiet() with { ProcessorUtilization = Enumerable.Repeat(0.03, Samples - 1).ToArray() };
@@ -82,7 +82,7 @@ public sealed class MachineCheckTests
         AssertRefused(MachineCheck.Decide(readings, Thresholds, Limits), MachineRefusalEnum.Processor);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_running_container_that_the_run_did_not_start_is_refused()
     {
         var readings = Quiet() with { ForeignContainers = ["postgres-left-running"] };
@@ -93,7 +93,7 @@ public sealed class MachineCheckTests
         Assert.Contains("postgres-left-running", verdict.Refusals.Single().Reason, StringComparison.Ordinal);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_reason_to_refuse_is_reported_not_only_the_first()
     {
         var readings = new MachineReadings(6 * GiB, 6 * GiB, [0.9], ["other"]);

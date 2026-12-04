@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Report;
 // Synthetic results (SyntheticResults); nothing is measured here.
 public sealed class GateReportTests
 {
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Without_release_the_report_prints_withheld_and_no_figure()
     {
         var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: false));
@@ -17,7 +17,7 @@ public sealed class GateReportTests
         Assert.All(SyntheticResults.Printed, figure => Assert.DoesNotContain(figure, report, StringComparison.Ordinal));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Released_the_report_prints_every_figure_with_the_image_and_the_manifest()
     {
         var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: true));

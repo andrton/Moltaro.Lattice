@@ -16,7 +16,7 @@ public sealed class WriteTraceTests
     // would meet the users the cycle assigns; and one cycle far into a long run.
     public static TheoryData<long> Cycles => new(0L, 1L, 1_249L, 1_250L, 2_438L, 2_439L, 2_440L, 2_499L, 2_500L, 1_000_003L);
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [MemberData(nameof(Cycles))]
     public void One_cycle_is_50_logical_root_changes_in_49_calls(long cycle)
     {
@@ -54,14 +54,14 @@ public sealed class WriteTraceTests
         Assert.Equal(WriteTrace.ChangesPerCycle, calls.Sum(call => call.Changes.Count));
     }
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [MemberData(nameof(Cycles))]
     public void No_cycle_changes_one_root_twice_so_its_calls_can_run_in_any_order(long cycle)
     {
         AssertDistinct(Trace(), cycle);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void No_cycle_of_a_whole_pass_of_the_longest_walk_changes_one_root_twice()
     {
         var trace = Trace();
@@ -73,7 +73,7 @@ public sealed class WriteTraceTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_change_of_the_trace_changes_what_the_root_held_when_it_runs_from_the_fixture()
     {
         var trace = Trace();
@@ -90,7 +90,7 @@ public sealed class WriteTraceTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Each_walk_writes_another_value_on_its_next_pass_and_the_first_again_on_the_pass_after()
     {
         var trace = Trace();

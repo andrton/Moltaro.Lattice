@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Node;
 // (SyntheticResults); nothing is measured here.
 public sealed class NodeReportTests
 {
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void A_smoke_run_prints_no_figure_of_the_gates(bool releaseFigures)
@@ -18,7 +18,7 @@ public sealed class NodeReportTests
         Assert.All(SyntheticResults.Printed, figure => Assert.DoesNotContain(figure, report, StringComparison.Ordinal));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_gate_run_prints_its_figures_only_when_they_were_released()
     {
         var withheld = string.Join(Environment.NewLine, NodeDriver.Report(SyntheticResults.Of(), NodeRunKindEnum.Gate, releaseFigures: false));

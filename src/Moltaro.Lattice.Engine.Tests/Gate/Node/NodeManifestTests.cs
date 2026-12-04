@@ -18,7 +18,7 @@ public sealed class NodeManifestTests
 
     private const string Approval = "approved for this test";
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData(nameof(NodeRunKindEnum.Gate))]
     [InlineData(nameof(NodeRunKindEnum.Smoke))]
     public void A_run_is_refused_under_a_manifest_without_the_limits_of_the_container(string kind)
@@ -32,7 +32,7 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, Enum.Parse<NodeRunKindEnum>(kind)));
     }
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData("Cpus")]
     [InlineData("MemoryBytes")]
     public void A_gate_run_is_refused_under_a_manifest_that_lacks_one_limit(string limit)
@@ -46,7 +46,7 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
     }
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData("MachineCheck")]
     [InlineData("Load")]
     [InlineData("Runs")]
@@ -63,7 +63,7 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_smoke_run_needs_the_limits_and_nothing_else_of_the_manifest()
     {
         var manifest = Edited(json =>
@@ -75,7 +75,7 @@ public sealed class NodeManifestTests
         Assert.Null(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_gate_run_is_refused_under_a_manifest_of_the_development_runs()
     {
         var manifest = RunManifest.Find("development-5")!;
@@ -84,7 +84,7 @@ public sealed class NodeManifestTests
         Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Smoke));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_gate_run_is_refused_until_the_manifest_records_the_owners_approval()
     {
         var unapproved = Edited(json => json["Approved"] = null);
@@ -95,7 +95,7 @@ public sealed class NodeManifestTests
         Assert.Null(NodeDriver.Refusal(approved, NodeRunKindEnum.Gate));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_committed_manifest_states_the_virtual_machine_the_limits_the_thresholds_and_the_load_of_decision_O11()
     {
         var settings = NodeSettings.Read(RunManifest.Find(SingleNode)!, out var missing);
@@ -126,7 +126,7 @@ public sealed class NodeManifestTests
         Assert.Equal([1, 2, 4, 8], settings.ScalingThreads);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_driver_builds_the_limits_of_a_container_from_the_manifest()
     {
         var manifest = Edited(json =>

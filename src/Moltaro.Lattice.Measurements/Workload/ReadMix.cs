@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Measurements.Fixture;
+
 namespace Moltaro.Lattice.Measurements.Workload;
 
 // The read mix of the reference fixture (docs/design/milestone-1-engine-contract.md, "Reproducible first
@@ -33,14 +35,145 @@ internal static class ReadMix
     // The Limit of a range read.
     public const int RangeLimit = 20;
 
+    // The stream of views draws from a generator of its own, so that it never repeats the draws of the
+    // mix of the same seed.
+    private const ulong ViewStream = 0x5649_4557_5300_0000UL;
+
+    // The type mix within a class, in percent; the shares of one class add up to 100.
+    private static readonly (string EntityType, int Percent)[] TypeMix = [("User", 80), ("Setting", 10), ("Group", 5), ("Role", 5)];
+
     // The read mix from the seed: an endless sequence, block after block; the same sequence for the same
     // seed on every run.
-    public static IEnumerable<ReadRequest> Generate(ulong seed) =>
-        throw new NotSupportedException("The read mix is not built yet.");
+    public static IEnumerable<ReadRequest> Generate(ulong seed)
+    {
+        var values = FixtureIndexValues.Of;
+        var random = new FixtureRandom(seed);
+        var slots = Slots();
+
+        while (true)
+        {
+            Shuffle(slots, random);
+
+            foreach (var (readClass, entityType, missing, index) in slots)
+            {
+                yield return readClass switch
+                {
+                    ReadClassEnum.Identifier => Identifier(entityType, missing, random),
+                    ReadClassEnum.ExactIndex => Exact(entityType, index, values, random),
+                    _ => Range(entityType, values, random),
+                };
+            }
+        }
+    }
 
     // The stream of reads through protected views from the seed: an endless sequence of reads of users
     // by an identifier that exists, each viewing the Login, the Region and the first of the Groups; the
     // same sequence for the same seed on every run.
-    public static IEnumerable<ReadRequest> Views(ulong seed) =>
-        throw new NotSupportedException("The stream of views is not built yet.");
+    public static IEnumerable<ReadRequest> Views(ulong seed)
+    {
+        var random = new FixtureRandom(seed ^ ViewStream);
+
+        while (true)
+        {
+            yield return new ReadRequest(ReadClassEnum.View, "User", (long)random.Below(FixtureRecords.Users) + 1, null, null, null, null, false);
+        }
+    }
+
+    // The reads of one block before the shuffle: each class split by the type mix, the missing keys
+    // among the reads by identifier of each type, and the exact lookups of users split between their two
+    // indexes.
+    private static List<(ReadClassEnum Class, string EntityType, bool Missing, string? Index)> Slots()
+    {
+        var slots = new List<(ReadClassEnum, string, bool, string?)>(BlockLength);
+
+        foreach (var (entityType, percent) in TypeMix)
+        {
+            var identifiers = 1_600 * percent / 100;
+            var missing = 80 * percent / 100;
+            var exact = 300 * percent / 100;
+            var ranges = 100 * percent / 100;
+
+            for (var read = 0; read < identifiers; read++)
+            {
+                slots.Add((ReadClassEnum.Identifier, entityType, read < missing, null));
+            }
+
+            for (var read = 0; read < exact; read++)
+            {
+                var index = entityType switch
+                {
+                    "User" => read % 2 == 0 ? "ByLogin" : "ByEmail",
+                    "Setting" => "BySectionAndName",
+                    _ => "ByName",
+                };
+
+                slots.Add((ReadClassEnum.ExactIndex, entityType, false, index));
+            }
+
+            for (var read = 0; read < ranges; read++)
+            {
+                slots.Add((ReadClassEnum.Range, entityType, false, null));
+            }
+        }
+
+        return slots;
+    }
+
+    // Fisher-Yates, from the generator of the mix.
+    private static void Shuffle<T>(List<T> items, FixtureRandom random)
+    {
+        for (var last = items.Count - 1; last > 0; last--)
+        {
+            var other = random.Below(last + 1);
+            (items[last], items[other]) = (items[other], items[last]);
+        }
+    }
+
+    private static ReadRequest Identifier(string entityType, bool missing, FixtureRandom random)
+    {
+        var count = Count(entityType);
+
+        // A missing key is past the last identity of its type, within as many identities again.
+        var number = (long)random.Below(count) + 1 + (missing ? count : 0);
+        object key = entityType == "Setting" ? FixtureIndexValues.SettingKey(number) : number;
+
+        return new ReadRequest(ReadClassEnum.Identifier, entityType, key, null, null, null, null, missing);
+    }
+
+    private static ReadRequest Exact(string entityType, string? index, FixtureIndexValues values, FixtureRandom random)
+    {
+        long number = random.Below(Count(entityType)) + 1;
+
+        var (first, second) = (entityType, index) switch
+        {
+            ("User", "ByLogin") => (FixtureIndexValues.Login(number), null),
+            ("User", _) => (FixtureIndexValues.Email(number), null),
+            ("Group", _) => (FixtureIndexValues.GroupName(number), null),
+            ("Role", _) => (FixtureIndexValues.RoleName(number), (string?)null),
+            _ => (values.Section(number), FixtureIndexValues.SettingName(number)),
+        };
+
+        return new ReadRequest(ReadClassEnum.ExactIndex, entityType, null, index, first, second, null, false);
+    }
+
+    private static ReadRequest Range(string entityType, FixtureIndexValues values, FixtureRandom random)
+    {
+        long number = random.Below(Count(entityType)) + 1;
+
+        return entityType switch
+        {
+            "User" => new ReadRequest(ReadClassEnum.Range, entityType, null, "ByRegionAndLogin", values.Region(number), null, FixtureIndexValues.Login(number), false),
+            "Setting" => new ReadRequest(ReadClassEnum.Range, entityType, null, "BySectionAndName", values.Section(number), null, null, false),
+            "Group" => new ReadRequest(ReadClassEnum.Range, entityType, null, "ByName", null, null, FixtureIndexValues.GroupName(number), false),
+            _ => new ReadRequest(ReadClassEnum.Range, entityType, null, "ByName", null, null, FixtureIndexValues.RoleName(number), false),
+        };
+    }
+
+    private static int Count(string entityType) => entityType switch
+    {
+        "User" => FixtureRecords.Users,
+        "Group" => FixtureRecords.Groups,
+        "Role" => FixtureRecords.Roles,
+        _ => FixtureRecords.Settings,
+    };
 }

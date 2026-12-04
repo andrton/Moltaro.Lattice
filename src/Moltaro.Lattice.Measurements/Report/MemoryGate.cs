@@ -15,6 +15,35 @@ internal static class MemoryGate
     // The verdict of the footprints given, which hold every run of the sides engine, String and Utf8 at
     // both phases: four ratios, the phases in order and String before Utf8 in each. Footprints without one
     // of the three sides at one of the phases are refused with ArgumentException.
-    public static MemoryVerdict Decide(IReadOnlyList<SideFootprint> footprints) =>
-        throw new NotSupportedException("The verdict of the memory gate is not built yet.");
+    public static MemoryVerdict Decide(IReadOnlyList<SideFootprint> footprints)
+    {
+        ArgumentNullException.ThrowIfNull(footprints);
+
+        var ratios = new List<MemoryRatio>();
+
+        foreach (var phase in Enum.GetValues<FootprintPhaseEnum>())
+        {
+            var engine = Totals(footprints, Engine, phase).Max();
+
+            foreach (var reference in References)
+            {
+                ratios.Add(new MemoryRatio(phase, reference, engine, Totals(footprints, reference, phase).Min()));
+            }
+        }
+
+        return new MemoryVerdict(ratios);
+    }
+
+    // The side of the engine and the variants of the reference, by the names of their sides.
+    private const string Engine = "engine";
+
+    private static readonly string[] References = ["String", "Utf8"];
+
+    // The totals of every run of the side at the phase; refused when there is none.
+    private static List<long> Totals(IReadOnlyList<SideFootprint> footprints, string side, FootprintPhaseEnum phase)
+    {
+        var totals = footprints.Where(footprint => footprint.Side == side && footprint.Phase == phase).Select(footprint => footprint.TotalBytes).ToList();
+
+        return totals.Count > 0 ? totals : throw new ArgumentException($"The footprints hold no run of {side} {phase}.", nameof(footprints));
+    }
 }

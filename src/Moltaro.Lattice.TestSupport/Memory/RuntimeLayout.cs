@@ -34,5 +34,9 @@ internal static class RuntimeLayout
         return Align(2L * IntPtr.Size + fields);
     }
 
+    // A string is an object header and a method table, its length of 4 bytes and its characters of 2
+    // bytes each with a terminating one, rounded up to 8 bytes.
+    public static long StringBytes(int length) => Align(2L * IntPtr.Size + sizeof(int) + 2L * (length + 1));
+
     private static long Align(long bytes) => (bytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
 }

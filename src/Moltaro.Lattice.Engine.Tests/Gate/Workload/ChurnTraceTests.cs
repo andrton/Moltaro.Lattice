@@ -22,7 +22,7 @@ public sealed class ChurnTraceTests
 
     private static readonly Lazy<Walk> Walked = new(() => WalkTrace());
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_churn_trace_ends_at_the_logical_state_of_the_loaded_fixture()
     {
         var walk = Walked.Value;
@@ -35,7 +35,7 @@ public sealed class ChurnTraceTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_churn_trace_rewrites_every_root_of_every_type_with_other_values()
     {
         var walk = Walked.Value;
@@ -46,7 +46,7 @@ public sealed class ChurnTraceTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_churn_trace_deletes_and_recreates_every_tenth_root_of_every_type_with_its_fixture_values()
     {
         var walk = Walked.Value;
@@ -65,7 +65,7 @@ public sealed class ChurnTraceTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_churn_trace_moves_every_Dictionary_value_to_another_value_of_its_set()
     {
         var walk = Walked.Value;
@@ -75,13 +75,13 @@ public sealed class ChurnTraceTests
         Assert.Equal(FixtureForms.Counts["Role"], walk.MovedPermissions);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_churn_trace_is_the_same_on_every_run()
     {
         Assert.Equal(Walked.Value.TraceDigest, WalkTrace().TraceDigest);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_whole_trace_is_its_first_pass_Away_and_then_Return()
     {
         var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
@@ -89,7 +89,7 @@ public sealed class ChurnTraceTests
         Assert.Equal(Walked.Value.TraceDigest, TraceDigest(RoundTripChurn.Away(schema, records).Concat(RoundTripChurn.Return(schema, records))));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Away_saves_the_moved_form_of_every_root_in_the_order_of_the_fixture()
     {
         var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
@@ -109,7 +109,7 @@ public sealed class ChurnTraceTests
         Assert.Equal(records.Count, count);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_moved_form_keeps_the_key_and_gives_every_indexed_text_a_value_no_root_of_the_fixture_holds()
     {
         var fixture = FixtureValues.Of;

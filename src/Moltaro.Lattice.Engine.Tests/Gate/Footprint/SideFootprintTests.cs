@@ -19,7 +19,7 @@ public sealed class SideFootprintTests
         [FootprintComponentEnum.Reserve] = 10,
     };
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_total_is_the_managed_and_the_native_bytes_and_the_components_add_up_to_it()
     {
         var footprint = SideFootprint.Of("engine", FootprintPhaseEnum.AfterChurn, 400, 600, Attributed);
@@ -30,7 +30,7 @@ public sealed class SideFootprintTests
         Assert.Equal(footprint.TotalBytes, footprint.Components.Sum(component => component.Bytes));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_component_is_named_once_in_order_and_what_the_attribution_leaves_is_other_managed()
     {
         var footprint = SideFootprint.Of("String", FootprintPhaseEnum.AfterLoad, 1_000, 0, Attributed);
@@ -40,7 +40,7 @@ public sealed class SideFootprintTests
         Assert.Equal(500, footprint.Components.Single(component => component.Kind == FootprintComponentEnum.Data).Bytes);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_kind_the_attribution_leaves_out_is_zero()
     {
         var footprint = SideFootprint.Of("Utf8", FootprintPhaseEnum.AfterLoad, 100, 0, new Dictionary<FootprintComponentEnum, long> { [FootprintComponentEnum.Data] = 100 });
@@ -50,13 +50,13 @@ public sealed class SideFootprintTests
         Assert.Equal(100, footprint.TotalBytes);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void An_attribution_beyond_the_measured_total_is_refused()
     {
         Assert.Throws<ArgumentException>(() => SideFootprint.Of("engine", FootprintPhaseEnum.AfterLoad, 300, 499, Attributed));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void An_attribution_that_names_other_managed_itself_is_refused()
     {
         var attributed = new Dictionary<FootprintComponentEnum, long> { [FootprintComponentEnum.OtherManaged] = 1 };

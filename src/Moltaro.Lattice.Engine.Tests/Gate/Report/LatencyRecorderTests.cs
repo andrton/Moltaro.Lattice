@@ -14,7 +14,7 @@ public sealed class LatencyRecorderTests
 {
     private static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(1);
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData(nameof(ReadClassEnum.Identifier), nameof(LatencyClassEnum.JudgedReads))]
     [InlineData(nameof(ReadClassEnum.ExactIndex), nameof(LatencyClassEnum.JudgedReads))]
     [InlineData(nameof(ReadClassEnum.Range), nameof(LatencyClassEnum.RangeReads))]
@@ -24,7 +24,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(Enum.Parse<LatencyClassEnum>(reported), LatencyRecorder.ClassOf(Enum.Parse<ReadClassEnum>(read)));
     }
 
-    [Theory(Skip = GateHarness.NotBuilt)]
+    [Theory]
     [InlineData(nameof(WriteCallKindEnum.UserAssignment), nameof(LatencyClassEnum.SingleRootWrites))]
     [InlineData(nameof(WriteCallKindEnum.SettingSave), nameof(LatencyClassEnum.SingleRootWrites))]
     [InlineData(nameof(WriteCallKindEnum.UserGroupBatch), nameof(LatencyClassEnum.Batches))]
@@ -33,7 +33,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(Enum.Parse<LatencyClassEnum>(reported), LatencyRecorder.ClassOf(Enum.Parse<WriteCallKindEnum>(call)));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Slow_and_failed_operations_stay_in_the_denominator_of_every_percentile()
     {
         var recorder = new LatencyRecorder();
@@ -51,7 +51,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal((100L, 98L, 1L, 1L), (summary.Offered, summary.Completed, summary.Refused, summary.Uncertain));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_percentile_is_the_nearest_rank_of_the_recorded_latencies()
     {
         var recorder = new LatencyRecorder();
@@ -69,7 +69,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(TimeSpan.FromMilliseconds(200), summary.Maximum);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_classes_are_never_mixed()
     {
         var recorder = new LatencyRecorder();
@@ -85,7 +85,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(TimeSpan.Zero, recorder.Summary(LatencyClassEnum.ViewReads).Maximum);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void An_offered_operation_that_never_ended_is_counted_as_offered_and_not_as_completed()
     {
         var recorder = new LatencyRecorder();
@@ -98,7 +98,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(1, summary.Completed);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void An_operation_in_flight_at_the_end_of_the_run_is_uncertain_and_stays_in_the_denominator()
     {
         var recorder = new LatencyRecorder();
@@ -116,7 +116,7 @@ public sealed class LatencyRecorderTests
         Assert.Equal(0, recorder.Summary(LatencyClassEnum.JudgedReads).Offered);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task Operations_recorded_by_many_threads_at_once_are_all_counted()
     {
         var recorder = new LatencyRecorder();

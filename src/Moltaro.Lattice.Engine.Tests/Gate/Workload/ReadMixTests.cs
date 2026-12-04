@@ -15,7 +15,7 @@ public sealed class ReadMixTests
     // The type mix within one class of a block: the entity type and its share in percent.
     private static readonly (string EntityType, int Percent)[] TypeMix = [("User", 80), ("Setting", 10), ("Group", 5), ("Role", 5)];
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_block_of_the_mix_holds_80_percent_reads_by_identifier_15_percent_exact_lookups_and_5_percent_ranges()
     {
         foreach (var block in BlocksOf(GateHarness.Seed))
@@ -27,7 +27,7 @@ public sealed class ReadMixTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_fixed_5_percent_of_the_reads_by_identifier_name_a_key_the_fixture_does_not_have()
     {
         var fixture = FixtureValues.Of;
@@ -47,7 +47,7 @@ public sealed class ReadMixTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void Every_class_addresses_80_percent_users_10_percent_settings_5_percent_groups_and_5_percent_roles()
     {
         foreach (var block in BlocksOf(GateHarness.Seed))
@@ -68,7 +68,7 @@ public sealed class ReadMixTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void An_exact_lookup_names_every_field_of_a_declared_index_with_values_the_fixture_holds()
     {
         var fixture = FixtureValues.Of;
@@ -103,7 +103,7 @@ public sealed class ReadMixTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void A_range_read_has_Limit_20_and_starts_at_a_leading_key_or_a_bound_the_fixture_holds()
     {
         var fixture = FixtureValues.Of;
@@ -130,7 +130,7 @@ public sealed class ReadMixTests
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_same_seed_gives_the_same_mix_and_another_seed_another()
     {
         var first = ReadMix.Generate(GateHarness.Seed).Take(ReadMix.BlockLength).ToList();
@@ -141,7 +141,7 @@ public sealed class ReadMixTests
         Assert.NotEqual(first, other);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public void The_stream_of_views_reads_users_that_exist_the_same_for_the_same_seed()
     {
         var fixture = FixtureValues.Of;

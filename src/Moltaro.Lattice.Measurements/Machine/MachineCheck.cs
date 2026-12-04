@@ -13,6 +13,46 @@ internal static class MachineCheck
     // to the bytes given; none when the machine admits the run. Free memory has to reach the limits and the
     // margin on the host and in the virtual machine alike. The processor needs at least as many samples as
     // the window holds intervals, each under the threshold.
-    public static MachineVerdict Decide(MachineReadings readings, MachineThresholds thresholds, long limitsBytes) =>
-        throw new NotSupportedException("The check of the machine is not built yet.");
+    public static MachineVerdict Decide(MachineReadings readings, MachineThresholds thresholds, long limitsBytes)
+    {
+        ArgumentNullException.ThrowIfNull(readings);
+        ArgumentNullException.ThrowIfNull(thresholds);
+
+        var refusals = new List<MachineRefusal>();
+        var required = limitsBytes + thresholds.MemoryMarginBytes;
+
+        if (readings.HostAvailableBytes < required)
+        {
+            refusals.Add(new MachineRefusal(MachineRefusalEnum.HostMemory,
+                $"the host has {readings.HostAvailableBytes} bytes free, the limits and the margin need {required}"));
+        }
+
+        if (readings.VirtualMachineAvailableBytes < required)
+        {
+            refusals.Add(new MachineRefusal(MachineRefusalEnum.VirtualMachineMemory,
+                $"the virtual machine has {readings.VirtualMachineAvailableBytes} bytes available, the limits and the margin need {required}"));
+        }
+
+        var samples = (int)(thresholds.QuietWindow.Ticks / thresholds.SampleInterval.Ticks);
+        var busy = readings.ProcessorUtilization.Count(utilization => utilization >= thresholds.MostProcessorUtilization);
+
+        if (readings.ProcessorUtilization.Count < samples)
+        {
+            refusals.Add(new MachineRefusal(MachineRefusalEnum.Processor,
+                $"{readings.ProcessorUtilization.Count} samples of the processor do not cover the quiet window of {samples}"));
+        }
+        else if (busy > 0)
+        {
+            refusals.Add(new MachineRefusal(MachineRefusalEnum.Processor,
+                $"{busy} of {readings.ProcessorUtilization.Count} samples of the processor reach {thresholds.MostProcessorUtilization:P0}, at most {readings.ProcessorUtilization.Max():P1}"));
+        }
+
+        if (readings.ForeignContainers.Count > 0)
+        {
+            refusals.Add(new MachineRefusal(MachineRefusalEnum.ForeignContainer,
+                $"containers this run did not start are running: {string.Join(", ", readings.ForeignContainers)}"));
+        }
+
+        return new MachineVerdict(refusals);
+    }
 }

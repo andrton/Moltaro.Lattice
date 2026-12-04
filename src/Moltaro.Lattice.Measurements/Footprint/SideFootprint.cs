@@ -34,6 +34,30 @@ internal sealed class SideFootprint
     // total. An attribution that exceeds the total, or that names OtherManaged itself, is refused with
     // ArgumentException: the measurement and the attribution disagree.
     public static SideFootprint Of(string side, FootprintPhaseEnum phase, long managedRetainedBytes, long nativeGrantedBytes,
-        IReadOnlyDictionary<FootprintComponentEnum, long> attributed) =>
-        throw new NotSupportedException("The footprint is not built yet.");
+        IReadOnlyDictionary<FootprintComponentEnum, long> attributed)
+    {
+        ArgumentNullException.ThrowIfNull(side);
+        ArgumentNullException.ThrowIfNull(attributed);
+        ArgumentOutOfRangeException.ThrowIfNegative(managedRetainedBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(nativeGrantedBytes);
+
+        if (attributed.ContainsKey(FootprintComponentEnum.OtherManaged))
+        {
+            throw new ArgumentException("OtherManaged is what the attribution does not reach; an attribution does not name it.", nameof(attributed));
+        }
+
+        var total = managedRetainedBytes + nativeGrantedBytes;
+        var reached = attributed.Values.Sum();
+
+        if (attributed.Values.Any(bytes => bytes < 0) || reached > total)
+        {
+            throw new ArgumentException($"The attribution of {side} reaches {reached} bytes, beyond the measured {total}: the measurement and the attribution disagree.", nameof(attributed));
+        }
+
+        var components = Enum.GetValues<FootprintComponentEnum>()
+            .Select(kind => new FootprintComponent(kind, kind == FootprintComponentEnum.OtherManaged ? total - reached : attributed.GetValueOrDefault(kind)))
+            .ToList();
+
+        return new SideFootprint(side, phase, managedRetainedBytes, nativeGrantedBytes, components);
+    }
 }

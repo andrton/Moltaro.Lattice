@@ -46,11 +46,14 @@
     "WarmUpSeconds": 120,
     "DurationSeconds": 600,
     "ScalingThreads": [ 1, 2, 4, 8 ],
+    "ScalingWarmUpSeconds": 10,
+    "ScalingSeconds": 30,
     "Statement": "The read mix is offered open-loop at 10,000 reads a second by 4 reader threads together, 2,500 each, every read timed from its scheduled start. The views are a stream of their own at 1,000 a second on one more thread, on top of the 10,000. The write trace runs at 4 cycles a second, 200 changes, by 16 concurrent callers. Each latency run has 2 minutes of warm-up and 10 minutes of measurement."
   },
   "Runs": {
     "MemoryRuns": 3,
     "LatencyRuns": 3,
+    "ScalingRounds": 3,
     "Order": "First the memory runs: three rounds, each round the engine, then the String variant, then the Utf8 variant of the managed reference, every side in a fresh container that loads, settles and measures after load, applies the churn trace, settles and measures after churn. Then the three latency runs of the engine, one after another, each in a fresh container. Then the scaling: the read mix closed-loop at 1, 2, 4 and 8 reader threads for 30 seconds each after 10 seconds of warm-up, three rounds in rotation, in one container.",
     "Spread": "Every run is reported. For the memory gate the spread of each side and phase is its smallest and its largest total; the verdict takes the engine's largest and each variant's smallest. For the early figure of G2 each run's percentiles are reported with the smallest and the largest p99 of each class, and the early figure is the largest. For the scaling each number of threads is reported with the smallest and the largest total of its rounds.",
     "Scaling": "The scaling is judged up to 4 readers, half of the 8 CPUs of the container; 8 is reported. The check against what S08 reached compares the shape of the scaling, whether the total grows with the threads, never absolute figures across the host and the container."

@@ -18,7 +18,7 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 // These tests state correctness only; what a side holds in bytes is never asserted.
 public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<LoadedSides>
 {
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task After_load_the_engine_and_both_variants_of_the_reference_hold_exactly_the_fixture()
     {
         var states = await sides.States;
@@ -27,7 +27,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         Assert.All(states.AfterLoad.Digests, digest => Assert.Equal(FixtureDigest(), digest));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task After_the_churn_trace_the_engine_and_both_variants_of_the_reference_hold_exactly_the_fixture_again()
     {
         var states = await sides.States;
@@ -35,7 +35,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         Assert.All(states.AfterChurn.Digests, digest => Assert.Equal(FixtureDigest(), digest));
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_the_moved_state_and_after_the_write_trace_every_side_holds_one_state_other_than_the_fixture()
     {
         var states = await sides.States;
@@ -47,7 +47,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_every_point_every_side_gives_the_same_answers_to_a_seeded_sample_of_every_read_class()
     {
         var states = await sides.States;
@@ -72,7 +72,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_every_point_every_answer_finds_as_many_entities_as_the_model_of_the_fixture()
     {
         var states = await sides.States;
@@ -97,7 +97,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_the_moved_state_every_side_finds_the_moved_values_and_nothing_at_the_values_of_the_fixture()
     {
         var states = await sides.States;
@@ -121,7 +121,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         Assert.True(movedReads >= 1_000, "The moved state was read with too few moved values.");
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task Text_compares_ordinally_and_a_compound_key_by_its_parts_in_order_on_every_side()
     {
         var states = await sides.States;
@@ -143,7 +143,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         Assert.Equal(20, point.Expected[requests.IndexOf(probes.First(probe => probe.From == "GROUP-09990"))]);
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_the_points_the_gate_compares_the_native_component_of_the_engine_is_what_the_counting_allocator_granted()
     {
         var states = await sides.States;
@@ -158,7 +158,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_the_points_the_gate_compares_nothing_of_the_engine_is_retired_prepared_queued_or_pending()
     {
         var states = await sides.States;
@@ -174,7 +174,7 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
         }
     }
 
-    [Fact(Skip = GateHarness.NotBuilt)]
+    [Fact]
     public async Task At_the_points_the_gate_compares_both_variants_of_the_reference_hold_a_shared_text_as_one_instance()
     {
         var states = await sides.States;
