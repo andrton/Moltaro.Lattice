@@ -13,8 +13,9 @@ whoever plans an epic, coordinates its sprints or reviews a sprint.
 
 The coordinator picks the track for each sprint and the plan records it. When in doubt, full.
 
-Every sprint, on either track, is reviewed by an independent reviewer, and the review
-repeats after the fixes until it finds nothing that blocks; see [Review](#review).
+Every sprint, on either track, is reviewed by an independent reviewer, and its fixes are
+checked within the [limits on review](#limits-on-review-and-on-questions); see
+[Review](#review).
 
 ## Roles
 
@@ -43,8 +44,9 @@ mistakes may survive later checks.
 | Planner | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
 | Coordinator | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
 | Architect's review | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
-| Breaker | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
-| Independent reviewer of a sprint | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
+| Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
+| Independent reviewer of a sprint of the engine core | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
+| Independent reviewer of any other sprint, and of tooling such as the measurement program | Opus 5.5, high | `gpt-6.2-sol`, `high` |
 | Implementer of a critical sprint of the engine (concurrency, storage, the lifetime of memory, replication, durability) | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
 | Study before a critical sprint | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
 | Difficult performance investigation | Opus 5.5, xhigh, for read scaling only, after three or four rounds without a cause | `gpt-6.2-sol`, `ultra` |
@@ -56,7 +58,10 @@ mistakes may survive later checks.
 In Codex, set both the model ID and the effort explicitly when starting a role session
 or assigning a subagent. Claude Code sessions and agents run at most at xhigh. The
 Claude Code rows at high began as a trial with S15, part 2 of Epic 1, and became the
-standing rule after S15 to S17 (the owner, 23 November 2026). An agent that stops on a
+standing rule after S15 to S17 (the owner, 23 November 2026). The engine core is the
+work of a critical sprint: concurrency, storage, the lifetime of memory, replication,
+durability. Review outside it moved to high, and the breaker to the engine core alone,
+on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
 usage limit is not retried in a loop. The coordinator tells the owner.
 
 Claude Fable and GPT-6.2 Astra (`gpt-6.2-astra`) hold no role. Either is started only
@@ -197,7 +202,7 @@ stops and has the plan corrected before the next sprint.
    the change confirms it. A neutral control stays neutral. Until there is confirmation,
    report the observed difference and its original base and head.
 4. **Review.** The coordinator reviews, and an independent reviewer reviews; on a sprint
-   that changes behavior the breaker works beside it.
+   that changes a guarantee of the engine the breaker works beside it.
 5. **Fixes.** The implementer fixes every P1, P2 and P3 finding. The next review covers
    only what changed and what was still open. Review and fixes repeat within the
    [limits on the review of code](#limits-on-review-and-on-questions).
@@ -221,10 +226,12 @@ stops and has the plan corrected before the next sprint.
    the sprint done in the epic document. A finding is no longer open when an independent
    review found its fix sufficient, when the owner accepted it or moved it to a named
    sprint, as [Review](#review) describes, or when it is a P3 that the limits on review
-   sent elsewhere: to the refactoring backlog after the third round of code, or, for a
+   sent elsewhere: to the refactoring backlog after the check of the fixes, or, for a
    document, to the open questions. An isolated pass after a recurring failure is a
    separate observation. Closure needs a verified explanation or correction, or a
-   disposition accepted under Review. The next sprint starts, with another implementer.
+   disposition accepted under Review; a failure seen only under artificial overload is
+   recorded and placed instead, under [cost against value](#cost-against-value). The next
+   sprint starts, with another implementer.
 
 **Small changes during a sprint.** A change that comes up while a sprint is open and is
 small — an answer of the owner that touches a rule, a document, a file of the
@@ -288,12 +295,11 @@ diff, and on the full track which commits are those of step 1. Not the implement
 explanation and not the coordinator's opinion: a reviewer that is handed a conclusion
 confirms it.
 
-On every sprint of the full track that changes behavior, a second agent works beside the
-reviewer as a breaker: it writes probe tests against the guarantees the sprint states and
-reports only what fails. On a sprint that changes concurrency, storage, the lifetime of
-memory, replication or durability the brief names its targets, in order. On any other it
-takes the Acceptance of the brief as its list, within a bound the coordinator sets. A
-refactoring sprint, which changes no behavior, and the light track have no breaker.
+On every sprint that changes a guarantee of the engine — concurrency, storage, the
+lifetime of memory, replication or durability — a second agent works beside the reviewer
+as a breaker: it writes probe tests against the guarantees the sprint states and reports
+only what fails. The brief names its targets, in order. Other sprints of the full track,
+a refactoring sprint and the light track have no breaker (the owner, 4 December 2026).
 
 **What is checked:**
 
@@ -491,13 +497,15 @@ what was adapted and what was only taken as an idea.
 
 ## Limits on review and on questions
 
-Rules of the owner of 21 November 2026.
+Rules of the owner of 21 November 2026; the first was narrowed on 4 December 2026.
 
-- **Review of code has at most three rounds.** After the third, a P3 that is still open
-  causes no further round: it goes to the refactoring backlog with a place. A P1 or a P2
-  that is still open is fixed and its fix reviewed, because a wrong result is not merged;
-  the coordinator tells the owner in a few lines what did not close in three rounds, and
-  goes on.
+- **Review of code has one round, then a check of the fixes.** The check looks only at
+  the fixes and at what was still open. A P3 still open after it causes no further round:
+  it goes to the refactoring backlog with a place. A P1 or a P2 still open is fixed and
+  its fix checked again, because a wrong result is not merged; the coordinator tells the
+  owner in a few lines what did not close, and goes on. Tooling — the measurement
+  program, its harness, scripts — gets the one round, and the coordinator checks its
+  fixes.
 - **Review of a document has at most two rounds** — a plan, a brief, an internal
   contract, a protocol, any design document. Only a P1 or a P2 blocks a document. A P3
   that costs a sentence is fixed in the same pass; any other goes to the open questions.
@@ -526,6 +534,28 @@ Rules of the owner of 21 November 2026.
 - **A run the owner does not watch has its goal stated as a result,** not as an activity
   — "the codec with its tests green", not "work on the codec". Its report says how far
   from that result the run ended.
+
+## Cost against value
+
+Rules of the owner of 4 December 2026, after a sprint whose review, investigation and
+added items cost far more than they bought. Agent time is a real cost: a defect found
+early is worth it, polishing tooling and chasing noise are not.
+
+- **Whoever adds work says what it buys.** Before work is added, or a coordinator or an
+  agent is asked for more, the one who asks states what it buys against what it costs.
+- **No new work in an open sprint.** A finding that is not a defect of the sprint's own
+  work goes to the [open questions](open-questions.md) or to the brief of a later
+  sprint, unless it makes a figure of a gate wrong. A small change during a sprint, as
+  [above](#a-sprint-on-the-full-track) describes, is not new work.
+- **A failure seen only under artificial overload is recorded, not hunted.** A test that
+  fails only when the machine is loaded far beyond ordinary use is recorded with its
+  evidence and a place, and the investigation stops there. A failure on an idle machine
+  or under ordinary load is still closed with its cause.
+- **No study of measurement noise unless a target depends on it.** Bands of a percentile
+  across many conditions of the measurement machine are not measured for their own sake.
+- **Effort follows the zone.** Review outside the engine core runs at high, and the
+  breaker works only on a guarantee of the engine; see
+  [the table](#models-and-effort-by-role) and [Review](#review).
 
 ## When to stop and ask the owner
 
