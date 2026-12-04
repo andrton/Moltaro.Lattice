@@ -86,9 +86,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         var waits = RefusedWriteWait.Begins(database);
         var second = Task.Run(() => items.DeleteAsync(2L).AsTask());
 
-        await Task.WhenAny(waits, second).WaitAsync(Bound);
-        Assert.True(waits.IsCompleted, $"The second delete ended without waiting: {EndOf(second)}.");
-        Assert.False(second.IsCompleted, "The second delete ended while a read held what the first delete freed.");
+        await RefusedWriteWait.ExpectWaitingAsync(waits, second);
 
         // The read leaves, with the state it found or the absence the first delete left.
         Assert.Contains(await read.ReleaseAsync(), new long?[] { 1L, null });
@@ -112,9 +110,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         var waits = RefusedWriteWait.Begins(database);
         var second = Task.Run(() => items.DeleteAsync(2L, cancellation.Token).AsTask());
 
-        await Task.WhenAny(waits, second).WaitAsync(Bound);
-        Assert.True(waits.IsCompleted, $"The second delete ended without waiting: {EndOf(second)}.");
-        Assert.False(second.IsCompleted, "The second delete ended while a read held what the first delete freed.");
+        await RefusedWriteWait.ExpectWaitingAsync(waits, second);
 
         await cancellation.CancelAsync();
 
@@ -244,8 +240,4 @@ public sealed class DeleteWhenTheBudgetIsFullTests
 
         return update.CommitAsync().AsTask();
     }
-
-    // How a write that ended went: its exception, or the state of its task.
-    private static string EndOf(Task<LatticeWriteResult> write) =>
-        write.Exception?.GetBaseException().Message ?? write.Status.ToString();
 }
