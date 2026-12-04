@@ -3,6 +3,11 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The containers of the optimized managed reference of the measurement program, and of nothing
+         shipped: the engine and the contract keep no package. Both are under the MIT licence; as neither
+         is shipped nor copied into the repository, THIRD-PARTY-NOTICES.md carries no entry for them. -->
+    <PackageVersion Include="Arc.Collections" Version="2.2.0" />
+    <PackageVersion Include="Kaos.Collections" Version="4.1.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />

@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <!-- The measurement program of the engine: the reference fixture, the scenarios that report
-         figures and the manifests they run under; in later sprints also the managed reference, the
-         load profiles and the check of the machine. Started by hand; not a test project, and never
-         shipped. -->
+         figures and the manifests they run under, and the harness of the single-node gates: the
+         read mix and the traces, the optimized managed reference, the check of the machine and the
+         node in a container. Started by hand; not a test project, and never shipped. -->
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -15,6 +15,12 @@
     <!-- What the program shares with the tests of the engine: the size of an array and of an object
          by the layout of a 64-bit runtime (Memory.RuntimeLayout). -->
     <ProjectReference Include="..\Moltaro.Lattice.TestSupport\Moltaro.Lattice.TestSupport.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The containers of the optimized managed reference (Reference): hash maps of Arc.Collections and
+         the B+trees of Kaos.Collections. -->
+    <PackageReference Include="Arc.Collections" />
+    <PackageReference Include="Kaos.Collections" />
   </ItemGroup>
   <ItemGroup>
     <!-- The manifests are committed files that a run names; the program reads them next to itself. -->

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Hashing;
@@ -22,7 +23,7 @@ internal sealed class StandingReserveInventory
     private const string TextMetadata = "Text metadata";
     private readonly ManagedBackingSize _sizes = new();
 
-    public Snapshot Read(EngineDatabase node, ChurnLedger ledger)
+    public Snapshot Read(EngineDatabase node, CountingAllocator ledger)
     {
         Snapshot? result = null;
         bool entered = node.TryRunMaintenanceStep(parts =>
@@ -175,7 +176,7 @@ internal sealed class StandingReserveInventory
             : type.FullName!;
     }
 
-    internal sealed record Snapshot(ChurnLedger.Totals Native, ArenaCounters Arena, long EffectiveLimit, int RootCount, int LiveIndexNodes,
+    internal sealed record Snapshot(CountingAllocator.Totals Native, ArenaCounters Arena, long EffectiveLimit, int RootCount, int LiveIndexNodes,
         long StandingTarget, ulong[] Pool, Region[] Regions, IReadOnlyDictionary<string, long> ManagedBackingBytes,
         IReadOnlyDictionary<string, Backing> ManagedShape);
 

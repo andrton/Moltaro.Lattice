@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Schema;
 
@@ -45,7 +46,7 @@ internal static class BudgetChurnScenario
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var stop = deadline.Token;
         var machine = await MeasurementEnvironment.CaptureAsync(stop);
-        var ledger = new ChurnLedger();
+        var ledger = new CountingAllocator();
         var turns = new ChurnTurns();
         Task turnFile = turns.WriteAsync(Path.Combine(output, "master-turns.bin"));
         var inventory = new BudgetInventory();
@@ -243,7 +244,7 @@ internal static class BudgetChurnScenario
     }
 
     private static Replay Play(EngineDatabase node, ChurnTrace trace, BudgetChurnModel model, ChurnAudit audit,
-        BudgetInventory inventory, ChurnLedger ledger, long limit,
+        BudgetInventory inventory, CountingAllocator ledger, long limit,
         ChurnReads readers, ChurnReadBoundary boundary, long start, long interval, CancellationToken stop)
     {
         var snapshots = new List<BudgetInventory.Snapshot>();

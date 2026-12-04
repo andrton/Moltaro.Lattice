@@ -12,7 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
-    <!-- The measurement program, for the tests of its reference fixture. -->
+    <!-- The measurement program, for the tests of its reference fixture and of the harness of the memory gate. -->
     <ProjectReference Include="..\Moltaro.Lattice.Measurements\Moltaro.Lattice.Measurements.csproj" />
     <ProjectReference Include="..\Moltaro.Lattice.TestSupport\Moltaro.Lattice.TestSupport.csproj" />
   </ItemGroup>
