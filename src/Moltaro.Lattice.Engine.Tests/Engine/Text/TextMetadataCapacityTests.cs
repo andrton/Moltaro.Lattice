@@ -21,7 +21,7 @@ public sealed class TextMetadataCapacityTests
     private const long AnchorId = 1;
     private static readonly string AnchorText = new('a', 96);
 
-    [Theory(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [InlineData("Utf8", false)]
     [InlineData("Utf8", true)]
     [InlineData("Utf16", false)]
@@ -87,7 +87,7 @@ public sealed class TextMetadataCapacityTests
         }
     }
 
-    [Theory(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [MemberData(nameof(TextSchema.Encodings), MemberType = typeof(TextSchema))]
     public async Task Both_nodes_release_excess_metadata_after_the_last_reader_of_deleted_texts_leaves(string encoding)
     {

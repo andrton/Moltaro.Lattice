@@ -19,8 +19,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // first is full; the first page has no ID 0, which is no text, and its leaf is shaped by that.
 public sealed class TextLocatorTrimTests
 {
-    internal const string TrimmedAtTheNextPowerOfTwo = "A leaf is still trimmed as soon as its IDs fit a smaller power of two, not once they fall to a quarter of it.";
-
     // The IDs of the first page, 1 to 63, which the depots with the keys 1 to 63 take.
     private const int FirstPageTexts = 63;
 
@@ -35,7 +33,7 @@ public sealed class TextLocatorTrimTests
 
     private const int Rounds = 4;
 
-    [Fact(Skip = TrimmedAtTheNextPowerOfTwo)]
+    [Fact]
     public async Task Deletes_and_inserts_around_half_of_a_leaf_keep_the_same_leaf_instead_of_copying_it_back_and_forth()
     {
         await using var node = await OpenAsync();
@@ -58,7 +56,7 @@ public sealed class TextLocatorTrimTests
         }
     }
 
-    [Theory(Skip = TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [InlineData(64, 16)]
     [InlineData(32, 8)]
     [InlineData(16, 4)]
@@ -72,7 +70,7 @@ public sealed class TextLocatorTrimTests
         Assert.Equal(capacity / 2, SecondPageLeaf(node).Capacity);
     }
 
-    [Theory(Skip = TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [InlineData(64, 17)]
     [InlineData(64, 32)]
     [InlineData(32, 9)]
@@ -94,7 +92,7 @@ public sealed class TextLocatorTrimTests
 
     // Deletes that the maintenance trims after all of them took effect leave the leaf where trims of half,
     // one at each delete that brings its IDs to a quarter, would have left it.
-    [Theory(Skip = TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [InlineData(64, 3, 8)]
     [InlineData(64, 1, 2)]
     [InlineData(32, 2, 4)]

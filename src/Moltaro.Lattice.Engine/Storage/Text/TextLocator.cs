@@ -25,6 +25,12 @@ namespace Moltaro.Lattice.Storage.Text;
 // write and bounded maintenance. Giving an ID back keeps its leaf, even an emptied
 // one, because it runs where a text is freed, which allocates nothing and cannot
 // be refused; bounded maintenance trims or drops that leaf later (TrimOne).
+//
+// A leaf grows to the smallest power of two its IDs fit, and is trimmed only once
+// its IDs fall to a quarter of it, to half, as a dynamic table contracts (Cormen et
+// al., Introduction to Algorithms, section 17.4): between the two it is neither
+// grown nor trimmed, so IDs taken and given back around a power of two do not copy
+// it back and forth.
 internal sealed class TextLocator(Arena arena)
 {
     public const uint MostId = int.MaxValue;
@@ -81,7 +87,7 @@ internal sealed class TextLocator(Arena arena)
 
         if (leaf is null || (leaf.Allocated & bit) == 0)
         {
-            var expanded = Copy(leaf, next);
+            var expanded = Copy(leaf, next, CapacityFor(next));
             ReplaceCharged(page, leaf, expanded);
             leaf = expanded;
         }
@@ -130,7 +136,7 @@ internal sealed class TextLocator(Arena arena)
         leaf.Ordinals[slot] = -1;
         Volatile.Write(ref leaf.Addresses[slot], 0);
         _pages.Set(page, leaf);
-        if (leaf.Capacity > CapacityFor(leaf.Taken))
+        if (IsSparse(leaf))
         {
             _trimFrom = _trimming ? Math.Min(_trimFrom, page) : page;
             _trimming = true;
@@ -154,9 +160,12 @@ internal sealed class TextLocator(Arena arena)
         {
             ReplaceCharged(page, old, null);
         }
-        else if (old.Capacity > CapacityFor(old.Taken))
+        else if (IsSparse(old))
         {
-            ReplaceCharged(page, old, Copy(old, old.Taken));
+            // Halving at each quarter, repeated while it holds, in one copy: IDs that fell below a quarter
+            // before this step came to the leaf get the leaf the halvings would have left, with room for twice
+            // the smallest power of two they fit.
+            ReplaceCharged(page, old, Copy(old, old.Taken, 2 * CapacityFor(old.Taken)));
         }
 
         _trimFrom = page + 1;
@@ -259,10 +268,9 @@ internal sealed class TextLocator(Arena arena)
 
     private static long LeafArrayBytes(int capacity) => MemoryBudget.ArrayBytes<long>(capacity) + MemoryBudget.ArrayBytes<int>(capacity);
 
-    // A leaf for the taken IDs, its arrays charged before it is made.
-    private Leaf Copy(Leaf? old, ulong taken)
+    // A leaf for the taken IDs with room for the capacity, its arrays charged before it is made.
+    private Leaf Copy(Leaf? old, ulong taken, int capacity)
     {
-        var capacity = CapacityFor(taken);
         var allocated = taken;
         while (BitOperations.PopCount(allocated) < capacity)
         {
@@ -296,6 +304,10 @@ internal sealed class TextLocator(Arena arena)
     }
 
     private static int CapacityFor(ulong taken) => (int)BitOperations.RoundUpToPowerOf2((uint)BitOperations.PopCount(taken));
+
+    // Whether the IDs of the leaf have fallen to a quarter of its room, so that the maintenance trims it (see
+    // the class).
+    private static bool IsSparse(Leaf leaf) => 4 * BitOperations.PopCount(leaf.Taken) <= leaf.Capacity;
 
     private static ulong Bit(uint id) => 1UL << (int)(id & 63);
 

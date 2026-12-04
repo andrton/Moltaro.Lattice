@@ -19,7 +19,7 @@ public sealed class TextMetadataShapeTests
     private const int Leaves = 4;
     private const int Entries = Leaves * IdsPerLeaf;
 
-    [Theory(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Theory]
     [MemberData(nameof(TextSchema.Encodings), MemberType = typeof(TextSchema))]
     public async Task Sparse_ids_keep_one_small_locator_leaf_each_and_the_same_writer_room_as_dense_ids(string encoding)
     {

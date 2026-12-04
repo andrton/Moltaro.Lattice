@@ -82,7 +82,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Fact]
     public async Task Pages_the_maintenance_turns_collapse_keep_their_branches_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -162,7 +162,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Fact]
     public async Task A_leaf_the_maintenance_copies_smaller_stays_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -216,7 +216,7 @@ public sealed class ReplacedTextLeafTests
         ExpectReleasedOnce(node, allocator, held);
     }
 
-    [Fact(Skip = TextLocatorTrimTests.TrimmedAtTheNextPowerOfTwo)]
+    [Fact]
     public async Task Once_the_reads_have_left_the_store_of_the_arrays_a_batch_handed_over_is_back_at_its_initial_capacity()
     {
         var allocator = new CountingNativeAllocator();
