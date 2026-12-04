@@ -17,8 +17,11 @@ namespace Moltaro.Lattice.Measurements.Node.Runs;
 // waits. Its own cost is measured beside the figures: how late each wake-up came after its scheduled
 // start (WakeUpLateness), and the processor time of the stream's thread outside its operations. That
 // lateness is inside the latency of the operation the wake-up issued, which is timed from its scheduled
-// start. The processor time of the thread is read before the wait, so that the read is in no timed
-// latency; the processor time of the wake-up itself is then counted with the operation, not the issuing.
+// start. The processor time of the thread is read before the wait, so that the read of a stream that
+// sleeps falls before the scheduled start and is in no latency; a stream that reaches an operation late
+// does not sleep, and then the read is inside that operation's latency, with the rest of the stream's
+// lateness. The processor time of the sleep and the wake-up is thereby counted with the operation, and
+// the processor time of the issuing leaves it out.
 //
 // The lock of the loop orders the offers, the records and the end, so that no operation is offered after
 // the end without being recorded; it is held for the few instructions of the recorder, never across an
@@ -143,8 +146,8 @@ internal sealed class OpenLoop
     }
 
     // The overhead of the streams that have stopped, over the run time given: the lateness of their timed
-    // wake-ups and their processor time outside their operations over the whole run, the warm-up
-    // included.
+    // wake-ups and their processor time outside their operations and the waits before them over the whole
+    // run, the warm-up included.
     public IssuingOverhead Overhead(TimeSpan runTime)
     {
         lock (_gate)

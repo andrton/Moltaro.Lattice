@@ -90,8 +90,25 @@ internal static class NodeDriver
     // The arguments of docker that build the node's image, tagged as given, on the manifest's base image
     // passed as BASE, which it never pulls, from the Dockerfile of the program, with the published program
     // given as the context of the build.
-    public static IReadOnlyList<string> BuildArguments(NodeSettings settings, string image, string publishFolder) =>
-        throw new NotSupportedException();
+    public static IReadOnlyList<string> BuildArguments(NodeSettings settings, string image, string publishFolder)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(publishFolder);
+
+        return
+        [
+            "build",
+            "--pull=false",
+            "--build-arg",
+            $"BASE={settings.BaseImage}",
+            "--file",
+            Path.Combine("Moltaro.Lattice.Measurements", "Dockerfile"),
+            "--tag",
+            image,
+            publishFolder,
+        ];
+    }
 
     // The arguments of docker that run one node of the image given with the manifest's limits: --cpus,
     // --memory and --memory-swap from the limits, the settings of the garbage collector as variables of the
@@ -311,9 +328,7 @@ internal static class NodeDriver
         await HostCommands.RunAsync("dotnet",
             ["publish", "Moltaro.Lattice.Measurements", "-c", "Release", "-r", "linux-x64", "--self-contained", "false", "-p:UseAppHost=false", "-o", publish],
             cancellationToken);
-        await HostCommands.RunAsync("docker",
-            ["build", "--pull=false", "--build-arg", $"BASE={settings.BaseImage}", "--file", Path.Combine("Moltaro.Lattice.Measurements", "Dockerfile"), "--tag", image, publish],
-            cancellationToken);
+        await HostCommands.RunAsync("docker", BuildArguments(settings, image, publish), cancellationToken);
 
         return image;
     }

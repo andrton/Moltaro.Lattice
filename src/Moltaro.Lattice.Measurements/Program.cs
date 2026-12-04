@@ -31,8 +31,7 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 //
 // Their figures are printed as withheld unless --release-figures is given to a gate run. A manifest the
 // driver does not allow (NodeDriver.Refusal) is refused with exit code 2; every other failure of a run
-// ends with exit code 1. Inside a
-// container the program runs as a node (NodeProgram).
+// ends with exit code 1. Inside a container the program runs as a node (NodeProgram).
 const string Usage = "Usage: Moltaro.Lattice.Measurements <scenario> <manifest> [scenario arguments], " +
     "or Moltaro.Lattice.Measurements single-node <gate|smoke> <manifest> [--release-figures]";
 

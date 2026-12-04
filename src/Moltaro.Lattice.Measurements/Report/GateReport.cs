@@ -61,7 +61,8 @@ internal static class GateReport
             "and keeps no queue that drops one later, so every admitted operation either completed or ended uncertain.");
         lines.Add("");
         lines.Add("Overhead of the issuing threads inside the container. The lateness of the wake-ups under each run holds the wake-up " +
-            "of the harness, pauses of the runtime and the scheduling of the container; the processor time below is the harness's alone:");
+            "of the harness, pauses of the runtime and the scheduling of the container. The processor time below is the harness's alone " +
+            "but not all of it: the processor time of each sleep and wake-up is counted with the operation it issued, not here:");
 
         for (var run = 0; run < results.LatencyRuns.Count; run++)
         {
@@ -223,7 +224,7 @@ internal static class GateReport
     {
         var share = overhead.RunTime > TimeSpan.Zero ? 100.0 * overhead.IssuingProcessorTime / overhead.RunTime : 0;
 
-        return $"  run {run}: the issuing threads used {Seconds(overhead.IssuingProcessorTime)} s of processor outside their operations " +
+        return $"  run {run}: the issuing threads used {Seconds(overhead.IssuingProcessorTime)} s of processor outside their operations and the waits before them " +
             $"over {Seconds(overhead.RunTime)} s of run, {share.ToString("0.00", CultureInfo.InvariantCulture)}% of one processor";
     }
 
