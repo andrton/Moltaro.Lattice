@@ -17,8 +17,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // after the last ordinary try of its resolution, and they are whole again from the blocks freed once what
 // the delete retired is released. In an arena full but for the room of a root and its texts, whose fill ends
 // by a refusal of a filler and leaves no free slot of the class of the nodes (FullArena):
-// - The blocks are held from the open, before any write and so before any block of their size was freed: in an
-//   arena its first writes filled, a delete of the first entity of Ranked commits.
+// - The open takes nothing for the blocks: no native memory, and a charge of the headroom and the arrays of the
+//   structures alone. The first index node of their size brings them, before any block of that size was
+//   freed; in the arena the writes then filled, a delete of the first entity of Ranked commits.
 // - A delete of the first entity of Ranked commits. Once what it retired is released and fillers have taken
 //   every free slot again, a delete of the second entity of Ranked commits too, and every block of the arena
 //   belongs to what the database holds (OwnershipAudit).
@@ -54,15 +55,23 @@ public sealed class DeleteInAFullArenaTests
         """);
 
     [Fact]
-    public async Task Master_holds_the_blocks_for_one_delete_from_its_open_and_a_delete_commits_in_an_arena_its_first_writes_filled()
+    public async Task Master_holds_no_block_for_one_delete_at_its_open_and_holds_them_from_its_first_index_node_so_that_a_delete_commits_in_the_arena_its_writes_filled()
     {
-        await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new NativeAllocator());
+        var allocator = new CountingNativeAllocator();
+        await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, allocator);
 
-        // The premise: nothing was written, so no block of the size of a node was freed, and the blocks are held,
-        // two for each of the three indexes of Ranked.
+        // The open takes nothing for the blocks.
+        Assert.Equal([(IndexSchema.NodeBytes, 0)], database.HeldNodeBlocks());
+        Assert.Equal(0, allocator.OutstandingBytes);
+        HeldInventory.ExpectAtRest(database, allocator);
+
+        // The first index node of their size brings them, two for each of the three indexes of Ranked, before any
+        // block of that size was freed.
+        await database.Set<IndexSchema.Ranked>().InsertAsync(FullArena.First).AsTask().WaitAsync(Bound);
+
         Assert.Equal([(IndexSchema.NodeBytes, 6)], database.HeldNodeBlocks());
 
-        await FullArena.FillAsync(database);
+        Assert.True(await FullArena.FillUntilRefusedAsync(database, 1, FullArena.TagLength) > 0, "No text of 1 KiB fitted the arena.");
         FullArena.ExpectFull(database);
 
         await database.Set<IndexSchema.Ranked>().DeleteAsync(FullArena.First.Id).AsTask().WaitAsync(Bound);
