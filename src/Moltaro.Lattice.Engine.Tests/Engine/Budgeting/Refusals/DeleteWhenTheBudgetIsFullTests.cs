@@ -45,7 +45,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 // - While a first delete of Indexed that took the reserve is held there, a write batch on another thread is
 //   refused for memory as its first delete is added, though what is left of the bytes part would hold it.
 // - An insert admitted while a delete waits in its resolution waits unprepared; once the delete has taken the
-//   reserve and committed, the insert is refused for memory, though the bytes part would hold it.
+//   reserve and committed, the insert, larger than the free room, is refused for memory, though the free room
+//   and the bytes part together would hold it.
 // - An insert, a replace, an upsert and a partial update are refused with WriteRejected and Limit Memory.
 // - A write batch of deletes is refused for memory as its first delete is added, and the refusal does not
 //   say that the database cannot hold the entity.
@@ -278,10 +279,12 @@ public sealed class DeleteWhenTheBudgetIsFullTests
     }
 
     // The insert catches a reserve left open: it is held back while the delete waits in its resolution, and once
-    // the delete has taken the reserve the insert starts in the same hold, on the publishing thread, right after
-    // the reserved try (WriteCoordinator, the end of a resolution). Left open, the reserve would admit it: at
-    // least 3,536 B of the room it lends are left beside the estimate of the delete, and the insert of a small
-    // Item reserves 3,507 B.
+    // the delete has taken the reserve the insert is tried on the publishing thread, in the same hold, and then
+    // resolved after the delete has completed (WriteCoordinator, the end of a resolution). The insert of an Item
+    // of the small shape takes the budget 3,856 B above its charge at rest here, as measured at its peak: its
+    // estimate, 3,328 B, and 528 B its structures take. Once the delete has completed and what it retired is
+    // released, 3,544 B are free, so the insert does not fit; a reserve left open would lend its part, 3,544 B
+    // more, 7,088 B in all, and admit it.
     [Fact]
     public async Task Insert_held_back_while_a_delete_is_resolved_is_refused_for_memory_once_the_delete_has_taken_the_reserve()
     {
@@ -296,7 +299,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         await RefusedWriteWait.ExpectWaitingAsync(waits, delete);
 
         // The insert is admitted and waits unprepared behind the delete that is resolved.
-        var insert = items.InsertAsync(TreeSchema.RecordOf(items, 3L, shape: 0, number: 3)).AsTask();
+        var insert = items.InsertAsync(TreeSchema.RecordOf(items, 3L, shape: 1, number: 3)).AsTask();
 
         Assert.Equal(2, database.Counters.QueuedWrites);
 

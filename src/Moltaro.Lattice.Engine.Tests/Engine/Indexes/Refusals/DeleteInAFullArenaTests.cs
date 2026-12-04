@@ -17,6 +17,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // after the last ordinary try of its resolution, and they are whole again from the blocks freed once what
 // the delete retired is released. In an arena full but for the room of a root and its texts, whose fill ends
 // by a refusal of a filler and leaves no free slot of the class of the nodes (FullArena):
+// - The blocks are held from the open, before any write and so before any block of their size was freed: in an
+//   arena its first writes filled, a delete of the first entity of Ranked commits.
 // - A delete of the first entity of Ranked commits. Once what it retired is released and fillers have taken
 //   every free slot again, a delete of the second entity of Ranked commits too, and every block of the arena
 //   belongs to what the database holds (OwnershipAudit).
@@ -50,6 +52,25 @@ public sealed class DeleteInAFullArenaTests
           ]
         }
         """);
+
+    [Fact]
+    public async Task Master_holds_the_blocks_for_one_delete_from_its_open_and_a_delete_commits_in_an_arena_its_first_writes_filled()
+    {
+        await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new NativeAllocator());
+
+        // The premise: nothing was written, so no block of the size of a node was freed, and the blocks are held,
+        // two for each of the three indexes of Ranked.
+        Assert.Equal([(IndexSchema.NodeBytes, 6)], database.HeldNodeBlocks());
+
+        await FullArena.FillAsync(database);
+        FullArena.ExpectFull(database);
+
+        await database.Set<IndexSchema.Ranked>().DeleteAsync(FullArena.First.Id).AsTask().WaitAsync(Bound);
+
+        Assert.Null(database.Set<IndexSchema.Ranked>().Get(FullArena.First.Id));
+        RankedSearch.ExpectFound(database, FullArena.First, []);
+        OwnershipAudit.Expect(database);
+    }
 
     [Fact]
     public async Task Delete_whose_index_nodes_find_no_free_slot_commits_and_once_what_it_retired_is_released_a_second_such_delete_commits()
