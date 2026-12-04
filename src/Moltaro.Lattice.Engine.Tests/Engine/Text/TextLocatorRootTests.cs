@@ -69,7 +69,7 @@ public sealed class TextLocatorRootTests
 
         var settled = Capacity(node);
         Assert.Equal(Bytes(original.LocatorDirectory), Bytes(settled.LocatorDirectory));
-        Assert.Equal(Bytes(original.LocatorLeaves), Bytes(settled.LocatorLeaves));
+        Assert.Equal(Bytes(original.LocatorLeaves) + KeptByALeafTrimmedToOneId, Bytes(settled.LocatorLeaves));
         Assert.Equal(Bytes(original.WriterMetadata), Bytes(settled.WriterMetadata));
         Assert.Equal(Bytes(original.ActiveBuckets), Bytes(settled.ActiveBuckets));
         Assert.False(settled.Migrating);

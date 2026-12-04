@@ -302,7 +302,7 @@ own figure until its retention policy is built.
 structure replaced by a copy or dropped, keeps its charge until no read that could hold it
 is inside: a directory grown by a larger copy — the segments of the arena, the pages of the
 root table, the overflow pages of a primary index —, a leaf of the locator of the text
-table, replaced by a copy when its text IDs outgrow it or leave it half empty or dropped
+table, replaced by a copy when its text IDs outgrow it or fall to a quarter of it or dropped
 when they are all gone, and a branch of the pages of that locator that a change drops. A
 branch the root of those pages collapses past keeps its first child, so that a read walking
 the old root still finds its page; such a read reaches every branch the collapse dropped,
@@ -327,9 +327,16 @@ or entry of an index, and the texts they name are published first, so a leaf mad
 page that had none, and its copies until a text of that page is published, are released
 at once. Freeing a text gives its ID back and keeps its leaf, even an emptied one, because
 freeing allocates nothing and cannot be refused; the bounded maintenance trims or drops
-that leaf later. The pages of the bucket sets and of the writer entries of the text table
-are walked only by the thread that holds the lock of the writes, so their dropped branches
-are released at once. The headroom holds nothing for any of this.
+that leaf later. A leaf grows to the smallest power of two its IDs fit, and the maintenance
+halves it only once its IDs fall to a quarter of it, as a dynamic table contracts (Cormen
+et al., *Introduction to Algorithms*, section 17.4): between the two its capacity stays, so
+that IDs taken and given back around a power of two do not copy it back and forth between
+two sizes. IDs that fell further before the maintenance came to their leaf get in one copy the
+leaf that halving at each quarter would have left, with room for twice the smallest power of
+two they fit; a leaf of one ID that grew therefore keeps room for two. The pages of the
+bucket sets and of the writer entries of the text table are walked only by the thread that
+holds the lock of the writes, so their dropped branches are released at once. The headroom
+holds nothing for any of this.
 
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
 object — the fixed owner objects of the structures, weak references, fixed directories, the

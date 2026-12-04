@@ -150,7 +150,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
                 Assert.Equal(removed.Position, node.Position);
                 Assert.Equal("persistent dictionary text", items.Get(1L)?.Area);
                 Volatile.Write(ref refusing, 0);
-                for (var turn = 0; node.Counters.TextTableBytes != fresh; turn++)
+                for (var turn = 0; node.Counters.TextTableBytes != fresh + KeptByALeafTrimmedToOneId; turn++)
                 {
                     Assert.InRange(turn, 0, Distinct);
                     await observed.Reader.ReadAsync().AsTask().WaitAsync(Bound);
