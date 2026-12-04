@@ -255,9 +255,9 @@ internal sealed unsafe class Arena : IDisposable
     // It takes a free slot of that class, then a free region, then a reserved segment, and only
     // then a new segment. At the hard limit it may reclaim ready collection capacity for a
     // required allocation. A best-effort allocation can leave that capacity alone. A required
-    // allocation of an index node that finds none of these takes a block held for one delete, while
-    // the reserve for one delete is open on its thread (HoldNodeBlocks), and the first index node of a class
-    // that holds blocks for one delete brings them (HoldBesideFirstNode).
+    // allocation of an index node that finds no free slot takes a block held for one delete before any
+    // region or segment, while the reserve for one delete is open on its thread (HoldNodeBlocks), and the
+    // first index node of a class that holds blocks for one delete brings them (HoldBesideFirstNode).
     //
     // It writes the whole header, also in a reused slot: the root, the kind and the payload length
     // as given, every other field zero. It does not check the kind or the root. The payload is not
@@ -284,11 +284,21 @@ internal sealed unsafe class Arena : IDisposable
             Kind = kind,
         };
 
-        if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, reclaimCollectionSlots))
+        if (_regionsWithFreeSlot[sizeClass] == NoRegion)
         {
-            address = default;
+            // A node of a delete with the reserve open takes a held block before any region or segment: the bytes
+            // part of the reserve counts no segment (Budgeting.MemoryBudget.TryReserveWithinLimit).
+            if (reclaimCollectionSlots && TryTakeHeld(sizeClass, header, out address))
+            {
+                return true;
+            }
 
-            return reclaimCollectionSlots && TryTakeHeld(sizeClass, header, out address);
+            if (!TryTakeRegion(sizeClass, reclaimCollectionSlots))
+            {
+                address = default;
+
+                return false;
+            }
         }
 
         address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
@@ -307,7 +317,7 @@ internal sealed unsafe class Arena : IDisposable
     // first index node of the class brings them, from the free slots of its class (HoldBesideFirstNode), and
     // a block of the class that is freed while the class holds fewer than its target is held in place of
     // being freed (Free). A required allocation of an index node takes one back only while the reserve for
-    // one delete is open on its thread, when no free slot, free region or segment can be had
+    // one delete is open on its thread, when its class has no free slot, before any region or segment
     // (TryAllocatePrepared).
     public void HoldNodeBlocks(int payloadLength, int count)
     {
@@ -360,8 +370,8 @@ internal sealed unsafe class Arena : IDisposable
         }
     }
 
-    // For TryAllocatePrepared, once no free slot, free region or segment can be had for a required
-    // allocation: a block held for one delete, for an index node, while the reserve for one delete is open on
+    // For TryAllocatePrepared, when the class has no free slot for a required allocation, before any region or
+    // segment: a block held for one delete, for an index node, while the reserve for one delete is open on
     // this thread. The block is prepared already; its slot leaves HeldBytes for PreparedBytes, and its header
     // is written whole, as that of a new block is. False when one of the three does not hold or the class
     // holds none.
@@ -1161,8 +1171,9 @@ internal sealed unsafe class Arena : IDisposable
             return false;
         }
 
+        // Within the limit also while the reserve for one delete is open: its part counts no segment.
         var grant = GrantBytes;
-        if (!Budget.TryReserve(grant))
+        if (!Budget.TryReserveWithinLimit(grant))
         {
             return false;
         }
@@ -1202,7 +1213,7 @@ internal sealed unsafe class Arena : IDisposable
     {
         var length = _segments.Length * 2;
         var bytes = DirectoryBytes(length);
-        if (!Budget.TryReserveAfterReads(1) || !Budget.TryReserve(bytes))
+        if (!Budget.TryReserveAfterReads(1) || !Budget.TryReserveWithinLimit(bytes))
         {
             return false;
         }

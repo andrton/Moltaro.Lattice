@@ -29,7 +29,8 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // The reserve for one delete. A part of the headroom of a master that no structure takes, which the budget
 // lends beyond its limit to the publishing thread for the one try of a single delete that its resolution
 // refused for memory, and to nothing else (OpenReserve; docs/decisions/write-admission.md, "Master writes
-// under memory pressure"). It is whole again once the delete has ended and released its charge.
+// under memory pressure"). It lends nothing to a segment of the arena, which the part does not count
+// (TryReserveWithinLimit). It is whole again once the delete has ended and released its charge.
 //
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
 // never passes the limit, but by the reserve for one delete on the thread it is open on, a release
@@ -113,12 +114,19 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // Adds the bytes unless the charge would pass the limit or the budget is closed; nothing is
     // written when it refuses. While the reserve for one delete is open on this thread, the charge may
     // pass the limit by the part of the headroom that is the reserve, and no more (OpenReserve).
-    public bool TryReserve(long bytes)
+    public bool TryReserve(long bytes) => TryReserve(bytes, lendsReserve: true);
+
+    // TryReserve without the reserve for one delete: refused at the limit on every thread. The arena charges a
+    // segment so, since the part of the headroom that is the reserve counts no segment: the nodes of a delete
+    // take the blocks the arena holds for it (Storage.Arena.HoldNodeBlocks).
+    public bool TryReserveWithinLimit(long bytes) => TryReserve(bytes, lendsReserve: false);
+
+    private bool TryReserve(long bytes, bool lendsReserve)
     {
         var charged = Volatile.Read(ref _charged);
         while (true)
         {
-            if (charged == ClosedCharge || (bytes > Volatile.Read(ref _limit) - charged && !LendsReserve(bytes, charged)))
+            if (charged == ClosedCharge || (bytes > Volatile.Read(ref _limit) - charged && !(lendsReserve && LendsReserve(bytes, charged))))
             {
                 return false;
             }
