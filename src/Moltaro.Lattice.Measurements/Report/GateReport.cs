@@ -31,6 +31,7 @@ internal static class GateReport
         var lines = new List<string>
         {
             $"Single-node runs under the manifest {results.Manifest}, image {results.Image}",
+            $"Host: {results.Host}",
             $"Figures: {(releaseFigures ? "released" : Withheld + " until the managed reference has been reviewed as an honest baseline")}",
             "",
             $"Check of the machine: {Checks(results.MachineChecks)}",

@@ -43,6 +43,9 @@ internal static class SyntheticResults
     // What the node observed of its runtime, and the text of the manifest.
     public const string ObservedRuntime = ".NET 10.0.15 of the synthetic node";
 
+    // What the driver observed of the host and its Docker engine.
+    public const string Host = "Docker Engine of the synthetic host";
+
     public const string ManifestText = "{ \"Name\": \"single-node\", \"Note\": \"the text of the synthetic manifest\" }";
 
     public static GateResults Of()
@@ -66,6 +69,7 @@ internal static class SyntheticResults
             "single-node",
             ManifestText,
             "lattice-node:test",
+            Host,
             [new MachineVerdict([])],
             [observed],
             footprints,

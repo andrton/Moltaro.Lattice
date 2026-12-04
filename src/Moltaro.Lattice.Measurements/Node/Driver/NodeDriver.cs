@@ -11,8 +11,8 @@ using Moltaro.Lattice.Measurements.Sides;
 
 namespace Moltaro.Lattice.Measurements.Node.Driver;
 
-// The driver of the single-node runs, on the host: it reads the manifest, publishes the program for
-// linux-x64, builds the image of the node tagged with the commit on the base image the manifest names,
+// The driver of the single-node runs, on the host: it reads the manifest, publishes the program for the
+// manifest's runtime identifier, records the host and its Docker engine for the report, builds the image of the node tagged with the commit on the base image the manifest names,
 // which is present locally and never pulled, checks the machine before every container of a gate run,
 // runs every side in a container of its own with the manifest's limits, one container at a time, and
 // collects the reports from a folder under .local mounted into each. It issues no read and no write
@@ -185,6 +185,7 @@ internal static class NodeDriver
         }
 
         var image = await BuildImageAsync(settings, gate, cancellationToken);
+        var host = await HostReadings.DescribeAsync(cancellationToken);
         var folder = Path.GetFullPath(Path.Combine(".local", "node", "reports", FolderName(kind, DateTimeOffset.UtcNow)));
         var checks = new List<MachineVerdict>();
         var observed = new List<ObservedConditions>();
@@ -208,7 +209,7 @@ internal static class NodeDriver
         }
 
         IReadOnlyList<string> Refused() =>
-            Finish(folder, Report(new GateResults(manifest.Name, manifest.Text, image, checks, observed, [], [], []), kind, releaseFigures));
+            Finish(folder, Report(new GateResults(manifest.Name, manifest.Text, image, host, checks, observed, [], [], []), kind, releaseFigures));
 
         // Runs one node and takes its report, which is deleted unless it is to be kept: once read, when it
         // does not read, and when the node failed or ran out of its time after writing it.
@@ -277,7 +278,7 @@ internal static class NodeDriver
 
         var scalingTime = (settings.ScalingWarmUp + settings.ScalingDuration) * settings.ScalingThreads.Count * settings.ScalingRounds;
         var scaling = await NodeAsync<ScalingReport>(NodeProgram.ScalingArguments(settings, "scaling.json"), "scaling.json", scalingTime);
-        var results = new GateResults(manifest.Name, manifest.Text, image, checks, observed, footprints, latencies, scaling.Points);
+        var results = new GateResults(manifest.Name, manifest.Text, image, host, checks, observed, footprints, latencies, scaling.Points);
 
         return Finish(folder,
         [
@@ -302,7 +303,7 @@ internal static class NodeDriver
         ScalingRounds = 1,
     };
 
-    // Publishes the program for linux-x64 and builds the node's image on the manifest's base image, tagged
+    // Publishes the program for the manifest's runtime identifier and builds the node's image on the manifest's base image, tagged
     // with the commit of the working tree, marked dirty when the tree has changes that are not committed.
     // Returns the tag. The base image is never pulled: without it the run fails. A gate run is refused
     // before the build when ImageRefusal does not allow the image.
@@ -326,7 +327,7 @@ internal static class NodeDriver
         }
 
         await HostCommands.RunAsync("dotnet",
-            ["publish", "Moltaro.Lattice.Measurements", "-c", "Release", "-r", "linux-x64", "--self-contained", "false", "-p:UseAppHost=false", "-o", publish],
+            ["publish", "Moltaro.Lattice.Measurements", "-c", "Release", "-r", settings.RuntimeIdentifier, "--self-contained", "false", "-p:UseAppHost=false", "-o", publish],
             cancellationToken);
         await HostCommands.RunAsync("docker", BuildArguments(settings, image, publish), cancellationToken);
 

@@ -29,6 +29,16 @@ public sealed class GateReportTests
         Assert.DoesNotContain("withheld", report, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_report_states_the_host_and_its_Docker_engine_whether_or_not_the_figures_are_released(bool releaseFigures)
+    {
+        var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures));
+
+        Assert.Contains(SyntheticResults.Host, report, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Released_every_latency_run_is_printed_and_the_early_figure_is_the_run_with_the_largest_p99()
     {
