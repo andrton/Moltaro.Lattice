@@ -14,13 +14,9 @@ internal interface IFixtureSide
     // The answer to the read given, as an application would read it: owned values.
     ReadAnswer Read(ReadRequest request);
 
-    // Applies one step of the churn trace; it completes when the step is applied, and fails when the side
-    // refuses it.
-    ValueTask ApplyAsync(ChurnStep step, CancellationToken cancellationToken);
-
-    // Makes one call of the write trace, a batch as one atomic write; it completes when the call is
-    // applied, and fails when the side refuses it.
-    ValueTask WriteAsync(WriteCall call, CancellationToken cancellationToken);
+    // Makes the changes given as one write: a single-root write for one change, one atomic write batch for
+    // several. It completes when the write is applied, and fails when the side refuses it.
+    ValueTask WriteAsync(IReadOnlyList<RootChange> changes, CancellationToken cancellationToken);
 
     // Every entity the side holds, as records: the entity types in the order of the schema, each by its
     // primary key in ascending ordinal order, which is the order the fixture generates them in, so that

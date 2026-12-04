@@ -3,7 +3,8 @@ namespace Moltaro.Lattice.Measurements.Workload;
 // The read mix of the reference fixture (docs/design/milestone-1-engine-contract.md, "Reproducible first
 // fixture"), as a deterministic sequence from a seed: 80% reads by identifier, of which a fixed 5% name a
 // missing key, 15% exact lookups of a declared index and 5% leading-key or range lookups with Limit 20;
-// within every class 80% of the reads address User, 10% Setting, 5% Group and 5% Role.
+// within every class 80% of the reads address User, 10% Setting, 5% Group and 5% Role. The 5% of missing
+// keys are 5% of the reads by identifier, which is how the fixture's text reads, so 4% of all reads.
 //
 // The proportions are exact in every block of BlockLength reads, so that a run of any whole number of
 // blocks has them exactly and a short sample has them nearly: a block holds 1,600 reads by identifier,

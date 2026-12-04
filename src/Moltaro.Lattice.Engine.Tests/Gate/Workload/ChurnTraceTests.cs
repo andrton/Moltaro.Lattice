@@ -5,15 +5,17 @@ using Moltaro.Lattice.Engine.Tests.Fixture;
 using Moltaro.Lattice.Measurements;
 using Moltaro.Lattice.Measurements.Workload;
 
-namespace Moltaro.Lattice.Engine.Tests.Gate;
+namespace Moltaro.Lattice.Engine.Tests.Gate.Workload;
 
 // The churn trace of the memory gate (RoundTripChurn): bounded and deterministic, it rewrites every root
 // of the fixture at least once, deletes and recreates a fixed share of every type, every tenth root, moves
 // the Dictionary values to other values of their sets and back, and ends at a logical state equal to the
-// loaded fixture, so that the footprints after load and after the churn compare directly. The trace is
-// applied to a plain model of the fixture (RecordModel), which also states that a side can apply every
-// step: what is replaced or deleted exists, what is inserted does not, and no Unique index sees two equal
-// values. The trace is walked once and what the tests need is kept, not the steps.
+// loaded fixture, so that the footprints after load and after the churn compare directly. Its first pass,
+// Away, saves the moved form of every root, in which every indexed text is a value no root of the fixture
+// holds, so that a read at that point tells a current index entry from a stale one. The trace is applied
+// to a plain model of the fixture (RecordModel), which also states that a side can apply every change:
+// what is saved or deleted exists, what is inserted does not, and no Unique index sees two equal values.
+// The trace is walked once and what the tests need is kept, not the changes.
 public sealed class ChurnTraceTests
 {
     private static readonly string[] EntityTypes = ["User", "Group", "Role", "Setting"];
@@ -79,6 +81,58 @@ public sealed class ChurnTraceTests
         Assert.Equal(Walked.Value.TraceDigest, WalkTrace().TraceDigest);
     }
 
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public void The_whole_trace_is_its_first_pass_Away_and_then_Return()
+    {
+        var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
+
+        Assert.Equal(Walked.Value.TraceDigest, TraceDigest(RoundTripChurn.Away(schema, records).Concat(RoundTripChurn.Return(schema, records))));
+    }
+
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public void Away_saves_the_moved_form_of_every_root_in_the_order_of_the_fixture()
+    {
+        var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
+        var count = 0;
+
+        foreach (var change in RoundTripChurn.Away(schema, records))
+        {
+            Assert.True(count < records.Count, "Away has more changes than the fixture has roots.");
+
+            var record = records[count++];
+
+            Assert.Equal(RootChangeKindEnum.Save, change.Kind);
+            Assert.Equal(record[record.EntityType.Key.Name], change.Key);
+            Assert.True(RecordValues.Equal(RoundTripChurn.Moved(record), change.Record!), $"Away does not save the moved form of {change.EntityType} {change.Key}.");
+        }
+
+        Assert.Equal(records.Count, count);
+    }
+
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public void The_moved_form_keeps_the_key_and_gives_every_indexed_text_a_value_no_root_of_the_fixture_holds()
+    {
+        var fixture = FixtureValues.Of;
+
+        foreach (var record in GeneratedRecords.Of(FixtureForms.Full).Records)
+        {
+            var moved = RoundTripChurn.Moved(record);
+            var key = record.EntityType.Key.Name;
+
+            Assert.Equal(record[key], moved[key]);
+
+            var stale = record.EntityType.Name switch
+            {
+                "User" => fixture.Logins.Contains((string)moved["Login"]!) || fixture.Emails.Contains((string)moved["Email"]!),
+                "Group" => fixture.GroupNames.Contains((string)moved["Name"]!),
+                "Role" => fixture.RoleNames.Contains((string)moved["Name"]!),
+                _ => fixture.SectionNames.Contains(((string)moved["Section"]!, (string)moved["Name"]!)),
+            };
+
+            Assert.False(stale, $"The moved form of {record.EntityType.Name} {record[key]} keeps an indexed value of the fixture.");
+        }
+    }
+
     // Walks the trace of the fixture through a model and keeps what the tests assert.
     private static Walk WalkTrace()
     {
@@ -91,34 +145,30 @@ public sealed class ChurnTraceTests
         var permissions = records.Where(record => record.EntityType.Name == "Role")
             .SelectMany(record => (IEnumerable<string>)record["Permissions"]!)
             .ToHashSet(StringComparer.Ordinal);
+
         using var trace = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        foreach (var step in RoundTripChurn.Steps(schema, records))
+        foreach (var change in RoundTripChurn.Changes(schema, records))
         {
-            var original = fixture[(step.EntityType, step.Key)];
+            var original = fixture[(change.EntityType, change.Key)];
 
-            trace.AppendData(Encoding.UTF8.GetBytes($"{step.Kind}|{step.EntityType}|{step.Key}|"));
+            Append(trace, change);
 
-            if (step.Record is { } record)
+            var deletedBefore = walk.Deleted[change.EntityType].Contains(change.Key);
+
+            model.Apply(change);
+
+            switch (change.Kind)
             {
-                trace.AppendData(Encoding.UTF8.GetBytes(ReferenceFixture.Digest([record])));
-            }
-
-            var deletedBefore = walk.Deleted[step.EntityType].Contains(step.Key);
-
-            model.Apply(step);
-
-            switch (step.Kind)
-            {
-                case ChurnStepKindEnum.Replace when !RecordValues.Equal(original, step.Record!):
-                    walk.Rewritten[step.EntityType].Add(step.Key);
-                    walk.Observe(step.Record!, original, regions, sections, permissions);
+                case RootChangeKindEnum.Save when !RecordValues.Equal(original, change.Record!):
+                    walk.Rewritten[change.EntityType].Add(change.Key);
+                    walk.Observe(change.Record!, original, regions, sections, permissions);
                     break;
-                case ChurnStepKindEnum.Delete:
-                    walk.Deleted[step.EntityType].Add(step.Key);
+                case RootChangeKindEnum.Delete:
+                    walk.Deleted[change.EntityType].Add(change.Key);
                     break;
-                case ChurnStepKindEnum.Insert when deletedBefore && RecordValues.Equal(original, step.Record!):
-                    walk.Recreated[step.EntityType].Add(step.Key);
+                case RootChangeKindEnum.Insert when deletedBefore && RecordValues.Equal(original, change.Record!):
+                    walk.Recreated[change.EntityType].Add(change.Key);
                     break;
             }
         }
@@ -135,13 +185,38 @@ public sealed class ChurnTraceTests
         return walk;
     }
 
+    // A digest of every change in order, streamed, so that no change is kept.
+    private static string TraceDigest(IEnumerable<RootChange> changes)
+    {
+        using var trace = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        foreach (var change in changes)
+        {
+            Append(trace, change);
+        }
+
+        return Convert.ToHexStringLower(trace.GetHashAndReset());
+    }
+
+    // One change into a digest of a trace: its kind, type, key, field and value, and the digest of the
+    // record it writes.
+    private static void Append(IncrementalHash trace, RootChange change)
+    {
+        trace.AppendData(Encoding.UTF8.GetBytes($"{change.Kind}|{change.EntityType}|{change.Key}|{change.Field}|{change.Value}|"));
+
+        if (change.Record is { } record)
+        {
+            trace.AppendData(Encoding.UTF8.GetBytes(ReferenceFixture.Digest([record])));
+        }
+    }
+
     private static Dictionary<(string, object), LatticeRecord> FixtureByKey(IEnumerable<LatticeRecord> records) =>
         records.ToDictionary(record => (record.EntityType.Name, record[record.EntityType.Key.Name]!));
 
     // What one walk of the trace showed.
     private sealed class Walk(string[] entityTypes)
     {
-        // The roots a Replace wrote with values other than the fixture's, by type.
+        // The roots a Save wrote with values other than the fixture's, by type.
         public Dictionary<string, HashSet<object>> Rewritten { get; } = entityTypes.ToDictionary(name => name, _ => new HashSet<object>());
 
         public Dictionary<string, HashSet<object>> Deleted { get; } = entityTypes.ToDictionary(name => name, _ => new HashSet<object>());
@@ -155,7 +230,7 @@ public sealed class ChurnTraceTests
 
         public string TraceDigest { get; set; } = "";
 
-        // How many users, settings and roles a Replace gave another value of the Dictionary set of Region,
+        // How many users, settings and roles a Save gave another value of the Dictionary set of Region,
         // Section and the permissions; each root is counted once.
         public int MovedRegions => _movedRegions.Count;
 

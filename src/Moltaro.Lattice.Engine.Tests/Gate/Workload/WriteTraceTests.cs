@@ -1,17 +1,20 @@
 using Moltaro.Lattice.Engine.Tests.Fixture;
 using Moltaro.Lattice.Measurements.Workload;
 
-namespace Moltaro.Lattice.Engine.Tests.Gate;
+namespace Moltaro.Lattice.Engine.Tests.Gate.Workload;
 
 // The write trace of the reference fixture (docs/design/milestone-1-engine-contract.md, "Reproducible
 // first fixture"): one cycle is 40 single-root User partial assignments, 8 single-root Setting saves and
 // one two-root User/Group write batch, 50 logical root changes in 49 calls, and its values alternate so
-// that the writes are not no-ops. Whether a change changes anything is decided by a plain model of the
-// fixture (RecordModel), which the trace runs through from the fixture's state.
+// that the writes are not no-ops. No cycle changes one root twice, so its calls can run concurrently in any
+// order. Whether a change changes anything is decided by a plain model of the fixture (RecordModel), which
+// the trace runs through from the fixture's state.
 public sealed class WriteTraceTests
 {
-    // Cycles near the start, and one far into a long run.
-    public static TheoryData<long> Cycles => new(0L, 1L, 2_499L, 2_500L, 1_000_003L);
+    // Cycles near the start; the ends of the passes of the walks of the settings and of the assigned
+    // users; the cycle 2,439 and its neighbours, where a batch user walked down from the last identity
+    // would meet the users the cycle assigns; and one cycle far into a long run.
+    public static TheoryData<long> Cycles => new(0L, 1L, 1_249L, 1_250L, 2_438L, 2_439L, 2_440L, 2_499L, 2_500L, 1_000_003L);
 
     [Theory(Skip = GateHarness.NotBuilt)]
     [MemberData(nameof(Cycles))]
@@ -30,24 +33,22 @@ public sealed class WriteTraceTests
         Assert.All(assignments, call =>
         {
             var change = Assert.Single(call.Changes);
+            Assert.Equal(RootChangeKindEnum.Assign, change.Kind);
             Assert.Equal("User", change.EntityType);
-            Assert.NotNull(change.Field);
-            Assert.Null(change.Record);
         });
 
         Assert.Equal(8, saves.Count);
         Assert.All(saves, call =>
         {
             var change = Assert.Single(call.Changes);
+            Assert.Equal(RootChangeKindEnum.Save, change.Kind);
             Assert.Equal("Setting", change.EntityType);
-            Assert.Null(change.Field);
-            Assert.NotNull(change.Record);
-            Assert.Equal("Setting", change.Record.EntityType.Name);
+            Assert.Equal("Setting", change.Record!.EntityType.Name);
         });
 
         Assert.Equal(2, batch.Changes.Count);
         Assert.Equal(["Group", "User"], batch.Changes.Select(change => change.EntityType).Order(StringComparer.Ordinal));
-        Assert.All(batch.Changes, change => Assert.NotNull(change.Field));
+        Assert.All(batch.Changes, change => Assert.Equal(RootChangeKindEnum.Assign, change.Kind));
 
         Assert.Equal(WriteTrace.CallsPerCycle, calls.Count);
         Assert.Equal(WriteTrace.ChangesPerCycle, calls.Sum(call => call.Changes.Count));
@@ -57,9 +58,19 @@ public sealed class WriteTraceTests
     [MemberData(nameof(Cycles))]
     public void No_cycle_changes_one_root_twice_so_its_calls_can_run_in_any_order(long cycle)
     {
-        var roots = Trace().Cycle(cycle).SelectMany(call => call.Changes).Select(change => (change.EntityType, change.Key)).ToList();
+        AssertDistinct(Trace(), cycle);
+    }
 
-        Assert.Equal(roots.Count, roots.Distinct().Count());
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public void No_cycle_of_a_whole_pass_of_the_longest_walk_changes_one_root_twice()
+    {
+        var trace = Trace();
+
+        // The walk of the groups is the longest: 10,000 cycles; every other walk passes within it.
+        for (var cycle = 0L; cycle < FixtureForms.Counts["Group"]; cycle++)
+        {
+            AssertDistinct(trace, cycle);
+        }
     }
 
     [Fact(Skip = GateHarness.NotBuilt)]
@@ -68,8 +79,8 @@ public sealed class WriteTraceTests
         var trace = Trace();
         var model = new RecordModel();
 
-        // Two passes of the walk of the assigned users and four of the saved settings: every value written
-        // and then every value written back.
+        // Two passes of the walks of the assigned users and of the batch users, and four of the saved
+        // settings: every value written and then every value written back.
         for (var cycle = 0L; cycle <= 5_000; cycle++)
         {
             foreach (var change in trace.Cycle(cycle).SelectMany(call => call.Changes))
@@ -84,12 +95,13 @@ public sealed class WriteTraceTests
     {
         var trace = Trace();
 
-        // The passes of the four walks: 40 users a cycle, 8 settings a cycle, one user and one group a batch.
+        // The passes of the four walks: 40 users a cycle, 8 settings a cycle, and in the batch the user
+        // half a pass ahead of the assignments and one group a cycle.
         var passes = new Dictionary<(WriteCallKindEnum, string), long>
         {
             [(WriteCallKindEnum.UserAssignment, "User")] = FixtureForms.Counts["User"] / 40,
             [(WriteCallKindEnum.SettingSave, "Setting")] = FixtureForms.Counts["Setting"] / 8,
-            [(WriteCallKindEnum.UserGroupBatch, "User")] = FixtureForms.Counts["User"],
+            [(WriteCallKindEnum.UserGroupBatch, "User")] = FixtureForms.Counts["User"] / 40,
             [(WriteCallKindEnum.UserGroupBatch, "Group")] = FixtureForms.Counts["Group"],
         };
 
@@ -116,12 +128,18 @@ public sealed class WriteTraceTests
         return new WriteTrace(schema, records);
     }
 
-    // The change of the kind of call to the entity type that holds a given position in the cycle: the
-    // first of its calls.
-    private static WriteChange Change(WriteTrace trace, long cycle, WriteCallKindEnum kind, string entityType) =>
+    private static void AssertDistinct(WriteTrace trace, long cycle)
+    {
+        var roots = trace.Cycle(cycle).SelectMany(call => call.Changes).Select(change => (change.EntityType, change.Key)).ToList();
+
+        Assert.True(roots.Count == roots.Distinct().Count(), $"Cycle {cycle} changes one root twice.");
+    }
+
+    // The change to the entity type made by the first call of the kind in the cycle.
+    private static RootChange Change(WriteTrace trace, long cycle, WriteCallKindEnum kind, string entityType) =>
         trace.Cycle(cycle).First(call => call.Kind == kind).Changes.Single(change => change.EntityType == entityType);
 
-    private static bool SameValue(WriteChange left, WriteChange right) =>
+    private static bool SameValue(RootChange left, RootChange right) =>
         left.Record is { } saved
             ? RecordValues.Equal(saved, right.Record!)
             : left.Field == right.Field && Equals(left.Value, right.Value);

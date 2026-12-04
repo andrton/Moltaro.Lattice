@@ -1,0 +1,242 @@
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Fixture;
+using Moltaro.Lattice.Measurements;
+using Moltaro.Lattice.Measurements.Footprint;
+using Moltaro.Lattice.Measurements.Reference;
+using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
+using Moltaro.Lattice.Measurements.Sides;
+using Moltaro.Lattice.Measurements.Workload;
+
+namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
+
+// The three sides of the memory comparison loaded with the full form of the fixture once for the tests of
+// this folder, and taken through the order of the gate, with a plain model of the fixture (RecordModel)
+// beside them that takes the same changes: after load, at the moved state of the first pass of the churn
+// trace, after the whole churn trace, and after a few cycles of the write trace. At every point every side
+// answers the same reads, and the model says how many entities each finds. The engine is opened with an
+// independent counting allocator, and at the two points the gate compares it is settled and its footprint
+// read. Loading 121,000 roots and churning them takes seconds, so it is done once, and in a fixed order,
+// whatever order the tests run in: the first test that asks for the states starts the work, and every test
+// reads what was recorded. Nothing is done before a test asks, so a class whose tests are all skipped
+// costs nothing.
+public sealed class LoadedSides : IAsyncDisposable
+{
+    // How many cycles of the write trace every side makes after the churn trace.
+    public const int WriteCycles = 3;
+
+    private readonly Lazy<Task<SideStates>> _states;
+
+    private readonly List<IFixtureSide> _sides = [];
+
+    private readonly ChurnLedger _allocator = new();
+
+    public LoadedSides() => _states = new(RunAsync);
+
+    internal Task<SideStates> States => _states.Value;
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var side in _sides)
+        {
+            if (side is IAsyncDisposable disposable)
+            {
+                await disposable.DisposeAsync();
+            }
+        }
+    }
+
+    private async Task<SideStates> RunAsync()
+    {
+        using var bound = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var cancellationToken = bound.Token;
+        var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
+        var model = new RecordModel();
+
+        var engine = await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = _allocator }, cancellationToken);
+        _sides.Add(engine);
+        _sides.Add(ManagedReference.Load(TextVariantEnum.String, schema, records));
+        _sides.Add(ManagedReference.Load(TextVariantEnum.Utf8, schema, records));
+
+        // The reads every side answers at every point: four blocks of the read mix, the first views of the
+        // stream, range reads near the end of an index, where fewer than 20 entities match, and the probes
+        // of the comparers.
+        List<ReadRequest> reads =
+        [
+            .. ReadMix.Generate(GateHarness.Seed).Take(4 * ReadMix.BlockLength),
+            .. ReadMix.Views(GateHarness.Seed).Take(500),
+            new ReadRequest(ReadClassEnum.Range, "Role", null, "ByName", null, null, "role-0995", false),
+            new ReadRequest(ReadClassEnum.Range, "Group", null, "ByName", null, null, "group-09990", false),
+            new ReadRequest(ReadClassEnum.Range, "Group", null, "ByName", null, null, "group-10000", false),
+            .. ComparerProbes.All(),
+        ];
+
+        var afterLoad = await ObserveAsync("after load", engine, model, reads, [], FootprintPhaseEnum.AfterLoad, cancellationToken);
+
+        await ApplyAsync(RoundTripChurn.Away(schema, records), model, cancellationToken);
+        var moved = await ObserveAsync("moved", engine, model, reads, MovedReads(reads), null, cancellationToken);
+
+        await ApplyAsync(RoundTripChurn.Return(schema, records), model, cancellationToken);
+        var afterChurn = await ObserveAsync("after churn", engine, model, reads, [], FootprintPhaseEnum.AfterChurn, cancellationToken);
+
+        var trace = new WriteTrace(schema, records);
+        var written = new List<ReadRequest>();
+
+        for (var cycle = 0L; cycle < WriteCycles; cycle++)
+        {
+            foreach (var call in trace.Cycle(cycle))
+            {
+                foreach (var side in _sides)
+                {
+                    await side.WriteAsync(call.Changes, cancellationToken);
+                }
+
+                foreach (var change in call.Changes)
+                {
+                    model.Apply(change);
+                    written.AddRange(WrittenReads(change));
+                }
+            }
+        }
+
+        var afterWrites = await ObserveAsync("after writes", engine, model, reads, written, null, cancellationToken);
+
+        return new SideStates([.. _sides.Select(side => side.Name)], afterLoad, moved, afterChurn, afterWrites);
+    }
+
+    // Applies each change to every side, as one single-root write, and to the model.
+    private async Task ApplyAsync(IEnumerable<RootChange> changes, RecordModel model, CancellationToken cancellationToken)
+    {
+        foreach (var change in changes)
+        {
+            foreach (var side in _sides)
+            {
+                await side.WriteAsync([change], cancellationToken);
+            }
+
+            model.Apply(change);
+        }
+    }
+
+    // Every side's digest and answers at one point, and what the model finds for each read; at a point the
+    // gate compares, given by its phase, the engine is settled and its footprint read first.
+    private async Task<SidePoint> ObserveAsync(string name, EngineSide engine, RecordModel model, List<ReadRequest> reads,
+        List<ReadRequest> pointReads, FootprintPhaseEnum? phase, CancellationToken cancellationToken)
+    {
+        EngineRest? rest = null;
+
+        if (phase is { } footprintPhase)
+        {
+            await engine.SettleAsync(cancellationToken);
+            rest = Rest(engine, footprintPhase);
+        }
+
+        List<ReadRequest> requests = [.. reads, .. pointReads];
+        var expected = new ModelAnswers(model);
+
+        return new SidePoint(
+            name,
+            requests,
+            reads.Count,
+            [.. _sides.Select(side => ReferenceFixture.Digest(side.Records()))],
+            [.. _sides.Select(side => (IReadOnlyList<ReadAnswer>)[.. requests.Select(side.Read)])],
+            [.. requests.Select(expected.Count)],
+            rest);
+    }
+
+    // The engine at rest: the native component of its footprint beside the independent allocator, the
+    // arena and the budget, and what is retired, prepared, queued or pending. The managed component is
+    // measured only in a process of its own, so none is given here.
+    private EngineRest Rest(EngineSide engine, FootprintPhaseEnum phase)
+    {
+        var footprint = EngineFootprint.Read(engine, _allocator, phase, managedRetainedBytes: 0);
+        var held = engine.Database.InspectHeld();
+        var counters = engine.Database.Counters;
+
+        return new EngineRest(
+            footprint.NativeGrantedBytes,
+            _allocator.Snapshot().Held,
+            (long)counters.Arena.Segments * held.SegmentBytes,
+            (long)held.GrantedSegments * held.SegmentBytes,
+            counters.Arena.RetiredBytes,
+            counters.Arena.PreparedBytes,
+            counters.RetiredIndexBytes,
+            counters.QueuedWrites,
+            counters.PendingDeliveryBytes);
+    }
+
+    // At the moved state: each exact lookup and range read of the mix again with the values that the root
+    // that held its values has in its moved form, which have to be found as the original values were.
+    private static List<ReadRequest> MovedReads(List<ReadRequest> reads)
+    {
+        var holders = Holders();
+        var result = new List<ReadRequest>();
+
+        foreach (var read in reads.Where(read => read.Class is ReadClassEnum.ExactIndex or ReadClassEnum.Range))
+        {
+            var value = read.From ?? read.Second ?? read.First;
+
+            if (value is null || !holders.TryGetValue((read.EntityType, read.Index!, value), out var holder))
+            {
+                continue;
+            }
+
+            var moved = RoundTripChurn.Moved(holder);
+
+            result.Add((read.EntityType, read.Index) switch
+            {
+                ("User", "ByLogin") => read with { First = (string)moved["Login"]! },
+                ("User", "ByEmail") => read with { First = (string)moved["Email"]! },
+                ("User", "ByRegionAndLogin") => read with { First = (string)moved["Region"]!, From = (string)moved["Login"]! },
+                ("Setting", "BySectionAndName") when read.Second is not null => read with { First = (string)moved["Section"]!, Second = (string)moved["Name"]! },
+                ("Setting", "BySectionAndName") => read with { First = (string)moved["Section"]! },
+                _ => read with { From = (string)moved["Name"]! },
+            });
+        }
+
+        return result;
+    }
+
+    // The root of the fixture that holds the value a read of the mix names last, by type and index: the
+    // Login, the Email or the Name it looks up or starts from, or for a range of settings its Section.
+    private static Dictionary<(string EntityType, string Index, string Value), LatticeRecord> Holders()
+    {
+        var holders = new Dictionary<(string, string, string), LatticeRecord>();
+
+        foreach (var user in GeneratedRecords.Of(FixtureForms.Full, "User"))
+        {
+            holders[("User", "ByLogin", (string)user["Login"]!)] = user;
+            holders[("User", "ByEmail", (string)user["Email"]!)] = user;
+            holders[("User", "ByRegionAndLogin", (string)user["Login"]!)] = user;
+        }
+
+        foreach (var group in GeneratedRecords.Of(FixtureForms.Full, "Group"))
+        {
+            holders[("Group", "ByName", (string)group["Name"]!)] = group;
+        }
+
+        foreach (var role in GeneratedRecords.Of(FixtureForms.Full, "Role"))
+        {
+            holders[("Role", "ByName", (string)role["Name"]!)] = role;
+        }
+
+        foreach (var setting in GeneratedRecords.Of(FixtureForms.Full, "Setting"))
+        {
+            holders[("Setting", "BySectionAndName", (string)setting["Name"]!)] = setting;
+            holders.TryAdd(("Setting", "BySectionAndName", (string)setting["Section"]!), setting);
+        }
+
+        return holders;
+    }
+
+    // After a change of the write trace: a read of the root by its key, and for an assigned name of a
+    // group an exact lookup of the new name.
+    private static IEnumerable<ReadRequest> WrittenReads(RootChange change)
+    {
+        yield return new ReadRequest(ReadClassEnum.Identifier, change.EntityType, change.Key, null, null, null, null, false);
+
+        if (change is { EntityType: "Group", Kind: RootChangeKindEnum.Assign, Field: "Name" })
+        {
+            yield return new ReadRequest(ReadClassEnum.ExactIndex, "Group", null, "ByName", (string)change.Value!, null, null, false);
+        }
+    }
+}

@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Measurements.Sides;
 
 // The engine as a side of the memory comparison: one MemoryOnly master that holds the reference fixture.
 // A read goes through the set of its entity type by name, a search through the named index, a view
-// through TryView; a step of the churn trace is one write.
+// through TryView; a write through the set by name, a batch through a write batch.
 internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
 {
     public string Name => "engine";
@@ -24,13 +24,16 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
     public ReadAnswer Read(ReadRequest request) =>
         throw new NotSupportedException("The engine side is not built yet.");
 
-    public ValueTask ApplyAsync(ChurnStep step, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("The engine side is not built yet.");
-
-    public ValueTask WriteAsync(WriteCall call, CancellationToken cancellationToken) =>
+    public ValueTask WriteAsync(IReadOnlyList<RootChange> changes, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The engine side is not built yet.");
 
     public IEnumerable<LatticeRecord> Records() =>
+        throw new NotSupportedException("The engine side is not built yet.");
+
+    // Brings the engine to rest before its footprint is read, with no write of the caller in flight: what
+    // writes retired is drained, and maintenance runs until a whole sweep of it reports no work. It
+    // completes when nothing is retired, prepared or queued.
+    public Task SettleAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException("The engine side is not built yet.");
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

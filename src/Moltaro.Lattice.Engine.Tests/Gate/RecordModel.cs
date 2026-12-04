@@ -7,10 +7,11 @@ namespace Moltaro.Lattice.Engine.Tests.Gate;
 
 // A plain model of the state of the fixture, independent of the engine and of the managed reference: the
 // live records by entity type and primary key, starting from the generated records of the full form. A
-// step of the churn trace and a change of the write trace are applied to it with the rules any side
-// enforces: a Replace or a Delete finds its root, an Insert does not, and the values of the two Unique
+// change of the churn trace or of the write trace is applied to it with the rules any side
+// enforces: an Assign, a Save or a Delete finds its root, an Insert does not, and the values of the two Unique
 // indexes, Login of a user and Name of a role, stay distinct among the live roots. It never changes the
-// shared generated records: a change replaces the record of the model by a changed copy.
+// shared generated records: a change replaces the record of the model by a changed copy. The tests of the
+// traces and the tests of the sides both use it.
 internal sealed class RecordModel
 {
     // The entity types in the order of the schema, which is the order the fixture generates them in.
@@ -53,62 +54,52 @@ internal sealed class RecordModel
     // each by its primary key.
     public string Digest() => ReferenceFixture.Digest(EntityTypes.SelectMany(entityType => _live[entityType].Values));
 
-    // Applies the step, asserting that a side could apply it.
-    public void Apply(ChurnStep step)
-    {
-        var live = _live[step.EntityType];
-        var existing = live.GetValueOrDefault(step.Key);
+    // The live records of the type, by primary key.
+    public IEnumerable<LatticeRecord> Live(string entityType) => _live[entityType].Values;
 
-        switch (step.Kind)
-        {
-            case ChurnStepKindEnum.Replace:
-                Assert.True(existing is not null, $"A Replace of {step.EntityType} {step.Key} finds no root.");
-                Assert.NotNull(step.Record);
-                Put(step.EntityType, existing, step.Record);
-                break;
-            case ChurnStepKindEnum.Delete:
-                Assert.True(existing is not null, $"A Delete of {step.EntityType} {step.Key} finds no root.");
-                Assert.Null(step.Record);
-                Put(step.EntityType, existing, null);
-                break;
-            case ChurnStepKindEnum.Insert:
-                Assert.True(existing is null, $"An Insert of {step.EntityType} {step.Key} finds a root already there.");
-                Assert.NotNull(step.Record);
-                Put(step.EntityType, null, step.Record);
-                break;
-        }
-
-        if (step.Record is { } record)
-        {
-            Assert.Equal(step.EntityType, record.EntityType.Name);
-            Assert.Equal(step.Key, record[record.EntityType.Key.Name]);
-        }
-    }
-
-    // Applies one change of the write trace and says whether it changed what the root held.
-    public bool Apply(WriteChange change)
+    // Applies one change of the write trace or of the churn trace, asserting that a side could apply it,
+    // and says whether it changed what the root held: a Delete or an Insert always does.
+    public bool Apply(RootChange change)
     {
         var existing = Find(change.EntityType, change.Key);
-        Assert.True(existing is not null, $"A write of {change.EntityType} {change.Key} finds no root.");
 
-        LatticeRecord changed;
-
-        if (change.Record is { } saved)
+        if (change.Kind == RootChangeKindEnum.Insert)
         {
-            Assert.Null(change.Field);
-            Assert.Equal(change.Key, saved[saved.EntityType.Key.Name]);
-            changed = saved;
+            Assert.True(existing is null, $"An Insert of {change.EntityType} {change.Key} finds a root already there.");
         }
         else
         {
-            Assert.NotNull(change.Field);
-            changed = RecordValues.Copy(existing);
-            changed[change.Field] = change.Value;
+            Assert.True(existing is not null, $"A {change.Kind} of {change.EntityType} {change.Key} finds no root.");
+        }
+
+        LatticeRecord? changed;
+
+        switch (change.Kind)
+        {
+            case RootChangeKindEnum.Assign:
+                Assert.NotNull(change.Field);
+                Assert.Null(change.Record);
+                changed = RecordValues.Copy(existing!);
+                changed[change.Field] = change.Value;
+                break;
+            case RootChangeKindEnum.Save:
+            case RootChangeKindEnum.Insert:
+                Assert.Null(change.Field);
+                Assert.NotNull(change.Record);
+                Assert.Equal(change.EntityType, change.Record.EntityType.Name);
+                Assert.Equal(change.Key, change.Record[change.Record.EntityType.Key.Name]);
+                changed = change.Record;
+                break;
+            default:
+                Assert.Null(change.Field);
+                Assert.Null(change.Record);
+                changed = null;
+                break;
         }
 
         Put(change.EntityType, existing, changed);
 
-        return !RecordValues.Equal(existing, changed);
+        return existing is null || changed is null || !RecordValues.Equal(existing, changed);
     }
 
     private void Put(string entityType, LatticeRecord? existing, LatticeRecord? record)

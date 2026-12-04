@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Measurements.Workload;
 
-namespace Moltaro.Lattice.Engine.Tests.Gate;
+namespace Moltaro.Lattice.Engine.Tests.Gate.Workload;
 
 // The read mix of the reference fixture (docs/design/milestone-1-engine-contract.md, "Reproducible first
 // fixture"): 80% reads by identifier, of which a fixed 5% name a missing key, 15% exact lookups of a
