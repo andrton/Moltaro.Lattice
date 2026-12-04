@@ -209,7 +209,7 @@ public sealed class TextWriterPageReuseTests
     }
 
     private static object? WriterPage(EngineDatabase node, uint page) =>
-        UnderWrites(node, parts => parts.Arena.Texts.WriterSlots.Page(page));
+        UnderWrites(node, parts => parts.Arena.Texts.WriterSlots.CapturePage(page));
 
     private static long WriterBytes(EngineDatabase node) => Bytes(Capacity(node).WriterMetadata);
 

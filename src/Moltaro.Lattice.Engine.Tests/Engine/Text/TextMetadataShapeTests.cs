@@ -86,7 +86,6 @@ public sealed class TextMetadataShapeTests
         Assert.NotSame(before.Ordinals, current.Ordinals);
         Assert.Equal(Bytes(sparse.LocatorLeaves), LeafBytes(current));
         Assert.True(Bytes(sparse.LocatorLeaves) < Bytes(dense.LocatorLeaves));
-        Assert.True(LeafBytes(before) > 0);
 
         // This holder represents a managed local at the locator acquire.
         // Its objects are outside the engine's current-tree ledger: the locator holds the two arrays

@@ -12,22 +12,21 @@ internal readonly record struct TextEntry(
     // Under the lock of the writes: null when the locator maps the ID to no entry.
     public static TextEntry? Of(TextTable texts, uint id)
     {
-        if (!texts.TryLocation(id, out var address, out _))
+        var ordinal = texts.Locator.Ordinal(id);
+        if (ordinal < 0)
         {
             return null;
         }
 
         var slots = texts.WriterSlots;
-        var reference = 1u;
-        while (slots.At(reference).Id != id)
-        {
-            reference++;
-            Assert.InRange(reference, 1u, (uint)texts.Count);
-        }
+        var reference = (uint)ordinal + 1;
+        var slot = slots.At(reference);
+        Assert.Equal(id, slot.Id);
+        var address = texts.AddressOf(id);
 
         // The head of the chain is the entry with no previous one; the set whose bucket for the hash
-        // starts with that head is the set that links the entry.
-        var slot = slots.At(reference);
+        // starts with that head is the set that links the entry, since each entry is linked in exactly
+        // one chain of one set.
         var head = reference;
         var depth = 0;
         while (slots.At(head).Previous != 0)
@@ -42,7 +41,7 @@ internal readonly record struct TextEntry(
         Assert.NotNull(set);
         var bucket = set.Bucket(slot.Hash);
         Assert.Equal(head, set.Head(bucket));
-        return new TextEntry(id, address, (int)reference - 1, inActive ? TextBucketSetEnum.Active : TextBucketSetEnum.Old, bucket, depth,
+        return new TextEntry(id, address, ordinal, inActive ? TextBucketSetEnum.Active : TextBucketSetEnum.Old, bucket, depth,
             slot.References);
     }
 }

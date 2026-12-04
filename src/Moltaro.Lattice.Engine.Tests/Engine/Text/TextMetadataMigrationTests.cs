@@ -125,6 +125,7 @@ public sealed class TextMetadataMigrationTests
             }
 
             Assert.True(Capacity(node).Migrating);
+            ExpectAccounting(node);
             ExpectZeroHitAllocation(node, allocator, moved.Id, moved.Text, encoding);
             var finished = Finish(node);
             Assert.False(finished.Migrating);

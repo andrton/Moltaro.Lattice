@@ -26,9 +26,6 @@ internal sealed class TextWriterSlots(MemoryBudget budget)
 
     public object? CapturePage(uint page) => _pages.Get(page);
 
-    // For the tests of the engine: the page of writer entries with the number, null when the slots hold none.
-    public TextSlot[]? Page(uint page) => _pages.Get(page);
-
     public ref TextSlot At(uint reference)
     {
         var index = reference - 1;
