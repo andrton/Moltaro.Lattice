@@ -36,8 +36,6 @@ public sealed class PublishingLookTests
 
     private static readonly EngineTestInputs WithoutBackgroundMaintenance = new() { DisableBackgroundMaintenance = true };
 
-    private const string NotCountedTowardTheLook = "Arrays handed over to wait for the reads do not count toward the look yet.";
-
     [Fact]
     public async Task Replaces_that_retire_as_many_roots_as_the_epoch_table_has_slots_free_them_without_a_drain()
     {
@@ -228,7 +226,7 @@ public sealed class PublishingLookTests
     // retire nothing. The arrays are small, so the number of slots is the threshold that binds. With no read
     // in progress, after every insert fewer things wait than the epoch table has slots, and what waited is
     // freed without a drain.
-    [Fact(Skip = NotCountedTowardTheLook)]
+    [Fact]
     public async Task Arrays_that_inserts_of_new_texts_hand_over_count_toward_the_look_and_are_freed_without_a_drain()
     {
         var slots = new ReadEpochs(new object()).SlotCount;
@@ -260,7 +258,7 @@ public sealed class PublishingLookTests
     // over more arrays than the epoch table has slots, so looks run and leave them behind. After the read has
     // left, deletes of a key that is absent, which retire nothing and hand nothing over, bring the look that
     // frees them within as many deletes as the table has slots.
-    [Fact(Skip = NotCountedTowardTheLook)]
+    [Fact]
     public async Task Arrays_a_held_read_kept_from_looks_are_freed_within_one_window_of_writes_after_it_left_also_when_they_hand_nothing_over()
     {
         var slots = new ReadEpochs(new object()).SlotCount;

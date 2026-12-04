@@ -175,8 +175,14 @@ internal sealed class TextLocator(Arena arena)
 
     // Under the lock of the writes, as a text of the ID is published: from now on a read may resolve the ID,
     // so the leaf of its page and every copy made of it wait for the reads when a change lets them go (see
-    // the class).
-    public void Reach(uint id) => _pages.Get(id >> 6)!.Reached = true;
+    // the class). Returns the address of the ID, from the leaf it marked.
+    public ArenaAddress Reach(uint id)
+    {
+        var leaf = _pages.Get(id >> 6)!;
+        leaf.Reached = true;
+        var packed = (ulong)leaf.Addresses[leaf.IndexOf(id)];
+        return new ArenaAddress((uint)(packed >> 32), (uint)packed);
+    }
 
     // Puts the new leaf, charged by Copy, in place of the old one. A leaf a read may hold is handed over with
     // the branches the change drops, to be released after the reads; one no read has reached is released at

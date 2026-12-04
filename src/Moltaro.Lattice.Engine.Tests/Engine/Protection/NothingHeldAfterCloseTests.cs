@@ -45,8 +45,6 @@ public sealed class NothingHeldAfterCloseTests
     // The pages of 64 text IDs the depots written under the held read fill, one text at a time.
     private const int HandingPages = 64;
 
-    private const string StoreKeptAfterClose = "The close releases the arrays in the store of the arrays released after the reads but keeps the store.";
-
     // What the console runner of xUnit reports when it ran one test and the test passed.
     private const string OneTestPassed = "Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0";
 
@@ -75,7 +73,7 @@ public sealed class NothingHeldAfterCloseTests
     // Each depot is written on its own, so that its text is published before the next one copies the leaf of
     // its page: every leaf a page outgrows on its way to 64 IDs could be held by a read and is handed over to
     // wait. No look and no maintenance step runs between the last write and the close.
-    [Fact(Skip = StoreKeptAfterClose)]
+    [Fact]
     public async Task Closed_instance_that_is_kept_alive_holds_nothing_of_the_store_of_the_arrays_that_waited_for_the_reads()
     {
         var database = await EngineMaster.OpenAsync(TextSchema.Utf8, new EngineTestInputs { DisableBackgroundMaintenance = true });

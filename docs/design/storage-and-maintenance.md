@@ -306,14 +306,21 @@ table, replaced by a copy when its text IDs outgrow it or leave it half empty or
 when they are all gone, and a branch of the pages of that locator that a change drops. A
 branch the root of those pages collapses past keeps its first child, so that a read walking
 the old root still finds its page; such a read reaches every branch the collapse dropped,
-one for each level, and the leaf below them, so all of them wait. The structure hands each
-array to the budget (`MemoryBudget.ReleaseAfterReads`); the retirement tags it with an
-epoch at its next look and releases it once, when the reads of that epoch have left
-([deferred reclamation](arena-protocol.md#deferred-reclamation-16-november-2026)). Room
-for the arrays is made in a store before the structure changes, so the change cannot fail
-halfway. The store is charged by its bytes, and a release that leaves it empty gives it
-back with its charge, so that one large write leaves nothing behind it; room made for a
-change that then handed nothing over stays until that release.
+one for each level, so all of them wait, while the leaf below them is the one the root now
+holds, which stays. The structure hands each array to the budget
+(`MemoryBudget.ReleaseAfterReads`). The retirement tags it with the current epoch at the
+publication after the change, or at the next look when no publication follows, counts it
+from then on toward the next look as a thing retired, with its bytes, and releases it
+once, when the reads of that epoch have left
+([deferred reclamation](arena-protocol.md#deferred-reclamation-16-november-2026)). The
+budget keeps the arrays first in, first out, as the retirement queue keeps what it
+retired: a tag touches only the arrays handed over since the last one, a release takes
+from the oldest while its epoch is safe, and the periodic maintenance counts each array it
+releases as one unit of its bounded work. Room for the arrays is made in a store before the
+structure changes, so the change cannot fail halfway. The store is charged by its bytes, and
+a release that leaves it empty gives it back with its charge, so that one large write leaves
+nothing behind it; so do a look and a maintenance step that find it holding only room made
+for a change that then handed nothing over, and so does the close.
 
 Only what a read could reach waits. A read resolves a text ID only from a published root
 or entry of an index, and the texts they name are published first, so a leaf made on a

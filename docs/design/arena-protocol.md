@@ -337,13 +337,14 @@ A read of an absent key repeats its lookup when a write was published
 during it; the step ends with the first lookup no write crossed. The publishing thread
 looks at the readers when the items retired since its last look reach the number of slots
 or their bytes reach one segment, and whenever memory is short, a drain is asked for or
-the database closes. What a look leaves behind, because reads still hold it, stays retired
+the database closes; an array a structure handed over to wait for the reads counts as an
+item retired, with its bytes (below). What a look leaves behind, because reads still hold it, stays retired
 and counted in the retired bytes, and a later look frees it; the count toward the next
 look starts at the look, so that a read held long does not make every write look. A look
-that leaves retired items behind arms a second trigger: until a look leaves nothing
-behind, a published write that retires nothing counts as one item, so the next look comes
-within one window of writes of any kind. Without such a look a write that retires nothing
-counts nothing, so a load without a held read looks as often as it did without that
+that leaves retired items or arrays behind arms a second trigger: until a look leaves nothing
+behind, a published write that retires nothing and hands nothing over counts as one item,
+so the next look comes within one window of writes of any kind. Without such a look a write
+that retires nothing counts nothing, so a load without a held read looks as often as it did without that
 trigger. What waits between two looks is bounded by those two thresholds beside what
 reads hold.
 
@@ -378,9 +379,13 @@ a primary index — may be read in its old form by a read that has not seen the 
 and so may a leaf of the text locator that a change replaced by a copy or dropped, and a
 branch of the locator's pages that a change dropped. The structure hands the old array to
 the memory budget, which keeps it charged; it takes no place in the retirement list
-([the memory budget](storage-and-maintenance.md#the-memory-budget) says which arrays wait). Every look, drain and maintenance step tags the arrays
-handed over since the last one with the current epoch and releases those no read inside
-can still hold, and the close releases what is left.
+([the memory budget](storage-and-maintenance.md#the-memory-budget) says which arrays wait).
+The budget keeps them first in, first out, as the list keeps what was retired. The
+publication after the change, and every look, drain and maintenance step, tags the arrays
+handed over since the last tag with the current epoch, and from then on each counts toward
+the next look as an item retired, with its bytes. Every look, drain and maintenance step
+releases, from the oldest, those no read inside can still hold, a maintenance step one unit
+of its work for each, and the close releases what is left.
 The bytes of a retired root are the slots of its
 own blocks and those of the entry of every Dictionary text it names: an entry whose last
 reference lies in retired roots stays live until the drain frees them and is freed with
