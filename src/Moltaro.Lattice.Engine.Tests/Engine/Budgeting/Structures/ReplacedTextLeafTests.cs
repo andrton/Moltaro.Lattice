@@ -54,13 +54,13 @@ public sealed class ReplacedTextLeafTests
         // The first page of the locator maps the IDs 1 to 63, which the texts take in order: 63 texts give
         // it a leaf with room for 64, and the leaf is dropped once every text is gone. Each round keeps the
         // largest leaf, with its arrays, as a read that entered before the drop could keep it.
-        var kept = new List<IReadOnlyList<TextLocatorAllocation>>();
+        var kept = new List<TextLocator.Leaf>();
         for (var round = 0; round < slots; round++)
         {
             var first = round * PageIds + 1L;
             await WriteAsync(node, first, delete: false);
             var leaf = Leaf(node, 1)!;
-            Assert.Equal(IdsPerLeaf, leaf[1].Shape.ArrayLength);
+            Assert.Equal(IdsPerLeaf, leaf.Addresses.Length);
             await WriteAsync(node, first, delete: true);
             for (var drain = 0; drain < 4 && Leaf(node, 1) is not null; drain++)
             {
@@ -121,10 +121,10 @@ public sealed class ReplacedTextLeafTests
     }
 
     // The leaf that holds the ID, with its two arrays, as the locator has it now; null when the ID is not taken.
-    private static IReadOnlyList<TextLocatorAllocation>? Leaf(EngineDatabase node, uint id)
+    private static TextLocator.Leaf? Leaf(EngineDatabase node, uint id)
     {
-        IReadOnlyList<TextLocatorAllocation>? leaf = null;
-        Assert.True(node.TryRunMaintenanceStep(parts => leaf = parts.Arena.Texts.TryCaptureLocatorLeaf(id, out var found) ? found : null));
+        TextLocator.Leaf? leaf = null;
+        Assert.True(node.TryRunMaintenanceStep(parts => leaf = parts.Arena.Texts.Locator.LeafOf(id)));
         return leaf;
     }
 }

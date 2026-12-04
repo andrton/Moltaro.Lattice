@@ -5,7 +5,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -94,7 +93,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
             await node.WaitForPositionAsync(deleted.Position);
             node.DrainRetired();
             Assert.Equal(1, node.Counters.TextEntries);
-            Assert.Empty(Capacity(node).OldBuckets);
+            Assert.False(Capacity(node).Migrating);
             Assert.True(node.Counters.TextTableBytes > fresh);
 
             var places = node.Set<TextSchema.Place>();
@@ -157,7 +156,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
                     await observed.Reader.ReadAsync().AsTask().WaitAsync(Bound);
                 }
 
-                Assert.Empty(Capacity(node).OldBuckets);
+                Assert.False(Capacity(node).Migrating);
                 Assert.Equal(TextBucketSetEnum.Active, Entry(node, id)!.Value.BucketSet);
                 Assert.Equal(1L, References(node, "persistent dictionary text", "Utf8"));
                 Assert.Equal(removed.Position, node.Position);

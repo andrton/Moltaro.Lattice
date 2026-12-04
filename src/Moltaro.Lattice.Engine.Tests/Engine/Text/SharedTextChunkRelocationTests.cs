@@ -264,8 +264,7 @@ public sealed class SharedTextChunkRelocationTests
     private static Placement Inspect(EngineDatabase node, uint id, bool movingTail) =>
         UnderWrites(node, parts =>
         {
-            Assert.True(parts.Arena.Texts.TryMeasureEntry(id, out var entry));
-            var directory = entry.Address;
+            Assert.True(parts.Arena.Texts.TryLocation(id, out var directory, out _));
             Assert.Equal(id, parts.Arena.Header(directory).Root.Slot);
             var first = ValueBlocks.ChunkAddressAt(parts.Arena, directory, 0);
             ExpectChunkOwner(parts.Arena, first, id, 0);

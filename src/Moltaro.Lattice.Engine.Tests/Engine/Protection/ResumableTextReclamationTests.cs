@@ -341,7 +341,7 @@ public sealed class ResumableTextReclamationTests
     private static bool HoldsId(EngineDatabase database, uint id)
     {
         var taken = false;
-        Assert.True(database.TryRunMaintenanceStep(parts => taken = parts.Arena.Texts.TryCaptureLocatorLeaf(id, out _)));
+        Assert.True(database.TryRunMaintenanceStep(parts => taken = parts.Arena.Texts.Locator.LeafOf(id) is not null));
         return taken;
     }
 
@@ -354,7 +354,7 @@ public sealed class ResumableTextReclamationTests
             Assert.True(turns++ < 512, "The final text reference did not unlink.");
             Assert.Equal(1, Step(database, 1));
             linked = false;
-            Assert.True(database.TryRunMaintenanceStep(parts => linked = parts.Arena.Texts.TryMeasureEntry(id, out _)));
+            Assert.True(database.TryRunMaintenanceStep(parts => linked = parts.Arena.Texts.TryLocation(id, out _, out _)));
         }
         while (linked);
     }

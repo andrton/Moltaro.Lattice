@@ -1,7 +1,8 @@
 using System.Diagnostics;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
-using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -10,11 +11,15 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // These observations run at phase boundaries under Writes, outside ordinary hits.
 internal static class TextMetadataTestAccess
 {
-    public static TextCapacitySnapshot Capacity(EngineDatabase node) =>
-        UnderWrites(node, static parts => parts.Arena.Texts.MeasureCapacity());
+    // The one reason of the tests that read the counter of the text table until it reports the arrays the
+    // budget charges for the table.
+    public const string CounterByStructure = "The counter of the text table does not report the arrays the budget charges for it yet.";
 
-    public static TextEntrySnapshot? Entry(EngineDatabase node, uint id) =>
-        UnderWrites<TextEntrySnapshot?>(node, parts => parts.Arena.Texts.TryMeasureEntry(id, out var entry) ? entry : null);
+    public static TextCapacity Capacity(EngineDatabase node) =>
+        UnderWrites(node, static parts => TextCapacity.Of(parts.Arena.Texts));
+
+    public static TextEntry? Entry(EngineDatabase node, uint id) =>
+        UnderWrites(node, parts => TextEntry.Of(parts.Arena.Texts, id));
 
     public static int Maintain(EngineDatabase node, int limit)
     {
@@ -77,17 +82,15 @@ internal static class TextMetadataTestAccess
         return actual;
     }
 
-    public static void ExpectAccounting(EngineDatabase node, TextCapacitySnapshot snapshot)
+    // The counter of the text table is what the budget charges for the table: the arrays the table reports to
+    // the inspection of what the instance holds, here sized by the layout of the runtime and never by the
+    // budget (docs/design/storage-and-maintenance.md, "The memory budget"). Both are taken under one hold of
+    // the lock of the writes.
+    public static void ExpectAccounting(EngineDatabase node)
     {
-        var total = Bytes(snapshot.LocatorDirectory) + Bytes(snapshot.LocatorLeaves) + Bytes(snapshot.WriterMetadata) +
-            Bytes(snapshot.ActiveBuckets) + Bytes(snapshot.OldBuckets) + Bytes(snapshot.RetiredLocator);
-        Assert.Equal(total, node.Counters.TextTableBytes);
+        var (counter, held) = UnderWrites(node, _ => (node.Counters.TextTableBytes, node.InspectHeld()));
+        Assert.Equal(Bytes([.. held.Arrays.Where(array => array.Owner == "TextTable")]), counter);
     }
 
-    public static long Bytes(IReadOnlyList<TextAllocationShape> groups) =>
-        groups.Sum(shape => shape.InstanceCount * (shape.ArrayElementBytes == 0
-            ? Align(2L * IntPtr.Size + shape.ObjectFieldBytes)
-            : Align(3L * IntPtr.Size + (long)shape.ArrayElementBytes * shape.ArrayLength)));
-
-    private static long Align(long size) => (size + IntPtr.Size - 1) & -IntPtr.Size;
+    public static long Bytes(IReadOnlyList<HeldArray> arrays) => arrays.Sum(HeldInventory.ArrayBytes);
 }

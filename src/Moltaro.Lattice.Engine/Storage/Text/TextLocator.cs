@@ -178,6 +178,13 @@ internal sealed class TextLocator(MemoryBudget budget)
         }
     }
 
+    // For the tests of the engine: the leaf that maps the ID while the ID is taken, null otherwise.
+    public Leaf? LeafOf(uint id)
+    {
+        var leaf = _pages.Get(id >> 6);
+        return leaf is not null && (leaf.Taken & Bit(id)) != 0 ? leaf : null;
+    }
+
     public bool TryCapture(uint id, out IReadOnlyList<TextLocatorAllocation> objects)
     {
         var leaf = _pages.Get(id >> 6);

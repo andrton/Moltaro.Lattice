@@ -34,7 +34,7 @@ public sealed class TextMetadataMaintenanceTests
         }
 
         var grown = Capacity(node);
-        Assert.Empty(grown.OldBuckets);
+        Assert.False(grown.Migrating);
 
         var deletes = node.CreateWriteBatch();
         for (var id = 2; id <= Count; id++)
@@ -67,7 +67,7 @@ public sealed class TextMetadataMaintenanceTests
         Assert.True(node.Counters.Arena.RetiredBytes > text.Length);
         pause.Release();
         Assert.Equal(text.Length, await held.WaitAsync(Bound));
-        Assert.Empty(Capacity(node).OldBuckets);
+        Assert.False(Capacity(node).Migrating);
 
         var retiredBefore = node.Counters.Arena.RetiredBytes;
         Assert.True(node.TryRunMaintenanceTurn());
@@ -75,6 +75,6 @@ public sealed class TextMetadataMaintenanceTests
         Assert.Equal(1, last.TextMetadataWork);
         Assert.Equal(AutomaticMaintenance.ReclamationWorkLimit, last.ReclamationWork);
         Assert.InRange(node.Counters.Arena.RetiredBytes, 1, retiredBefore - 1);
-        Assert.NotEmpty(Capacity(node).OldBuckets);
+        Assert.True(Capacity(node).Migrating);
     }
 }
