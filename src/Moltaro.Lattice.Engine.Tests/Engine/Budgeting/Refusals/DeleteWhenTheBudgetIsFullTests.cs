@@ -84,6 +84,9 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         await items.InsertAsync(TreeSchema.RecordOf(items, 2L, shape: 1, number: 2)).AsTask().WaitAsync(Bound);
         using var holder = LeaveLessThanADelete(database);
 
+        // The premise: the queue of what is retired has no places yet.
+        Assert.Equal(0, RetiredPlaces(database));
+
         var deleted = await items.DeleteAsync(2L).AsTask().WaitAsync(Bound);
 
         Assert.True(deleted.Changed);
@@ -274,8 +277,11 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         }
     }
 
-    // The publishing thread prepares the writes a resolution held back right after the delete it resolved; the
-    // reserve is closed by then.
+    // The insert catches a reserve left open: it is held back while the delete waits in its resolution, and once
+    // the delete has taken the reserve the insert starts in the same hold, on the publishing thread, right after
+    // the reserved try (WriteCoordinator, the end of a resolution). Left open, the reserve would admit it: at
+    // least 3,536 B of the room it lends are left beside the estimate of the delete, and the insert of a small
+    // Item reserves 3,507 B.
     [Fact(Skip = DeleteReserve.NotImplemented)]
     public async Task Insert_held_back_while_a_delete_is_resolved_is_refused_for_memory_once_the_delete_has_taken_the_reserve()
     {
@@ -363,6 +369,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
         var refused = Assert.Throws<LatticeException>(() => batch.Delete("Item", 1L));
 
         Assert.Equal(LatticeLimitEnum.Memory, refused.Limit);
+        Assert.Contains("memory", refused.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("cannot hold the entity", refused.Message, StringComparison.Ordinal);
     }
 

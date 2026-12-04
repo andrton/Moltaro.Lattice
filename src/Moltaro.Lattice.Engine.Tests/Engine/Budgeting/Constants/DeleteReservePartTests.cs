@@ -1,9 +1,9 @@
-using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Measurements;
+using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -63,7 +63,7 @@ public sealed class DeleteReservePartTests
 
         await using var database = await FullArena.OpenEmptyAsync(FixtureWithFillers, new NativeAllocator());
         var users = database.Set("User");
-        await users.InsertAsync(UserOf(users, 1L)).AsTask().WaitAsync(Bound);
+        await users.InsertAsync(ChurnTrace.User(users.EntityType, 1L, version: 0, size: 16, region: "north")).AsTask().WaitAsync(Bound);
         Assert.True(await FullArena.FillUntilRefusedAsync(database, 1, FullArena.TagLength) > 0, "No text of 1 KiB fitted the arena.");
         FullArena.ExpectFull(database);
         database.DrainRetired();
@@ -78,16 +78,4 @@ public sealed class DeleteReservePartTests
             $"A delete of a User whose indexes found no free slot took {take} bytes; the part for one delete of the fixture is {DeleteReserve.Part(Fixture)}.");
         Assert.InRange(take, UnitEstimate(1), DeleteReserve.Part(Fixture));
     }
-
-    // A User of the fixture's form, with no group.
-    private static LatticeRecord UserOf(ILatticeSet users, long id) => new(users.EntityType)
-    {
-        ["Id"] = id,
-        ["Login"] = $"user{id:D8}",
-        ["Email"] = $"user{id:D8}@example.org",
-        ["DisplayName"] = $"User {id:D8}",
-        ["Region"] = "north",
-        ["IsActive"] = true,
-        ["Groups"] = new List<long>(),
-    };
 }
