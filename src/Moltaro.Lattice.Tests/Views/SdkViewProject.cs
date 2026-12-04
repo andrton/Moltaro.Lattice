@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Text;
 
 namespace Moltaro.Lattice.Tests.Views;
 
@@ -11,12 +12,18 @@ internal sealed class SdkViewProject : IDisposable
 {
     public const string Version = "0.0.0-s22-sdk-test";
 
-    // The bound of one command, its start and its stop included. It guards against a command that hangs and
-    // against nothing else: a command that reaches it fails the test with a timeout. The commands take a few
-    // seconds on an idle machine; with a full test run, two clean builds and spinning threads beside them
-    // one took 104 s, and under heavier load a pack took more than 120 s. Five minutes is above both, and
-    // a larger bound costs nothing while the commands end.
+    // The bound of one command, counted from after its start until it exits; neither its start nor its stop
+    // at the bound is in it. It guards against a command that hangs and against nothing else: a command that
+    // reaches it fails the test with a timeout. The commands take a few seconds on an idle machine; with a
+    // full test run, two clean builds and spinning threads beside them one took 104 s, and under heavier
+    // load a pack took more than 120 s. Five minutes is above both, and a larger bound costs nothing while
+    // the commands end.
     private static readonly TimeSpan CommandBound = TimeSpan.FromMinutes(5);
+
+    // The bound of the stop of a command that reached CommandBound: the end of its killed tree and of its
+    // output. A process outside that tree may still hold the pipes of the output open, and the timeout must
+    // not turn into a hang; what was read by then is reported.
+    private static readonly TimeSpan StopBound = TimeSpan.FromSeconds(30);
 
     private readonly string _root = Directory.CreateTempSubdirectory("lattice-view-").FullName;
 
@@ -121,8 +128,9 @@ internal sealed class SdkViewProject : IDisposable
 
         using (process)
         {
-            var standard = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
+            var standard = new StringBuilder();
+            var errors = new StringBuilder();
+            var reading = Task.WhenAll(ReadIntoAsync(process.StandardOutput, standard), ReadIntoAsync(process.StandardError, errors));
             using var bound = new CancellationTokenSource(CommandBound);
             try
             {
@@ -132,18 +140,48 @@ internal sealed class SdkViewProject : IDisposable
             {
                 _stopped = true;
                 process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync();
-                throw new TimeoutException($"{command} did not exit within {CommandBound.TotalSeconds} s and was stopped; " +
-                    $"the consumer is kept in {_root}.{Environment.NewLine}{Report(await standard, await errors)}");
+
+                var stop = Task.WhenAll(process.WaitForExitAsync(), reading);
+                var stopped = await Task.WhenAny(stop, Task.Delay(StopBound)) == stop;
+                var stopping = stopped ? "was stopped" : $"was stopped, but its end and its output did not come within {StopBound.TotalSeconds} s";
+
+                throw new TimeoutException($"{command} did not exit within {CommandBound.TotalSeconds} s and {stopping}; " +
+                    $"the consumer is kept in {_root}.{Environment.NewLine}{Report(standard, errors)}");
             }
 
-            var report = Report(await standard, await errors);
+            await reading;
+
+            var report = Report(standard, errors);
             return (process.ExitCode, $"{command} exited with {process.ExitCode} (0x{process.ExitCode:X8}) after {clock.ElapsedMilliseconds} ms.{Environment.NewLine}{report}");
         }
     }
 
-    private static string Report(string output, string errors) =>
-        $"Standard output:{Environment.NewLine}{output}{Environment.NewLine}Standard error:{Environment.NewLine}{errors}";
+    // Copies a stream of the command into the text as it comes, so that what was read is there to report also
+    // when the stream does not end. The text is locked: the copy appends while a report may read it.
+    private static async Task ReadIntoAsync(StreamReader reader, StringBuilder text)
+    {
+        var buffer = new char[4096];
+        int count;
+
+        while ((count = await reader.ReadAsync(buffer)) > 0)
+        {
+            lock (text)
+            {
+                text.Append(buffer, 0, count);
+            }
+        }
+    }
+
+    private static string Report(StringBuilder output, StringBuilder errors) =>
+        $"Standard output:{Environment.NewLine}{TextOf(output)}{Environment.NewLine}Standard error:{Environment.NewLine}{TextOf(errors)}";
+
+    private static string TextOf(StringBuilder text)
+    {
+        lock (text)
+        {
+            return text.ToString();
+        }
+    }
 
     private static string FindSource(DirectoryInfo directory)
     {

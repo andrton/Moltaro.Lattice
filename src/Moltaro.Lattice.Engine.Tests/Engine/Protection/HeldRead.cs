@@ -7,15 +7,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // (EngineDatabase.ArmReadSwitch): the read runs on a thread of its own, finds its root in the index
 // and stops before it copies it, until the test releases it. The waits of the test are bounded:
 // StartAsync fails when the read does not stop within the bound, and ReleaseAsync when the released
-// read does not end within it. The held read itself waits for the test without a bound: a bound
-// counted from the hold would let the read go on by itself, and give its slot back, while a test that
-// runs slowly under load still counts on it. So the test lets every held read go: by ReleaseAsync, or
-// by Dispose through using or finally; StartAsync lets the read go itself when it fails.
+// read does not end within it. The held read itself waits for the test within TestWait.HoldBound,
+// counted from the start of the hold. That bound guards only against a test that forgets to let the
+// read go, and is far longer than a test that runs slowly under load counts on the hold: a read whose
+// hold reaches it goes on by itself, gives its slot back, and is marked so (WentOnByItself), which a
+// failure can report. The test lets every held read go: by ReleaseAsync, or by Dispose through using or
+// finally; StartAsync lets the read go itself when it fails. The mark is written by the thread of the
+// read and read by the test, so it is volatile.
 internal sealed class HeldRead : IDisposable
 {
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private Task<long?> _read = Task.FromResult<long?>(null);
+
+    private volatile bool _wentOnByItself;
 
     private HeldRead()
     {
@@ -24,8 +29,12 @@ internal sealed class HeldRead : IDisposable
     // The handle of the root entry the read found.
     public RootHandle Handle { get; private set; }
 
-    // The read has gone on and left the protection, and its slot of the epoch table with it.
-    public bool HasLeft => _read.IsCompleted;
+    // The hold reached TestWait.HoldBound before the test let the read go, and the read went on by itself.
+    public bool WentOnByItself => _wentOnByItself;
+
+    // The read has gone on and left the protection, and its slot of the epoch table with it, or it went on
+    // by itself and is leaving.
+    public bool HasLeft => _wentOnByItself || _read.IsCompleted;
 
     // Arms the switch, starts the read and returns once the read is held. The read returns the number
     // of the state it found, or null for absence, as StampSchema.NumberOf gives it after its checks.
@@ -38,8 +47,12 @@ internal sealed class HeldRead : IDisposable
         {
             inside.TrySetResult(handle);
 
-            // Runs on the thread of the read, inside the protection, until the test lets it go.
-            held._released.Task.Wait();
+            // Runs on the thread of the read, inside the protection, until the test lets it go or the hold
+            // reaches its bound.
+            if (!held._released.Task.Wait(HoldBound))
+            {
+                held._wentOnByItself = true;
+            }
         });
 
         held._read = OwnThread.Run(read);
