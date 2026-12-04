@@ -10,12 +10,15 @@ namespace Moltaro.Lattice.Measurements.Reference;
 // and every record in the order of the key. A write keeps the indexes current. The reference is used by
 // one thread at a time.
 //
-// A declared index is a B+tree of Kaos.Collections: a unique one a RankedDictionary from its key to the
-// slot of the row, any other a RankedSet of its key and the slot, so that the entries of one key are
-// distinct and ordered by their slots. Every read of a range, an exact read of a non-unique index
-// included, starts with ElementsFrom at its lower bound and stops at its upper bound itself:
-// ElementsBetween of Kaos.Collections 4.1.0 threw ArgumentOutOfRangeException on a range of 300 entries
-// (docs/design/prototype-evidence.md), so it is not used.
+// A declared index is a B+tree of Kaos.Collections from its key to the slot of the row: a unique one a
+// RankedDictionary, any other a RankedMap, which keeps the entries of one key in the order they were
+// added. The engine orders the entries of one key by identity instead, so with equal keys a read with a
+// Limit could return other records than the engine's, and the check that compares the reads of the sides
+// in order would fail loudly; the fixture and the traces never give two entries of a non-unique index
+// the same key. Every read of a range, an exact read of a non-unique index included, starts with
+// ElementsFrom at its lower bound and stops at its upper bound itself: ElementsBetween of RankedMap in
+// Kaos.Collections 4.1.0 throws ArgumentOutOfRangeException (keys 0 to 299, ElementsBetween(10, 299);
+// docs/design/prototype-evidence.md), so the reference never calls it.
 internal abstract class ReferenceTable<TText, TForm>(LatticeEntityType entityType, TextPool<TText, TForm> pool)
     where TText : class
     where TForm : ITextForm<TText>

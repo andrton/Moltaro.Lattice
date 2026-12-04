@@ -30,7 +30,7 @@ internal abstract class ManagedReference : IFixtureSide
         "Text: in the variant of the side; the values of a Dictionary field, and the Plain values that repeat, such as the 16 option pairs of a setting, are shared as one instance each.",
         "Collections: arrays of exactly their length; a Set keeps its members distinct; a List of references holds the keys it references in their key type.",
         "Primary keys: per table the smaller of a presized Dictionary and an UnorderedMapSlim of Arc.Collections at the fixture's count, by the layout count of both: a Dictionary for User, Group and Setting, an UnorderedMapSlim for Role; the slots beyond the entries are unused capacity.",
-        "Declared indexes: B+trees of Kaos.Collections, a RankedDictionary from the key to the row for a unique index (User ByLogin, Role ByName) and a RankedSet of the key and the row for the others; a B+tree has no presizing, its nodes are made as entries arrive. Text compares ordinally, a compound key by its parts in order.",
+        "Declared indexes: B+trees of Kaos.Collections, a RankedDictionary from the key to the row for a unique index (User ByLogin, Role ByName) and a RankedMap from the key to the row for the others, which returns equal keys in the order they were added; a B+tree has no presizing, its nodes are made as entries arrive. Text compares ordinally, a compound key by its parts in order.",
         "The pool of shared text: an UnorderedMapSlim of Arc.Collections from the content to its instance.",
         "It keeps no revision per entity, which the engine keeps: that makes it 8 to 16 bytes a row leaner, an omission that favors the reference and so leaves the comparison conservative.",
     ];
