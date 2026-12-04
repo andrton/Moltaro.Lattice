@@ -301,6 +301,8 @@ internal sealed class RetiredMemory
                 ForgetLook();
             }
 
+            ReturnLentGrowth();
+
             if (spent < workLimit && CanTrimEmptyQueue())
             {
                 TryTrimEmptyQueue();
@@ -379,6 +381,8 @@ internal sealed class RetiredMemory
         {
             TryTrimEmptyQueue(inspectPublishedTrim);
         }
+
+        ReturnLentGrowth();
     }
 
     // After the admitted operations and protected reads have left, the close reports a
@@ -459,6 +463,16 @@ internal sealed class RetiredMemory
     }
 
     private void TrimEmptyQueue() => _items.TrimWhenEmpty(_arena.Budget);
+
+    // Once the queue is empty and no place is reserved in it: a ring that grew while the reserve for one delete
+    // was open goes back to the length it had before (RetiredQueue.ReturnLentGrowth).
+    private void ReturnLentGrowth()
+    {
+        if (_items.Count == 0 && _reserved == 0)
+        {
+            _items.ReturnLentGrowth(_arena.Budget);
+        }
+    }
 
     // For a write the arena refused, under the lock of the writes: the epoch below which the reads
     // still inside could reach something of the arena retired so far, or 0 when none can, because

@@ -10,12 +10,18 @@ namespace Moltaro.Lattice.Engine.Protection;
 //
 // The items are _ring[_head] up to Count places on, wrapping at the end of the ring. A growth copies
 // them in their order to the start of the new ring. A place an item leaves is cleared, so that the
-// ring keeps no owner of a freed thing alive.
+// ring keeps no owner of a freed thing alive. A growth while the reserve for one delete is open may
+// be paid by the bytes the reserve lends, so the ring goes back to the length it had before once it is
+// empty (ReturnLentGrowth), and the reserve is whole again.
 internal sealed class RetiredQueue
 {
     private RetiredItem[] _ring = [];
 
     private int _head;
+
+    // The length of the ring before its first growth while the reserve for one delete was open, -1 when it
+    // has not grown so since it last went back (ReturnLentGrowth).
+    private int _lengthBeforeReserve = -1;
 
     public int Count { get; private set; }
 
@@ -55,6 +61,11 @@ internal sealed class RetiredQueue
             return;
         }
 
+        if (budget.IsReserveOpen && _lengthBeforeReserve < 0)
+        {
+            _lengthBeforeReserve = _ring.Length;
+        }
+
         var grown = budget.Allocate<RetiredItem>(Math.Max(count, _ring.Length == 0 ? 4 : 2 * _ring.Length));
         for (var index = 0; index < Count; index++)
         {
@@ -79,6 +90,32 @@ internal sealed class RetiredQueue
         budget.Release(_ring);
         _ring = [];
         _head = 0;
+        _lengthBeforeReserve = -1;
+    }
+
+    // When the queue holds nothing, after a growth while the reserve for one delete was open: the ring goes
+    // back to the length it had before, released first, so that the bytes the reserve lent to the growth are
+    // free again. A refusal of the budget, or an OutOfMemoryException, leaves the queue without a ring, which
+    // grows again before a publication when retiring needs it (EnsureRoom).
+    public void ReturnLentGrowth(MemoryBudget budget)
+    {
+        if (_lengthBeforeReserve < 0 || Count != 0)
+        {
+            return;
+        }
+
+        var length = _lengthBeforeReserve;
+
+        TrimWhenEmpty(budget);
+
+        try
+        {
+            _ring = budget.Allocate<RetiredItem>(length);
+        }
+        catch (Exception exception) when (exception is OutOfMemoryException or BudgetRefusedException)
+        {
+            // The ring stays empty; see the method.
+        }
     }
 
     // Forgets every item and keeps the ring, at the close.
