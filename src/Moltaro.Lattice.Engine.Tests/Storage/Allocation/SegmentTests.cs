@@ -46,7 +46,7 @@ public sealed class SegmentTests
 
         // The regions of a reserved segment are not free regions.
         Assert.Equal(
-            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, FreeRegions: 0, ReservedSegments: 1, Segments: 1),
+            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, HeldBytes: 0, FreeRegions: 0, ReservedSegments: 1, Segments: 1),
             arena.Counters);
     }
 
@@ -67,7 +67,7 @@ public sealed class SegmentTests
         // Three segments were left empty, one after the other; the reserve kept as many as it has
         // room for, and the rest were freed before Free returned.
         Assert.Equal(
-            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, FreeRegions: 0, ReservedSegments: reservedSegments, Segments: reservedSegments),
+            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, HeldBytes: 0, FreeRegions: 0, ReservedSegments: reservedSegments, Segments: reservedSegments),
             arena.Counters);
     }
 

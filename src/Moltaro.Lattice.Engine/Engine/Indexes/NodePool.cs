@@ -601,7 +601,7 @@ internal sealed class NodePool
         }
 
         var arena = _arena.Counters;
-        var inUse = arena.LiveBytes + arena.ClassSlackBytes + arena.PreparedBytes + arena.RetiredBytes;
+        var inUse = arena.LiveBytes + arena.ClassSlackBytes + arena.PreparedBytes + arena.RetiredBytes + arena.HeldBytes;
 
         var deficit = nodes * _layout.NodeBytes - (_arena.MemoryLimit - inUse);
         return deficit <= 0 || _arena.HasReadyCollectionBytes(deficit) || _arena.Budget.IsReserveOpen;

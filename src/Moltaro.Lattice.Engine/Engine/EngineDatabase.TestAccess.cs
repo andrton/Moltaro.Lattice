@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Protection;
@@ -234,11 +235,9 @@ internal sealed partial class EngineDatabase
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,
     // docs/work/exceptions.md): the bytes of the nodes the secondary indexes of every entity type the engine
     // stores hold reserved for their publications and as their standing reserves, prepared blocks that no
-    // tree names (Indexes.NodePool), each node a block of the node size of its index, and of the blocks the
-    // arena of a master holds for the index nodes of one delete (Storage.Arena.HoldNodeBlocks). Taken as
-    // TextReferences is, under the lock of the writes between two changes of the engine, on a master and on a
-    // child; it does not drain. Unavailable before the open and once Faulted, ObjectDisposedException after the
-    // close.
+    // tree names (Indexes.NodePool), each node a block of the node size of its index. Taken as TextReferences
+    // is, under the lock of the writes between two changes of the engine, on a master and on a child; it does
+    // not drain. Unavailable before the open and once Faulted, ObjectDisposedException after the close.
     public long ReservedNodeBytes() => InTestWriteLock(static parts =>
     {
         var bytes = 0L;
@@ -251,24 +250,27 @@ internal sealed partial class EngineDatabase
             }
         }
 
-        foreach (var held in parts.Arena.HeldBlocks)
-        {
-            bytes += (long)held.Count * SizeClasses.SizeOf(held.SizeClass);
-        }
-
         return bytes;
     });
 
-    // For the tests of the engine (exception X3, docs/work/exceptions.md): the blocks the arena holds for the
-    // index nodes of one delete (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their
-    // sizes were first given; none on a child. Taken as ReservedNodeBytes is.
+    // For the audit of the ownership of blocks by the tests of the engine (exception X3,
+    // docs/work/exceptions.md): the blocks the arena holds for the index nodes of one delete
+    // (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their sizes were first given, each
+    // count found by following the links of its list; none on a child. Taken as ReservedNodeBytes is.
     public List<(int BlockSize, int Held)> HeldNodeBlocks() => InTestWriteLock(static parts =>
     {
         var blocks = new List<(int BlockSize, int Held)>();
 
         foreach (var held in parts.Arena.HeldBlocks)
         {
-            blocks.Add((SizeClasses.SizeOf(held.SizeClass), held.Count));
+            var count = 0;
+
+            for (var address = held.Head; !address.IsNull; address = MemoryMarshal.Read<ArenaAddress>(parts.Arena.Payload(address)))
+            {
+                count++;
+            }
+
+            blocks.Add((SizeClasses.SizeOf(held.SizeClass), count));
         }
 
         return blocks;

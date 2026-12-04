@@ -11,17 +11,18 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 // The audit of the ownership of blocks (docs/design/arena-protocol.md, "Required bounded checks and
 // measurements": complete native ownership and reference-count audits). In fixtures with no standing
 // collection spare grants, every block of the arena is owned by
-// exactly one live entity, is a node of a secondary index or held by its pool, or belongs to an entry of the
-// text table. It walks every live root (EngineDatabase.ForEachLiveRoot, StructureWalk) and checks what it
-// reaches against things the walk does not decide:
+// exactly one live entity, is a node of a secondary index or held by its pool, is held for one delete, or
+// belongs to an entry of the text table. It walks every live root (EngineDatabase.ForEachLiveRoot,
+// StructureWalk) and checks what it reaches against things the walk does not decide:
 // - the header of each block: the root that reached it, the parent and the offset of the descriptor that
 //   names it, its kind (AuditVisitor); and no block is reached twice, from one root or from two;
 // - the counters of the arena: once retired memory is drained and no write is in progress, nothing is
 //   retired, what is prepared is the nodes the pools of the indexes hold (EngineDatabase.ReservedNodeBytes),
-//   and the bytes of the slots of the live blocks, LiveBytes and ClassSlackBytes together, are those of the
-//   blocks the walk reached, the root blocks, of the live nodes of every index, a block of the size of a
-//   node of its index each (EngineDatabase.IndexNodes), and of the blocks of every entry of the text table a
-//   root or a node refers to, each entry once. A block that no live root and no index reaches, leaked, makes
+//   what is held is the blocks the lists of the blocks held for one delete link, each of its size
+//   (EngineDatabase.HeldNodeBlocks), and the bytes of the slots of the live blocks, LiveBytes and
+//   ClassSlackBytes together, are those of the blocks the walk reached, the root blocks, of the live nodes of
+//   every index, a block of the size of a node of its index each (EngineDatabase.IndexNodes), and of the
+//   blocks of every entry of the text table a root or a node refers to, each entry once. A block that no live root and no index reaches, leaked, makes
 //   the counters larger than the walk; a block freed while a root still names it fails its header or the
 //   arena.
 // And the text table: it holds exactly the entries the roots and the nodes refer to, each with as many
@@ -123,6 +124,7 @@ internal static class OwnershipAudit
         var counters = database.Counters;
 
         Assert.Equal(database.ReservedNodeBytes(), counters.Arena.PreparedBytes);
+        Assert.Equal(database.HeldNodeBlocks().Sum(held => (long)held.BlockSize * held.Held), counters.Arena.HeldBytes);
         Assert.Equal(0, counters.Arena.RetiredBytes);
         Assert.Equal(slotBytes, counters.Arena.LiveBytes + counters.Arena.ClassSlackBytes);
         Assert.Equal(roots, counters.RootEntries);

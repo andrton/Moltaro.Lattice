@@ -120,7 +120,7 @@ public sealed class NativeSegmentTests
         }
 
         Assert.Equal(
-            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, FreeRegions: 0, ReservedSegments: 1, Segments: 1),
+            new ArenaCounters(LiveBytes: 0, ClassSlackBytes: 0, PreparedBytes: 0, RetiredBytes: 0, HeldBytes: 0, FreeRegions: 0, ReservedSegments: 1, Segments: 1),
             arena.Counters);
     }
 

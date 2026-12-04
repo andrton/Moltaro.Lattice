@@ -390,13 +390,14 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   no free region and no segment it may obtain. The arena of a master holds prepared blocks
   of the size of the index nodes, two for each index of the entity type with the most
   indexes of a node size, for each size, since one remove takes at most two nodes from an
-  index: six blocks of 1 KiB for the reference fixture. It allocates none for them: a block
-  of the class freed while the class holds fewer than its target is held in its place, so
-  the held blocks fill from the first nodes and blocks of their size that the database
-  frees, and fill again after a delete took them. They are prepared blocks in the segments
-  the budget charged, counted in `PreparedBytes`; only a required allocation of an index
-  node takes one, while the reserve is open on its thread and nothing else of the arena can
-  be had.
+  index: six blocks of 1 KiB for the reference fixture. It allocates them when its parts
+  are made, before the first write, so they are there however the arena fills; an open
+  whose budget cannot give the segment they need holds what it got. A block of the class
+  freed while the class holds fewer than its target is held in its place, so the held
+  blocks fill again after a delete took them. They are prepared blocks in the segments the
+  budget charged, counted in a counter of their own, `HeldBytes`, not in `PreparedBytes`;
+  only a required allocation of an index node takes one, while the reserve is open on its
+  thread and nothing else of the arena can be had, and it is then prepared for that delete.
 
 The reserve is whole again once the delete that took it has completed, which releases its
 estimate, and what it retired is freed after the reads, which gives the arena back its
