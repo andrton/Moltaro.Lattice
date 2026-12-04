@@ -8,8 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 
 // The array of the slots of the protection of reads depends on the processors of the host alone
 // (ReadEpochs.SlotCount), so the headroom holds it as its bytes beside the parts measured on one host,
-// and covers it on every host (docs/design/storage-and-maintenance.md, the memory budget). The schema
-// has no text the text table holds, so the headroom holds nothing for it.
+// and covers it on every host (docs/design/storage-and-maintenance.md, the memory budget).
 public sealed class ReadSlotHeadroomTests
 {
     [Fact]

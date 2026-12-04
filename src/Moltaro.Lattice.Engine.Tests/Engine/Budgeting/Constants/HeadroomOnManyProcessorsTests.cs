@@ -23,7 +23,7 @@ public sealed class HeadroomOnManyProcessorsTests
 
     // The line the main case writes for a master of one entity type, which ends with its headroom.
     private const string MasterOfOneType =
-        @"A master \(1 entity types, 0 secondary indexes\) retains -?\d+ bytes beside its arrays; its headroom without the text term is (?<headroom>\d+)\.";
+        @"A master \(1 entity types, 0 secondary indexes\) retains -?\d+ bytes beside its arrays; its headroom is (?<headroom>\d+)\.";
 
     // The run of the method in a process of its own, its start and its stop included.
     private static readonly TimeSpan RunBound = TimeSpan.FromMinutes(3);

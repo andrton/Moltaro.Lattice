@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -80,6 +81,7 @@ public sealed class TextMetadataMigrationTests
             Assert.True(crossing.Migrating);
             Assert.NotEmpty(crossing.OldBuckets);
             ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, id, target.Area, encoding);
         }
 
@@ -126,10 +128,12 @@ public sealed class TextMetadataMigrationTests
 
             Assert.True(Capacity(node).Migrating);
             ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, moved.Id, moved.Text, encoding);
             var finished = Finish(node);
             Assert.False(finished.Migrating);
             ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, targetId, target.Area, encoding);
         }
 

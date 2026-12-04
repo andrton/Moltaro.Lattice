@@ -15,12 +15,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // report and its segment objects: measured as what the heap retains once the instance is open, after
 // a first instance of the same form has been opened and closed so that the caches of the process
 // are made. A master without and with a listener and a child are measured; the parts of the
-// headroom each one adds have to cover what it retains. What reads may keep of the text table
-// (Headroom.ReplacedTextBytes) is no part of what an open instance retains, so it is left out of the
-// comparison. On a schema without a text table it is zero, and the measured parts alone are stated:
-// one entity type, for the fixed parts of an instance, a listener and a child; many entity types, for
-// the part of each type with its primary index; and one type with many secondary indexes, for the part
-// of each index. A schema with texts keeps the fixed objects of the text table covered.
+// headroom each one adds have to cover what it retains. Schemas without a text table state the
+// measured parts alone: one entity type, for the fixed parts of an instance, a listener and a child;
+// many entity types, for the part of each type with its primary index; and one type with many
+// secondary indexes, for the part of each index. A schema with texts keeps the fixed objects of the
+// text table covered.
 //
 // The heap of the process changes beside the instance, and the measurement leaves those changes out.
 // A thread that allocates takes an allocation context of 8 KiB, which GC.GetTotalMemory counts as in
@@ -48,10 +47,6 @@ public sealed class HeadroomTests
     [Fact]
     public async Task Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain()
     {
-        Assert.Equal(0, Headroom.ReplacedTextBytes(OneType));
-        Assert.Equal(0, Headroom.ReplacedTextBytes(ManyTypes));
-        Assert.Equal(0, Headroom.ReplacedTextBytes(ManyIndexes));
-
         await ExpectMasterCoveredAsync(OneType, listen: false);
         await ExpectMasterCoveredAsync(OneType, listen: true);
         await ExpectChildCoveredAsync(OneType);
@@ -128,14 +123,12 @@ public sealed class HeadroomTests
         ExpectCovered(listen ? "master that listens" : "master", schema, Median(besides), headroom);
     }
 
-    // What the instance retains beside its arrays is within its headroom without what reads may keep of the
-    // text table.
+    // What the instance retains beside its arrays is within its headroom.
     private static void ExpectCovered(string node, LatticeSchema schema, long beside, long headroom)
     {
-        var covered = headroom - Headroom.ReplacedTextBytes(schema);
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"A {node} ({schema.EntityTypes.Count} entity types, {schema.EntityTypes.Sum(type => type.Indexes.Count)} secondary indexes) retains {beside} bytes beside its arrays; its headroom without the text term is {covered}.");
-        Assert.True(beside <= covered, $"A {node} retains {beside} bytes beside its arrays; its headroom without the text term is {covered}.");
+            $"A {node} ({schema.EntityTypes.Count} entity types, {schema.EntityTypes.Sum(type => type.Indexes.Count)} secondary indexes) retains {beside} bytes beside its arrays; its headroom is {headroom}.");
+        Assert.True(beside <= headroom, $"A {node} retains {beside} bytes beside its arrays; its headroom is {headroom}.");
     }
 
     // A schema of one entity type with its key and the given number of Int64 fields, each in a secondary
