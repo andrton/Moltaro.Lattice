@@ -27,4 +27,14 @@ public sealed class NodeReportTests
         Assert.All(SyntheticResults.Printed, figure => Assert.DoesNotContain(figure, withheld, StringComparison.Ordinal));
         Assert.All(SyntheticResults.Printed, figure => Assert.Contains(figure, released, StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData(nameof(NodeRunKindEnum.Gate))]
+    [InlineData(nameof(NodeRunKindEnum.Smoke))]
+    public void The_report_begins_with_the_kind_of_its_run(string kind)
+    {
+        var report = NodeDriver.Report(SyntheticResults.Of(), Enum.Parse<NodeRunKindEnum>(kind), releaseFigures: false);
+
+        Assert.Contains(kind, report[0], StringComparison.Ordinal);
+    }
 }

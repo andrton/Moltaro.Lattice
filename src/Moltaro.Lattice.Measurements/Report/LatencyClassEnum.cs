@@ -7,6 +7,12 @@ internal enum LatencyClassEnum
     // Reads by identifier and exact-index reads, judged together against the 1 ms target.
     JudgedReads,
 
+    // The reads by identifier of the judged reads, on a line of their own beside them; never judged apart.
+    IdentifierReads,
+
+    // The exact-index reads of the judged reads, on a line of their own beside them; never judged apart.
+    ExactIndexReads,
+
     // Leading-key and range reads with Limit 20, reported against the same figure.
     RangeReads,
 

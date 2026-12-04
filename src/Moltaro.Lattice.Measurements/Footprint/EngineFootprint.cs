@@ -18,6 +18,11 @@ namespace Moltaro.Lattice.Measurements.Footprint;
 //   ControlAndGateMetadata.
 internal static class EngineFootprint
 {
+    // The component that a managed array of the engine is counted in, by the exact name of its owner in
+    // the charge of the budget. An owner of no known name is refused with InvalidOperationException, so
+    // that a new structure of the engine is never counted where it does not belong.
+    public static FootprintComponentEnum ComponentOf(string owner) => throw new NotSupportedException();
+
     // The footprint of the settled engine side at the phase given; with managedRetainedBytes of zero, as a
     // test that measures no managed heap gives it, only the native component is attributed. Refused with
     // InvalidOperationException when the side is not at rest, with anything retired, queued or pending

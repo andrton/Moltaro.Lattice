@@ -27,4 +27,73 @@ public sealed class GateReportTests
         Assert.Contains("single-node", report, StringComparison.Ordinal);
         Assert.DoesNotContain("withheld", report, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Released_every_latency_run_is_printed_and_the_early_figure_is_the_run_with_the_largest_p99()
+    {
+        var report = Released();
+
+        Assert.Contains("3210.9", report, StringComparison.Ordinal);
+        Assert.Contains("4321.7", report, StringComparison.Ordinal);
+        Assert.Contains("early figure: run 2, the largest p99 of 2 runs", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Released_the_counts_of_every_run_are_summed_with_the_admitted_and_the_largest_maximum_is_printed()
+    {
+        var report = Released();
+
+        Assert.Contains("offered 15555554, admitted 15555552, completed 15555550, refused 2, uncertain 2", report, StringComparison.Ordinal);
+        Assert.Contains("the largest maximum 12345.6", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Released_reads_by_identifier_and_by_exact_index_are_printed_on_lines_of_their_own()
+    {
+        var report = Released();
+
+        Assert.Contains(nameof(LatencyClassEnum.IdentifierReads), report, StringComparison.Ordinal);
+        Assert.Contains(nameof(LatencyClassEnum.ExactIndexReads), report, StringComparison.Ordinal);
+        Assert.Contains("2468.1", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Released_the_scaling_shows_the_smallest_and_the_largest_round_of_each_number_of_threads()
+    {
+        Assert.Contains("4 threads: smallest 91234.5 in round 2, largest 98765.4 in round 1", Released(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Released_the_ratios_compare_the_largest_total_of_the_engine_with_the_smallest_of_each_variant()
+    {
+        var report = Released();
+
+        Assert.Contains("the engine's largest", report, StringComparison.Ordinal);
+        Assert.Contains("against the variant's smallest", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_release_no_figure_of_any_run_or_round_is_printed()
+    {
+        var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: false));
+
+        Assert.All(["3210.9", "12345.6", "15555554", "2468.1", "91234.5"], figure => Assert.DoesNotContain(figure, report, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void With_or_without_release_the_report_states_the_observed_conditions_the_overhead_of_the_harness_what_the_reference_omits_and_the_whole_manifest(bool releaseFigures)
+    {
+        var report = string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures));
+
+        Assert.Contains(SyntheticResults.ObservedRuntime, report, StringComparison.Ordinal);
+        Assert.Contains("memory.max 2147483648", report, StringComparison.Ordinal);
+        Assert.Contains("cpu.max 800000 100000", report, StringComparison.Ordinal);
+        Assert.Contains("13.7", report, StringComparison.Ordinal);
+        Assert.Contains(SyntheticResults.ManifestText, report, StringComparison.Ordinal);
+        Assert.Contains("keeps no revision per entity", report, StringComparison.Ordinal);
+    }
+
+    private static string Released() => string.Join(Environment.NewLine, GateReport.Render(SyntheticResults.Of(), releaseFigures: true));
 }

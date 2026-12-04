@@ -149,6 +149,64 @@ public sealed class NodeManifestTests
         Assert.Equal(["node", "engine"], arguments.Skip(image + 1));
     }
 
+    [Fact]
+    public void A_gate_run_is_refused_when_the_samples_of_the_processor_are_not_shorter_than_the_quiet_window()
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json["MachineCheck"]!["QuietWindowSeconds"] = 2;
+            json["MachineCheck"]!["SampleIntervalMilliseconds"] = 2_000;
+        });
+
+        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.5)]
+    public void A_gate_run_is_refused_when_the_limit_of_the_utilization_is_one_or_more(double utilization)
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json["MachineCheck"]!["MostProcessorUtilization"] = utilization;
+        });
+
+        Assert.NotNull(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate));
+    }
+
+    [Theory]
+    [InlineData("Load", "ScalingThreads", "[ 1, \"two\" ]")]
+    [InlineData("Load", "OfferedReadsPerSecond", "\"many\"")]
+    [InlineData("GcSettings", "DOTNET_gcServer", "0")]
+    [InlineData("Load", "ScalingThreads", "{ \"one\": 1 }")]
+    public void A_setting_of_the_wrong_type_is_refused_with_a_reason(string section, string setting, string value)
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json[section]![setting] = JsonNode.Parse(value);
+        });
+
+        Assert.False(string.IsNullOrWhiteSpace(NodeDriver.Refusal(manifest, NodeRunKindEnum.Gate)));
+    }
+
+    [Fact]
+    public void A_gate_run_uses_only_the_base_image_the_manifest_records_and_a_committed_tree()
+    {
+        var manifest = Edited(json =>
+        {
+            json["Approved"] = Approval;
+            json["Image"]!["BaseId"] = "sha256:recorded";
+        });
+        var settings = NodeSettings.Read(manifest, out _)!;
+
+        Assert.Null(NodeDriver.ImageRefusal(settings, "sha256:recorded", dirty: false));
+        Assert.NotNull(NodeDriver.ImageRefusal(settings, "sha256:another", dirty: false));
+        Assert.NotNull(NodeDriver.ImageRefusal(settings, "sha256:recorded", dirty: true));
+    }
+
     // The committed single-node manifest with the edit given, as a manifest that is no file.
     private static RunManifest Edited(Action<JsonObject> edit)
     {

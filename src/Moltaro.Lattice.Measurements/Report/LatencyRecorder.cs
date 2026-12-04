@@ -56,6 +56,11 @@ internal sealed class LatencyRecorder
         }
     }
 
+    // Counts a read of the class given as offered at its scheduled start, in the class it is reported in
+    // and, for a read by identifier or by exact index, on the line of its own kind beside the judged reads
+    // as well, and returns the ticket by which its end is recorded in both.
+    public long Offer(ReadClassEnum read, TimeSpan scheduledStart) => throw new NotSupportedException();
+
     // Records how the operation of the ticket ended, and when.
     public void Record(long ticket, OperationOutcomeEnum outcome, TimeSpan ended)
     {

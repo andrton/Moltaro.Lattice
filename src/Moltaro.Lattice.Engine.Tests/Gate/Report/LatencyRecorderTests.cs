@@ -33,6 +33,46 @@ public sealed class LatencyRecorderTests
         Assert.Equal(Enum.Parse<LatencyClassEnum>(reported), LatencyRecorder.ClassOf(Enum.Parse<WriteCallKindEnum>(call)));
     }
 
+    [Theory]
+    [InlineData(nameof(ReadClassEnum.Identifier), nameof(LatencyClassEnum.IdentifierReads))]
+    [InlineData(nameof(ReadClassEnum.ExactIndex), nameof(LatencyClassEnum.ExactIndexReads))]
+    public void A_judged_read_is_counted_in_the_judged_reads_and_on_the_line_of_its_own_kind(string read, string line)
+    {
+        var recorder = new LatencyRecorder();
+
+        var ticket = recorder.Offer(Enum.Parse<ReadClassEnum>(read), TimeSpan.Zero);
+        recorder.Record(ticket, OperationOutcomeEnum.Completed, Fast);
+
+        Assert.Equal((1L, 1L, Fast), (recorder.Summary(LatencyClassEnum.JudgedReads).Offered, recorder.Summary(LatencyClassEnum.JudgedReads).Completed, recorder.Summary(LatencyClassEnum.JudgedReads).Maximum));
+        Assert.Equal((1L, 1L, Fast), (recorder.Summary(Enum.Parse<LatencyClassEnum>(line)).Offered, recorder.Summary(Enum.Parse<LatencyClassEnum>(line)).Completed, recorder.Summary(Enum.Parse<LatencyClassEnum>(line)).Maximum));
+    }
+
+    [Fact]
+    public void A_judged_read_in_flight_at_the_end_of_the_run_is_uncertain_on_both_of_its_lines()
+    {
+        var recorder = new LatencyRecorder();
+
+        recorder.Offer(ReadClassEnum.Identifier, TimeSpan.Zero);
+        recorder.EndRun(Fast);
+
+        Assert.Equal(1, recorder.Summary(LatencyClassEnum.JudgedReads).Uncertain);
+        Assert.Equal(1, recorder.Summary(LatencyClassEnum.IdentifierReads).Uncertain);
+    }
+
+    [Theory]
+    [InlineData(nameof(ReadClassEnum.Range), nameof(LatencyClassEnum.RangeReads))]
+    [InlineData(nameof(ReadClassEnum.View), nameof(LatencyClassEnum.ViewReads))]
+    public void Another_read_is_counted_once_in_its_class(string read, string reported)
+    {
+        var recorder = new LatencyRecorder();
+
+        var ticket = recorder.Offer(Enum.Parse<ReadClassEnum>(read), TimeSpan.Zero);
+        recorder.Record(ticket, OperationOutcomeEnum.Completed, Fast);
+
+        Assert.All(Enum.GetValues<LatencyClassEnum>(),
+            latencyClass => Assert.Equal(latencyClass == Enum.Parse<LatencyClassEnum>(reported) ? 1 : 0, recorder.Summary(latencyClass).Offered));
+    }
+
     [Fact]
     public void Slow_and_failed_operations_stay_in_the_denominator_of_every_percentile()
     {

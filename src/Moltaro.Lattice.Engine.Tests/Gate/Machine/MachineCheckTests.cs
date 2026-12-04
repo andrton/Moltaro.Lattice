@@ -103,6 +103,15 @@ public sealed class MachineCheckTests
         Assert.Equal(Enum.GetValues<MachineRefusalEnum>().Order(), kinds);
     }
 
+    [Fact]
+    public void No_sample_of_the_processor_is_refused_even_when_the_window_holds_no_interval()
+    {
+        var window = Thresholds with { QuietWindow = TimeSpan.FromMilliseconds(400) };
+        var readings = Quiet() with { ProcessorUtilization = [] };
+
+        AssertRefused(MachineCheck.Decide(readings, window, Limits), MachineRefusalEnum.Processor);
+    }
+
     // Plenty of free memory, a processor at 3% in every sample of the window, no other container.
     private static MachineReadings Quiet() => new(16 * GiB, 16 * GiB, Enumerable.Repeat(0.03, Samples).ToArray(), []);
 

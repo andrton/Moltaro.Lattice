@@ -3,14 +3,17 @@ using Moltaro.Lattice.Measurements.Machine;
 
 namespace Moltaro.Lattice.Measurements.Report;
 
-// What the runs of one invocation of the driver produced, for the report: the manifest and the image they
-// ran under, the verdict of the check of the machine when there was one, the footprint of every side and
-// phase of every run, the latencies of the early figure of the small-read gate by class, and the scaling
-// of reads with threads.
+// What the runs of one invocation of the driver produced, for the report: the manifest, by its name and
+// its whole text, and the image they ran under; the verdict of the check of the machine before each
+// container, when there was one; what each node observed of its conditions; the footprint of every side
+// and phase of every run; every latency run of the early figure of the small-read gate; and every point
+// of the scaling of reads with threads.
 internal sealed record GateResults(
     string Manifest,
+    string ManifestText,
     string Image,
-    MachineVerdict? Machine,
+    IReadOnlyList<MachineVerdict> MachineChecks,
+    IReadOnlyList<ObservedConditions> Observed,
     IReadOnlyList<SideFootprint> Footprints,
-    IReadOnlyDictionary<LatencyClassEnum, LatencySummary> Latencies,
+    IReadOnlyList<LatencyRunResult> LatencyRuns,
     IReadOnlyList<ScalingPoint> Scaling);

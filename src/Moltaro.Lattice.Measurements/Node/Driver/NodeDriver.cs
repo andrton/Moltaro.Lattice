@@ -66,6 +66,11 @@ internal static class NodeDriver
         return settings.Approved ? null : $"The owner has not approved the manifest {manifest.Name}; a gate run needs the approval it records.";
     }
 
+    // Why a gate run cannot use the image of the node, or null when it can: the base image present on the
+    // machine has to be the one whose Id the manifest records, and the working tree has to be committed,
+    // so that the tag of the image names what it holds.
+    public static string? ImageRefusal(NodeSettings settings, string baseImageId, bool dirty) => throw new NotSupportedException();
+
     // The arguments of docker that run one node of the image given with the manifest's limits: --cpus,
     // --memory and --memory-swap from the limits, the settings of the garbage collector as variables of the
     // environment, the folder given mounted for the report, the label of this run, then the image and the
@@ -145,7 +150,7 @@ internal static class NodeDriver
 
             if (!machine.Admitted)
             {
-                return Finish(folder, Report(new GateResults(manifest.Name, image, machine, [], new Dictionary<LatencyClassEnum, LatencySummary>(), []), kind, releaseFigures));
+                return Finish(folder, Report(new GateResults(manifest.Name, manifest.Text, image, [machine], [], [], [], []), kind, releaseFigures));
             }
         }
 
@@ -170,7 +175,7 @@ internal static class NodeDriver
             }
         }
 
-        var latencies = new Dictionary<LatencyClassEnum, LatencySummary>();
+        var latencies = new List<LatencyRunResult>();
 
         for (var run = 1; run <= settings.LatencyRuns; run++)
         {
@@ -178,13 +183,8 @@ internal static class NodeDriver
 
             await RunNodeAsync(settings, image, folder, NodeProgram.LatencyArguments(settings, file), settings.WarmUp + settings.Duration, cancellationToken);
 
-            foreach (var (latencyClass, summary) in NodeJson.Read<LatencyReport>(Path.Combine(folder, file)).Classes)
-            {
-                if (!latencies.TryGetValue(latencyClass, out var largest) || summary.P99 > largest.P99)
-                {
-                    latencies[latencyClass] = summary;
-                }
-            }
+            latencies.Add(new LatencyRunResult(NodeJson.Read<LatencyReport>(Path.Combine(folder, file)).Classes,
+                new IssuingOverhead(0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero)));
         }
 
         var scalingTime = (settings.ScalingWarmUp + settings.ScalingDuration) * settings.ScalingThreads.Count * settings.ScalingRounds;
@@ -192,7 +192,7 @@ internal static class NodeDriver
         await RunNodeAsync(settings, image, folder, NodeProgram.ScalingArguments(settings, "scaling.json"), scalingTime, cancellationToken);
 
         var scaling = NodeJson.Read<ScalingReport>(Path.Combine(folder, "scaling.json")).Points;
-        var results = new GateResults(manifest.Name, image, machine, footprints, latencies, scaling);
+        var results = new GateResults(manifest.Name, manifest.Text, image, machine is null ? [] : [machine], [], footprints, latencies, scaling);
 
         return Finish(folder,
         [

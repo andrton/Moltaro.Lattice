@@ -41,7 +41,7 @@ internal static class GateReport
         lines.Add("");
         lines.Add("Early figure of the small-read gate G2, latencies in microseconds from the scheduled start:");
 
-        foreach (var (latencyClass, summary) in results.Latencies.OrderBy(pair => pair.Key))
+        foreach (var (latencyClass, summary) in (results.LatencyRuns.LastOrDefault()?.Classes ?? new Dictionary<LatencyClassEnum, LatencySummary>()).OrderBy(pair => pair.Key))
         {
             lines.Add(releaseFigures
                 ? $"  {latencyClass}: offered {summary.Offered}, completed {summary.Completed}, refused {summary.Refused}, uncertain {summary.Uncertain}; " +
@@ -81,7 +81,7 @@ internal static class GateReport
 
     private static string Group(long? bytes, bool releaseFigures) => bytes is { } value ? Bytes(value, releaseFigures) : "not in a control group";
 
-    private static string Machine(GateResults results) => results.Machine switch
+    private static string Machine(GateResults results) => results.MachineChecks.LastOrDefault() switch
     {
         null => "not run",
         { Admitted: true } => "admitted",

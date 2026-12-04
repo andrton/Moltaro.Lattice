@@ -30,7 +30,7 @@ internal static class ScalingRun
         {
             foreach (var readers in threads)
             {
-                points.Add(new ScalingPoint(readers, ReadsPerSecond(engine, readers, warmUp, duration)));
+                points.Add(new ScalingPoint(round + 1, readers, ReadsPerSecond(engine, readers, warmUp, duration)));
             }
         }
 

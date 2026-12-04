@@ -24,6 +24,10 @@ internal static class LatencyRun
     // The seed of the first reader; every reader adds its number, and the views take it as it is.
     private const ulong ReadSeed = ReferenceFixture.Seed;
 
+    // How an operation that the engine failed with the code given ended: uncertain when the outcome of a
+    // write is indeterminate, refused otherwise.
+    public static OperationOutcomeEnum OutcomeOf(LatticeErrorEnum code) => throw new NotSupportedException();
+
     public static async Task<LatencyReport> RunAsync(int readsPerSecond, int readers, int viewsPerSecond, int cyclesPerSecond,
         int callers, TimeSpan warmUp, TimeSpan duration, CancellationToken cancellationToken)
     {

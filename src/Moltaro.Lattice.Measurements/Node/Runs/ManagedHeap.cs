@@ -21,4 +21,9 @@ internal static class ManagedHeap
 
         return collection.HeapSizeBytes - collection.FragmentedBytes;
     }
+
+    // The reading that the collections given settle at: collect is called until two readings in a row
+    // agree, at most mostCollections times, and that reading is returned. A heap that does not settle
+    // within the bound is refused with InvalidOperationException.
+    public static long Settled(Func<long> collect, int mostCollections) => throw new NotSupportedException();
 }
