@@ -280,7 +280,8 @@ Writing code:
   happens to be built. Two programs that are never shipped, the node program of the
   cluster tests and the measurement program, have the same access under the same
   condition. The tests of the engine also address the reference fixture inside the
-  measurement program, to state that it does not change.
+  measurement program, to state that it does not change, and the harness of the memory
+  gate there, to state that it is correct; they never assert a size or a time it reports.
 - Code that two or more test projects need lives once, in `Moltaro.Lattice.TestSupport`,
   and is not copied between them. That project is never shipped and contains no tests of
   its own: a shared suite in it, such as the tests of a storage provider, runs in the
