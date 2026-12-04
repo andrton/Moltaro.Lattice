@@ -137,7 +137,11 @@ public sealed class PreparedDictionaryGrowthTests
     // indexes in the order of its members: the full table of Depot grows once for its fourteen new
     // rows, where the test holds all of the memory but a few bytes, and the room of the full table of
     // Place, which its last member needs, is refused. The texts the batch added are given back; the
-    // buckets they grew stay.
+    // buckets they grew stay. A refused write tries again after it has freed what the reads no longer
+    // hold, and once more after it has waited for the reads (docs/design/write-path.md, "The refusal"):
+    // a read held from before the batch keeps what the attempts let go until the write waits, and then
+    // the test frees it and holds all of the memory but a few bytes again, so that the last try is
+    // refused as well.
     [Fact]
     public async Task Refused_dictionary_bucket_growth_keeps_installed_mappings_and_the_same_data_can_be_retried()
     {
@@ -168,14 +172,35 @@ public sealed class PreparedDictionaryGrowthTests
         var data = Enumerable.Range(3, 14).Select(id => Depot(id, DistinctText(id))).ToArray();
         IDisposable? holder = null;
         var placesGrew = false;
+        var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lastTry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // What the seeding writes let go is freed before the read enters, so that the read keeps only what
+        // the refused batch lets go.
+        node.DrainRetired();
+        using var reader = await HeldRead.StartAsync(node, () => depots.Get(1L)?.Id);
 
         try
         {
             node.ArmGrowthSwitch(depots.EntityType, () => holder = LeaveAbout(node, 32, out _));
             node.ArmGrowthSwitch(places.EntityType, () => placesGrew = true);
+            node.ArmWaitSwitch(() =>
+            {
+                waits.TrySetResult();
+                lastTry.Task.Wait(Bound);
+            });
             var refused = SubmitData();
             refused.Insert(Place(9L));
-            await RefusedAsync(refused.CommitAsync().AsTask(), LatticeLimitEnum.Memory);
+            var refusing = Task.Run(() => refused.CommitAsync().AsTask());
+            Assert.True(await Task.WhenAny(refusing, waits.Task).WaitAsync(Bound) == waits.Task,
+                "The batch did not wait for the read after its second try.");
+
+            await reader.ReleaseAsync();
+            node.DrainRetired();
+            holder!.Dispose();
+            holder = LeaveAbout(node, 32, out _);
+            lastTry.TrySetResult();
+            await RefusedAsync(refusing, LatticeLimitEnum.Memory);
             Assert.NotNull(holder);
             Assert.False(placesGrew);
             Assert.Equal(seeded, node.Position);
@@ -211,6 +236,7 @@ public sealed class PreparedDictionaryGrowthTests
         }
         finally
         {
+            lastTry.TrySetResult();
             holder?.Dispose();
         }
 

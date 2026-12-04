@@ -10,13 +10,16 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // budget": native segments with their metadata, the arrays that grow with the data, one headroom and
 // the estimates of the write units.
 //
-// The arrays released after the reads. A directory that a read may hold, replaced by a larger copy,
-// is handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
+// The arrays released after the reads. An array that a read may hold, which a structure replaced by a
+// copy or dropped (a directory grown larger, a leaf of the text locator or a branch of its pages), is
+// handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
 // releases it, once no read that could hold it is inside (Engine.Protection.RetiredMemory, which tags
-// each with an epoch at its next look). Several growths before a look are several arrays. The store
-// that keeps them is an array charged by its bytes before it grows, and it keeps its capacity; room is
-// made in it before the directory is replaced (TryReserveAfterReads), so the hand-over allocates
-// nothing and cannot fail. Only the thread that holds the lock of the writes uses the store.
+// each with an epoch at its next look). Several changes before a look are several arrays. The store
+// that keeps them is an array charged by its bytes before it grows; room is made in it before the
+// structure changes (TryReserveAfterReads), so the hand-over allocates nothing and cannot fail. A
+// release that leaves the store empty gives it back with its charge, so that the store returns to its
+// initial capacity, none, and one large write leaves nothing behind it; room made for a change that
+// handed nothing over stays until then. Only the thread that holds the lock of the writes uses the store.
 //
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
 // never passes the limit, a release subtracts, and close replaces the counter by a closed mark, so
@@ -213,17 +216,22 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
     }
 
-    // Under the lock of the writes, before a structure replaces an array a read may hold: makes room for
-    // one more array released after the reads (see the class). False when the budget cannot hold the
-    // room; room made stays for the next replacement.
-    public bool TryReserveAfterReads()
+    // Under the lock of the writes, before a structure replaces or drops arrays a read may hold: makes room
+    // for that many more arrays released after the reads (see the class). False when the budget cannot hold
+    // the room; room made stays for the next change.
+    public bool TryReserveAfterReads(int count)
     {
-        if (_afterReadsCount < _afterReads.Length)
+        if (_afterReadsCount + count <= _afterReads.Length)
         {
             return true;
         }
 
         var length = Math.Max(4, 2 * _afterReads.Length);
+        while (length < _afterReadsCount + count)
+        {
+            length *= 2;
+        }
+
         var bytes = ArrayBytes<ReplacedArray>(length);
         if (!TryReserve(bytes))
         {
@@ -249,9 +257,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     }
 
     // TryReserveAfterReads that refuses with BudgetRefusedException and the limit Memory.
-    public void ReserveAfterReads()
+    public void ReserveAfterReads(int count)
     {
-        if (!TryReserveAfterReads())
+        if (!TryReserveAfterReads(count))
         {
             throw new BudgetRefusedException(LatticeLimitEnum.Memory);
         }
@@ -270,6 +278,10 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     // For the retirement, under the lock of the writes: whether arrays wait for the reads.
     public bool HasAfterReads => _afterReadsCount != 0;
+
+    // For the tests of the engine, under the lock of the writes: the arrays that wait for the reads and the
+    // places of the store that keeps them.
+    internal (int Count, int Capacity) AfterReadsRoom => (_afterReadsCount, _afterReads.Length);
 
     // For the retirement, under the lock of the writes: the arrays handed over since the last call wait
     // for the reads of the epoch given and of those before it; the others keep their epoch. False when
@@ -290,7 +302,8 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     }
 
     // For the retirement, under the lock of the writes: releases, once, the charge of each tagged array
-    // whose epoch is at most the safe epoch given, and lets the array go.
+    // whose epoch is at most the safe epoch given, and lets the array go. A store left empty is let go with
+    // its charge (see the class).
     public void ReleaseAfterReadsUpTo(long safe)
     {
         var kept = 0;
@@ -309,6 +322,11 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
         _afterReads.AsSpan(kept, _afterReadsCount - kept).Clear();
         _afterReadsCount = kept;
+        if (kept == 0 && _afterReads.Length != 0)
+        {
+            Release(_afterReads);
+            _afterReads = [];
+        }
     }
 
     // For the close, once no read is inside: releases every array that waits.

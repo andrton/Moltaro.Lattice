@@ -6,32 +6,38 @@ namespace Moltaro.Lattice.Storage.Text;
 
 // An ID selects an immutable leaf mapping, then one acquired address.
 // Native epochs protect the address. The managed local keeps that particular
-// leaf alive through the load. No retired leaf list holds pages for other readers.
-// The two arrays of a leaf are charged as docs/design/storage-and-maintenance.md,
-// "The memory budget", says, and released at once when the leaf is replaced or
-// dropped: a reader that still holds the old leaf keeps it through the collector,
-// not through the engine, and the headroom holds one such leaf for every slot of
-// reads (HeldByOneRead). Bounded maintenance trims an emptied leaf.
-internal sealed class TextLocator(MemoryBudget budget)
+// leaf alive through the load. The two arrays of a leaf and the array of each
+// branch of its pages are charged as docs/design/storage-and-maintenance.md,
+// "The memory budget", says.
+//
+// A read may still hold a leaf that a change replaced by a copy or dropped, and
+// the branches a change dropped: a branch the root collapses past keeps its first
+// child, so that a read walking the old root still finds its page, and reaches
+// every branch the collapse dropped. Their arrays keep their charge until the
+// reads that could hold them have left (MemoryBudget.ReleaseAfterReads), and room
+// for them is made before the change, so that it cannot fail halfway. Only what a
+// read could reach waits: a read resolves an ID only from a published root or
+// index entry, and the texts it names are published first (Reach), so a leaf made
+// on a page that had none, and its copies until a text of the page is published,
+// are released at once.
+//
+// Only the changes that may be refused replace or drop a leaf: taking an ID for a
+// write and bounded maintenance. Giving an ID back keeps its leaf, even an emptied
+// one, because it runs where a text is freed, which allocates nothing and cannot
+// be refused; bounded maintenance trims or drops that leaf later (TrimOne).
+internal sealed class TextLocator(Arena arena)
 {
     public const uint MostId = int.MaxValue;
-    private readonly MemoryBudget _budget = budget;
-    private readonly TextPages<Leaf> _pages = new(budget);
+    private readonly MemoryBudget _budget = arena.Budget;
+    private readonly TextPages<Leaf> _pages = new(arena.Budget, walkedByReads: true);
+
+    // Only the assertion that a leaf released at once maps no published text reads the arena.
+    private readonly Arena _arena = arena;
     private uint _trimFrom;
     private bool _trimming;
 
-    // A leaf maps the IDs of one page.
-    private const int LeafIds = 64;
-
-    // The object of a leaf on a 64-bit runtime: a header and a method table, 16 bytes, two references and
-    // two masks, 32 bytes. The budget charges a leaf by its arrays; only HeldByOneRead needs its object.
-    private const int LeafObjectBytes = 48;
-
-    // What one read can hold of the locator after the charge of it was released: the largest leaf, its
-    // object and its arrays for 64 IDs, that a change replaced, and the branch of the pages it read that
-    // leaf through, which a change dropped (ReplaceCharged, TextPages.Set). 864 and 312 bytes, 1,176
-    // together; the headroom holds it once for each slot of the protection of reads (Engine.Headroom).
-    public static long HeldByOneRead => LeafObjectBytes + LeafArrayBytes(LeafIds) + TextPages<Leaf>.DroppedBranchBytes;
+    // A leaf is two arrays, each handed over on its own when the leaf is replaced or dropped.
+    private const int LeafArrays = 2;
 
     public ArenaAddress Address(uint id)
     {
@@ -113,9 +119,9 @@ internal sealed class TextLocator(MemoryBudget budget)
         Volatile.Write(ref leaf.Addresses[leaf.IndexOf(id)], (long)address.Value);
     }
 
-    // Gives the ID back. A leaf left with no ID is dropped, unless the return unwinds a preparation
-    // that was refused or cancelled: then the leaf stays, and maintenance trims it later.
-    public void Return(uint id, bool keepsLeaf = false)
+    // Gives the ID back. The leaf stays, also when it is left with no ID, and maintenance trims or drops it
+    // later (see the class): this replaces no leaf, changes no branch and allocates nothing.
+    public void Return(uint id)
     {
         var page = id >> 6;
         var leaf = _pages.Get(page)!;
@@ -123,12 +129,6 @@ internal sealed class TextLocator(MemoryBudget budget)
         leaf.Taken &= ~Bit(id);
         leaf.Ordinals[slot] = -1;
         Volatile.Write(ref leaf.Addresses[slot], 0);
-        if (leaf.Taken == 0 && !keepsLeaf)
-        {
-            ReplaceCharged(page, leaf, null);
-            return;
-        }
-
         _pages.Set(page, leaf);
         if (leaf.Capacity > CapacityFor(leaf.Taken))
         {
@@ -170,13 +170,36 @@ internal sealed class TextLocator(MemoryBudget budget)
         return leaf is not null && (leaf.Taken & Bit(id)) != 0 ? leaf : null;
     }
 
-    // Puts the new leaf, charged by Copy, in place of the old one and releases the old one's arrays.
-    // A refusal of the branches the change needs releases the new leaf and changes nothing.
+    // For the tests of the engine: the root of the pages, which a read takes first.
+    internal object? PagesRoot => _pages.Root;
+
+    // Under the lock of the writes, as a text of the ID is published: from now on a read may resolve the ID,
+    // so the leaf of its page and every copy made of it wait for the reads when a change lets them go (see
+    // the class).
+    public void Reach(uint id) => _pages.Get(id >> 6)!.Reached = true;
+
+    // Puts the new leaf, charged by Copy, in place of the old one. A leaf a read may hold is handed over with
+    // the branches the change drops, to be released after the reads; one no read has reached is released at
+    // once (see the class). A refusal of the room or of the branches the change needs releases the new leaf
+    // and changes nothing.
     private void ReplaceCharged(uint page, Leaf? old, Leaf? current)
     {
+        // Room first, so that the hand-over after the change cannot fail: the two arrays of an old leaf a read
+        // may hold, and, when the page goes, the most branches one change drops.
+        var room = old is { Reached: true } ? LeafArrays : 0;
+        if (current is null)
+        {
+            room += TextPages<Leaf>.MostDroppedByOneChange;
+        }
+
         var reserved = page == 0 ? 1UL : 0;
         try
         {
+            if (room != 0)
+            {
+                _budget.ReserveAfterReads(room);
+            }
+
             _pages.Set(page, current, current is not null && (current.Taken | reserved) == ulong.MaxValue);
         }
         catch
@@ -189,15 +212,28 @@ internal sealed class TextLocator(MemoryBudget budget)
             throw;
         }
 
-        // Released at once, though a read may still hold the old leaf, unlike a replaced directory
-        // (MemoryBudget.ReleaseAfterReads): a leaf is copied whenever its IDs outgrow it or leave it half
-        // empty, so a retirement for each would add work to the writes that take or free texts. A read
-        // holds at most one replaced leaf and one dropped branch at a time, as locals of its lookup, and
-        // the headroom holds one of each for every slot of the protection of reads (HeldByOneRead,
-        // docs/design/storage-and-maintenance.md, "The memory budget").
-        if (old is not null)
+        if (old is { Reached: true })
         {
+            _budget.ReleaseAfterReads(old.Addresses);
+            _budget.ReleaseAfterReads(old.Ordinals);
+        }
+        else if (old is not null)
+        {
+            AssertMapsNoPublishedText(old);
             _budget.Release(LeafArrayBytes(old.Capacity));
+        }
+    }
+
+    // A leaf no read has reached maps no text whose block is published, so no published root or index entry
+    // names one of its IDs (see the class).
+    [Conditional("DEBUG")]
+    private void AssertMapsNoPublishedText(Leaf leaf)
+    {
+        for (var taken = leaf.Taken; taken != 0; taken &= taken - 1)
+        {
+            var packed = (ulong)leaf.Addresses[leaf.IndexOf((uint)BitOperations.TrailingZeroCount(taken))];
+            var address = new ArenaAddress((uint)(packed >> 32), (uint)packed);
+            Debug.Assert(address.IsNull || _arena.IsPrepared(address), "A leaf no read has reached maps a published text.");
         }
     }
 
@@ -232,7 +268,7 @@ internal sealed class TextLocator(MemoryBudget budget)
         Leaf expanded;
         try
         {
-            expanded = new Leaf(allocated, taken, capacity);
+            expanded = new Leaf(allocated, taken, capacity) { Reached = old is { Reached: true } };
         }
         catch
         {
@@ -263,6 +299,9 @@ internal sealed class TextLocator(MemoryBudget budget)
         public readonly int[] Ordinals = new int[capacity];
         public readonly ulong Allocated = allocated;
         public ulong Taken = taken;
+
+        // Whether a text of the page was published while this leaf or one it was copied from mapped it (Reach).
+        public bool Reached;
 
         public int Capacity => Addresses.Length;
 

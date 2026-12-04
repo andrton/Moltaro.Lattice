@@ -7,24 +7,33 @@ namespace Moltaro.Lattice.Storage.Text;
 // height it needs, published as part of the branch reference. Writers
 // change branches under Writes. Readers acquire each published child.
 // The array of each branch is charged as docs/design/storage-and-maintenance.md,
-// "The memory budget", says, and released when the branch is dropped.
-internal sealed class TextPages<T>(MemoryBudget budget) where T : class
+// "The memory budget", says: _branches times BranchBytes. A branch a change
+// drops gives its charge back at once when only the thread that holds the lock
+// of the writes walks the pages, as for the bucket sets and the writer entries.
+// When reads walk them outside the lock too (walkedByReads, the pages of the
+// locator), the dropped branch keeps its charge until the reads that could hold
+// it have left (MemoryBudget.ReleaseAfterReads): a branch the root collapses past
+// keeps its first child, so that a read walking the old root still finds its
+// page, and such a read reaches every branch the collapse dropped, one for each
+// level.
+internal sealed class TextPages<T>(MemoryBudget budget, bool walkedByReads) where T : class
 {
     private const int Stride = 32;
     private const int Top = 20;
     private static readonly long BranchBytes = MemoryBudget.ArrayBytes<object?>(Stride);
     private readonly MemoryBudget _budget = budget;
+    private readonly bool _walkedByReads = walkedByReads;
     private object? _root;
     private int _branches;
     private bool _directFull;
 
-    // The object of a branch on a 64-bit runtime: a header and a method table, 16 bytes, the reference to the
-    // children, the mask of the full ones, the shift and the count, 14 bytes, rounded up to a word. The budget
-    // charges a branch by its array; only DroppedBranchBytes needs its object.
-    private const int BranchObjectBytes = 32;
+    // The levels of branches, one for each shift from Top down to 0 by the 5 bits a branch takes of an index.
+    private const int Levels = Top / 5 + 1;
 
-    // What a read walking the pages can hold of a branch a change dropped: its object and its array.
-    public static long DroppedBranchBytes => BranchObjectBytes + BranchBytes;
+    // The most branches one change can drop: those its page empties on its path, and those the root
+    // collapses past, each at most one for each level. For pages walked by reads, the caller makes room for
+    // that many arrays released after the reads before it sets a page to null.
+    public const int MostDroppedByOneChange = 2 * Levels;
 
     public T? Get(uint index)
     {
@@ -52,8 +61,14 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
         return (T?)Volatile.Read(ref branch.Children[index & 31]);
     }
 
-    // Charges the branches the change adds before it makes any, and releases those it drops. A
-    // refusal by the budget changes nothing.
+    // For the tests of the engine: the root, a page held directly or a branch, which a read takes first.
+    internal object? Root => _root;
+
+    // The budget charges the branches as _branches times BranchBytes, and the two move together: the change
+    // reserves the bytes of the branches it adds before it makes any, and counts them once they are in place;
+    // each branch it drops leaves the count and gives back its charge in Drop. A refusal by the budget changes
+    // nothing. Only a change that sets a page to null drops a branch, and only a change that sets one adds a
+    // branch, so a change does one or the other.
     public void Set(uint index, T? page, bool full = false)
     {
         var original = _root;
@@ -87,14 +102,20 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
             _branches = before;
             throw;
         }
+    }
 
-        // Released at once, though a read walking the pages may still hold a dropped branch: a read holds
-        // at most one dropped branch and one replaced leaf at a time, as locals of its lookup, and the
-        // headroom holds one of each for every slot of the protection of reads (TextLocator.HeldByOneRead).
-        var dropped = before + added - _branches;
-        if (dropped != 0)
+    // A branch the change dropped. Pages that reads walk hand its array over to be released after the reads,
+    // into the room the caller made; other pages release it at once.
+    private void Drop(Branch branch)
+    {
+        _branches--;
+        if (_walkedByReads)
         {
-            _budget.Release(dropped * BranchBytes);
+            _budget.ReleaseAfterReads(branch.Children);
+        }
+        else
+        {
+            _budget.Release(BranchBytes);
         }
     }
 
@@ -139,7 +160,8 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
         return bytes;
     }
 
-    // Releases every branch, when the whole structure is let go of.
+    // Releases every branch, when the whole structure is let go of: a bucket set after a migration, whose
+    // pages only the writer walks.
     public void ReleaseAll()
     {
         _budget.Release(_branches * BranchBytes);
@@ -172,7 +194,7 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
 
         while (root is { Count: 1 } && root.Children[0] is { } first)
         {
-            _branches--;
+            Drop(root);
             if (root.Shift == 0)
             {
                 _directFull = (root.Full & 1) != 0;
@@ -266,7 +288,7 @@ internal sealed class TextPages<T>(MemoryBudget budget) where T : class
         branch.Full = full ? branch.Full | mask : branch.Full & ~mask;
         if (branch.Count == 0)
         {
-            _branches--;
+            Drop(branch);
             return null;
         }
 

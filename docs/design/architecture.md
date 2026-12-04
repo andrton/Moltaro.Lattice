@@ -19,9 +19,9 @@ charges complete native segment grants with their empty reserve and the backing 
 of the engine's managed structures as they grow, covers small fixed bookkeeping by a
 headroom computed at open from the schema, the options and the read slots of the host, and
 charges every write unit by an estimate: a base for the unit, a constant for each member
-and the lengths of what the unit holds of its input. A replaced directory a read
-may hold is released after the reads; a replaced leaf or a dropped branch of the text table
-is released at once, and the headroom holds one of each for every read slot (see
+and the lengths of what the unit holds of its input. An array a read may still hold, a
+replaced directory or a replaced leaf or dropped branch of the text table, keeps its charge
+until the reads have left (see
 [the memory budget](storage-and-maintenance.md#the-memory-budget)). The master accounts for
 its retained delivery blocks separately. See [capacity and ownership](milestone-1-engine-contract.md#initial-bounded-settings).
 

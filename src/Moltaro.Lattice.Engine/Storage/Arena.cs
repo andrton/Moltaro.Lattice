@@ -996,7 +996,7 @@ internal sealed unsafe class Arena : IDisposable
     {
         var length = _segments.Length * 2;
         var bytes = DirectoryBytes(length);
-        if (!Budget.TryReserveAfterReads() || !Budget.TryReserve(bytes))
+        if (!Budget.TryReserveAfterReads(1) || !Budget.TryReserve(bytes))
         {
             return false;
         }

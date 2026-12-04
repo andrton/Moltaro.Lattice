@@ -235,23 +235,22 @@ a test has an unlimited one.
   of connections and of a load in transfer. Each is charged by the bytes
   of its backing array — a header of 24 bytes and the elements, rounded up to 8 bytes —
   when it grows: the new array is reserved before it is allocated, and the old one is
-  released once it is dropped, or, for a generation a reader may still hold, such as the
-  replaced table of a primary index or a directory replaced by a larger copy — the segments
-  of the arena, the pages of the root table, the overflow pages of a primary index —, when
-  its retirement is freed. A growth therefore holds both arrays for a moment, and a
-  structure keeps the capacity it reached: a page, a leaf or an array that grew for a
-  write that is then refused or cancelled stays with its structure, charged, for the next
-  write, until the structure lets it go by its own rule: the bounded maintenance that trims
-  the leaves and pages of the text table, the trim of the retirement queue and of a map of
-  the collection tails once it is empty again, or, for the publication scratch and a
-  child's key set above `ChangePublisher.KeptRoom`, the next publication on a master and
-  the end of the attempt on a child. A structure with no such rule, such as the table of a
-  primary index or the pages of the root table, keeps it. The fixed owner objects of the
-  structures are covered by the headroom; an object for each piece of a structure, a leaf
-  or a branch of the text table or a piece of a transfer, is not charged by itself, only by
-  its arrays, and the headroom holds one replaced leaf and one dropped branch for each slot
-  of reads. This is the one rule of accounting; the comments of the engine say what each
-  structure charges and point here.
+  released once it is dropped, or, for a generation a reader may still hold, once the
+  reads that could hold it have left: the replaced table of a primary index when its
+  retirement is freed, and the other arrays released after the reads (below). A growth
+  therefore holds both arrays for a moment, and a structure keeps the capacity it
+  reached: a page, a leaf or an array that grew for a write that is then refused or
+  cancelled stays with its structure, charged, for the next write, until the structure
+  lets it go by its own rule: the bounded maintenance that trims the leaves and pages of
+  the text table, the trim of the retirement queue, of a map of the collection tails and
+  of the store of the arrays released after the reads once it is empty again, or, for the
+  publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
+  publication on a master and the end of the attempt on a child. A structure with no such
+  rule, such as the table of a primary index or the pages of the root table, keeps it.
+  The fixed owner objects of the structures are covered by the headroom; an object for
+  each piece of a structure, a leaf or a branch of the text table or a piece of a
+  transfer, is not charged by itself, only by its arrays. This is the one rule of
+  accounting; the comments of the engine say what each structure charges and point here.
 - *The root image of an ordinary write*: one workspace of the arena, charged at its size
   and grown under the writes lock when a wider root is written. A write whose image fits
   allocates none.
@@ -299,6 +298,32 @@ application memory and garbage awaiting collection, the workspace of an enumerat
 which the read budget bounds, and the delivery tail of a master, which is reported as its
 own figure until its retention policy is built.
 
+**The arrays released after the reads.** An array that a read may still hold, which its
+structure replaced by a copy or dropped, keeps its charge until no read that could hold it
+is inside: a directory grown by a larger copy — the segments of the arena, the pages of the
+root table, the overflow pages of a primary index —, a leaf of the locator of the text
+table, replaced by a copy when its text IDs outgrow it or leave it half empty or dropped
+when they are all gone, and a branch of the pages of that locator that a change drops. A
+branch the root of those pages collapses past keeps its first child, so that a read walking
+the old root still finds its page; such a read reaches every branch the collapse dropped,
+one for each level, and the leaf below them, so all of them wait. The structure hands each
+array to the budget (`MemoryBudget.ReleaseAfterReads`); the retirement tags it with an
+epoch at its next look and releases it once, when the reads of that epoch have left
+([deferred reclamation](arena-protocol.md#deferred-reclamation-16-november-2026)). Room
+for the arrays is made in a store before the structure changes, so the change cannot fail
+halfway. The store is charged by its bytes, and a release that leaves it empty gives it
+back with its charge, so that one large write leaves nothing behind it; room made for a
+change that then handed nothing over stays until that release.
+
+Only what a read could reach waits. A read resolves a text ID only from a published root
+or entry of an index, and the texts they name are published first, so a leaf made on a
+page that had none, and its copies until a text of that page is published, are released
+at once. Freeing a text gives its ID back and keeps its leaf, even an emptied one, because
+freeing allocates nothing and cannot be refused; the bounded maintenance trims or drops
+that leaf later. The pages of the bucket sets and of the writer entries of the text table
+are walked only by the thread that holds the lock of the writes, so their dropped branches
+are released at once. The headroom holds nothing for any of this.
+
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
 object — the fixed owner objects of the structures, weak references, fixed directories, the
 headers of each entity type and each index — is covered by a headroom computed from the
@@ -312,18 +337,13 @@ schema and the options (`Engine/Headroom`):
 | Each index: the primary index of each entity type and each secondary index | 1,344 |
 | A child | 15,360 |
 | A master that listens for children | 3,584 |
-| What reads hold of the text table, when the schema has texts the text table holds | 1,176 × the slots |
 
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
 host, so they are computed with the function the protection makes its slots with, not
-measured — 16,408 bytes with 128 slots. A leaf of the locator of the text table is replaced
-by a copy when its text IDs outgrow it or leave it half empty, or dropped when they are all
-gone, and a branch of its pages is dropped when its pages are gone; both are released at
-once. A read holds at most one replaced leaf and one dropped branch at a time, so the
-headroom holds one of each for every slot, 1,176 bytes a slot from their layouts
-(`TextLocator.HeldByOneRead`), when the schema has a String with Dictionary storage or a
-String in a secondary index, whose texts the text table holds. The other figures were
+measured — 16,408 bytes with 128 slots. What a read may still hold of a structure that a
+change replaced or dropped is charged until the reads have left (above), so the headroom
+holds nothing for it, also when the schema has texts. The other figures were
 measured on Windows x64 with .NET 10 as what the heap retains once an instance is open,
 beside the arrays its structures report, its segment objects and the slots, as the median
 of five opens between two still heaps, on the schemas of the headroom tests: one entity
@@ -333,12 +353,13 @@ cases, the parts measured before it at their constants; each constant is 10 to 2
 its figure, the margin for a host that was not measured, and the constants in the code
 state each figure. A child retains more for each type and index than a master, and the
 parts of a type and of an index follow the child. For the schema of the reference fixture,
-four entity types and six secondary indexes, the headroom with 128 slots is 191,640 bytes
-on a master, 195,224 on a master that listens and 207,000 on a child.
+four entity types and six secondary indexes, the headroom with 128 slots is 41,112 bytes
+on a master, 44,696 on a master that listens and 56,472 on a child.
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch alive — the charge equals the native grants with their metadata, the arrays the
-structures hold and the headroom; while batches or writes are alive it exceeds that by at
+structures hold, those waiting for the reads and their store among them, and the headroom;
+while batches or writes are alive it exceeds that by at
 most their estimates. The tests of the engine check it through an inspection of what the
 instance holds (`EngineDatabase.InspectHeld`). The counter of the text table
 (`EngineCounters.TextTableBytes`) is its part of that charge: the arrays the text table

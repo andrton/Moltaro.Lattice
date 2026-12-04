@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
-using Moltaro.Lattice.Storage.Text;
 
 namespace Moltaro.Lattice.Engine;
 
@@ -11,8 +10,10 @@ namespace Moltaro.Lattice.Engine;
 // It is computed from the schema and the options when the parts of the database are made and
 // reserved once: at open on a master, when the schema arrives with the load on a child. Objects
 // whose number grows with what the application submits are not in it; they are charged as batch
-// input or as the workspace of a structure. Each part is measured on the running runtime by a test
-// that fails when the constant is below what it measures.
+// input or as the workspace of a structure. Nor is what a read may still hold of a structure a change
+// replaced or dropped: those arrays keep their charge until the reads have left (MemoryBudget, the arrays
+// released after the reads). Each part is measured on the running runtime by a test that fails when the
+// constant is below what it measures.
 //
 // The figures beside the constants were measured on Windows x64 with .NET 10 as what the managed heap
 // retains once an instance is open, beside the arrays its structures report, its segment objects and
@@ -56,15 +57,8 @@ internal static class Headroom
     // slots.
     public static long ReadSlotArrayBytes() => MemoryBudget.ArrayBytes<EpochSlot>(ReadEpochs.HostSlotCount());
 
-    // What reads may hold of the text table that its charge no longer covers, for a schema whose texts
-    // the text table holds: one replaced leaf and one dropped branch for each slot of the protection of
-    // reads (Storage.Text.TextLocator.HeldByOneRead), 1,176 bytes a slot, 150,528 bytes for 128 slots.
-    // Zero for a schema without such texts, whose text table never makes a leaf.
-    public static long ReplacedTextBytes(LatticeSchema schema) => HoldsTexts(schema) ? ReadEpochs.HostSlotCount() * TextLocator.HeldByOneRead : 0;
-
-    // InstanceBytes, ReadSlotArrayBytes and ReplacedTextBytes, plus EntityTypeBytes for each entity
-    // type, plus IndexBytes for each entity type and each secondary index, plus ChildBytes or
-    // ListenerBytes when the options open one.
+    // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
+    // each entity type and each secondary index, plus ChildBytes or ListenerBytes when the options open one.
     public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
     {
         var types = schema.EntityTypes.Count;
@@ -74,7 +68,7 @@ internal static class Headroom
             indexes += entityType.Indexes.Count;
         }
 
-        var headroom = InstanceBytes + ReadSlotArrayBytes() + ReplacedTextBytes(schema) + types * EntityTypeBytes + indexes * IndexBytes;
+        var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes;
         if (options.Role == LatticeRoleEnum.Child)
         {
             headroom += ChildBytes;
@@ -86,28 +80,4 @@ internal static class Headroom
 
         return headroom;
     }
-
-    // Whether the text table holds texts of the schema: a String with Dictionary storage, in a field of an
-    // entity type or of an owned type or in the element, key or value of a collection, or a String that is
-    // part of a secondary index, as a place of the layout decides it (Storage.Values.StoredField.LiesInTextEntry).
-    private static bool HoldsTexts(LatticeSchema schema)
-    {
-        foreach (var entityType in schema.EntityTypes)
-        {
-            if (entityType.Fields.Any(field => Shares(field.Declaration)) ||
-                entityType.Indexes.Any(index => index.Parts.Any(part => part.Field.Declaration.Type == LatticeFieldTypeEnum.String)))
-            {
-                return true;
-            }
-        }
-
-        return schema.OwnedTypes.Any(ownedType => ownedType.Fields.Any(field => Shares(field.Declaration)));
-    }
-
-    // A String with Dictionary storage, itself or in the element, the key or the value it declares.
-    private static bool Shares(LatticeValueDeclaration declaration) =>
-        (declaration.Type == LatticeFieldTypeEnum.String && declaration.StringStorage == LatticeStringStorageEnum.Dictionary) ||
-        (declaration.Element is { } element && Shares(element)) ||
-        (declaration.Key is { } key && Shares(key)) ||
-        (declaration.Value is { } value && Shares(value));
 }

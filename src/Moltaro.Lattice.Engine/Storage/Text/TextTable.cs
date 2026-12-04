@@ -25,7 +25,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     private readonly Arena _arena = arena;
     private readonly ulong _seed = seed;
     private readonly Lock? _writes = writes;
-    private readonly TextLocator _locator = new(arena.Budget);
+    private readonly TextLocator _locator = new(arena);
     private readonly TextWriterSlots _slots = new(arena.Budget);
     private TextBucketSet _active = new(2, 0, arena.Budget);
     private TextBucketSet? _old;
@@ -117,13 +117,13 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     {
         AssertWrites();
         var number = (uint)id;
-        if (!TryDetachLastReference(number, out var address, out var length, out var unpublished))
+        if (!TryDetachLastReference(number, out var address, out var length, out _))
         {
             return;
         }
 
         ValueBlocks.FreeText(_arena, address, length);
-        _locator.Return(number, keepsLeaf: unpublished);
+        _locator.Return(number);
     }
 
     // Adds the arrays of the locator, the writer entries and both bucket sets to held, when it is given, and
@@ -173,6 +173,9 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         return true;
     }
 
+    // Before a root or an entry of an index that names the ID is published: publishes the text when it is new,
+    // and in every case marks the leaf of the ID as one a read can reach, so that the locator lets that leaf go
+    // only after the reads (TextLocator).
     public void Publish(ulong id)
     {
         var address = AddressOf(id);
@@ -180,6 +183,8 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         {
             ValueBlocks.PublishText(_arena, address, _slots.At(ReferenceOf((uint)id)).Length);
         }
+
+        _locator.Reach((uint)id);
     }
 
     public List<(byte[] Text, long References)> References()
@@ -300,7 +305,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
             // The pages reserved for the text stay with their structures for the next write.
             if (!added)
             {
-                _locator.Return(id, keepsLeaf: true);
+                _locator.Return(id);
             }
         }
     }

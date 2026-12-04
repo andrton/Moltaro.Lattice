@@ -1,12 +1,9 @@
 using System.Numerics;
-using System.Reflection;
-using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Text;
-using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
@@ -34,12 +31,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 //
 // Freeing a text hands nothing over: it runs where retired memory is reclaimed, which allocates nothing and
 // cannot be refused, so a leaf whose IDs are all given back stays, charged, until a maintenance step drops
-// it. And the headroom holds nothing for what reads keep of the text table, since all of it is charged.
+// it. The headroom holds nothing for what reads keep of the text table, since all of it is charged
+// (Constants.ReadSlotHeadroomTests).
 public sealed class ReplacedTextLeafTests
 {
-    private const string NotReleasedAfterReads =
-        "Replaced text leaves and dropped branches are not released after the reads yet: the headroom still holds room for them, freeing a text still drops an emptied leaf, and the store of those arrays does not trim.";
-
     private const long Limit = 64L * Segment;
 
     // The IDs of the first page of the locator, 1 to 63, which the texts take in order; ID 0 is no text.
@@ -63,7 +58,7 @@ public sealed class ReplacedTextLeafTests
     // The first key of the new texts that fill those pages again, above every key before them.
     private const int FirstNewKey = 1_000_000;
 
-    [Theory(Skip = NotReleasedAfterReads)]
+    [Theory]
     [InlineData(2_100, 2)]
     [InlineData(70_000, 3)]
     public async Task A_read_that_took_the_old_root_keeps_every_branch_the_collapse_dropped_charged_until_it_leaves(int texts, int levels)
@@ -85,7 +80,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task Pages_the_maintenance_turns_collapse_keep_their_branches_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -111,7 +106,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task Through_a_migration_of_the_bucket_sets_and_the_collapse_of_the_locator_every_array_the_locator_lets_go_waits_for_the_read()
     {
         var allocator = new CountingNativeAllocator();
@@ -142,7 +137,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task A_leaf_copied_for_a_new_text_stays_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -165,7 +160,7 @@ public sealed class ReplacedTextLeafTests
         GC.KeepAlive(leaf);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task A_leaf_the_maintenance_copies_smaller_stays_charged_until_the_read_leaves()
     {
         var allocator = new CountingNativeAllocator();
@@ -219,7 +214,7 @@ public sealed class ReplacedTextLeafTests
         ExpectReleasedOnce(node, allocator, held);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task Once_the_reads_have_left_the_store_of_the_arrays_a_batch_handed_over_is_back_at_its_initial_capacity()
     {
         var allocator = new CountingNativeAllocator();
@@ -267,7 +262,7 @@ public sealed class ReplacedTextLeafTests
         Assert.Equal(initial, StoreCapacity(ExpectAtRest(node, allocator)));
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task A_leaf_whose_IDs_a_drain_gives_back_stays_charged_until_a_maintenance_step_drops_it()
     {
         var allocator = new CountingNativeAllocator();
@@ -297,7 +292,7 @@ public sealed class ReplacedTextLeafTests
         ExpectAtRest(node, allocator);
     }
 
-    [Fact(Skip = NotReleasedAfterReads)]
+    [Fact]
     public async Task At_the_memory_limit_with_no_room_in_the_store_the_drain_frees_the_texts_of_a_page_and_hands_nothing_over()
     {
         var allocator = new CountingNativeAllocator();
@@ -337,19 +332,6 @@ public sealed class ReplacedTextLeafTests
         ExpectAccounting(node);
         ExpectAtRest(node, allocator);
         await reader.ReleaseAsync();
-    }
-
-    [Fact(Skip = NotReleasedAfterReads)]
-    public async Task The_headroom_of_a_schema_with_texts_holds_nothing_for_what_reads_keep_of_the_text_table()
-    {
-        var schema = TextSchema.Utf8;
-        await using var node = await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema);
-
-        var types = schema.EntityTypes.Count;
-        var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
-        var parts = Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
-        var slots = new ReadEpochs(new object()).SlotCount;
-        Assert.Equal(parts + RuntimeLayout.ArrayBytes(typeof(EpochSlot), slots), node.InspectHeld().Headroom);
     }
 
     // Inserts the texts, then, while a read keeps the deletes retired, deletes all but the first 32. Then a
@@ -462,16 +444,9 @@ public sealed class ReplacedTextLeafTests
     private static IEnumerable<HeldArray> Store(HeldMemory held) =>
         held.Arrays.Where(array => array.Owner == "RetiredMemory" && array.ElementType == typeof(ReplacedArray));
 
-    // The arrays the store keeps and its places, under the lock of the writes. The inspection reports the arrays
-    // among the retired tables of the primary indexes, so they are read from the fields of the budget.
-    private static (int Count, int Capacity) StoreRoom(EngineDatabase node) => UnderWrites(node, parts =>
-    {
-        const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
-        var budget = parts.Arena.Budget;
-        var count = (int)typeof(MemoryBudget).GetField("_afterReadsCount", Fields)!.GetValue(budget)!;
-        var store = (Array)typeof(MemoryBudget).GetField("_afterReads", Fields)!.GetValue(budget)!;
-        return (count, store.Length);
-    });
+    // The arrays the store keeps and its places. The inspection reports the arrays among the retired tables of
+    // the primary indexes, so they are taken from the budget, under the lock of the writes.
+    private static (int Count, int Capacity) StoreRoom(EngineDatabase node) => UnderWrites(node, parts => parts.Arena.Budget.AfterReadsRoom);
 
     // Whether an array has the shape of one the locator reports (TextCapacity): a leaf is an array of addresses
     // and one of ordinals, for a power of two of IDs up to 64, a branch of its pages an array of 32 references.
@@ -488,14 +463,8 @@ public sealed class ReplacedTextLeafTests
     private static string Describe(IEnumerable<HeldArray> arrays) =>
         string.Join(", ", arrays.GroupBy(array => (array.ElementType.Name, array.Length)).Select(group => $"{group.Key.Name}[{group.Key.Length}] x{group.Count()}"));
 
-    // The root of the pages of the locator, which a read takes first (TextPages.Get). It has no surface of its
-    // own, so it is read from its fields, under the lock of the writes.
-    private static object? LocatorRoot(TextTable texts)
-    {
-        const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
-        var pages = typeof(TextLocator).GetField("_pages", Fields)!.GetValue(texts.Locator)!;
-        return pages.GetType().GetField("_root", Fields)!.GetValue(pages);
-    }
+    // The root of the pages of the locator, which a read takes first (TextPages.Get), under the lock of the writes.
+    private static object? LocatorRoot(TextTable texts) => texts.Locator.PagesRoot;
 
     // Every branch and leaf a walk from the root reaches.
     private static HashSet<object> Reachable(object? root)

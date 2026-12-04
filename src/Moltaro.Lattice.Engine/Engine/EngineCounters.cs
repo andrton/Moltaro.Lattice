@@ -76,7 +76,8 @@ internal readonly record struct EngineCounters(
     int TextEntries,
     // What the memory budget charges for the text table (Storage.Text.TextTable): the bytes of the arrays it
     // holds and reports to the inspection of the instance, the leaves of its locator and their branches, the
-    // pages of its writer entries and their branches, and the pages of its active and its old bucket set,
-    // each charged by MemoryBudget.ArrayBytes. No object is counted (docs/design/storage-and-maintenance.md,
-    // "The memory budget").
+    // pages of its writer entries and their branches, and the pages of its active and its old bucket set and
+    // their branches, each charged by MemoryBudget.ArrayBytes. No object is counted. A leaf or a branch of the
+    // locator that a change replaced or dropped is not counted here: it waits for the reads among the arrays
+    // released after them (docs/design/storage-and-maintenance.md, "The memory budget").
     long TextTableBytes);

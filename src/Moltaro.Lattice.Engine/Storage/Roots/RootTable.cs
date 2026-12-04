@@ -235,7 +235,7 @@ internal sealed class RootTable
         // its charge until the reads that could hold it have left; room for it is made first.
         if (grows && _pages.Length != 0)
         {
-            _budget.ReserveAfterReads();
+            _budget.ReserveAfterReads(1);
         }
 
         _budget.Reserve(bytes);

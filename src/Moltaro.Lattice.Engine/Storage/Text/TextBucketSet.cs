@@ -12,7 +12,7 @@ internal sealed class TextBucketSet(int capacity, uint tag, MemoryBudget budget)
     private const int PageSize = 64;
     private const ulong Fibonacci = 0x9E3779B97F4A7C15;
     private readonly MemoryBudget _budget = budget;
-    private readonly TextPages<Page> _pages = new(budget);
+    private readonly TextPages<Page> _pages = new(budget, walkedByReads: false);
     private int _pageCount;
 
     public int Capacity { get; } = capacity;

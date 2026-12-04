@@ -12,7 +12,7 @@ internal sealed class TextWriterSlots(MemoryBudget budget)
     private const int Padding = 2;
     private const int PageSlots = 64 + 2 * Padding;
     private readonly MemoryBudget _budget = budget;
-    private readonly TextPages<TextSlot[]> _pages = new(budget);
+    private readonly TextPages<TextSlot[]> _pages = new(budget, walkedByReads: false);
     private int _pageCount;
 
     public int Count { get; private set; }

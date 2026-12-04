@@ -374,9 +374,11 @@ that holds the lock of the writes drains.
 
 A directory that grows by a larger copy — the table of segments of the arena, the
 directory of pages of the table of root entries, the directory of the overflow pages of
-a primary index — may be read in its old form by a read that has not seen the new one.
-Its structure hands the old array to the memory budget, which keeps it charged; it takes
-no place in the retirement list. Every look, drain and maintenance step tags the arrays
+a primary index — may be read in its old form by a read that has not seen the new one,
+and so may a leaf of the text locator that a change replaced by a copy or dropped, and a
+branch of the locator's pages that a change dropped. The structure hands the old array to
+the memory budget, which keeps it charged; it takes no place in the retirement list
+([the memory budget](storage-and-maintenance.md#the-memory-budget) says which arrays wait). Every look, drain and maintenance step tags the arrays
 handed over since the last one with the current epoch and releases those no read inside
 can still hold, and the close releases what is left.
 The bytes of a retired root are the slots of its
