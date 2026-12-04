@@ -255,8 +255,9 @@ internal sealed partial class EngineDatabase
 
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,
     // docs/work/exceptions.md): the blocks the arena holds for the index nodes of one delete
-    // (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their sizes were first given, each
-    // count found by following the links of its list; none on a child. Taken as ReservedNodeBytes is.
+    // (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their sizes were first
+    // given, each count found by following the links of its list; none on a child. Taken as
+    // ReservedNodeBytes is.
     public List<(int BlockSize, int Held)> HeldNodeBlocks() => InTestWriteLock(static parts =>
     {
         var blocks = new List<(int BlockSize, int Held)>();

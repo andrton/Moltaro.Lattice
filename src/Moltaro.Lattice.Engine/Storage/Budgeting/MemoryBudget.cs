@@ -34,9 +34,10 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 //
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
 // never passes the limit, but by the reserve for one delete on the thread it is open on, a release
-// subtracts, and close replaces the counter by a closed mark, so that neither changes it after close. The lock is taken only by the waiting child and by a release
-// that finds the child's flag set, and it protects the count of frees and the signal of the wait. No
-// lock is held across an allocation, I/O or a wait.
+// subtracts, and close replaces the counter by a closed mark, so that neither changes it after close.
+// The lock is taken only by the waiting child and by a release that finds the child's flag set, and it
+// protects the count of frees and the signal of the wait. No lock is held across an allocation, I/O or
+// a wait.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
 {
     // The header of an array on a 64-bit runtime: the object header, the method table and the

@@ -22,9 +22,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 //   (EngineDatabase.HeldNodeBlocks), and the bytes of the slots of the live blocks, LiveBytes and
 //   ClassSlackBytes together, are those of the blocks the walk reached, the root blocks, of the live nodes of
 //   every index, a block of the size of a node of its index each (EngineDatabase.IndexNodes), and of the
-//   blocks of every entry of the text table a root or a node refers to, each entry once. A block that no live root and no index reaches, leaked, makes
-//   the counters larger than the walk; a block freed while a root still names it fails its header or the
-//   arena.
+//   blocks of every entry of the text table a root or a node refers to, each entry once. A block that no
+//   live root and no index reaches, leaked, makes the counters larger than the walk; a block freed while a
+//   root still names it fails its header or the arena.
 // And the text table: it holds exactly the entries the roots and the nodes refer to, each with as many
 // references as Text descriptors name it and as the entries and separators of live nodes hold it: an item of
 // a node holds one for each String part longer than IndexLayout.TextCopyLimit bytes, which it shares with
