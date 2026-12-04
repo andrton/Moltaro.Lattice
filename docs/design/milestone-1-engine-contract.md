@@ -31,7 +31,9 @@ to make the first milestone look smaller.
 The [performance requirements](performance-requirements.md) own release targets:
 121,000 reference roots; 10,000 local reads/s per child; 200 logical changes/s total;
 ordinary p99 local read <=1 ms and child write <=50 ms; one-child startup <=10 s;
-retained storage <=75% of the optimized managed reference; ordinary/startup node
+retained storage reported per entity by component, with no growth between builds left
+unexplained and its ratio to the optimized managed reference reported without a
+threshold; ordinary/startup node
 peak <=1.5 times steady memory. The separate burst is 10,000 changes/s for 30 seconds
 with recovery within 60 seconds at ordinary load. These remain unproven product gates.
 

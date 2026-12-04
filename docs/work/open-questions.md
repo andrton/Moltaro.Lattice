@@ -90,6 +90,15 @@ in the meantime.
 | **Until answered** | Such a write is refused after the resolution of Q14, as today; nothing changes in S25 |
 | **Decides** | The planner, and the owner if it changes a guarantee, with the figure of the first step of [S41](epic-1/sprints/s41.md): at a full budget on the fixture, delete a given share of the entities spread across segments, and record the time until the first insert is admitted |
 
+### Q72. Index leaves left half full by interleaved ascending runs and by churn
+
+| | |
+| --- | --- |
+| **Found** | 4 December 2026, the cause of the figures of G1, Epic 1, sprint S25 |
+| **Question** | On the reference fixture, the leaves of two secondary indexes are 45% to 47% full after load: User.ByRegionAndLogin and Setting.BySectionAndName. Their keys arrive as 16 ascending runs side by side. A full leaf splits in the middle of its bytes, and only the tree's last leaf is biased toward full ([ordered index](../design/ordered-index.md), "Writes"). The index nodes take 15.07 MB and hold 9.41 MB of entries. The churn trace ends at the loaded logical state, yet it adds 6,550 nodes of 1 KiB, 6.7 MB. Its keys `x~moved` sort beside `x` and split every leaf of ByLogin, ByEmail, Group.ByName and Role.ByName. The leaves come back about half full, above the quarter at which a leaf merges, so they never merge. This is plain waste that costs no read speed to remove. Which rules fill these leaves and keep the reservation of nodes provable? |
+| **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
+| **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, and the next planner writes it. The candidate rules: split at the insert point on an ascending run, as PostgreSQL's `nbtsplitloc.c` does (PostgreSQL License); repack underfull leaves in maintenance; prove the bound of the reservation of nodes again. The estimated saving is about 3.9 MB after load and the 6.7 MB of growth after churn. The figures are in the [record of S25](epic-1/sprints/s25.md). |
+
 ## Answered
 
 ### Q70. A delete refused for memory when the budget is nearly full

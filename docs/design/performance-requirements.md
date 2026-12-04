@@ -37,7 +37,7 @@ Measure index construction at startup and index maintenance under writes on the
 master and children; a small primary dataset does not waive crash/recovery checks.
 
 The first reference root counts, ordinary read/write rates, small-operation p99,
-single-child readiness, retained-data savings, ordinary node peak-memory targets and
+single-child readiness, the retained-data report, ordinary node peak-memory targets and
 the burst/recovery timeline are accepted below. The milestone contract now specifies
 the deterministic record shapes, indexes and operation mix. The benchmark owner still
 records execution hardware, concurrent callers, absolute node budgets, burst-specific
@@ -64,7 +64,7 @@ Owned lists and nested values do not count as additional roots; their sizes, str
 lengths/repetition and index cardinality must be specified and measured separately.
 
 This baseline gives the accepted workload a concrete scale for latency and readiness
-goals and the remaining memory targets. A smaller fixture remains useful for correctness,
+goals and for the memory report and target. A smaller fixture remains useful for correctness,
 but cannot establish behavior at this volume. Starting with millions of roots raises
 test memory/time costs without yet establishing the primary baseline. Larger-scale
 checks can be selected after this baseline, independently of the separate 10,000
@@ -201,11 +201,35 @@ Recording this decision does not start a load test.
 
 ### Accepted retained data memory target
 
-**Accepted on 14 November 2026 under Q10.1.** Lattice's retained data footprint must
-be **at most 75% of a reasonably optimized managed .NET representation**
-of the accepted 121,000-root reference dataset: at least 25% less memory. This is
-an accepted target to test, not a measured saving or a claim about every
-schema and payload distribution.
+**Accepted on 14 November 2026 under Q10.1. Amended by the owner on 4 December 2026,
+after the figures of Epic 1, sprint S25, were read.**
+
+Lattice's retained data footprint is a guarded cost, not a ratio to meet:
+
+- every gate run reports the engine's retained bytes per entity, by component;
+- the retained memory does not grow from one build to the next without an explained
+  cause;
+- plain waste is removed where removing it costs no speed;
+- the peak memory of a node keeps its own target, below.
+
+The ratio to a **reasonably optimized managed .NET representation** of the accepted
+121,000-root reference dataset is still measured and reported, for information and with no
+threshold.
+
+The target accepted on 14 November 2026, **at most 75% of that managed representation**,
+is withdrawn, for two reasons:
+
+- It compared a database with its guarantees against plain collections without them.
+  Those guarantees are a revision per entity, readers without locks, moves during
+  compaction, owned copies on read, and indexes that keep their own keys for read speed.
+- It pushed toward trading read speed for memory, against the purpose of the database.
+  That purpose is fast access to hot data, read very often on every node, without
+  blocking. Memory is valued, because more data can be held, but it is not the goal.
+
+Data stays outside the managed heap because the pauses of the garbage collector stop all
+work, not to win this ratio. On the reference fixture, after load, the engine retained
+125.5% of the `string` variant and 142.7% of the UTF-8 variant. The
+[record of S25](../work/epic-1/sprints/s25.md) gives the figures and where the bytes go.
 
 The comparison covers one resident database with the same logical records, key
 types, strings, collection contents, primary/secondary index definitions and read
@@ -223,27 +247,26 @@ in-flight work and safe reclamation have settled. Release shared fixture staging
 equally; count each shared allocation once.
 
 Report the retained-footprint components and absolute bytes alongside total process
-private/resident memory and managed/native allocation measures. The percentage is
-for the resident data representation; it does not claim 25% lower total pod memory.
+private/resident memory and managed/native allocation measures. The ratio is for the
+resident data representation, not for the total memory of a pod.
 Master/child transport and persistence workspaces, outstanding writes, operation
 receipts, startup staging and runtime/GC overhead remain in full-node memory and peak
 reports. No component may disappear from the report by falling outside this ratio.
 An external PostgreSQL process is reported separately, not added to just one in-process
 representation in the comparison.
 
-Fix field sizes, index mix, text cardinality and collection lengths before applying
-the target. Report high-repetition and high-cardinality text cases explicitly. The
+Fix field sizes, index mix, text cardinality and collection lengths before measuring.
+Report high-repetition and high-cardinality text cases explicitly. The
 historical MemoryOnly experiment's similar ratio applies to a different fixture and
 is not evidence for this production reference. Absolute node/container limits and
 burst/churn budgets remain separate work; the ordinary node peak ratio is accepted
 below. Do not guess a MiB limit from root count.
 
-A stricter target of at most 50% of the managed reference was not selected. It would
-save more memory per replica but may require additional packing, encoding or index work and
-could trade CPU time against memory. The accepted first target preserves the
-accepted read/write latency and readiness goals: a memory win cannot be obtained by
-silently relaxing them. Neither target changes the accepted arena/index choices or
-authorizes speculative optimization or a load-test run.
+Neither the withdrawn 75% target nor a stricter one of 50% is a gate. The 50% target was
+considered on 14 November 2026 and not selected. A memory saving cannot be obtained by
+relaxing the accepted read/write latency and readiness goals. None of this changes the
+accepted arena and index choices or authorizes speculative optimization or a load-test
+run.
 
 ### Accepted peak node memory target
 
