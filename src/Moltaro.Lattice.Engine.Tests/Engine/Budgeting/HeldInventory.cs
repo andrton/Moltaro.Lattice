@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Updates;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
@@ -60,6 +61,22 @@ internal static class HeldInventory
         return RuntimeLayout.ArrayBytes(typeof(ArenaRegion), regions) + 3 * RuntimeLayout.ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
     }
 
+    // The parts of the headroom measured on one host (Headroom) that every node holds: InstanceBytes,
+    // EntityTypeBytes for each entity type and IndexBytes for each entity type and each secondary index.
+    public static long MeasuredHeadroomParts(LatticeSchema schema)
+    {
+        var types = schema.EntityTypes.Count;
+        var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
+
+        return Headroom.InstanceBytes + (types * Headroom.EntityTypeBytes) + (indexes * Headroom.IndexBytes);
+    }
+
+    // The headroom of a node that does not listen, beside the array of the slots of the protection of reads:
+    // its measured parts, and for a master the part for one delete (DeleteReserve), for a child ChildBytes,
+    // since a child admits no write.
+    public static long HeadroomParts(LatticeSchema schema, LatticeRoleEnum role) =>
+        MeasuredHeadroomParts(schema) + (role == LatticeRoleEnum.Child ? Headroom.ChildBytes : DeleteReserve.Part(schema));
+
     // The native bytes the allocator granted, the reserve included.
     public static long NativeBytes(HeldMemory held) => (long)held.GrantedSegments * held.SegmentBytes;
 
@@ -68,6 +85,14 @@ internal static class HeldInventory
     public static long Arrays(HeldMemory held) => held.Arrays.Sum(ArrayBytes);
 
     public static long Inventory(HeldMemory held) => Native(held) + Arrays(held);
+
+    // The store of the arrays released after the reads, as the retirement reports it: its one array, none when
+    // it holds nothing, and its bytes. It is let go with its charge when it empties, so a charge before and
+    // after a drain is compared beside it.
+    public static IEnumerable<HeldArray> Store(HeldMemory held) =>
+        held.Arrays.Where(array => array.Owner == "RetiredMemory" && array.ElementType == typeof(ReplacedArray));
+
+    public static long StoreBytes(HeldMemory held) => Store(held).Sum(ArrayBytes);
 
     // The arrays of one inspection that an earlier one did not have, counted with their repetitions.
     public static List<HeldArray> Added(IReadOnlyList<HeldArray> arrays, IReadOnlyList<HeldArray> earlier)

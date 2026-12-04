@@ -440,8 +440,10 @@ var user = child.Set<User>().Index("ByEmail").Find(IndexKey.Equal(email)).FirstO
 owns for storage, preparing and publishing mutations, and active connections. It counts
 whole native segments, including free space and the reserve, and backing kept for readers
 or index growth. A write that cannot fit returns `WriteRejected` with `Limit` set to
-`Memory`. When every root slot is occupied or has exhausted its generation and no new
-slot can be addressed, the limit is `RootSlots`. For a batch refused by either resource,
+`Memory`. A master keeps a small reserve for a single delete, one entity in one call,
+which it takes only when nothing else is left, so that an application can free memory by
+deleting; a batch never takes it. When every root slot is occupied or has exhausted its
+generation and no new slot can be addressed, the limit is `RootSlots`. For a batch refused by either resource,
 `OperationIndex` is null. Caller-owned data, managed enumeration workspace and the
 master's retained delivery history are outside `MemoryLimit`.
 

@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Storage.Text;
@@ -13,17 +12,12 @@ internal sealed class TextWriterSlots(MemoryBudget budget)
     private const int Padding = 2;
     private const int PageSlots = 64 + 2 * Padding;
     private readonly MemoryBudget _budget = budget;
-    private readonly TextPages<TextSlot[]> _pages = new(budget);
+    private readonly TextPages<TextSlot[]> _pages = new(budget, walkedByReads: false);
     private int _pageCount;
-
-    // The fields above and the one of Count: two references and two counts.
-    private static readonly int FieldBytes = 2 * IntPtr.Size + 2 * sizeof(int);
 
     public int Count { get; private set; }
 
-    public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + _pages.Bytes + (_pageCount == 0 ? 0 :
-        MemoryBudget.ArrayBytes<TextSlot>(_pages.Get(0)!.Length) + MemoryBudget.ArrayBytes<TextSlot>(PageSlots) * (_pageCount - 1));
-
+    // For the tests of the engine: the page of writer entries with the number, null when the slots hold none.
     public object? CapturePage(uint page) => _pages.Get(page);
 
     public ref TextSlot At(uint reference)
@@ -133,29 +127,18 @@ internal sealed class TextWriterSlots(MemoryBudget budget)
         _budget.Release(previous);
     }
 
-    public void ReportHeld(List<HeldArray> held)
+    // Adds the array of each page and the branches of the pages to held, when it is given, and returns the
+    // bytes the budget charges for them.
+    public long ReportHeld(List<HeldArray>? held)
     {
+        var bytes = 0L;
         for (var page = 0u; page < _pageCount; page++)
         {
-            held.Add(new HeldArray(nameof(TextTable), typeof(TextSlot), _pages.Get(page)!.Length));
+            bytes += HeldArray.Report<TextSlot>(held, nameof(TextTable), _pages.Get(page)!.Length);
         }
 
-        _pages.ReportHeld(held);
+        return bytes + _pages.ReportHeld(held);
     }
 
     private static int FirstCapacity(int entries) => (int)BitOperations.RoundUpToPowerOf2((uint)entries) + 2 * Padding;
-
-    public void Measure(List<TextAllocationShape> groups)
-    {
-        groups.Add(new TextAllocationShape(1, FieldBytes, 0, 0));
-        _pages.Measure(groups);
-        if (_pageCount != 0)
-        {
-            groups.Add(new TextAllocationShape(1, 0, Unsafe.SizeOf<TextSlot>(), _pages.Get(0)!.Length));
-            if (_pageCount > 1)
-            {
-                groups.Add(new TextAllocationShape(_pageCount - 1, 0, Unsafe.SizeOf<TextSlot>(), PageSlots));
-            }
-        }
-    }
 }

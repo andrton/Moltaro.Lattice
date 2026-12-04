@@ -3,6 +3,7 @@ using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Hashing;
 using static Moltaro.Lattice.Measurements.Scenarios.StorageChurn.ManagedBackingSize;
@@ -26,7 +27,7 @@ internal static class ManagedPeakWitness
             {"EntityTypes":[{"Id":1,"Name":"Item","Fields":[{"Id":1,"Name":"Id","Type":"Int64"},
                 {"Id":2,"Name":"Name","Type":"String"}],"PrimaryKey":[1]}]}
             """);
-        var ledger = new ChurnLedger();
+        var ledger = new CountingAllocator();
         var inventory = new BudgetInventory();
         var sizes = new ManagedBackingSize();
         BudgetInventory.Snapshot before;
@@ -102,7 +103,7 @@ internal static class ManagedPeakWitness
             }
         }
 
-        var narrowLedger = new ChurnLedger();
+        var narrowLedger = new CountingAllocator();
         BudgetInventory.Snapshot narrowBefore;
         BudgetInventory.Snapshot refused;
         BudgetInventory.Snapshot reused;
@@ -171,7 +172,7 @@ internal static class ManagedPeakWitness
         return [$"Untimed primary-generation and managed rollback witness saved to {path}."];
     }
 
-    private static EngineDatabase Create(LatticeSchema schema, long limit, ChurnLedger ledger) =>
+    private static EngineDatabase Create(LatticeSchema schema, long limit, CountingAllocator ledger) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             Schema = schema,

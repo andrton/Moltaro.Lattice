@@ -419,11 +419,42 @@ again. Refused again, it is resolved alone, holding nothing:
    retired, and tries once more, with no other write holding prepared memory: every index
    first gives back its standing reserve, and the write takes what its publication can
    take, the lesser bound of the reservation, and no top-up.
-4. If the arena has room it goes on as any write; if not, it is refused with
-   `WriteRejected` and `Limit` `Memory`, has had no effect and never runs later, and every
-   pool is left at the lesser bound of the writes prepared, none: what an index took for it
-   went back to the arena with its withdrawal, not into its reserve. Either way the
-   resolution ends, and the deferred writes start at once, in their order.
+4. If the arena has room it goes on as any write. If not, and the write is a single delete,
+   one entity in one call, it tries once more in the same hold, on the publishing thread,
+   with the reserve for one delete open (`TryPrepareReserved`): the budget lends this thread
+   up to the bytes of the reserve beyond its limit, a part of the headroom of a master that
+   no structure takes (`MemoryBudget.OpenReserve`), and an index node that finds no free
+   slot of its size takes one of the blocks the arena holds for one delete, before any
+   region or segment (`Arena.HoldNodeBlocks`;
+   [the memory budget](storage-and-maintenance.md#the-memory-budget), "The reserve for one
+   delete"). The bytes count no segment, and the budget lends nothing to one or to the
+   growth of the table of segments (`MemoryBudget.TryReserveWithinLimit`,
+   `TryReserveAfterReadsWithinLimit`). The reserve closes in a finally, before anything
+   else of the hold runs, so no other thread, no other write and nothing of the delete after
+   its preparation takes from it. A write batch never takes it, also one of deletes alone.
+5. A write that still has no room is refused with `WriteRejected` and `Limit` `Memory`, has
+   had no effect and never runs later, and every pool is left at the lesser bound of the
+   writes prepared, none: what an index took for it went back to the arena with its
+   withdrawal, not into its reserve, and what it took from the held blocks went back to
+   them. For a single delete only what the reserve does not count can bring this about: its
+   bytes bound what a single delete of the schema can charge beside its nodes, and its
+   blocks the nodes a delete can take, since every class that has a node holds all its
+   blocks. Either way the resolution ends, and the deferred writes start at once, in their
+   order.
+
+The reserve for one delete is whole again once the delete that took it has completed, which
+releases its estimate, and what it retired is freed after the reads, which gives the arena
+back its blocks. The nodes the pools of the delete took and did not use go back to the held
+blocks, never into a standing reserve: after a reservation made with the reserve open, the
+next publication of a pool, or the next withdrawal of any of its changes, gives back every
+node above the bound of the changes still waiting (`Indexes.NodePool`), and only the delete
+is prepared while the reserve is open, so that is its own publication or withdrawal. A ring
+of the queue of what is retired that grew on the bytes lent goes back to its length once a
+drain empties the queue. A later delete that needs the reserve waits for the delete and the
+reads in its own resolution: step 1 for the delete, step 3 for the reads, before the drain
+of its last try. While a delete has the reserve, the charge of the budget and its peak may
+read above the limit by the bytes of the reserve at most; what the structures hold stays
+within the limit.
 
 A write that is prepared otherwise tops the standing reserve of each index it changes up,
 once it has all it needs, as far as the arena gives (`Entities.ChangePublisher.TopUp`); a

@@ -235,23 +235,22 @@ a test has an unlimited one.
   of connections and of a load in transfer. Each is charged by the bytes
   of its backing array — a header of 24 bytes and the elements, rounded up to 8 bytes —
   when it grows: the new array is reserved before it is allocated, and the old one is
-  released once it is dropped, or, for a generation a reader may still hold, such as the
-  replaced table of a primary index or a directory replaced by a larger copy — the segments
-  of the arena, the pages of the root table, the overflow pages of a primary index —, when
-  its retirement is freed. A growth therefore holds both arrays for a moment, and a
-  structure keeps the capacity it reached: a page, a leaf or an array that grew for a
-  write that is then refused or cancelled stays with its structure, charged, for the next
-  write, until the structure lets it go by its own rule: the bounded maintenance that trims
-  the leaves and pages of the text table, the trim of the retirement queue and of a map of
-  the collection tails once it is empty again, or, for the publication scratch and a
-  child's key set above `ChangePublisher.KeptRoom`, the next publication on a master and
-  the end of the attempt on a child. A structure with no such rule, such as the table of a
-  primary index or the pages of the root table, keeps it. The fixed owner objects of the
-  structures are covered by the headroom; an object for each piece of a structure, a leaf
-  or a branch of the text table or a piece of a transfer, is not charged by itself, only by
-  its arrays, and the headroom holds one replaced leaf and one dropped branch for each slot
-  of reads. This is the one rule of accounting; the comments of the engine say what each
-  structure charges and point here.
+  released once it is dropped, or, for a generation a reader may still hold, once the
+  reads that could hold it have left: the replaced table of a primary index when its
+  retirement is freed, and the other arrays released after the reads (below). A growth
+  therefore holds both arrays for a moment, and a structure keeps the capacity it
+  reached: a page, a leaf or an array that grew for a write that is then refused or
+  cancelled stays with its structure, charged, for the next write, until the structure
+  lets it go by its own rule: the bounded maintenance that trims the leaves and pages of
+  the text table, the trim of the retirement queue, of a map of the collection tails and
+  of the store of the arrays released after the reads once it is empty again, or, for the
+  publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
+  publication on a master and the end of the attempt on a child. A structure with no such
+  rule, such as the table of a primary index or the pages of the root table, keeps it.
+  The fixed owner objects of the structures are covered by the headroom; an object for
+  each piece of a structure, a leaf or a branch of the text table or a piece of a
+  transfer, is not charged by itself, only by its arrays. This is the one rule of
+  accounting; the comments of the engine say what each structure charges and point here.
 - *The root image of an ordinary write*: one workspace of the arena, charged at its size
   and grown under the writes lock when a wider root is written. A write whose image fits
   allocates none.
@@ -299,6 +298,46 @@ application memory and garbage awaiting collection, the workspace of an enumerat
 which the read budget bounds, and the delivery tail of a master, which is reported as its
 own figure until its retention policy is built.
 
+**The arrays released after the reads.** An array that a read may still hold, which its
+structure replaced by a copy or dropped, keeps its charge until no read that could hold it
+is inside: a directory grown by a larger copy — the segments of the arena, the pages of the
+root table, the overflow pages of a primary index —, a leaf of the locator of the text
+table, replaced by a copy when its text IDs outgrow it or fall to a quarter of it or dropped
+when they are all gone, and a branch of the pages of that locator that a change drops. A
+branch the root of those pages collapses past keeps its first child, so that a read walking
+the old root still finds its page; such a read reaches every branch the collapse dropped,
+one for each level, so all of them wait, while the leaf below them is the one the root now
+holds, which stays. The structure hands each array to the budget
+(`MemoryBudget.ReleaseAfterReads`). The retirement tags it with the current epoch at the
+publication after the change, or at the next look when no publication follows, counts it
+from then on toward the next look as a thing retired, with its bytes, and releases it
+once, when the reads of that epoch have left
+([deferred reclamation](arena-protocol.md#deferred-reclamation-16-november-2026)). The
+budget keeps the arrays first in, first out, as the retirement queue keeps what it
+retired: a tag touches only the arrays handed over since the last one, a release takes
+from the oldest while its epoch is safe, and the periodic maintenance counts each array it
+releases as one unit of its bounded work. Room for the arrays is made in a store before the
+structure changes, so the change cannot fail halfway. The store is charged by its bytes, and
+a release that leaves it empty gives it back with its charge, so that one large write leaves
+nothing behind it; so do a look and a maintenance step that find it holding only room made
+for a change that then handed nothing over, and so does the close.
+
+Only what a read could reach waits. A read resolves a text ID only from a published root
+or entry of an index, and the texts they name are published first, so a leaf made on a
+page that had none, and its copies until a text of that page is published, are released
+at once. Freeing a text gives its ID back and keeps its leaf, even an emptied one, because
+freeing allocates nothing and cannot be refused; the bounded maintenance trims or drops
+that leaf later. A leaf grows to the smallest power of two its IDs fit, and the maintenance
+halves it only once its IDs fall to a quarter of it, as a dynamic table contracts (Cormen
+et al., *Introduction to Algorithms*, section 17.4): between the two its capacity stays, so
+that IDs taken and given back around a power of two do not copy it back and forth between
+two sizes. IDs that fell further before the maintenance came to their leaf get in one copy the
+leaf that halving at each quarter would have left, with room for twice the smallest power of
+two they fit; a leaf of one ID that grew therefore keeps room for two. The pages of the
+bucket sets and of the writer entries of the text table are walked only by the thread that
+holds the lock of the writes, so their dropped branches are released at once. The headroom
+holds nothing for any of this.
+
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
 object — the fixed owner objects of the structures, weak references, fixed directories, the
 headers of each entity type and each index — is covered by a headroom computed from the
@@ -312,18 +351,14 @@ schema and the options (`Engine/Headroom`):
 | Each index: the primary index of each entity type and each secondary index | 1,344 |
 | A child | 15,360 |
 | A master that listens for children | 3,584 |
-| What reads hold of the text table, when the schema has texts the text table holds | 1,176 × the slots |
+| The reserve for one delete, on a master | computed from the schema (below) |
 
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
 host, so they are computed with the function the protection makes its slots with, not
-measured — 16,408 bytes with 128 slots. A leaf of the locator of the text table is replaced
-by a copy when its text IDs outgrow it or leave it half empty, or dropped when they are all
-gone, and a branch of its pages is dropped when its pages are gone; both are released at
-once. A read holds at most one replaced leaf and one dropped branch at a time, so the
-headroom holds one of each for every slot, 1,176 bytes a slot from their layouts
-(`TextLocator.HeldByOneRead`), when the schema has a String with Dictionary storage or a
-String in a secondary index, whose texts the text table holds. The other figures were
+measured — 16,408 bytes with 128 slots. What a read may still hold of a structure that a
+change replaced or dropped is charged until the reads have left (above), so the headroom
+holds nothing for it, also when the schema has texts. The other figures were
 measured on Windows x64 with .NET 10 as what the heap retains once an instance is open,
 beside the arrays its structures report, its segment objects and the slots, as the median
 of five opens between two still heaps, on the schemas of the headroom tests: one entity
@@ -333,15 +368,83 @@ cases, the parts measured before it at their constants; each constant is 10 to 2
 its figure, the margin for a host that was not measured, and the constants in the code
 state each figure. A child retains more for each type and index than a master, and the
 parts of a type and of an index follow the child. For the schema of the reference fixture,
-four entity types and six secondary indexes, the headroom with 128 slots is 191,640 bytes
-on a master, 195,224 on a master that listens and 207,000 on a child.
+four entity types and six secondary indexes, the headroom with 128 slots is 73,432 bytes
+on a master, of which 32,320 are the reserve for one delete, 77,016 on a master that
+listens and 56,472 on a child.
+
+**The reserve for one delete.** A single delete, one entity in one call, is not refused for
+memory, so that an application can free memory by deleting
+([write admission](../decisions/write-admission.md), "Master writes under memory
+pressure"). A master keeps a reserve for it in two parts, which only the last try of the
+resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
+
+- *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
+  estimate of one write, 3,328 bytes, and the growth of the queue of what is retired to the
+  places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
+  has the most. The queue grows by doubling, once for each index, and while it grows the old
+  ring and the new are charged together, so it takes at most a ring of 2P − 2 places beside
+  one of P − 1; an empty queue grows to four places at once. 67 is one more than the most
+  levels an index can have, 66: an inner node is never merged and splits only after c + 1
+  separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
+  into one index. The reserve is 32,320 bytes for the reference fixture, whose User has
+  three secondary indexes, and 3,544 bytes for a schema without a secondary index. A child,
+  which admits no write, holds none. The budget lends these bytes beyond its limit only to
+  the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
+  charge and its peak may read above the limit by the reserve at most, while what the
+  structures hold stays within the limit. The bytes count no segment, so the budget lends
+  nothing to one or to the growth of the table of segments
+  (`MemoryBudget.TryReserveWithinLimit`, `TryReserveAfterReadsWithinLimit`): the nodes of
+  the delete take the blocks below.
+- *Blocks held in the arena* (`Arena.HoldNodeBlocks`): an index node needs a slot of its
+  size class, which bytes alone do not give once the arena has no free slot of the class,
+  no free region and no segment it may obtain. The arena of a master holds prepared blocks
+  of the size of the index nodes, two for each index of the entity type with the most
+  indexes of a node size, for each size, since one remove takes at most two nodes from an
+  index: six blocks of 1 KiB for the reference fixture. The open takes nothing for them:
+  the first index node of their class is allocated together with all of them, which take
+  free slots, regions and segments as any allocation does (`Arena.TryHoldBesideFirstNode`).
+  When they cannot all be had, that node is refused as any allocation that does not fit:
+  the write is refused for memory, and nothing is held. A delete copies only nodes of a
+  class its indexes already use, so a class with no node yet is one no delete needs, and
+  every class that has a node holds all its blocks, however the arena fills afterwards. A
+  block of the class freed while the class holds fewer than its target is held in its
+  place, so the held blocks fill again after a delete took them. They are prepared blocks
+  in the segments the budget charged, counted in a counter of their own, `HeldBytes`, not
+  in `PreparedBytes`. Only a required allocation of an index node takes one, while the
+  reserve is open on its thread and the class has no free slot, before any region or
+  segment, and it is then prepared for that delete. The nodes the pools of the delete took
+  and did not use go back to them, never into a standing reserve, so no other write takes
+  them: after a reservation made with the reserve open, the next publication of a pool, or
+  the next withdrawal of any of its changes, gives back every node above the bound of the
+  changes still waiting (`Indexes.NodePool`). Only the delete is prepared while the reserve
+  is open, so that is its own publication or withdrawal.
+
+  A held block holds no data, but it is a prepared block and counts among the index nodes
+  of its segment, so compaction never moves it and never evacuates its segment, as it
+  never moves an index node. The held blocks can therefore keep as many segments from
+  being emptied as there are held blocks, two for each index of the entity type with the
+  most indexes of a node size, for each size: six segments for the reference fixture, when
+  each of its six blocks is the last block of its segment. Moving a held block during an
+  evacuation, as a block without data, is not built.
+
+The reserve is whole again once the delete that took it has completed, which releases its
+estimate, and what it retired is freed after the reads, which gives the arena back its
+blocks; a later delete that needs it waits for both in its own resolution. A ring of the
+queue of what is retired that grew while the reserve was open goes back to the length it had
+before once a drain empties the queue, so the bytes the reserve lent to it are free again
+(`RetiredQueue.ReturnLentGrowth`).
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch alive — the charge equals the native grants with their metadata, the arrays the
-structures hold and the headroom; while batches or writes are alive it exceeds that by at
-most their estimates. The tests of the engine check it through an inspection of what the
-instance holds (`EngineDatabase.InspectHeld`). After close the charge is zero and every
-native grant is returned.
+structures hold, those waiting for the reads and their store among them, and the headroom;
+while batches or writes are alive it exceeds that by at
+most their estimates, and it reads above the limit only while a single delete has the
+reserve for one delete, by the bytes of the reserve at most. The tests of the engine check it through an inspection of what the
+instance holds (`EngineDatabase.InspectHeld`). The counter of the text table
+(`EngineCounters.TextTableBytes`) is its part of that charge: the arrays the text table
+reports to the inspection, each at its charge, and no object; a figure of one structure of
+the table is read from the arrays that structure reports, never from a formula. After close
+the charge is zero and every native grant is returned.
 
 **What a refusal returns.** A write whose reservation does not fit is refused with
 `WriteRejected` and `Memory` before commit and before any effect; a new entity that finds

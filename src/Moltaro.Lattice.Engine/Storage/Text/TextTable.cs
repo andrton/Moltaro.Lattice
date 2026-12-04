@@ -25,23 +25,26 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     private readonly Arena _arena = arena;
     private readonly ulong _seed = seed;
     private readonly Lock? _writes = writes;
-    private readonly TextLocator _locator = new(arena.Budget);
+    private readonly TextLocator _locator = new(arena);
     private readonly TextWriterSlots _slots = new(arena.Budget);
     private TextBucketSet _active = new(2, 0, arena.Budget);
     private TextBucketSet? _old;
     private int _bucketCursor;
 
-    // For the tests of the engine: the slots of the writers and the active set of buckets.
+    // For the tests of the engine: the locator, the slots of the writers, the active set of buckets and the
+    // old one, null while no migration is under way.
+    internal TextLocator Locator => _locator;
+
     internal TextWriterSlots WriterSlots => _slots;
 
     internal TextBucketSet ActiveBuckets => _active;
 
-    // The fields above: six references, the seed and the cursor.
-    private static readonly int FieldBytes = 6 * IntPtr.Size + sizeof(ulong) + sizeof(int);
+    internal TextBucketSet? OldBuckets => _old;
 
     public int Count => _slots.Count;
 
-    public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + _locator.Bytes + _slots.Bytes + _active.Bytes + (_old?.Bytes ?? 0);
+    // What the budget charges for the table: the arrays it reports (EngineCounters.TextTableBytes).
+    public long Bytes => ReportHeld(null);
 
     public ArenaAddress AddressOf(ulong id) => _locator.Address((uint)id);
 
@@ -89,57 +92,6 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         return work;
     }
 
-    public TextCapacitySnapshot MeasureCapacity()
-    {
-        AssertWrites();
-        var directory = new List<TextAllocationShape>();
-        var leaves = new List<TextAllocationShape>();
-        _locator.Measure(directory, leaves);
-        var slots = new List<TextAllocationShape> { new(1, FieldBytes, 0, 0) };
-        _slots.Measure(slots);
-        var active = new List<TextAllocationShape>();
-        var old = new List<TextAllocationShape>();
-        _active.Measure(active);
-        _old?.Measure(old);
-        return new TextCapacitySnapshot(directory, leaves, slots, active, old, []);
-    }
-
-    public bool TryMeasureEntry(uint id, out TextEntrySnapshot entry)
-    {
-        AssertWrites();
-        var ordinal = _locator.Ordinal(id);
-        if (ordinal < 0)
-        {
-            entry = default;
-            return false;
-        }
-
-        ref var slot = ref _slots.At((uint)ordinal + 1);
-        var table = TableOf(slot.Next);
-        var depth = 0;
-        for (var previous = slot.Previous; previous != 0; previous = _slots.At(previous).Previous)
-        {
-            depth++;
-        }
-
-        entry = new TextEntrySnapshot(id, AddressOf(id), ordinal, ReferenceEquals(table, _active) ? TextBucketSetEnum.Active : TextBucketSetEnum.Old,
-            table.Bucket(slot.Hash), depth, slot.References);
-        return true;
-    }
-
-    // Under Writes, observes the actual page identity without changing its lifetime in the table.
-    public object? CaptureWriterPage(uint page)
-    {
-        AssertWrites();
-        return _slots.CapturePage(page);
-    }
-
-    public bool TryCaptureLocatorLeaf(uint id, out IReadOnlyList<TextLocatorAllocation> actual)
-    {
-        AssertWrites();
-        return _locator.TryCapture(id, out actual);
-    }
-
     public bool TryAcquire(ReadOnlySpan<char> text, LatticeStringEncodingEnum encoding, int length, out ValueDescriptor descriptor, out long newBytes)
     {
         Span<byte> scratch = stackalloc byte[ScratchBytes];
@@ -165,30 +117,27 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     {
         AssertWrites();
         var number = (uint)id;
-        if (!TryDetachLastReference(number, out var address, out var length, out var unpublished))
+        if (!TryDetachLastReference(number, out var address, out var length))
         {
             return;
         }
 
         ValueBlocks.FreeText(_arena, address, length);
-        _locator.Return(number, keepsLeaf: unpublished);
+        _locator.Return(number);
     }
 
-    // Adds the arrays of the locator, the writer entries and both bucket sets.
-    public void ReportHeld(List<HeldArray> held)
-    {
-        _locator.ReportHeld(held);
-        _slots.ReportHeld(held);
-        _active.ReportHeld(held);
-        _old?.ReportHeld(held);
-    }
+    // Adds the arrays of the locator, the writer entries and both bucket sets to held, when it is given, and
+    // returns the bytes the budget charges for them: the one walk behind both the inspection of what the
+    // instance holds and the counter of the table.
+    public long ReportHeld(List<HeldArray>? held) =>
+        _locator.ReportHeld(held) + _slots.ReportHeld(held) + _active.ReportHeld(held) + (_old?.ReportHeld(held) ?? 0);
 
     public bool ReleaseStep(ref TextReclamation work)
     {
         AssertWrites();
         if (!work.Detached)
         {
-            if (!TryDetachLastReference(work.Id, out work.Address, out var length, out _))
+            if (!TryDetachLastReference(work.Id, out work.Address, out var length))
             {
                 work = default;
                 return true;
@@ -224,9 +173,12 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         return true;
     }
 
+    // Before a root or an entry of an index that names the ID is published: publishes the text when it is new,
+    // and in every case marks the leaf of the ID as one a read can reach, so that the locator lets that leaf go
+    // only after the reads (TextLocator).
     public void Publish(ulong id)
     {
-        var address = AddressOf(id);
+        var address = _locator.Reach((uint)id);
         if (_arena.IsPrepared(address))
         {
             ValueBlocks.PublishText(_arena, address, _slots.At(ReferenceOf((uint)id)).Length);
@@ -351,7 +303,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
             // The pages reserved for the text stay with their structures for the next write.
             if (!added)
             {
-                _locator.Return(id, keepsLeaf: true);
+                _locator.Return(id);
             }
         }
     }
@@ -415,7 +367,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
 
     // Unlinking leaves the ID reserved until its caller finishes freeing the native blocks.
     // A text whose block was never published is unpublished: its removal keeps the capacity it grew.
-    private bool TryDetachLastReference(uint id, out ArenaAddress address, out uint length, out bool unpublished)
+    private bool TryDetachLastReference(uint id, out ArenaAddress address, out uint length)
     {
         var reference = ReferenceOf(id);
         ref var slot = ref _slots.At(reference);
@@ -423,13 +375,12 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         {
             address = default;
             length = 0;
-            unpublished = false;
             return false;
         }
 
         length = slot.Length;
         address = AddressOf(id);
-        unpublished = _arena.IsPrepared(address);
+        var unpublished = _arena.IsPrepared(address);
         Remove(reference, unpublished);
         return true;
     }

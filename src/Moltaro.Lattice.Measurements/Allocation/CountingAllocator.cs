@@ -1,8 +1,15 @@
 using Moltaro.Lattice.Storage.Allocation;
 
-namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
+namespace Moltaro.Lattice.Measurements.Allocation;
 
-internal sealed class ChurnLedger : NativeAllocator
+// A native allocator that counts what it grants, independently of the engine's own counts: the engine is
+// opened with it, and the bytes it has granted and not had returned are the native memory the engine
+// holds, which a measurement can set beside the arena's and the budget's counts of the same segments.
+// It keeps every live grant with its size, so that a return is counted with the size it was granted and
+// a snapshot reconciles the held bytes three ways or refuses. BeforeGrant lets a scenario observe or
+// refuse a grant before it is made. One lock protects every count; it is held only around the call of
+// the base allocator and the update of the counts, never across a wait.
+internal sealed class CountingAllocator : NativeAllocator
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<nint, int> _segments = new();

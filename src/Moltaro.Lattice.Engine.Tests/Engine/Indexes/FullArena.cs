@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Allocation;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
@@ -12,7 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 // Login, one for the entry of its short Region and one for the nodes of its indexes, a leaf of 1 KiB in each;
 // then the texts of Filler, a Dictionary field of 992 bytes whose entries take blocks of 1 KiB too, fill the
 // region of the nodes beside the region of their own roots, until the arena refuses one. A filler deleted,
-// once what it held is drained, gives back one slot of 1 KiB.
+// once what it held is drained, gives back one slot of 1 KiB. Another schema with an entity type Filler of
+// the same fields fills the arena the same way, with texts of the length its nodes need.
 //
 // The premise of every refusal of a master that these tests bring about: the fill ends by a refusal of a
 // filler and leaves no free slot of the class of the nodes. A write is refused for memory only when it
@@ -29,6 +31,9 @@ internal static class FullArena
     // The slots of 1 KiB of one region, the size of a node and of the text entry of a filler.
     public const int SlotsOfOneKiB = Region / IndexSchema.NodeBytes;
 
+    // The length of the Tag of a filler whose text entry takes a block of 1 KiB.
+    public const int TagLength = 992;
+
     // A fixed number of whole regions makes the allocator full even when a managed root page fits.
     public static ArenaOptions Options { get; } = new()
     {
@@ -38,15 +43,18 @@ internal static class FullArena
         ReservedSegments = 0,
     };
 
-    // The schema of IndexSchema with the entity type Filler: the key Id and Tag, a String with Dictionary
-    // storage, whose text lies in an entry of the text table.
-    public static LatticeSchema Schema { get; } = IndexSchema.With("Utf8", """
+    // The declaration of the entity type Filler, for a schema whose arena the fillers fill: the key Id and Tag,
+    // a String with Dictionary storage, whose text lies in an entry of the text table.
+    public const string FillerType = """
         {
           "Id": 10, "Name": "Filler",
           "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }, { "Id": 2, "Name": "Tag", "Type": "String", "StringStorage": "Dictionary" } ],
           "PrimaryKey": [1]
-        },
-        """);
+        }
+        """;
+
+    // The schema of IndexSchema with the entity type Filler.
+    public static LatticeSchema Schema { get; } = IndexSchema.With("Utf8", FillerType + ",");
 
     // The entity of Ranked written before the fillers.
     public static IndexSchema.Ranked First => new() { Id = 1, Number = 1, Login = new string('a', 100), Region = "North" };
@@ -59,12 +67,16 @@ internal static class FullArena
     // after explicit drains and isolate them from independent maintenance.
     public static async Task<EngineDatabase> OpenAsync()
     {
-        var database = await EngineMaster.OpenAsync(Schema, new EngineTestInputs { Arena = Options, DisableBackgroundMaintenance = true });
+        var database = await OpenEmptyAsync(Schema, new NativeAllocator());
 
         await FillAsync(database);
 
         return database;
     }
+
+    // Opens a master of the schema on the arena, through the allocator given, with nothing written yet.
+    public static Task<EngineDatabase> OpenEmptyAsync(LatticeSchema schema, NativeAllocator allocator) =>
+        EngineMaster.OpenAsync(schema, new EngineTestInputs { Arena = Options, Allocator = allocator, DisableBackgroundMaintenance = true });
 
     // Writes First and then fillers from the id 1 on until the arena refuses one, and returns how many it
     // holds.
@@ -72,12 +84,23 @@ internal static class FullArena
     {
         await database.Set<IndexSchema.Ranked>().InsertAsync(First);
 
+        var filled = await FillUntilRefusedAsync(database, 1, TagLength);
+
+        Assert.True(filled > 0, "No text of 1 KiB fitted the arena.");
+
+        return filled;
+    }
+
+    // Writes fillers with a Tag of the length given, from the id given on, until the arena refuses one, and
+    // returns how many it holds; none when the first is refused.
+    public static async Task<int> FillUntilRefusedAsync(ILatticeDatabase database, long firstId, int tagLength)
+    {
         var fillers = database.Set("Filler");
         var filled = 0;
 
-        for (var id = 1L; id <= 200; id++)
+        for (var id = firstId; id < firstId + 200; id++)
         {
-            var refusal = await Record.ExceptionAsync(async () => await fillers.InsertAsync(FillerOf(fillers, id)));
+            var refusal = await Record.ExceptionAsync(async () => await fillers.InsertAsync(FillerOf(fillers, id, tagLength)));
 
             if (refusal is not null)
             {
@@ -88,8 +111,7 @@ internal static class FullArena
             filled++;
         }
 
-        Assert.True(filled > 0, "No text of 1 KiB fitted the arena.");
-        Assert.True(filled < 200, "The arena held every text of 1 KiB.");
+        Assert.True(filled < 200, "The arena held every filler.");
 
         return filled;
     }
@@ -101,7 +123,7 @@ internal static class FullArena
 
         for (var id = 1L; id <= count; id++)
         {
-            await fillers.InsertAsync(FillerOf(fillers, id));
+            await fillers.InsertAsync(FillerOf(fillers, id, TagLength));
         }
     }
 
@@ -135,5 +157,6 @@ internal static class FullArena
         Assert.Equal(LatticeLimitEnum.Memory, refused.Limit);
     }
 
-    private static LatticeRecord FillerOf(ILatticeSet fillers, long id) => new(fillers.EntityType) { ["Id"] = id, ["Tag"] = $"{id:D4}".PadRight(992, 't') };
+    private static LatticeRecord FillerOf(ILatticeSet fillers, long id, int tagLength) =>
+        new(fillers.EntityType) { ["Id"] = id, ["Tag"] = $"{id:D4}".PadRight(tagLength, 't') };
 }

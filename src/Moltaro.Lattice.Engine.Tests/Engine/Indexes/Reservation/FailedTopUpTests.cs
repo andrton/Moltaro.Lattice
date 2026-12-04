@@ -8,9 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // A top-up of the standing reserve that cannot be had is not a failure of the write that makes it
 // (docs/design/ordered-index.md, "The reservation"), also when the native allocator cannot supply the
 // segment it needs. The arena has segments of one region and room for more. The insert of the first entity
-// of Counted leaves a leaf of ByNumber and the rest of its pool in the region of the slots of 1 KiB, and
-// fillers, whose texts take slots of that size (FullArena), take every other slot of that region, and one
-// region more for their roots. The
+// of Counted leaves a leaf of ByNumber and the rest of its pool in the region of the slots of 1 KiB, beside
+// the blocks that node brings for one delete (HeldForOneDelete), and fillers, whose texts take slots of that
+// size (FullArena), take every other slot of that region, and one region more for their roots. The
 // delete of the entity takes its need from the pool, and its top-up needs a new segment, which the allocator
 // of the test fails (CountingNativeAllocator). The delete succeeds, the arena obtained nothing for it, and
 // the next write of Counted succeeds.
@@ -31,7 +31,8 @@ public sealed class FailedTopUpTests
 
             await counted.InsertAsync(new IndexSchema.Counted { Id = 1, Number = 1 });
 
-            var nodes = IndexContents.Of(database, "Counted", "ByNumber").Nodes + (database.Counters.Arena.PreparedBytes / IndexSchema.NodeBytes);
+            var nodes = IndexContents.Of(database, "Counted", "ByNumber").Nodes + (database.Counters.Arena.PreparedBytes / IndexSchema.NodeBytes) +
+                HeldForOneDelete.Blocks(database, IndexSchema.NodeBytes);
             var before = database.Counters.Arena.Segments;
 
             await FullArena.InsertFillersAsync(database, (int)(FullArena.SlotsOfOneKiB - nodes));

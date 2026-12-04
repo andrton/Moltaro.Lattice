@@ -27,7 +27,7 @@ public sealed class ManyIndexesUpkeepTests
 
         foreach (var (id, values) in states)
         {
-            await wide.InsertAsync(RecordOf(wide, id, values));
+            await wide.InsertAsync(ManyIndexesSchema.RecordOf(wide, id, values));
         }
 
         ExpectFound(database, wide, states, gone: []);
@@ -42,7 +42,7 @@ public sealed class ManyIndexesUpkeepTests
                 after[field] += 1_000_000;
             }
 
-            await wide.ReplaceAsync(RecordOf(wide, 1, after));
+            await wide.ReplaceAsync(ManyIndexesSchema.RecordOf(wide, 1, after));
             states[1] = after;
 
             ExpectFound(database, wide, states, gone: [.. changed.Select(field => (field, before[field]))]);
@@ -80,35 +80,6 @@ public sealed class ManyIndexesUpkeepTests
 
     private static long[] ValuesOf(long id) => [.. Enumerable.Range(0, Indexes).Select(field => (id * 1_000) + field)];
 
-    private static LatticeRecord RecordOf(ILatticeSet wide, long id, long[] values)
-    {
-        var record = new LatticeRecord(wide.EntityType) { ["Id"] = id };
-
-        for (var field = 0; field < Indexes; field++)
-        {
-            record[$"Value{field}"] = values[field];
-        }
-
-        return record;
-    }
-
     // Wide: the key Id and seventy Int64 fields, each in an index of its own.
-    private static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""
-        {
-          "EntityTypes": [
-            {
-              "Id": 1, "Name": "Wide",
-              "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }{{Fields()}} ],
-              "PrimaryKey": [1],
-              "Indexes": [ {{Declarations()}} ]
-            }
-          ]
-        }
-        """);
-
-    private static string Fields() =>
-        string.Concat(Enumerable.Range(0, Indexes).Select(field => $$""", { "Id": {{field + 2}}, "Name": "Value{{field}}", "Type": "Int64" }"""));
-
-    private static string Declarations() =>
-        string.Join(", ", Enumerable.Range(0, Indexes).Select(field => $$"""{ "Id": {{field + 1}}, "Name": "ByValue{{field}}", "Fields": [{{field + 2}}] }"""));
+    private static LatticeSchema Schema { get; } = ManyIndexesSchema.Of("Wide", Indexes);
 }

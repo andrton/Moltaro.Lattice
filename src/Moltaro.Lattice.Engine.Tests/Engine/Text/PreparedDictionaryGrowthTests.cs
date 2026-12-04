@@ -69,8 +69,7 @@ public sealed class PreparedDictionaryGrowthTests
             var writing = batch.CommitAsync(stop.Token).AsTask();
             await CountersWait.UntilAsync(node, counters => counters.QueuedWrites == 2 && counters.TextEntries == entries + installedCount,
                 "the cold batch owns all dictionary entries before publication");
-            var capacity = Capacity(node);
-            ExpectAccounting(node, capacity);
+            ExpectAccounting(node);
             // The old preparation path leaves a cold or one-entry table on
             // its initial pair of buckets. Exact chain work is measured separately.
             var populated = UnderWrites(node, parts =>
@@ -80,9 +79,10 @@ public sealed class PreparedDictionaryGrowthTests
                 var buckets = new HashSet<(TextBucketSetEnum Set, int Bucket)>();
                 for (var reference = 1u; reference <= texts.Count; reference++)
                 {
-                    Assert.True(texts.TryMeasureEntry(slots.At(reference).Id, out var entry));
-                    Assert.Equal(1, entry.References);
-                    buckets.Add((entry.BucketSet, entry.Bucket));
+                    var entry = TextEntry.Of(texts, slots.At(reference).Id);
+                    Assert.NotNull(entry);
+                    Assert.Equal(1, entry.Value.References);
+                    buckets.Add((entry.Value.BucketSet, entry.Value.Bucket));
                 }
 
                 return buckets.Count;
@@ -137,7 +137,11 @@ public sealed class PreparedDictionaryGrowthTests
     // indexes in the order of its members: the full table of Depot grows once for its fourteen new
     // rows, where the test holds all of the memory but a few bytes, and the room of the full table of
     // Place, which its last member needs, is refused. The texts the batch added are given back; the
-    // buckets they grew stay.
+    // buckets they grew stay. A refused write tries again after it has freed what the reads no longer
+    // hold, and once more after it has waited for the reads (docs/design/write-path.md, "The refusal"):
+    // a read held from before the batch keeps what the attempts let go until the write waits, and then
+    // the test frees it and holds all of the memory but a few bytes again, so that the last try is
+    // refused as well.
     [Fact]
     public async Task Refused_dictionary_bucket_growth_keeps_installed_mappings_and_the_same_data_can_be_retried()
     {
@@ -168,14 +172,35 @@ public sealed class PreparedDictionaryGrowthTests
         var data = Enumerable.Range(3, 14).Select(id => Depot(id, DistinctText(id))).ToArray();
         IDisposable? holder = null;
         var placesGrew = false;
+        var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lastTry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // What the seeding writes let go is freed before the read enters, so that the read keeps only what
+        // the refused batch lets go.
+        node.DrainRetired();
+        using var reader = await HeldRead.StartAsync(node, () => depots.Get(1L)?.Id);
 
         try
         {
             node.ArmGrowthSwitch(depots.EntityType, () => holder = LeaveAbout(node, 32, out _));
             node.ArmGrowthSwitch(places.EntityType, () => placesGrew = true);
+            node.ArmWaitSwitch(() =>
+            {
+                waits.TrySetResult();
+                lastTry.Task.Wait(Bound);
+            });
             var refused = SubmitData();
             refused.Insert(Place(9L));
-            await RefusedAsync(refused.CommitAsync().AsTask(), LatticeLimitEnum.Memory);
+            var refusing = Task.Run(() => refused.CommitAsync().AsTask());
+            Assert.True(await Task.WhenAny(refusing, waits.Task).WaitAsync(Bound) == waits.Task,
+                "The batch did not wait for the read after its second try.");
+
+            await reader.ReleaseAsync();
+            node.DrainRetired();
+            holder!.Dispose();
+            holder = LeaveAbout(node, 32, out _);
+            lastTry.TrySetResult();
+            await RefusedAsync(refusing, LatticeLimitEnum.Memory);
             Assert.NotNull(holder);
             Assert.False(placesGrew);
             Assert.Equal(seeded, node.Position);
@@ -196,6 +221,7 @@ public sealed class PreparedDictionaryGrowthTests
             Assert.All(data, item => Assert.Null(depots.Get(item.Id)));
             Assert.Null(places.Get(9L));
             ExpectAtRest(node, allocator);
+            ExpectAccounting(node);
 
             holder!.Dispose();
             holder = null;
@@ -210,6 +236,7 @@ public sealed class PreparedDictionaryGrowthTests
         }
         finally
         {
+            lastTry.TrySetResult();
             holder?.Dispose();
         }
 
@@ -378,7 +405,7 @@ public sealed class PreparedDictionaryGrowthTests
             Assert.Equal(prior, node.Position);
             Assert.Equal(anchor, rows.Get(1L)?.Area);
             Assert.Null(rows.Get(2L));
-            ExpectAccounting(node, Capacity(node));
+            ExpectAccounting(node);
 
             persistence.ReleaseAll();
             var previous = await blocker.WaitAsync(Bound);

@@ -3,8 +3,11 @@ using System.Globalization;
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.Storage.Text;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 
@@ -40,7 +43,7 @@ internal static class StandingReserveScenario
 
         string output = Path.Combine(".local", "measurements", $"{mode}-{lane}-{round}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss.fffffff}");
         Directory.CreateDirectory(output);
-        var ledger = new ChurnLedger();
+        var ledger = new CountingAllocator();
         var inventory = new StandingReserveInventory();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var stop = deadline.Token;
@@ -292,11 +295,12 @@ internal static class StandingReserveScenario
         {
             var texts = parts.Arena.Texts;
             texts.Maintain(64);
-            var shape = texts.MeasureCapacity();
-            ChurnAudit.Require(texts.Count == 9 && shape.OldBuckets.Count == 0 &&
-                shape.LocatorLeaves.Single(item => item.ArrayElementBytes == 8).ArrayLength == 16 &&
-                shape.WriterMetadata.Single(item => item.ArrayElementBytes == 32).ArrayLength == 20 &&
-                shape.ActiveBuckets.Single(item => item.ArrayElementBytes == 4).ArrayLength == 4,
+            var held = new List<HeldArray>();
+            texts.ReportHeld(held);
+            ChurnAudit.Require(texts.Count == 9 && texts.OldBuckets is null &&
+                held.Single(array => array.ElementType == typeof(long)).Length == 16 &&
+                held.Single(array => array.ElementType == typeof(TextSlot)).Length == 20 &&
+                held.Single(array => array.ElementType == typeof(uint)).Length == 4,
                 "The six-text seed did not retain the stable capacity for a complete preparation.");
         }), "The six-text seed was not quiescent.");
     }

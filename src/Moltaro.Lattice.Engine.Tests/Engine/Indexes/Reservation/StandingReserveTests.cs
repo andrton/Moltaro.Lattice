@@ -22,22 +22,31 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // - the reserve counts against the memory limit while it is held, and a write that fits only without the
 //   reserves succeeds: in the arena of FullArena, the first entity of Ranked takes the reserves of its
 //   indexes, and while they are held the slots of 1 KiB of the region of the nodes hold the nodes of the
-//   trees, the reserves and the texts of the fillers, no more. The filler that finds no slot of that class
-//   beside the reserves is written all the same, the reserves given back, after which nothing is
-//   prepared, below the reserves, and the fillers take every slot the trees do not;
+//   trees, the blocks held for one delete (HeldForOneDelete), the reserves and the texts of the fillers, no
+//   more. The filler that finds no slot of that class beside the reserves is written all the same, the
+//   reserves given back, after which nothing is prepared, below the reserves, and the fillers take every
+//   slot the trees and the blocks held for one delete do not;
 // - a close gives it back: once the close of a database that holds a reserve has completed, every piece
 //   of native memory it obtained is returned, exactly once (CountingNativeAllocator);
 // - a database whose memory limit is below the reserves of its many indexes opens, writes a first entity
 //   that fits by itself though the reserves cannot be taken, and refuses for memory, with nothing left
-//   taken, a write whose own need cannot be had. Spread has forty indexes of one Int64 each, in an arena of
-//   one region for its roots and one for its nodes, sixty-four slots of 1 KiB. The first insert into forty
-//   empty trees takes a leaf in each, forty slots; the reserve of each index, the need of an insert and a
-//   remove, is more than one node, so the reserves do not fit beside the leaves, and the pools hold what
-//   the arena could give. The second insert may split each leaf under a new root, three nodes an index and
-//   a hundred and twenty in all, more than the region holds beside the leaves.
+//   taken, a write whose own need cannot be had. Spread has forty indexes of one Int64 each. A master holds
+//   blocks for one delete, two for each index, eighty of 1 KiB (HeldForOneDelete), which are part of what
+//   the engine keeps for one delete, as the headroom is, so a write that does not fit beside them is
+//   refused. The native capacity, two regions and the eighty slots, holds three segments of one region: one
+//   for the roots and two for the nodes, a hundred and twenty-eight slots of 1 KiB. The first insert into
+//   forty empty trees takes a leaf in each; the first leaf is allocated together with the eighty held
+//   blocks, sixty-three beside it in its region and seventeen in the next, where the thirty-nine other
+//   leaves leave eight slots. The reserve of each index, the need of an insert and a remove, is more than
+//   one node, so the reserves do not fit, and the pools hold what the arena could give. The second insert
+//   may split each leaf under a new root, three nodes an index and a hundred and twenty in all, more than
+//   the arena holds beside the leaves and the held blocks.
 public sealed class StandingReserveTests
 {
     private const int SpreadIndexes = 40;
+
+    // The blocks of 1 KiB a master of Spread holds for one delete, two for each index (HeldForOneDelete).
+    private const int SpreadHeldBlocks = 2 * SpreadIndexes;
 
     [Fact]
     public async Task After_every_published_write_of_an_indexed_type_the_arena_holds_prepared_bytes_above_zero_and_within_the_reserve_of_its_indexes()
@@ -74,7 +83,9 @@ public sealed class StandingReserveTests
 
         await database.Set<IndexSchema.Ranked>().InsertAsync(FullArena.First);
 
-        var nodes = new[] { "ByNumber", "ByLogin", "ByRegion" }.Sum(index => IndexContents.Of(database, "Ranked", index).Nodes);
+        // The nodes of the trees and, beside them, the blocks held for one delete.
+        var nodes = new[] { "ByNumber", "ByLogin", "ByRegion" }.Sum(index => IndexContents.Of(database, "Ranked", index).Nodes) +
+            HeldForOneDelete.Blocks(database, IndexSchema.NodeBytes);
         var prepared = database.Counters.Arena.PreparedBytes;
         var filled = 0;
         var givenBack = false;
@@ -127,12 +138,13 @@ public sealed class StandingReserveTests
     [Fact]
     public async Task Database_whose_memory_limit_is_below_the_reserves_of_its_indexes_opens_writes_what_fits_by_itself_and_refuses_with_nothing_left_taken_what_does_not()
     {
-        // Two regions make the index reserve compete with the write for reusable native slots.
+        // Two regions and the slots of the blocks held for one delete, three segments of one region, make the
+        // index reserve compete with the write for reusable native slots (see the class).
         var arena = new ArenaOptions
         {
             SegmentSize = Arena.MaxBlockSize,
             MemoryLimit = 4L * 1024 * 1024,
-            NativeCapacityLimit = 2L * Arena.MaxBlockSize,
+            NativeCapacityLimit = (2L * Arena.MaxBlockSize) + (SpreadHeldBlocks * IndexSchema.NodeBytes),
             ReservedSegments = 0,
         };
 

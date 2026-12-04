@@ -156,7 +156,7 @@ internal sealed class OverflowBuckets
         // its charge until the reads that could hold it have left; room for it is made first.
         if (_pageCount == _pages.Length)
         {
-            _budget.ReserveAfterReads();
+            _budget.ReserveAfterReads(1);
         }
 
         var bytes = MemoryBudget.ArrayBytes<long>(PageWords);

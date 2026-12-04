@@ -1,3 +1,5 @@
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 
 // Tells a test that a write the arena refused has begun to wait, through the switch of the engine that runs
@@ -17,5 +19,16 @@ internal static class RefusedWriteWait
         database.ArmWaitSwitch(() => begins.TrySetResult());
 
         return begins.Task;
+    }
+
+    // The write began to wait before it ended: a write that the arena refused instead of waiting, or
+    // that succeeded without the memory the held read or the earlier write keeps, ends without
+    // beginning to wait.
+    public static async Task ExpectWaitingAsync(Task waits, Task write)
+    {
+        await Task.WhenAny(waits, write).WaitAsync(Bound);
+
+        Assert.True(waits.IsCompleted, "The write ended without waiting for what holds the memory it needs.");
+        Assert.False(write.IsCompleted, "The write ended while what holds the memory it needs was in progress.");
     }
 }

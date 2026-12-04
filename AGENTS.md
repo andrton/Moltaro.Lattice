@@ -145,13 +145,19 @@ row left to right: an earlier quality is not traded for a later one.
 
 | Zone | Priorities, in order |
 | --- | --- |
-| Engine: storage, indexes, the read path, applying replication | Correctness → memory and speed → readability → flexibility |
+| Engine: storage, indexes, the read path, applying replication | Correctness → speed → memory → readability → flexibility |
 | Public contract | Correctness → clarity of use → stability → speed |
 | Integrations, samples, tests | Readability → simplicity; speed does not matter |
 
 - **Correctness is first everywhere.** For a database it means: nothing lost, nothing
   applied twice, nothing stale returned as current.
-- **Memory is a quality of its own**, next to speed. Compact storage is why the project exists.
+- **Speed of access comes first after correctness.** The database is for hot data that a
+  few threads change now and then and that is read very often, on every node: reads are
+  fast and never blocked, on every node, and a child starts fast. Data stays outside the
+  managed heap because the pauses of the garbage collector stop all work.
+- **Memory is a guarded cost, not the goal.** It is valued, because more data can be
+  held: every gate reports it, it does not grow without an explained cause, and plain
+  waste is removed where that costs no speed. Read speed is not traded for it.
 - **Reads win over writes.** Where a design trades the cost of a read against the cost of
   a write, the read wins while writes meet their targets, and the cost to a write is
   reported with its figure.
@@ -160,7 +166,7 @@ row left to right: an earlier quality is not traded for a later one.
   simpler code stays.
 - The contract must not make the engine slow: a signature that forces boxing, copying or
   an allocation per call on a read path is a defect of the contract.
-- **Readability is third in the engine, not optional.** It gives way only to a guarantee
+- **Readability is fourth in the engine, not optional.** It gives way only to a guarantee
   or to a measured figure, and then a comment at that place says which. Without one of
   the two, the readable form stays.
 
@@ -280,7 +286,8 @@ Writing code:
   happens to be built. Two programs that are never shipped, the node program of the
   cluster tests and the measurement program, have the same access under the same
   condition. The tests of the engine also address the reference fixture inside the
-  measurement program, to state that it does not change.
+  measurement program, to state that it does not change, and the harness of the memory
+  gate there, to state that it is correct; they never assert a size or a time it reports.
 - Code that two or more test projects need lives once, in `Moltaro.Lattice.TestSupport`,
   and is not copied between them. That project is never shipped and contains no tests of
   its own: a shared suite in it, such as the tests of a storage provider, runs in the

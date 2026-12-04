@@ -1,9 +1,11 @@
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Roots;
@@ -249,6 +251,30 @@ internal sealed partial class EngineDatabase
         }
 
         return bytes;
+    });
+
+    // For the audit of the ownership of blocks by the tests of the engine (exception X3,
+    // docs/work/exceptions.md): the blocks the arena holds for the index nodes of one delete
+    // (Storage.Arena.HoldNodeBlocks), by the size of a block, in the order their sizes were first
+    // given, each count found by following the links of its list; none on a child. Taken as
+    // ReservedNodeBytes is.
+    public List<(int BlockSize, int Held)> HeldNodeBlocks() => InTestWriteLock(static parts =>
+    {
+        var blocks = new List<(int BlockSize, int Held)>();
+
+        foreach (var held in parts.Arena.HeldBlocks)
+        {
+            var count = 0;
+
+            for (var address = held.Head; !address.IsNull; address = MemoryMarshal.Read<ArenaAddress>(parts.Arena.Payload(address)))
+            {
+                count++;
+            }
+
+            blocks.Add((SizeClasses.SizeOf(held.SizeClass), count));
+        }
+
+        return blocks;
     });
 
     // For the audit of the ownership of blocks by the tests of the engine (exception X3,

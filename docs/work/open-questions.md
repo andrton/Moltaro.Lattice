@@ -81,7 +81,35 @@ in the meantime.
 | **Until answered** | Writes are prepared one at a time under the lock of the writes. The owner chose on 17 November 2026, through the planner's session, not to build the parallel form now |
 | **Decides** | The owner, on the planner's proposal, with the figures of S27 and with the measurement of S09, part 2 of what an entity of 32 MiB costs other writers. Measured on 17 November 2026: one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
 
+### Q71. Should a write refused at a full budget wait for compaction after deletes?
+
+| | |
+| --- | --- |
+| **Found** | 4 December 2026, the study of the reserve for one delete (Q70), Epic 1, sprint S25 |
+| **Question** | A delete frees slots inside segments, not bytes of the budget; the budget gets bytes back only when maintenance empties a segment beyond the one it keeps ([automatic incremental compaction](../decisions/allocation-and-compaction.md#automatic-incremental-compaction)). So at a full budget an insert can still be refused right after deletes have made a segment emptiable. Q14 as amended waits only for the reads that hold retired memory, and O20 asks the database to wait where it can instead of refusing. Should a write refused at a full budget wait, bounded, for compaction when deletes have made a segment emptiable? |
+| **Until answered** | Such a write is refused after the resolution of Q14, as today; nothing changes in S25 |
+| **Decides** | The planner, and the owner if it changes a guarantee, with the figure of the first step of [S41](epic-1/sprints/s41.md): at a full budget on the fixture, delete a given share of the entities spread across segments, and record the time until the first insert is admitted |
+
+### Q72. Index leaves left half full by interleaved ascending runs and by churn
+
+| | |
+| --- | --- |
+| **Found** | 4 December 2026, the cause of the figures of G1, Epic 1, sprint S25 |
+| **Question** | On the reference fixture, the leaves of two secondary indexes are 45% to 47% full after load: User.ByRegionAndLogin and Setting.BySectionAndName. Their keys arrive as 16 ascending runs side by side. A full leaf splits in the middle of its bytes, and only the tree's last leaf is biased toward full ([ordered index](../design/ordered-index.md), "Writes"). The index nodes take 15.07 MB and hold 9.41 MB of entries. The churn trace ends at the loaded logical state, yet it adds 6,550 nodes of 1 KiB, 6.7 MB. Its keys `x~moved` sort beside `x` and split every leaf of ByLogin, ByEmail, Group.ByName and Role.ByName. The leaves come back about half full, above the quarter at which a leaf merges, so they never merge. This is plain waste that costs no read speed to remove. Which rules fill these leaves and keep the reservation of nodes provable? |
+| **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
+| **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, and the next planner writes it. The candidate rules: split at the insert point on an ascending run, as PostgreSQL's `nbtsplitloc.c` does (PostgreSQL License); repack underfull leaves in maintenance; prove the bound of the reservation of nodes again. The estimated saving is about 3.9 MB after load and the 6.7 MB of growth after churn. The figures are in the [record of S25](epic-1/sprints/s25.md). |
+
 ## Answered
+
+### Q70. A delete refused for memory when the budget is nearly full
+
+| | |
+| --- | --- |
+| **Found** | 4 December 2026, the investigation of an intermittent test, Epic 1, sprint S25 |
+| **Question** | Every ordinary write reserves its estimate before anything else, a delete too: `PerUnitBytes` and `PerMemberBytes`, 3,328 B for one (`Engine/Writes/WriteCoordinator.cs:810`, `:842`). With less free room than that, a delete is refused with `WriteRejected` and `Memory` after the resolution of Q14, also the delete of a present key that would free memory, and the message names the entity as if it had to be held. Reproduced with 3,320 B free, for an absent and for a present key; with 3,328 B free the delete commits. Can an application still delete when the budget is full, and which reading of O20 decides it? |
+| **Answer** | The owner, 4 December 2026, on the planner's proposal (option A, in S25): a single delete, one entity in one call, is never refused for memory. When ordinary admission refuses it after the resolution of Q14, it takes a reserve the engine keeps for one delete, and while another delete holds it, it waits, bounded and cancellable. The reserve is a part of the headroom computed from the schema: the estimate of one delete of the largest entity type, its index nodes in every index and the growth of the retired list, measured like the other parts. It is whole again once what the delete freed is released after the reads. An insert or an update never takes it, a batch of deletes follows ordinary admission, and a delete of an absent key is a result. A refusal that remains names what was refused; that part is the planner's, whatever the answer. What a delete frees is not bytes of the budget: the slots it frees are reused by later writes of their size class, and the budget gets bytes back only when maintenance empties a segment beyond the one it keeps (automatic incremental compaction), so an insert refused at a full budget can still be refused right after deletes, until compaction has emptied a segment; whether it should wait for that is Q71 |
+| **What the code does** | Until the item of S25 is merged, as at `0928393b`: such a delete is refused with `WriteRejected` and `Memory`, and the message says the entity cannot be held |
+| **Where the rule lives** | [Write admission](../decisions/write-admission.md), the amendment of 4 December 2026, and the record of [S25](epic-1/sprints/s25.md); a delete a child forwards gets the same outcome on the master with [S33](epic-1/sprints/s33.md) |
 
 ### Q67. A forwarded request refused for memory before the resolution
 
@@ -109,8 +137,8 @@ in the meantime.
 | --- | --- |
 | **Found** | 29 November 2026, the architect's review after S24B, Epic 1 |
 | **Question** | The text table is still sized by the per-class field formulas of S24: 29 uses of `FieldBytes` and `ObjectBytes` in `Storage/Text`, for example `TextTable.cs:36,40`, `TextLocator.cs:27-38` and `TextPages.cs:24-29`. They feed `EngineCounters.TextTableBytes` and `TextTable.MeasureCapacity`, which the tests of the text metadata read, beside the charge of the same arrays by structure and their `ReportHeld`. Should the counter report what is charged, and the formulas and the measurement-only members of the text table go? That changes the counter and assertions of those tests. `TextLocator.HeldByOneRead`, which the headroom uses, stays either way |
-| **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. Since S24B, the owner's decision of 27 November 2026, memory is charged by structure, and the engine keeps one model of what it holds. The counter of the text table reports what the budget charges for the text table. The per-class field formulas of `Storage/Text` and the members of the text table that only measurements read go, and what read them reads the counter. `TextLocator.HeldByOneRead`, which the headroom uses, stays. The assertions of the text metadata tests on the counter change with it, tests first. This comes before the gate of S25, which counts the text tables on the side of the engine |
-| **What the code does** | Until S25, as at `7127e778`: the formulas feed the counter |
+| **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. Since S24B, the owner's decision of 27 November 2026, memory is charged by structure, and the engine keeps one model of what it holds. The counter of the text table reports what the budget charges for the text table. The per-class field formulas of `Storage/Text` and the members of the text table that only measurements read go, and what read them reads the counter. `TextLocator.HeldByOneRead`, which the headroom uses, stays. The assertions of the text metadata tests on the counter change with it, tests first. This comes before the gate of S25, which counts the text tables on the side of the engine. Amended by the planner on 4 December 2026: the S25 breaker showed that a read can hold a chain of dropped branches, so HeldByOneRead and its reserve go; replaced text leaves and dropped branches are released after reads, as replaced directories are. |
+| **What the code does** | Since S25: the counter reports the charge by structure (`d598a959`), and replaced text leaves and dropped branches of the locator are released after the reads (`074b2e70`) |
 | **Where the rule lives** | The brief of [S25](epic-1/sprints/s25.md) |
 
 ### Q54. What the binding of an index value does where the documents do not say

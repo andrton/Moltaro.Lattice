@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -30,14 +31,16 @@ namespace Moltaro.Lattice.Storage;
 //
 // The states of a block. A block is free, prepared, live or retired. TryAllocatePrepared gives a
 // prepared block, which no reader can reach, taken for a write that has not published it yet or held in
-// the standing reserve of an index for no write, and Publish makes it live when a write publishes it. Retire detaches a live
+// the standing reserve of an index for no write, and Publish makes it live when a write publishes it. The
+// arena of a master also holds blocks of the size of the index nodes for one delete, prepared ones that only
+// a delete takes, with the reserve for one delete open (HoldNodeBlocks). Retire detaches a live
 // block from its owner while reads may still reach it: a write that replaced or deleted its root
 // retires the blocks of the old root, and frees them once the reads that could reach them have left
 // (arena protocol, "Deferred reclamation, 16 November 2026"). Every kind is valid from its
 // allocation until Free. A block is counted in exactly
 // one place: a prepared block with its whole slot in PreparedBytes, a live one with its header and
 // payload in LiveBytes and the rest of its slot in ClassSlackBytes, a retired one with its whole
-// slot in RetiredBytes.
+// slot in RetiredBytes, and a block held for one delete with its whole slot in HeldBytes.
 //
 // Who uses the arena at the same time. The arena takes no lock. One thread at a time changes it, by
 // TryAllocatePrepared, Publish, Retire and Free: in the database that is the thread
@@ -102,6 +105,20 @@ internal sealed unsafe class Arena : IDisposable
     internal ReadOnlySpan<ArenaSegment?> Segments => _segments;
 
     internal ReadOnlySpan<long> RegionsWithFreeSlot => _regionsWithFreeSlot;
+
+    // The blocks held for the index nodes of one delete, one entry for each size class that has a target
+    // (HoldNodeBlocks); how many of those classes have their first index node and hold fewer blocks than their
+    // target, so that Free tests one field for a block of a class that holds none, has no node yet or is whole;
+    // and how many have had no index node allocated yet, so that an allocation tests one field for a node that
+    // does not bring blocks.
+    private HeldNodeBlocks[] _held = [];
+
+    private int _heldShort;
+
+    private int _heldWaiting;
+
+    // For the tests of the engine: the blocks held for the index nodes of one delete, by size class.
+    internal ReadOnlySpan<HeldNodeBlocks> HeldBlocks => _held;
 
     // The counters, the first of the free regions (the regions of the segments in use that serve no
     // class, linked in the same way), how many free regions and segments there are, the reserved ones
@@ -238,7 +255,11 @@ internal sealed unsafe class Arena : IDisposable
     // Allocates a block for payloadLength bytes of payload, in the size class BlockSizeFor gives.
     // It takes a free slot of that class, then a free region, then a reserved segment, and only
     // then a new segment. At the hard limit it may reclaim ready collection capacity for a
-    // required allocation. A best-effort allocation can leave that capacity alone.
+    // required allocation. A best-effort allocation can leave that capacity alone. A required
+    // allocation of an index node that finds no free slot takes a block held for one delete before any
+    // region or segment, while the reserve for one delete is open on its thread (HoldNodeBlocks), and the
+    // first index node of a class that holds blocks for one delete is allocated together with them
+    // (TryHoldBesideFirstNode).
     //
     // It writes the whole header, also in a reused slot: the root, the kind and the payload length
     // as given, every other field zero. It does not check the kind or the root. The payload is not
@@ -258,21 +279,252 @@ internal sealed unsafe class Arena : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var sizeClass = SizeClasses.IndexFor(payloadLength);
+        var header = new BlockHeader
+        {
+            Root = root,
+            PayloadLength = (uint)payloadLength,
+            Kind = kind,
+        };
 
-        if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, reclaimCollectionSlots))
+        if (_regionsWithFreeSlot[sizeClass] == NoRegion)
+        {
+            // A node of a delete with the reserve open takes a held block before any region or segment: the bytes
+            // part of the reserve counts no segment (Budgeting.MemoryBudget.TryReserveWithinLimit).
+            if (reclaimCollectionSlots && TryTakeHeld(sizeClass, header, out address))
+            {
+                return true;
+            }
+
+            if (!TryTakeRegion(sizeClass, reclaimCollectionSlots))
+            {
+                address = default;
+
+                return false;
+            }
+        }
+
+        address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
+
+        if (_heldWaiting != 0 && kind == BlockKindEnum.IndexNode && !TryHoldBesideFirstNode(sizeClass, address, reclaimCollectionSlots))
         {
             address = default;
 
             return false;
         }
 
-        address = TakePreparedSlot(sizeClass, new BlockHeader
-        {
-            Root = root,
-            PayloadLength = (uint)payloadLength,
-            Kind = kind,
-        }, _regionsWithFreeSlot[sizeClass]);
         return true;
+    }
+
+    // When a master's parts are made: the arena holds count blocks of the size class of a node with this payload
+    // for the index nodes of one delete, or more when another entity type needs more of that class
+    // (docs/design/storage-and-maintenance.md, "The reserve for one delete"). It allocates nothing then: the
+    // first index node of the class is allocated together with them (TryHoldBesideFirstNode), and a block of
+    // the class that is freed, once the class has that node, while it holds fewer than its target is held in
+    // place of being freed (Free). A required allocation of an index node takes one back only while the
+    // reserve for one delete is open on its thread, when its class has no free slot, before any region or
+    // segment (TryAllocatePrepared).
+    public void HoldNodeBlocks(int payloadLength, int count)
+    {
+        Debug.Assert(count > 0, "A class holds blocks for one delete only for an index.");
+
+        var sizeClass = SizeClasses.IndexFor(payloadLength);
+        var held = HeldIndexOf(sizeClass);
+
+        // Called before any block is held and any node allocated, so a class waits for its first node from the
+        // first call for it on; it counts as short of its target only from that node on (Hold, Unhold).
+        if (held >= 0)
+        {
+            _held[held].Target = Math.Max(_held[held].Target, count);
+
+            return;
+        }
+
+        _held = [.. _held, new HeldNodeBlocks { SizeClass = sizeClass, Target = count }];
+        _heldWaiting++;
+    }
+
+    // For TryAllocatePrepared, after it allocated an index node: when the node is the first of a class that
+    // holds blocks for one delete, the class takes its held blocks up to its target together with it, from
+    // free slots, regions and segments as any allocation does, so that every class that has a node holds
+    // all its blocks. When they cannot all be had, the blocks this call took and the node go back to the
+    // arena, not to the held blocks, and the node is refused as any allocation that does not fit: false, and
+    // the class waits for its first node still. An OutOfMemoryException of the native allocator gives them
+    // back too. A delete copies only nodes of a class its indexes use, so a class with no node yet is one no
+    // delete needs.
+    private bool TryHoldBesideFirstNode(int sizeClass, ArenaAddress node, bool reclaimCollectionSlots)
+    {
+        var held = HeldIndexOf(sizeClass);
+
+        if (held < 0 || _held[held].NodeAllocated)
+        {
+            return true;
+        }
+
+        var blockSize = SizeClasses.SizeOf(sizeClass);
+        var header = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(blockSize - BlockHeader.Size) };
+        var taken = 0;
+
+        try
+        {
+            while (_held[held].Count < _held[held].Target)
+            {
+                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, reclaimCollectionSlots))
+                {
+                    GiveBackFirstNode(ref _held[held], taken, node);
+
+                    return false;
+                }
+
+                var address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
+
+                _tally.PreparedBytes -= blockSize;
+                Hold(ref _held[held], address);
+                taken++;
+            }
+        }
+        catch
+        {
+            GiveBackFirstNode(ref _held[held], taken, node);
+            throw;
+        }
+
+        _held[held].NodeAllocated = true;
+        _heldWaiting--;
+
+        return true;
+    }
+
+    // For TryHoldBesideFirstNode, which cannot have every block of the class: the blocks it held, the last
+    // ones linked, and the node are freed, past the held blocks, which would take them back.
+    private void GiveBackFirstNode(ref HeldNodeBlocks blocks, int taken, ArenaAddress node)
+    {
+        for (; taken > 0; taken--)
+        {
+            Free(Unhold(ref blocks), holds: false);
+        }
+
+        Free(node, holds: false);
+    }
+
+    // For TryAllocatePrepared, when the class has no free slot for a required allocation, before any region or
+    // segment: a block held for one delete, for an index node, while the reserve for one delete is open on
+    // this thread. The block is prepared already; its slot leaves HeldBytes for PreparedBytes, and its header
+    // is written whole, as that of a new block is. False when one of the three does not hold or the class
+    // holds none.
+    private bool TryTakeHeld(int sizeClass, in BlockHeader header, out ArenaAddress address)
+    {
+        address = default;
+
+        var held = HeldIndexOf(sizeClass);
+
+        if (held < 0 || _held[held].Count == 0 || header.Kind != BlockKindEnum.IndexNode || !Budget.IsReserveOpen)
+        {
+            return false;
+        }
+
+        address = Unhold(ref _held[held]);
+        Header(address) = header;
+        return true;
+    }
+
+    // The block linked first among the held blocks of a class leaves them, prepared still: its slot leaves
+    // HeldBytes for PreparedBytes, and a class that has its first node and was whole is short.
+    private ArenaAddress Unhold(ref HeldNodeBlocks blocks)
+    {
+        var address = blocks.Head;
+        var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
+
+        blocks.Head = MemoryMarshal.Read<ArenaAddress>(Payload(address));
+
+        if (blocks.NodeAllocated && blocks.Count == blocks.Target)
+        {
+            _heldShort++;
+        }
+
+        blocks.Count--;
+        _tally.HeldBytes -= blockSize;
+        _tally.PreparedBytes += blockSize;
+
+        return address;
+    }
+
+    // For Free, while a class that has its first index node holds fewer blocks than its target: the block, of
+    // such a class, is held for one delete in place of being freed. Its state leaves its counter as Free would
+    // have it leave, it stays allocated and prepared, and its whole slot joins HeldBytes. False when its class
+    // holds no blocks, has no node yet or is whole: before its first node a class holds nothing, and that node
+    // brings all its blocks (TryHoldBesideFirstNode).
+    private bool TryHold(ArenaSegment segment, int regionIndex, int slot, ArenaAddress address, bool prepared, bool retired)
+    {
+        ref var region = ref segment.Regions[regionIndex];
+        var held = HeldIndexOf(region.SizeClass);
+
+        if (held < 0 || !_held[held].NodeAllocated || _held[held].Count == _held[held].Target)
+        {
+            return false;
+        }
+
+        ref var header = ref *(BlockHeader*)(segment.Memory + address.Offset);
+        var blockSize = SizeClasses.SizeOf(region.SizeClass);
+
+        if (retired)
+        {
+            segment.SetRetired(regionIndex, slot, retired: false);
+            _tally.RetiredBytes -= blockSize;
+        }
+        else if (prepared)
+        {
+            _tally.PreparedBytes -= blockSize;
+        }
+        else
+        {
+            RemoveLiveSlot(segment, ref region, blockSize, header.PayloadLength);
+        }
+
+        if (!prepared)
+        {
+            segment.SetPrepared(regionIndex, slot, prepared: true);
+        }
+
+        if (header.Kind != BlockKindEnum.IndexNode)
+        {
+            segment.AllocatedIndexNodes++;
+        }
+
+        Hold(ref _held[held], address);
+        return true;
+    }
+
+    // A prepared block of an index node, whose slot no counter holds, is held for one delete: an index node of
+    // no root, linked first, with its whole slot in HeldBytes; a class that has its first node and is whole
+    // again is short no longer.
+    private void Hold(ref HeldNodeBlocks blocks, ArenaAddress address)
+    {
+        var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
+
+        Header(address) = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(blockSize - BlockHeader.Size) };
+        MemoryMarshal.Write(Payload(address), in blocks.Head);
+        blocks.Head = address;
+        blocks.Count++;
+        _tally.HeldBytes += blockSize;
+
+        if (blocks.NodeAllocated && blocks.Count == blocks.Target)
+        {
+            _heldShort--;
+        }
+    }
+
+    // The entry of the size class among the classes that hold blocks for one delete, -1 when it has none.
+    private int HeldIndexOf(int sizeClass)
+    {
+        for (var index = 0; index < _held.Length; index++)
+        {
+            if (_held[index].SizeClass == sizeClass)
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     // Under the writes lock: recheck source eligibility and the selected vacancy.
@@ -574,7 +826,15 @@ internal sealed unsafe class Arena : IDisposable
     // counters, and their sum stays right; a caller does not write the length through the header.
     // A prepared block, one of a write that was
     // abandoned, makes PreparedBytes lose its whole slot, and a retired block RetiredBytes.
-    public void Free(ArenaAddress address)
+    //
+    // A block of a size class that has its first index node and holds fewer blocks for one delete than its
+    // target is held in place of being freed (HoldNodeBlocks): it leaves its counter in the same way, stays
+    // allocated, prepared, and its whole slot joins HeldBytes.
+    public void Free(ArenaAddress address) => Free(address, holds: true);
+
+    // Free, where the block is held for one delete when holds is true and its class is short of its target, and
+    // never when holds is false.
+    private void Free(ArenaAddress address, bool holds)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -590,6 +850,12 @@ internal sealed unsafe class Arena : IDisposable
         if (!prepared && !retired && payloadLength > blockSize - BlockHeader.Size)
         {
             throw LengthBeyondSlot(payloadLength, blockSize);
+        }
+
+        // A class short of the blocks held for one delete takes the block first (HoldNodeBlocks).
+        if (holds && _heldShort != 0 && TryHold(segment, regionIndex, slot, address, prepared, retired))
+        {
+            return;
         }
 
         var slotCount = ArenaSegment.RegionSize / blockSize;
@@ -808,6 +1074,7 @@ internal sealed unsafe class Arena : IDisposable
                 ClassSlackBytes: _tally.ClassSlackBytes,
                 PreparedBytes: _tally.PreparedBytes,
                 RetiredBytes: _tally.RetiredBytes,
+                HeldBytes: _tally.HeldBytes,
                 FreeRegions: _tally.FreeRegionCount,
                 ReservedSegments: _reservedSegmentCount,
                 Segments: _tally.SegmentCount);
@@ -955,8 +1222,9 @@ internal sealed unsafe class Arena : IDisposable
             return false;
         }
 
+        // Within the limit also while the reserve for one delete is open: its part counts no segment.
         var grant = GrantBytes;
-        if (!Budget.TryReserve(grant))
+        if (!Budget.TryReserveWithinLimit(grant))
         {
             return false;
         }
@@ -996,7 +1264,9 @@ internal sealed unsafe class Arena : IDisposable
     {
         var length = _segments.Length * 2;
         var bytes = DirectoryBytes(length);
-        if (!Budget.TryReserveAfterReads() || !Budget.TryReserve(bytes))
+        // Within the limit also while the reserve for one delete is open, the room in the store included: its
+        // part counts no segment.
+        if (!Budget.TryReserveAfterReadsWithinLimit(1) || !Budget.TryReserveWithinLimit(bytes))
         {
             return false;
         }

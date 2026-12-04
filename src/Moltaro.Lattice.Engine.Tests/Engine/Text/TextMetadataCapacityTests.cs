@@ -5,12 +5,14 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
+using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 
 // Rollback and reclamation restore the native slots and logical references.
-// Bounded maintenance also releases the excess managed capacity those texts left.
+// Bounded maintenance also releases the excess managed capacity those texts left, down to what the trim of
+// the locator keeps of the leaf of the page the anchor shares with them (KeptByALeafTrimmedToOneId).
 // See docs/decisions/strings.md, Q04.4; docs/design/arena-protocol.md, "Deferred reclamation".
 public sealed class TextMetadataCapacityTests
 {
@@ -71,8 +73,8 @@ public sealed class TextMetadataCapacityTests
 
         Assert.Equal(childBefore, child.Counters.TextTableBytes);
         var retained = SettledMetadata(master);
-        Assert.True(retained == fresh,
-            $"After rollback the master retained {retained} managed bytes; the same anchor on a fresh master retained {fresh}.");
+        Assert.True(retained == fresh + KeptByALeafTrimmedToOneId,
+            $"After rollback the master retained {retained} managed bytes; the same anchor on a fresh master retained {fresh}, and the trim keeps {KeptByALeafTrimmedToOneId} more of its leaf.");
 
         var next = await Inserting(through, [staged[0]]).CommitAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(initial.Position.Sequence + 1, next.Position.Sequence);
@@ -172,8 +174,8 @@ public sealed class TextMetadataCapacityTests
         Assert.Equal(target.Region, masterCopy.Get<string>("Region"));
         Assert.Equal(target.Region, childCopy.Get<string>("Region"));
 
-        Assert.True(retainedMaster == originalMaster && retainedChild == originalChild,
-            $"After reclamation the master and child retained {retainedMaster} and {retainedChild} managed bytes; with only the fresh anchor they retained {originalMaster} and {originalChild}.");
+        Assert.True(retainedMaster == originalMaster + KeptByALeafTrimmedToOneId && retainedChild == originalChild + KeptByALeafTrimmedToOneId,
+            $"After reclamation the master and child retained {retainedMaster} and {retainedChild} managed bytes; with only the fresh anchor they retained {originalMaster} and {originalChild}, and the trim keeps {KeptByALeafTrimmedToOneId} more of its leaf.");
     }
 
     private static void ExpectTally(TextTally tally, EngineDatabase node)

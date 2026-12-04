@@ -1,7 +1,7 @@
+using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
-using Moltaro.Lattice.Storage.Text;
 
 namespace Moltaro.Lattice.Engine;
 
@@ -11,8 +11,10 @@ namespace Moltaro.Lattice.Engine;
 // It is computed from the schema and the options when the parts of the database are made and
 // reserved once: at open on a master, when the schema arrives with the load on a child. Objects
 // whose number grows with what the application submits are not in it; they are charged as batch
-// input or as the workspace of a structure. Each part is measured on the running runtime by a test
-// that fails when the constant is below what it measures.
+// input or as the workspace of a structure. Nor is what a read may still hold of a structure a change
+// replaced or dropped: those arrays keep their charge until the reads have left (MemoryBudget, the arrays
+// released after the reads). Each part is measured on the running runtime by a test that fails when the
+// constant is below what it measures.
 //
 // The figures beside the constants were measured on Windows x64 with .NET 10 as what the managed heap
 // retains once an instance is open, beside the arrays its structures report, its segment objects and
@@ -26,6 +28,10 @@ namespace Moltaro.Lattice.Engine;
 // which retains more for each than a master does. Each figure is the most found in any of those cases,
 // the parts measured before it at their constants, and each constant is 10 to 25 % above its figure, the
 // margin for a host that was not measured.
+//
+// The headroom of a master also holds the bytes of the reserve for one delete (DeleteReserveBytes), which no
+// structure takes: they are computed from the schema, not measured, and the budget lends them only to the
+// one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve).
 internal static class Headroom
 {
     // The fixed part of every instance beside the slots of the protection of reads. Beside its type and
@@ -56,15 +62,47 @@ internal static class Headroom
     // slots.
     public static long ReadSlotArrayBytes() => MemoryBudget.ArrayBytes<EpochSlot>(ReadEpochs.HostSlotCount());
 
-    // What reads may hold of the text table that its charge no longer covers, for a schema whose texts
-    // the text table holds: one replaced leaf and one dropped branch for each slot of the protection of
-    // reads (Storage.Text.TextLocator.HeldByOneRead), 1,176 bytes a slot, 150,528 bytes for 128 slots.
-    // Zero for a schema without such texts, whose text table never makes a leaf.
-    public static long ReplacedTextBytes(LatticeSchema schema) => HoldsTexts(schema) ? ReadEpochs.HostSlotCount() * TextLocator.HeldByOneRead : 0;
+    // The most levels a secondary index can have, from which the reserve for one delete counts the places a
+    // delete uses in the queue of what is retired (DeleteReserveBytes). A tree reaches H levels only after at
+    // least (c + 1)^(H - 2) entries were inserted into it, c the credit of an inner node: an inner node is never
+    // merged, and it splits only after c + 1 separators arrived. The credit is 1 at least, since an inner node
+    // holds four of its widest separators (Indexes.NodePool), and fewer than 2^64 entries are ever inserted
+    // into one index, so H <= 2 + 64. On the reference fixture, whose User has three secondary indexes, the
+    // reserve is 32,320 bytes with it; for a schema without a secondary index, 3,544 bytes.
+    public const int IndexLevels = 66;
 
-    // InstanceBytes, ReadSlotArrayBytes and ReplacedTextBytes, plus EntityTypeBytes for each entity
-    // type, plus IndexBytes for each entity type and each secondary index, plus ChildBytes or
-    // ListenerBytes when the options open one.
+    // The bytes of the reserve for one delete on a master, none on a child, which admits no write
+    // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget. Its estimate,
+    // that of every write (BatchInputCharge.WriteBytes); and the growth of the queue of what is retired, whose
+    // ring is empty after the drain of the resolution. A delete uses P places there, P = 1 + (IndexLevels + 1)
+    // for each secondary index of its entity type: its root, and the nodes of the path in each index with
+    // the neighbour of a merge, the most the pool of an index reserves for one remove (Indexes.NodePool.Bounds).
+    // The ring grows by doubling, once for each index whose places are reserved, so that at its peak it holds
+    // a ring of at most 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four
+    // places grows once, from none. P is the largest over the entity types of the schema. Nothing else of a
+    // delete is charged: an index node is a block of a segment (Storage.Arena.HoldNodeBlocks).
+    public static long DeleteReserveBytes(LatticeSchema schema, LatticeDatabaseOptions options)
+    {
+        if (options.Role == LatticeRoleEnum.Child)
+        {
+            return 0;
+        }
+
+        var places = 1;
+        foreach (var entityType in schema.EntityTypes)
+        {
+            places = Math.Max(places, 1 + (entityType.Indexes.Count * (IndexLevels + 1)));
+        }
+
+        var grown = MemoryBudget.ArrayBytes<RetiredItem>(Math.Max(4, (2 * places) - 2));
+        var replaced = places > 4 ? MemoryBudget.ArrayBytes<RetiredItem>(places - 1) : 0;
+
+        return BatchInputCharge.WriteBytes(0) + grown + replaced;
+    }
+
+    // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
+    // each entity type and each secondary index, plus ChildBytes or ListenerBytes when the options open one,
+    // plus the reserve for one delete on a master (DeleteReserveBytes).
     public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
     {
         var types = schema.EntityTypes.Count;
@@ -74,7 +112,7 @@ internal static class Headroom
             indexes += entityType.Indexes.Count;
         }
 
-        var headroom = InstanceBytes + ReadSlotArrayBytes() + ReplacedTextBytes(schema) + types * EntityTypeBytes + indexes * IndexBytes;
+        var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes + DeleteReserveBytes(schema, options);
         if (options.Role == LatticeRoleEnum.Child)
         {
             headroom += ChildBytes;
@@ -86,28 +124,4 @@ internal static class Headroom
 
         return headroom;
     }
-
-    // Whether the text table holds texts of the schema: a String with Dictionary storage, in a field of an
-    // entity type or of an owned type or in the element, key or value of a collection, or a String that is
-    // part of a secondary index, as a place of the layout decides it (Storage.Values.StoredField.LiesInTextEntry).
-    private static bool HoldsTexts(LatticeSchema schema)
-    {
-        foreach (var entityType in schema.EntityTypes)
-        {
-            if (entityType.Fields.Any(field => Shares(field.Declaration)) ||
-                entityType.Indexes.Any(index => index.Parts.Any(part => part.Field.Declaration.Type == LatticeFieldTypeEnum.String)))
-            {
-                return true;
-            }
-        }
-
-        return schema.OwnedTypes.Any(ownedType => ownedType.Fields.Any(field => Shares(field.Declaration)));
-    }
-
-    // A String with Dictionary storage, itself or in the element, the key or the value it declares.
-    private static bool Shares(LatticeValueDeclaration declaration) =>
-        (declaration.Type == LatticeFieldTypeEnum.String && declaration.StringStorage == LatticeStringStorageEnum.Dictionary) ||
-        (declaration.Element is { } element && Shares(element)) ||
-        (declaration.Key is { } key && Shares(key)) ||
-        (declaration.Value is { } value && Shares(value));
 }

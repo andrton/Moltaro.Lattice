@@ -15,7 +15,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // itself, started as this process was, with the options of its own runner that select that one method and
 // show what it writes as it runs. That method has to be the one test of the run, neither skipped nor left
 // out, and has to pass; and the headroom it writes for a master of one entity type has to be the one for
-// the slots that ReadEpochs makes for 128 processors, which shows that the run saw them.
+// the slots that ReadEpochs makes for 128 processors, beside its measured parts and its part for one delete
+// (HeadroomParts), which shows that the run saw them.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class HeadroomOnManyProcessorsTests
 {
@@ -23,7 +24,7 @@ public sealed class HeadroomOnManyProcessorsTests
 
     // The line the main case writes for a master of one entity type, which ends with its headroom.
     private const string MasterOfOneType =
-        @"A master \(1 entity types, 0 secondary indexes\) retains -?\d+ bytes beside its arrays; its headroom without the text term is (?<headroom>\d+)\.";
+        @"A master \(1 entity types, 0 secondary indexes\) retains -?\d+ bytes beside its arrays; its headroom is (?<headroom>\d+)\.";
 
     // The run of the method in a process of its own, its start and its stop included.
     private static readonly TimeSpan RunBound = TimeSpan.FromMinutes(3);
@@ -70,11 +71,12 @@ public sealed class HeadroomOnManyProcessorsTests
     }
 
     // The headroom of a master of one entity type without texts and without a listener, on a host of
-    // Processors processors: ReadEpochs.HostSlotCount makes twice as many slots as there are processors,
-    // at least 128, rounded up to a power of two.
+    // Processors processors: its measured parts and its part for one delete, 3,544 bytes for a type without
+    // a secondary index, and its read slots. ReadEpochs.HostSlotCount makes twice as many slots as there are
+    // processors, at least 128, rounded up to a power of two.
     private static long HeadroomOfMasterOfOneType()
     {
         var slots = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, 2 * Processors));
-        return Headroom.InstanceBytes + MemoryBudget.ArrayBytes<EpochSlot>(slots) + Headroom.EntityTypeBytes + Headroom.IndexBytes;
+        return HeldInventory.HeadroomParts(HeadroomTests.OneType, LatticeRoleEnum.Master) + MemoryBudget.ArrayBytes<EpochSlot>(slots);
     }
 }

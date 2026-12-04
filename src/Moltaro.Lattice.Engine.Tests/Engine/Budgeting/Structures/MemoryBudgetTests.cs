@@ -8,9 +8,19 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 
 // The budget on its own: one counter that no reservation passes, arrays charged by their bytes, a
 // close that clears the charge, and the wait of a child that a free counts and the child's own
-// attempt does not.
+// attempt does not. The reserve for one delete, a part of the headroom: open on the thread that opened
+// it, it lends that thread up to the part beyond the limit, and no other thread anything; closed, it
+// lends nothing (docs/decisions/write-admission.md, "Master writes under memory pressure").
 public sealed class MemoryBudgetTests
 {
+    // The limit of the budgets of the reserve for one delete, their headroom and the part of it that is the
+    // reserve, the figure of the reference fixture.
+    private const long ReserveLimit = 1024 * 1024;
+
+    private const long ReserveHeadroomBytes = 80_000;
+
+    private const long ReservePart = 32_320;
+
     [Fact]
     public void Reservations_racing_for_the_last_bytes_never_pass_the_limit()
     {
@@ -85,7 +95,7 @@ public sealed class MemoryBudgetTests
     public void Close_clears_the_charge_ends_admission_and_ignores_a_later_release()
     {
         var budget = new MemoryBudget(1024 * 1024);
-        budget.ReserveHeadroom(4_096);
+        budget.ReserveHeadroom(4_096, deleteReserve: 0);
         Assert.Equal(4_096, budget.Headroom);
         var array = budget.Allocate<byte>(100);
         Assert.True(budget.TryReserve(500));
@@ -172,5 +182,65 @@ public sealed class MemoryBudgetTests
         {
             budget.EndWait();
         }
+    }
+
+    [Fact]
+    public void Reserve_for_one_delete_lends_its_part_beyond_the_limit_and_not_a_byte_more()
+    {
+        var budget = new MemoryBudget(ReserveLimit);
+        budget.ReserveHeadroom(ReserveHeadroomBytes, ReservePart);
+        Assert.True(budget.TryReserve(ReserveLimit - budget.Charged - 1_000));
+
+        budget.OpenReserve();
+        try
+        {
+            var room = ReserveLimit + ReservePart - budget.Charged;
+
+            Assert.False(budget.TryReserve(room + 1));
+            Assert.True(budget.TryReserve(room));
+            Assert.Equal(ReserveLimit + ReservePart, budget.Charged);
+            Assert.Equal(ReserveLimit + ReservePart, budget.Peak);
+        }
+        finally
+        {
+            budget.CloseReserve();
+        }
+    }
+
+    [Fact]
+    public void Reserve_for_one_delete_open_on_one_thread_lends_nothing_to_another_thread_and_once_closed_nothing_to_its_own()
+    {
+        var budget = new MemoryBudget(ReserveLimit);
+        budget.ReserveHeadroom(ReserveHeadroomBytes, ReservePart);
+        Assert.True(budget.TryReserve(ReserveLimit - budget.Charged));
+
+        budget.OpenReserve();
+        try
+        {
+            Assert.False(OnAnotherThread(() => budget.TryReserve(ReservePart)));
+            Assert.True(budget.TryReserve(ReservePart));
+            budget.Release(ReservePart);
+        }
+        finally
+        {
+            budget.CloseReserve();
+        }
+
+        Assert.False(budget.TryReserve(ReservePart));
+        Assert.False(budget.TryReserve(1));
+        Assert.Equal(ReserveLimit, budget.Charged);
+    }
+
+    // The result of the call on a thread of its own, made and joined for it, so that it is never the thread of
+    // the test.
+    private static bool OnAnotherThread(Func<bool> call)
+    {
+        var result = false;
+        var thread = new Thread(() => result = call());
+
+        thread.Start();
+        Assert.True(thread.Join(Bound), "The other thread did not end within the bound.");
+
+        return result;
     }
 }

@@ -1,8 +1,10 @@
 using System.Globalization;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Text;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -22,10 +24,12 @@ public sealed class TextMetadataShapeTests
     public async Task Sparse_ids_keep_one_small_locator_leaf_each_and_the_same_writer_room_as_dense_ids(string encoding)
     {
         var schema = TextSchema.Of(encoding);
-        await using var master = await ReplicationNodes.OpenMasterAsync(schema, Inputs(101));
+        var masterAllocator = new CountingNativeAllocator();
+        var childAllocator = new CountingNativeAllocator();
+        await using var master = await ReplicationNodes.OpenMasterAsync(schema, Inputs(masterAllocator, 101));
         var prepared = Enumerable.Range(1, Entries).Select(id => Depot(id)).ToArray();
         await PutAsync(master, prepared[..1]);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, Inputs(313));
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, Inputs(childAllocator, 313));
         var loaded = await PutAsync(master, prepared[1..]);
         await child.WaitForPositionAsync(loaded);
 
@@ -53,8 +57,8 @@ public sealed class TextMetadataShapeTests
         var freshChild = await OpenFreshAsync(schema, expected, 313);
         var one = await OpenFreshAsync(schema, expected[..1], 997);
 
-        ExpectSparse(master, initialMaster, expected, expandedMaster, freshMaster, one, encoding);
-        ExpectSparse(child, initialChild, expected, expandedChild, freshChild, one, encoding);
+        ExpectSparse(master, masterAllocator, initialMaster, expected, expandedMaster, freshMaster, one, encoding);
+        ExpectSparse(child, childAllocator, initialChild, expected, expandedChild, freshChild, one, encoding);
     }
 
     [Theory]
@@ -62,14 +66,15 @@ public sealed class TextMetadataShapeTests
     public async Task A_reader_local_keeps_one_old_leaf_after_its_smaller_replacement_is_published(string encoding)
     {
         var schema = TextSchema.Of(encoding);
-        await using var node = await EngineMaster.OpenAsync(schema, Inputs(101));
+        var allocator = new CountingNativeAllocator();
+        await using var node = await EngineMaster.OpenAsync(schema, Inputs(allocator, 101));
         var values = Enumerable.Range(1, IdsPerLeaf - 1).Select(Depot).ToArray();
         await PutAsync(node, values);
         var dense = Settle(node);
         var keeper = values[0];
         var id = TextIds(node, "Depot", "Area", [keeper.Id])[keeper.Id];
         var before = CaptureLeaf(node, id);
-        Assert.Equal(Bytes(dense.LocatorLeaves), Bytes(before.Select(allocation => allocation.Shape).ToArray()));
+        Assert.Equal(Bytes(dense.LocatorLeaves), LeafBytes(before.Capacity));
 
         var delete = node.CreateWriteBatch();
         foreach (var other in values[1..])
@@ -80,37 +85,39 @@ public sealed class TextMetadataShapeTests
         await delete.CommitAsync().AsTask().WaitAsync(Bound);
         var sparse = Settle(node);
         var current = CaptureLeaf(node, id);
-        var currentObjects = current.Select(allocation => allocation.Identity).ToHashSet(ReferenceEqualityComparer.Instance);
-        var oldOnly = before.Where(allocation => !currentObjects.Contains(allocation.Identity)).Select(allocation => allocation.Shape).ToArray();
-        Assert.NotEmpty(oldOnly);
-        Assert.Equal(Bytes(sparse.LocatorLeaves), Bytes(current.Select(allocation => allocation.Shape).ToArray()));
+        Assert.NotSame(before, current);
+        Assert.NotSame(before.Addresses, current.Addresses);
+        Assert.NotSame(before.Ordinals, current.Ordinals);
+        Assert.Equal(Bytes(sparse.LocatorLeaves), LeafBytes(current.Capacity));
         Assert.True(Bytes(sparse.LocatorLeaves) < Bytes(dense.LocatorLeaves));
-        Assert.True(Bytes(oldOnly) > 0);
 
         // This holder represents a managed local at the locator acquire.
-        // Its objects are outside the engine's current-tree ledger.
-        ExpectAccounting(node, sparse);
-        Assert.Empty(sparse.RetiredLocator);
+        // Its objects are outside the engine's current-tree ledger: the locator holds the two arrays
+        // of its one current leaf and no other.
+        ExpectAccounting(node);
+        ExpectAtRest(node, allocator);
+        Assert.Equal(2, sparse.LocatorLeaves.Count);
         Assert.Equal(keeper.Area, node.Set<TextSchema.Depot>().Get(keeper.Id)?.Area);
         GC.KeepAlive(before);
     }
 
-    private static IReadOnlyList<TextLocatorAllocation> CaptureLeaf(EngineDatabase node, uint id) =>
+    private static TextLocator.Leaf CaptureLeaf(EngineDatabase node, uint id) =>
         UnderWrites(node, parts =>
         {
-            Assert.True(parts.Arena.Texts.TryCaptureLocatorLeaf(id, out var actual));
-            return actual;
+            var leaf = parts.Arena.Texts.Locator.LeafOf(id);
+            Assert.NotNull(leaf);
+            return leaf;
         });
 
-    private static async Task<TextCapacitySnapshot> OpenFreshAsync(LatticeSchema schema, TextSchema.Depot[] entries, ulong seed)
+    private static async Task<TextCapacity> OpenFreshAsync(LatticeSchema schema, TextSchema.Depot[] entries, ulong seed)
     {
-        await using var node = await EngineMaster.OpenAsync(schema, Inputs(seed));
+        await using var node = await EngineMaster.OpenAsync(schema, Inputs(new CountingNativeAllocator(), seed));
         await PutAsync(node, entries);
         return Settle(node);
     }
 
-    private static void ExpectSparse(EngineDatabase node, (long Key, uint Id)[] initialIds, TextSchema.Depot[] expected,
-        TextCapacitySnapshot expanded, TextCapacitySnapshot dense, TextCapacitySnapshot singleton, string encoding)
+    private static void ExpectSparse(EngineDatabase node, CountingNativeAllocator allocator, (long Key, uint Id)[] initialIds, TextSchema.Depot[] expected,
+        TextCapacity expanded, TextCapacity dense, TextCapacity singleton, string encoding)
     {
         var sparse = Settle(node);
         var expectedKeys = expected.Select(item => item.Id).ToHashSet();
@@ -119,13 +126,14 @@ public sealed class TextMetadataShapeTests
         Assert.Equal(Leaves, survivingIds.Select(entry => entry.Id / IdsPerLeaf).Distinct().Count());
 
         var sparseLeaves = Bytes(sparse.LocatorLeaves);
-        Assert.Equal(Leaves * Bytes(singleton.LocatorLeaves), sparseLeaves);
+        Assert.Equal(Leaves * (Bytes(singleton.LocatorLeaves) + KeptByALeafTrimmedToOneId), sparseLeaves);
         Assert.True(sparseLeaves < Bytes(expanded.LocatorLeaves));
         Assert.Equal(Bytes(dense.WriterMetadata), Bytes(sparse.WriterMetadata));
         Assert.Equal(Bytes(dense.ActiveBuckets), Bytes(sparse.ActiveBuckets));
-        Assert.Empty(sparse.OldBuckets);
-        Assert.Empty(sparse.RetiredLocator);
-        ExpectAccounting(node, sparse);
+        Assert.False(sparse.Migrating);
+        Assert.Equal(2 * Leaves, sparse.LocatorLeaves.Count);
+        ExpectAccounting(node);
+        ExpectAtRest(node, allocator);
 
         var set = node.Set<TextSchema.Depot>();
         Assert.All(expected, item => Assert.Equal(item.Area, set.Get(item.Id)?.Area));
@@ -154,19 +162,20 @@ public sealed class TextMetadataShapeTests
         Area = new string('t', id % 2 == 0 ? 128 : 4_400) + "é" + id.ToString("D5", CultureInfo.InvariantCulture),
     };
 
-    private static EngineTestInputs Inputs(ulong seed) => new() { IndexSeed = seed, DisableBackgroundMaintenance = true };
+    private static EngineTestInputs Inputs(CountingNativeAllocator allocator, ulong seed) =>
+        new() { Allocator = allocator, IndexSeed = seed, DisableBackgroundMaintenance = true };
 
-    private static TextCapacitySnapshot Settle(EngineDatabase node)
+    private static TextCapacity Settle(EngineDatabase node)
     {
         node.DrainRetired();
         for (var turn = 0; turn < Entries * Entries; turn++)
         {
             var used = -1;
-            TextCapacitySnapshot snapshot = default;
+            TextCapacity? snapshot = null;
             if (!node.TryRunMaintenanceStep(parts =>
             {
                 used = parts.Arena.Texts.Maintain(64);
-                snapshot = parts.Arena.Texts.MeasureCapacity();
+                snapshot = TextCapacity.Of(parts.Arena.Texts);
             }))
             {
                 continue;
@@ -175,7 +184,8 @@ public sealed class TextMetadataShapeTests
             Assert.InRange(used, 0, 64);
             if (used == 0)
             {
-                Assert.Empty(snapshot.OldBuckets);
+                Assert.NotNull(snapshot);
+                Assert.False(snapshot.Migrating);
                 return snapshot;
             }
         }

@@ -6,7 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
-using Moltaro.Lattice.Storage.Text;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -78,9 +78,10 @@ public sealed class TextMetadataMigrationTests
             var near = oldIds[index][probe[index].Near.Id];
             Until(node, () => InOld(node, id) && InOld(node, far) && InOld(node, near));
             var crossing = Capacity(node);
-            Assert.NotEmpty(crossing.ActiveBuckets);
+            Assert.True(crossing.Migrating);
             Assert.NotEmpty(crossing.OldBuckets);
-            ExpectAccounting(node, crossing);
+            ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, id, target.Area, encoding);
         }
 
@@ -125,11 +126,14 @@ public sealed class TextMetadataMigrationTests
                 }
             }
 
-            Assert.NotEmpty(Capacity(node).OldBuckets);
+            Assert.True(Capacity(node).Migrating);
+            ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, moved.Id, moved.Text, encoding);
             var finished = Finish(node);
-            Assert.Empty(finished.OldBuckets);
-            ExpectAccounting(node, finished);
+            Assert.False(finished.Migrating);
+            ExpectAccounting(node);
+            ExpectAtRest(node, allocator);
             ExpectZeroHitAllocation(node, allocator, targetId, target.Area, encoding);
         }
 
@@ -256,7 +260,7 @@ public sealed class TextMetadataMigrationTests
         Assert.Fail("Bounded text maintenance did not reach the required cut.");
     }
 
-    private static TextCapacitySnapshot Finish(EngineDatabase node)
+    private static TextCapacity Finish(EngineDatabase node)
     {
         Until(node, () => Maintain(node, 64) == 0);
         return Capacity(node);

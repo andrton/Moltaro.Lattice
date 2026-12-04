@@ -41,7 +41,7 @@ with seed 42.
 
 | # | Gate | Target | Measured in | Early figure in |
 | --- | --- | --- | --- | --- |
-| G1 | Retained storage memory | At most 75% of the optimized managed reference with the same data, indexes and metadata, after load and after churn | S25, and again in S41 on the final build | — |
+| G1 | Retained storage memory | Reported, not a ratio to meet. Every gate run reports the engine's retained bytes per entity, by component, after load and after churn. Memory does not grow between builds without an explained cause. Plain waste is removed where it costs no speed. The ratio to the optimized managed reference with the same data, indexes and metadata is reported for information, with no threshold. The target of at most 75% was withdrawn by the owner on 4 December 2026 ([performance requirements](../../design/performance-requirements.md#accepted-retained-data-memory-target)) | S25, and again in S41 on the final build | — |
 | G2 | Small local read | p99 at most 1 ms for reads by identifier and by exact index value, at 10,000 reads/s per ready child, required position already applied, while 200 changes/s arrive. Range reads are reported as their own class | S40 | S25 on one node |
 | G3 | Small write through a child | p99 at most 50 ms for single-entity writes, from the call to application on the calling child, durable commit and admission included, at 200 logical changes/s in total. Batches are reported as their own class | S40 | S12 through a child in MemoryOnly; S28 on a Durable master alone |
 | G4 | Readiness of a new child | At most 10 s from its open call to Ready, under the ordinary load, the other children reading; 5 runs, each within the target | S40 | S35 |
@@ -53,6 +53,9 @@ Rules for every measurement:
 
 - Gates are judged on the reference machine, the owner's workstation. The master, every
   child and PostgreSQL run as separate containers with declared limits of CPU and memory.
+  The single-node runs of S25, G1 and the early figure of G2, run on the rented ARM64
+  machine instead, by the owner's amendment of the condition "Where" of the
+  [accepted measurement conditions](../../design/performance-requirements.md#accepted-measurement-conditions).
 - A run has a manifest written before it starts and approved by the owner: hardware,
   operating system and virtualization, .NET and PostgreSQL versions, the limits of every
   container, network placement, concurrency, warm-up and duration. A result without its
@@ -322,7 +325,7 @@ and not under a manifest: they do not scale with threads, which is entry Q42 of 
 The figures of S05 come from the scenario `root-bytes` of the measurement program
 (`dotnet run -c Release --project Moltaro.Lattice.Measurements -- root-bytes development`,
 from `src`) and were the same on Windows and on Linux. They are for comparison between
-sprints, not a gate: G1 is judged in S25 against the managed reference. What they show
+sprints, not a gate: G1 is reported in S25 against the managed reference. What they show
 already is where the bytes of a small entity go — the 32-byte header of the root block
 and a 16-byte descriptor for every String, 64 bytes of descriptors for the 57 bytes of
 text a user has — and the coordinator reported it to the owner with the close of S05.

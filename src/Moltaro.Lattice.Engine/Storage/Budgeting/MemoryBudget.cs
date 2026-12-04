@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Moltaro.Lattice.Storage.Budgeting;
@@ -10,19 +11,34 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // budget": native segments with their metadata, the arrays that grow with the data, one headroom and
 // the estimates of the write units.
 //
-// The arrays released after the reads. A directory that a read may hold, replaced by a larger copy,
-// is handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
-// releases it, once no read that could hold it is inside (Engine.Protection.RetiredMemory, which tags
-// each with an epoch at its next look). Several growths before a look are several arrays. The store
-// that keeps them is an array charged by its bytes before it grows, and it keeps its capacity; room is
-// made in it before the directory is replaced (TryReserveAfterReads), so the hand-over allocates
-// nothing and cannot fail. Only the thread that holds the lock of the writes uses the store.
+// The arrays released after the reads. An array that a read may hold, which a structure replaced by a
+// copy or dropped (a directory grown larger, a leaf of the text locator or a branch of its pages), is
+// handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
+// releases it, once no read that could hold it is inside (Engine.Protection.RetiredMemory). The store
+// keeps them first in, first out, as the retirement queue keeps what it retired: the retirement tags
+// the arrays handed over since it last tagged with the epoch of the moment (TagAfterReads), so the
+// epochs rise from the oldest array to the newest, and it releases from the oldest while its epoch is
+// safe (ReleaseAfterReadsUpTo). Each array is tagged once and released once; neither step touches an
+// array that waits for a later one. The store is a ring charged by its bytes before it grows; room is
+// made in it before the structure changes (TryReserveAfterReads), so the hand-over allocates nothing
+// and cannot fail. When the retirement finds the store holding no array, emptied by a release or
+// holding only room made for a change that handed nothing over, it lets the store go with its charge
+// (LetGoAfterReadsStore), and so does the close, so that nothing is charged at rest for nothing. Only
+// the thread that holds the lock of the writes uses the store.
+//
+// The reserve for one delete. A part of the headroom of a master that no structure takes, which the budget
+// lends beyond its limit to the publishing thread for the one try of a single delete that its resolution
+// refused for memory, and to nothing else (OpenReserve; docs/decisions/write-admission.md, "Master writes
+// under memory pressure"). It lends nothing to a segment of the arena or to the growth of its table of
+// segments, which the part does not count (TryReserveWithinLimit, TryReserveAfterReadsWithinLimit). It is
+// whole again once the delete has ended and released its charge.
 //
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
-// never passes the limit, a release subtracts, and close replaces the counter by a closed mark, so
-// that neither changes it after close. The lock is taken only by the waiting child and by a release
-// that finds the child's flag set, and it protects the count of frees and the signal of the wait. No
-// lock is held across an allocation, I/O or a wait.
+// never passes the limit, but by the reserve for one delete on the thread it is open on, a release
+// subtracts, and close replaces the counter by a closed mark, so that neither changes it after close.
+// The lock is taken only by the waiting child and by a release that finds the child's flag set, and it
+// protects the count of frees and the signal of the wait. No lock is held across an allocation, I/O or
+// a wait.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
 {
     // The header of an array on a 64-bit runtime: the object header, the method table and the
@@ -55,10 +71,24 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private TaskCompletionSource? _freed;
 
-    // The arrays released after the reads (see the class), the first _afterReadsCount in use.
+    // The arrays released after the reads (see the class), on a ring: _afterReadsCount of them from
+    // _afterReadsHead, the oldest first, wrapping at the end of the ring. The first _afterReadsTagged of them
+    // carry their epoch, the others 0. A place an array leaves is cleared, so that the ring keeps no array
+    // alive after its release.
     private ReplacedArray[] _afterReads = [];
 
+    private int _afterReadsHead;
+
     private int _afterReadsCount;
+
+    private int _afterReadsTagged;
+
+    // The reserve for one delete (see the class): the bytes of the headroom it may lend, and the managed id of
+    // the thread it is open on, 0 while it is closed. Only that thread opens and closes it; another thread
+    // reads 0 or that id, never its own.
+    private long _deleteReserve;
+
+    private int _reserveThread;
 
     public long Limit => Volatile.Read(ref _limit);
 
@@ -80,14 +110,25 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     public void ResetPeak() => Volatile.Write(ref _peak, Charged);
 
+    // Whether the reserve for one delete is open on the thread that asks (OpenReserve).
+    public bool IsReserveOpen => Volatile.Read(ref _reserveThread) == Environment.CurrentManagedThreadId;
+
     // Adds the bytes unless the charge would pass the limit or the budget is closed; nothing is
-    // written when it refuses.
-    public bool TryReserve(long bytes)
+    // written when it refuses. While the reserve for one delete is open on this thread, the charge may
+    // pass the limit by the part of the headroom that is the reserve, and no more (OpenReserve).
+    public bool TryReserve(long bytes) => TryReserve(bytes, lendsReserve: true);
+
+    // TryReserve without the reserve for one delete: refused at the limit on every thread. The arena charges a
+    // segment so, since the part of the headroom that is the reserve counts no segment: the nodes of a delete
+    // take the blocks the arena holds for it (Storage.Arena.HoldNodeBlocks).
+    public bool TryReserveWithinLimit(long bytes) => TryReserve(bytes, lendsReserve: false);
+
+    private bool TryReserve(long bytes, bool lendsReserve)
     {
         var charged = Volatile.Read(ref _charged);
         while (true)
         {
-            if (charged == ClosedCharge || bytes > Volatile.Read(ref _limit) - charged)
+            if (charged == ClosedCharge || (bytes > Volatile.Read(ref _limit) - charged && !(lendsReserve && LendsReserve(bytes, charged))))
             {
                 return false;
             }
@@ -213,19 +254,30 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
     }
 
-    // Under the lock of the writes, before a structure replaces an array a read may hold: makes room for
-    // one more array released after the reads (see the class). False when the budget cannot hold the
-    // room; room made stays for the next replacement.
-    public bool TryReserveAfterReads()
+    // Under the lock of the writes, before a structure replaces or drops arrays a read may hold: makes room
+    // for that many more arrays released after the reads (see the class). False when the budget cannot hold
+    // the room; room made stays for the next change, or until a look finds the store holding no array.
+    public bool TryReserveAfterReads(int count) => TryReserveAfterReads(count, lendsReserve: true);
+
+    // TryReserveAfterReads without the reserve for one delete, as TryReserveWithinLimit: for the growth of the
+    // table of segments of the arena, which the part of the headroom that is the reserve does not count.
+    public bool TryReserveAfterReadsWithinLimit(int count) => TryReserveAfterReads(count, lendsReserve: false);
+
+    private bool TryReserveAfterReads(int count, bool lendsReserve)
     {
-        if (_afterReadsCount < _afterReads.Length)
+        if (_afterReadsCount + count <= _afterReads.Length)
         {
             return true;
         }
 
         var length = Math.Max(4, 2 * _afterReads.Length);
+        while (length < _afterReadsCount + count)
+        {
+            length *= 2;
+        }
+
         var bytes = ArrayBytes<ReplacedArray>(length);
-        if (!TryReserve(bytes))
+        if (!TryReserve(bytes, lendsReserve))
         {
             return false;
         }
@@ -241,17 +293,22 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             throw;
         }
 
-        // Only the writer reads the store, so the old one is released at once.
-        _afterReads.AsSpan(0, _afterReadsCount).CopyTo(grown);
+        // Only the writer reads the store, so the old one is released at once. The arrays keep their order.
+        for (var index = 0; index < _afterReadsCount; index++)
+        {
+            grown[index] = AfterRead(index);
+        }
+
         Release(_afterReads);
         _afterReads = grown;
+        _afterReadsHead = 0;
         return true;
     }
 
     // TryReserveAfterReads that refuses with BudgetRefusedException and the limit Memory.
-    public void ReserveAfterReads()
+    public void ReserveAfterReads(int count)
     {
-        if (!TryReserveAfterReads())
+        if (!TryReserveAfterReads(count))
         {
             throw new BudgetRefusedException(LatticeLimitEnum.Memory);
         }
@@ -262,65 +319,93 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // not kept.
     public void ReleaseAfterReads<T>(T[] replaced)
     {
-        if (replaced.Length != 0)
+        if (replaced.Length == 0)
         {
-            _afterReads[_afterReadsCount++] = new ReplacedArray(replaced, typeof(T), replaced.Length, ArrayBytes<T>(replaced.Length), Epoch: 0);
+            return;
         }
+
+        Debug.Assert(_afterReadsCount < _afterReads.Length, "An array is handed over only into the room made for it.");
+        AfterRead(_afterReadsCount) = new ReplacedArray(replaced, typeof(T), replaced.Length, ArrayBytes<T>(replaced.Length), Epoch: 0);
+        _afterReadsCount++;
     }
 
     // For the retirement, under the lock of the writes: whether arrays wait for the reads.
     public bool HasAfterReads => _afterReadsCount != 0;
 
-    // For the retirement, under the lock of the writes: the arrays handed over since the last call wait
-    // for the reads of the epoch given and of those before it; the others keep their epoch. False when
-    // none was handed over.
-    public bool TagAfterReads(long epoch)
+    // For the retirement, under the lock of the writes: whether the store holds a ring, with arrays that wait
+    // or with room alone.
+    public bool HasAfterReadsStore => _afterReads.Length != 0;
+
+    // For the tests of the engine, under the lock of the writes: the arrays that wait for the reads and the
+    // places of the store that keeps them.
+    internal (int Count, int Capacity) AfterReadsRoom => (_afterReadsCount, _afterReads.Length);
+
+    // For the retirement, under the lock of the writes: the arrays handed over since the last call, the
+    // newest of the store, wait for the reads of the epoch given and of those before it; the others keep
+    // their epoch and are not touched. Returns how many were tagged and their bytes.
+    public (int Arrays, long Bytes) TagAfterReads(long epoch)
     {
-        var tagged = false;
-        foreach (ref var replaced in _afterReads.AsSpan(0, _afterReadsCount))
+        var arrays = _afterReadsCount - _afterReadsTagged;
+        var bytes = 0L;
+        while (_afterReadsTagged < _afterReadsCount)
         {
-            if (replaced.Epoch == 0)
-            {
-                replaced = replaced with { Epoch = epoch };
-                tagged = true;
-            }
+            ref var replaced = ref AfterRead(_afterReadsTagged);
+            replaced = replaced with { Epoch = epoch };
+            bytes += replaced.Bytes;
+            _afterReadsTagged++;
         }
 
-        return tagged;
+        return (arrays, bytes);
     }
 
-    // For the retirement, under the lock of the writes: releases, once, the charge of each tagged array
-    // whose epoch is at most the safe epoch given, and lets the array go.
-    public void ReleaseAfterReadsUpTo(long safe)
+    // For the retirement, under the lock of the writes: releases, oldest first, the charge of each tagged
+    // array whose epoch is at most the safe epoch given, at most limit of them, lets them go and returns how
+    // many. It stops at the first array that a read may still hold, as every array after it is as young or
+    // younger. A store left with no array is let go with its charge (see the class).
+    public int ReleaseAfterReadsUpTo(long safe, int limit)
     {
-        var kept = 0;
-        for (var index = 0; index < _afterReadsCount; index++)
+        var released = 0;
+        while (released < limit && _afterReadsTagged != 0 && AfterRead(0).Epoch <= safe)
         {
-            var replaced = _afterReads[index];
-            if (replaced.Epoch != 0 && replaced.Epoch <= safe)
-            {
-                Release(replaced.Bytes);
-            }
-            else
-            {
-                _afterReads[kept++] = replaced;
-            }
+            Release(AfterRead(0).Bytes);
+            AfterRead(0) = default;
+            _afterReadsHead = (_afterReadsHead + 1) % _afterReads.Length;
+            _afterReadsCount--;
+            _afterReadsTagged--;
+            released++;
         }
 
-        _afterReads.AsSpan(kept, _afterReadsCount - kept).Clear();
-        _afterReadsCount = kept;
+        LetGoAfterReadsStore();
+        return released;
     }
 
-    // For the close, once no read is inside: releases every array that waits.
+    // For the retirement, under the lock of the writes, and for the close: lets the store go with its charge
+    // when it holds no array, so that room made for a change that handed nothing over is not kept (see the
+    // class). A later hand-over makes room again first.
+    public void LetGoAfterReadsStore()
+    {
+        if (_afterReadsCount != 0 || _afterReads.Length == 0)
+        {
+            return;
+        }
+
+        Release(_afterReads);
+        _afterReads = [];
+        _afterReadsHead = 0;
+    }
+
+    // For the close, once no read is inside: releases every array that waits, and lets the store go.
     public void ReleaseAllAfterReads()
     {
-        foreach (ref readonly var replaced in _afterReads.AsSpan(0, _afterReadsCount))
+        for (var index = 0; index < _afterReadsCount; index++)
         {
-            Release(replaced.Bytes);
+            Release(AfterRead(index).Bytes);
+            AfterRead(index) = default;
         }
 
-        _afterReads.AsSpan(0, _afterReadsCount).Clear();
         _afterReadsCount = 0;
+        _afterReadsTagged = 0;
+        LetGoAfterReadsStore();
     }
 
     // Adds the store and the arrays that wait, under the owner given.
@@ -331,18 +416,40 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             held.Add(new HeldArray(owner, typeof(ReplacedArray), _afterReads.Length));
         }
 
-        foreach (ref readonly var replaced in _afterReads.AsSpan(0, _afterReadsCount))
+        for (var index = 0; index < _afterReadsCount; index++)
         {
+            var replaced = AfterRead(index);
             held.Add(new HeldArray(owner, replaced.ElementType, replaced.Length));
         }
     }
 
-    // Reserves the headroom once and makes it the figure Headroom.
-    public void ReserveHeadroom(long bytes)
+    // The array of the store that many places after the oldest.
+    private ref ReplacedArray AfterRead(int index) => ref _afterReads[(_afterReadsHead + index) % _afterReads.Length];
+
+    // Reserves the headroom once and makes it the figure Headroom. Of those bytes, deleteReserve are the
+    // reserve for one delete, which no structure takes: the budget lends them only while the reserve is open
+    // (OpenReserve), none on a child.
+    public void ReserveHeadroom(long bytes, long deleteReserve)
     {
+        Debug.Assert(deleteReserve >= 0 && deleteReserve <= bytes, "The reserve for one delete is a part of the headroom.");
+
         Reserve(bytes);
         Headroom = bytes;
+        _deleteReserve = deleteReserve;
     }
+
+    // For the publishing thread, under the lock of the writes, for the one try of a single delete that the
+    // last ordinary try of its resolution refused for memory (docs/design/write-path.md, "The refusal"):
+    // until CloseReserve, a reservation of this thread that the limit refuses is made when the charge stays
+    // within the limit and the part of the headroom that is the reserve. Every other thread is refused as
+    // before. The bytes lent are charged as any other, so the charge and Peak may read above the limit by
+    // the part at most; the part is in the headroom, which no structure takes, so what the structures hold
+    // stays within the limit. Nothing waits, and a closed budget still refuses.
+    public void OpenReserve() => Volatile.Write(ref _reserveThread, Environment.CurrentManagedThreadId);
+
+    // Closes the reserve for one delete, in a finally after its try: from here on this thread is refused at
+    // the limit too.
+    public void CloseReserve() => Volatile.Write(ref _reserveThread, 0);
 
     // The wait of the one child of the instance. Sets the waiter's flag and the thread of its next
     // attempt with an interlocked write and returns a ticket, the count of frees so far.
@@ -405,6 +512,12 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             _freed = null;
         }
     }
+
+    // In the branch of TryReserve that would refuse: whether the reserve for one delete is open on this thread
+    // and the bytes fit the limit and the reserve beside the charge given. Written as a difference, so that an
+    // unlimited budget does not overflow.
+    private bool LendsReserve(long bytes, long charged) =>
+        IsReserveOpen && bytes - _deleteReserve <= Volatile.Read(ref _limit) - charged;
 
     private void RaisePeak(long charged)
     {

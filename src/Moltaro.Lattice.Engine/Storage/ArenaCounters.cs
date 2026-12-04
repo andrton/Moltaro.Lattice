@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Storage;
 //
 // A block is counted in exactly one place (docs/design/storage-and-maintenance.md,
 // "Memory accounting and evidence"), so the bytes
-// of the slots in use are LiveBytes + ClassSlackBytes + PreparedBytes + RetiredBytes.
+// of the slots in use are LiveBytes + ClassSlackBytes + PreparedBytes + RetiredBytes + HeldBytes.
 //
 // LiveBytes: for every live block, its 32-byte header and the payload length given at its
 // allocation. A block is live from the Publish of a prepared block until it is retired or freed.
@@ -27,6 +27,10 @@ namespace Moltaro.Lattice.Storage;
 // node still holds a reference. The last release detaches its text blocks. When a shared
 // text moves, the old raw slot is counted here separately and owns no text references.
 //
+// HeldBytes: the capacity of the slots of the blocks a master holds for the index nodes of one delete
+// (Arena.HoldNodeBlocks), whole. No reader can reach them and no write owns them until a delete takes one,
+// which makes it prepared.
+//
 // FreeRegions: the regions of the segments in use that serve no size class at the moment, such as
 // a region returned to its segment when its last block was freed. The regions of reserved
 // segments are not counted here.
@@ -37,5 +41,5 @@ namespace Moltaro.Lattice.Storage;
 // Segments: the native segments the arena holds, the reserved ones included. Times the segment
 // size, this is the native capacity charged to the instance budget.
 internal readonly record struct ArenaCounters(
-    long LiveBytes, long ClassSlackBytes, long PreparedBytes, long RetiredBytes,
+    long LiveBytes, long ClassSlackBytes, long PreparedBytes, long RetiredBytes, long HeldBytes,
     int FreeRegions, int ReservedSegments, int Segments);

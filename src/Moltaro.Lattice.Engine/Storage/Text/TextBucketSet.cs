@@ -12,19 +12,14 @@ internal sealed class TextBucketSet(int capacity, uint tag, MemoryBudget budget)
     private const int PageSize = 64;
     private const ulong Fibonacci = 0x9E3779B97F4A7C15;
     private readonly MemoryBudget _budget = budget;
-    private readonly TextPages<Page> _pages = new(budget);
+    private readonly TextPages<Page> _pages = new(budget, walkedByReads: false);
     private int _pageCount;
 
     public int Capacity { get; } = capacity;
 
     public uint Tag { get; } = tag;
 
-    // The fields above and those of Capacity and Tag: two references and three counts.
-    private static readonly int FieldBytes = 2 * IntPtr.Size + 2 * sizeof(int) + sizeof(uint);
-
     private int PageHeads => Math.Min(Capacity, PageSize);
-
-    public long Bytes => TextAllocationShape.ObjectBytes(FieldBytes) + _pages.Bytes + (TextAllocationShape.ObjectBytes(Page.FieldBytes) + PageBytes) * _pageCount;
 
     public int Bucket(uint hash) => (int)((hash * Fibonacci) >> (64 - BitOperations.Log2((uint)Capacity)));
 
@@ -91,14 +86,17 @@ internal sealed class TextBucketSet(int capacity, uint tag, MemoryBudget budget)
         _pages.ReleaseAll();
     }
 
-    public void ReportHeld(List<HeldArray> held)
+    // Adds the heads of each page and the branches of the pages to held, when it is given, and returns the
+    // bytes the budget charges for them.
+    public long ReportHeld(List<HeldArray>? held)
     {
+        var bytes = 0L;
         for (var page = 0; page < _pageCount; page++)
         {
-            held.Add(new HeldArray(nameof(TextTable), typeof(uint), PageHeads));
+            bytes += HeldArray.Report<uint>(held, nameof(TextTable), PageHeads);
         }
 
-        _pages.ReportHeld(held);
+        return bytes + _pages.ReportHeld(held);
     }
 
     // Locates one page, without a scan across absent parts of the table. A set of fewer than 64 buckets
@@ -116,23 +114,9 @@ internal sealed class TextBucketSet(int capacity, uint tag, MemoryBudget budget)
         return false;
     }
 
-    public void Measure(List<TextAllocationShape> groups)
-    {
-        groups.Add(new TextAllocationShape(1, FieldBytes, 0, 0));
-        _pages.Measure(groups);
-        if (_pageCount != 0)
-        {
-            groups.Add(new TextAllocationShape(_pageCount, Page.FieldBytes, 0, 0));
-            groups.Add(new TextAllocationShape(_pageCount, 0, sizeof(uint), PageHeads));
-        }
-    }
-
     private sealed class Page(int heads)
     {
         public readonly uint[] Heads = new uint[heads];
         public int Occupied;
-
-        // The fields above: the reference to the heads and the count of the occupied ones.
-        public static readonly int FieldBytes = IntPtr.Size + sizeof(int);
     }
 }

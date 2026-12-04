@@ -18,6 +18,7 @@ public sealed class TextLocatorRootTests
         var text = new string('x', 128);
         var bytes = Encoding.UTF8.GetBytes(text);
         await using var node = await EngineMaster.OpenAsync(TextSchema.Utf8, new EngineTestInputs { DisableBackgroundMaintenance = true });
+        ExpectAccounting(node);
         var items = node.Set<TextSchema.Depot>();
         await items.InsertAsync(new TextSchema.Depot { Id = Anchor, Area = text });
         var original = Capacity(node);
@@ -38,6 +39,7 @@ public sealed class TextLocatorRootTests
             Assert.True(Bytes(grown.LocatorDirectory) > Bytes(original.LocatorDirectory));
             Assert.True(Bytes(grown.WriterMetadata) > Bytes(original.WriterMetadata));
             Assert.True(Bytes(grown.ActiveBuckets) + Bytes(grown.OldBuckets) > Bytes(original.ActiveBuckets));
+            ExpectAccounting(node);
             sparseReader.Release();
             Assert.Equal(text, await beforeGrowth.WaitAsync(Bound));
         }
@@ -67,11 +69,11 @@ public sealed class TextLocatorRootTests
 
         var settled = Capacity(node);
         Assert.Equal(Bytes(original.LocatorDirectory), Bytes(settled.LocatorDirectory));
-        Assert.Equal(Bytes(original.LocatorLeaves), Bytes(settled.LocatorLeaves));
+        Assert.Equal(Bytes(original.LocatorLeaves) + KeptByALeafTrimmedToOneId, Bytes(settled.LocatorLeaves));
         Assert.Equal(Bytes(original.WriterMetadata), Bytes(settled.WriterMetadata));
         Assert.Equal(Bytes(original.ActiveBuckets), Bytes(settled.ActiveBuckets));
-        Assert.Empty(settled.OldBuckets);
-        ExpectAccounting(node, settled);
+        Assert.False(settled.Migrating);
+        ExpectAccounting(node);
         Assert.Equal(1, node.Counters.TextEntries);
         newer.Release();
         Assert.Equal(text, await beforeContraction.WaitAsync(Bound));

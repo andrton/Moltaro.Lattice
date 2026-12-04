@@ -143,7 +143,7 @@ fixes the initial synthetic record shapes, indexes and operation mix.
 | Ordinary small-read latency | p99 <=1 ms after the required position has already been applied |
 | Ordinary child-facing write latency | p99 <=50 ms, including durable master work and application on the calling child |
 | New-child readiness | <=10 seconds on the reference dataset under ordinary load |
-| Retained storage memory | At least 25% less than an equivalent optimized managed reference, including comparable indexes and metadata |
+| Retained storage memory | Reported per entity by component, with no growth between builds left unexplained. The ratio to an equivalent optimized managed reference, including comparable indexes and metadata, is reported without a threshold. The target of at least 25% less was withdrawn on 4 December 2026 |
 | Ordinary/startup node peak | <=1.5 times the defined steady-state node memory; use the accepted accounting boundary |
 | Separate peak profile | 10,000 changes/s for 30 seconds, then return to ordinary operation within 60 seconds at 200 changes/s |
 

@@ -5,7 +5,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -94,7 +93,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
             await node.WaitForPositionAsync(deleted.Position);
             node.DrainRetired();
             Assert.Equal(1, node.Counters.TextEntries);
-            Assert.Empty(Capacity(node).OldBuckets);
+            Assert.False(Capacity(node).Migrating);
             Assert.True(node.Counters.TextTableBytes > fresh);
 
             var places = node.Set<TextSchema.Place>();
@@ -151,13 +150,13 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
                 Assert.Equal(removed.Position, node.Position);
                 Assert.Equal("persistent dictionary text", items.Get(1L)?.Area);
                 Volatile.Write(ref refusing, 0);
-                for (var turn = 0; node.Counters.TextTableBytes != fresh; turn++)
+                for (var turn = 0; node.Counters.TextTableBytes != fresh + KeptByALeafTrimmedToOneId; turn++)
                 {
                     Assert.InRange(turn, 0, Distinct);
                     await observed.Reader.ReadAsync().AsTask().WaitAsync(Bound);
                 }
 
-                Assert.Empty(Capacity(node).OldBuckets);
+                Assert.False(Capacity(node).Migrating);
                 Assert.Equal(TextBucketSetEnum.Active, Entry(node, id)!.Value.BucketSet);
                 Assert.Equal(1L, References(node, "persistent dictionary text", "Utf8"));
                 Assert.Equal(removed.Position, node.Position);

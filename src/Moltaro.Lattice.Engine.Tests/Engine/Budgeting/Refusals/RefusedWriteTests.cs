@@ -86,7 +86,7 @@ public sealed class RefusedWriteTests
         var cancelledWaits = RefusedWriteWait.Begins(database);
         var cancelled = Task.Run(() => pieces.ReplaceAsync(PieceSchema.Of(1, name: 12, data: Large), cancellation.Token).AsTask());
 
-        await ExpectWaitingAsync(cancelledWaits, cancelled);
+        await RefusedWriteWait.ExpectWaitingAsync(cancelledWaits, cancelled);
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
@@ -97,7 +97,7 @@ public sealed class RefusedWriteTests
         var waits = RefusedWriteWait.Begins(database);
         var waiting = Task.Run(() => pieces.ReplaceAsync(PieceSchema.Of(1, name: 13, data: Large)).AsTask());
 
-        await ExpectWaitingAsync(waits, waiting);
+        await RefusedWriteWait.ExpectWaitingAsync(waits, waiting);
         Assert.Contains(await held.ReleaseAsync(), new long?[] { 10, 11 });
         Assert.True((await waiting.WaitAsync(Bound)).Changed);
 
@@ -142,7 +142,7 @@ public sealed class RefusedWriteTests
             var waits = RefusedWriteWait.Begins(database);
             var insert = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: Large)).AsTask());
 
-            await ExpectWaitingAsync(waits, insert);
+            await RefusedWriteWait.ExpectWaitingAsync(waits, insert);
             storage.ReleaseAll();
 
             Assert.True((await replace.WaitAsync(Bound)).Changed);
@@ -176,7 +176,7 @@ public sealed class RefusedWriteTests
             var waits = RefusedWriteWait.Begins(database);
             var insert = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: Large), cancellation.Token).AsTask());
 
-            await ExpectWaitingAsync(waits, insert);
+            await RefusedWriteWait.ExpectWaitingAsync(waits, insert);
             await cancellation.CancelAsync();
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => insert.WaitAsync(Bound));
@@ -232,17 +232,6 @@ public sealed class RefusedWriteTests
 
     private static async Task<EngineDatabase> OpenAsync(HeldPersistence storage) =>
         await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs { Arena = TwoSegments, Allocator = new NativeAllocator(), Persistence = storage });
-
-    // The write began to wait before it ended: a write that the arena refused instead of waiting, or
-    // that succeeded without the memory the held read or the earlier write keeps, ends without
-    // beginning to wait.
-    private static async Task ExpectWaitingAsync(Task waits, Task write)
-    {
-        await Task.WhenAny(waits, write).WaitAsync(Bound);
-
-        Assert.True(waits.IsCompleted, "The write ended without waiting for what holds the memory it needs.");
-        Assert.False(write.IsCompleted, "The write ended while what holds the memory it needs was in progress.");
-    }
 
     // After a drain with no read in progress, the database holds these pieces alone.
     private static void ExpectHeld(EngineDatabase database, params PieceSchema.Piece[] pieces) =>

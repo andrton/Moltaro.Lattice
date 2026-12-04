@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
-using Moltaro.Lattice.Storage.Text;
 using Moltaro.Lattice.Storage.Values;
+using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
@@ -10,11 +12,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Text;
 // These observations run at phase boundaries under Writes, outside ordinary hits.
 internal static class TextMetadataTestAccess
 {
-    public static TextCapacitySnapshot Capacity(EngineDatabase node) =>
-        UnderWrites(node, static parts => parts.Arena.Texts.MeasureCapacity());
+    public static TextCapacity Capacity(EngineDatabase node) =>
+        UnderWrites(node, static parts => TextCapacity.Of(parts.Arena.Texts));
 
-    public static TextEntrySnapshot? Entry(EngineDatabase node, uint id) =>
-        UnderWrites<TextEntrySnapshot?>(node, parts => parts.Arena.Texts.TryMeasureEntry(id, out var entry) ? entry : null);
+    public static TextEntry? Entry(EngineDatabase node, uint id) =>
+        UnderWrites(node, parts => TextEntry.Of(parts.Arena.Texts, id));
 
     public static int Maintain(EngineDatabase node, int limit)
     {
@@ -77,17 +79,25 @@ internal static class TextMetadataTestAccess
         return actual;
     }
 
-    public static void ExpectAccounting(EngineDatabase node, TextCapacitySnapshot snapshot)
+    // The counter of the text table is what the budget charges for the table: the arrays the table reports to
+    // the inspection of what the instance holds, here sized by the layout of the runtime and never by the
+    // budget (docs/design/storage-and-maintenance.md, "The memory budget"). Both are taken under one hold of
+    // the lock of the writes.
+    public static void ExpectAccounting(EngineDatabase node)
     {
-        var total = Bytes(snapshot.LocatorDirectory) + Bytes(snapshot.LocatorLeaves) + Bytes(snapshot.WriterMetadata) +
-            Bytes(snapshot.ActiveBuckets) + Bytes(snapshot.OldBuckets) + Bytes(snapshot.RetiredLocator);
-        Assert.Equal(total, node.Counters.TextTableBytes);
+        var (counter, held) = UnderWrites(node, _ => (node.Counters.TextTableBytes, node.InspectHeld()));
+        Assert.Equal(Bytes([.. held.Arrays.Where(array => array.Owner == "TextTable")]), counter);
     }
 
-    public static long Bytes(IReadOnlyList<TextAllocationShape> groups) =>
-        groups.Sum(shape => shape.InstanceCount * (shape.ArrayElementBytes == 0
-            ? Align(2L * IntPtr.Size + shape.ObjectFieldBytes)
-            : Align(3L * IntPtr.Size + (long)shape.ArrayElementBytes * shape.ArrayLength)));
+    public static long Bytes(IReadOnlyList<HeldArray> arrays) => arrays.Sum(HeldInventory.ArrayBytes);
 
-    private static long Align(long size) => (size + IntPtr.Size - 1) & -IntPtr.Size;
+    // A leaf of the locator that grew and was trimmed back to one ID keeps room for two, where a fresh leaf of
+    // one ID has room for one: the trim halves a leaf only once its IDs fall to a quarter of it (TextLocator).
+    // These are the bytes it keeps beyond the fresh leaf, so that a table whose page grew and is left with one
+    // text holds them beyond a fresh table with that text.
+    public static long KeptByALeafTrimmedToOneId => LeafBytes(2) - LeafBytes(1);
+
+    // The two arrays of a leaf of the locator with room for this many IDs, sized by the layout of the runtime.
+    public static long LeafBytes(int capacity) =>
+        RuntimeLayout.ArrayBytes(typeof(long), capacity) + RuntimeLayout.ArrayBytes(typeof(int), capacity);
 }

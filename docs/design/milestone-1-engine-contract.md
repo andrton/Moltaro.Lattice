@@ -31,7 +31,9 @@ to make the first milestone look smaller.
 The [performance requirements](performance-requirements.md) own release targets:
 121,000 reference roots; 10,000 local reads/s per child; 200 logical changes/s total;
 ordinary p99 local read <=1 ms and child write <=50 ms; one-child startup <=10 s;
-retained storage <=75% of the optimized managed reference; ordinary/startup node
+retained storage reported per entity by component, with no growth between builds left
+unexplained and its ratio to the optimized managed reference reported without a
+threshold; ordinary/startup node
 peak <=1.5 times steady memory. The separate burst is 10,000 changes/s for 30 seconds
 with recovery within 60 seconds at ordinary load. These remain unproven product gates.
 
@@ -1372,10 +1374,9 @@ indexes, the arrays of the text table, collection tails, the retirement queue,
 publication scratch, the buffers of connections and of a load in transfer, a child's key
 set — is charged by the bytes of its backing array when it grows: the new array is reserved before it is allocated, and the old one is released
 when it is dropped or, for a generation a reader may still hold — the replaced table of a
-primary index, a replaced directory —, once the reads that could hold it have left, so a
-replacement is charged while its predecessor is held. A replaced leaf or a dropped branch
-of the text table is released at once; a read holds at most one of each, and the headroom
-holds one of each for every read slot. Small fixed bookkeeping — the owner objects of the
+primary index, a replaced directory, a leaf of the text locator that a change replaced or
+dropped and a branch of its pages that a change dropped —, once the reads that could hold
+it have left, so a replacement is charged while its predecessor is held. Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
 index — is not charged object by object: a headroom computed from the schema, the options
 and the read slots of the host when the instance opens covers it and is reported as its

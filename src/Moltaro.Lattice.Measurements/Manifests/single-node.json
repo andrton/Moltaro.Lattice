@@ -1,0 +1,75 @@
+{
+  "Name": "single-node",
+  "Purpose": "The single-node runs of the gates of Epic 1 (docs/work/epic-1/decisions.md, O11) on the rented ARM64 machine, where the amended condition Where of docs/design/performance-requirements.md, Accepted measurement conditions, places them: the retained memory gate G1, engine against the optimized managed reference in both text variants, after load and after the churn trace; the early figure of the small-read gate G2 on one MemoryOnly node; the scaling of reads with threads. For a gate run the driver reads the virtual machine, the base image, the limits of the container, the settings of the garbage collector, the thresholds of the check of the machine, the load and the runs from this file and from nowhere else. A smoke run takes the base image, the limits, the settings of the garbage collector, the rates and the bounds of Runs from it, and its short durations from constants of the driver (NodeDriver.Smoke): 5 seconds of warm-up and 10 of measurement, one memory run, one latency run, and one round of the scaling at 1 and 2 readers, each for 3 seconds after 1 second of warm-up.",
+  "Status": "Approved by the owner for the rented ARM64 machine, together with the departure below. He approved it for the workstation on 4 December 2026, as at commit 96aff777; its conditions of Where were then changed for this machine, and he approved the changed manifest. The driver refuses a gate run under a manifest whose Approved records no approval; a smoke run, whose figures are withheld, may run under it.",
+  "Approved": "By the owner on 4 December 2026, for the rented ARM64 machine, the manifest as at commit 27a5bf53 with its departure, before any figure of G1 or G2 was read.",
+  "Machine": {
+    "Kind": "A rented ARM64 virtual machine whose cores are dedicated to it",
+    "Processor": "Arm Neoverse-N1, 16 cores, one thread a core",
+    "Memory": "64 GiB, of which the kernel reports 65,701,640 kB as MemTotal"
+  },
+  "OperatingSystem": "Ubuntu 24.04, arm64",
+  "Virtualization": "Docker Engine native on the machine's own Linux, linux/arm64, with cgroup v2: the containers run on the machine's kernel, with no virtual machine of the run's own. The version of Docker Engine and the kernel are read by the driver at run time and recorded in the report. These results are figures of this machine and are not compared with figures of the workstation or with prototype timings.",
+  "Image": {
+    "Base": "mcr.microsoft.com/dotnet/aspnet@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5",
+    "BaseId": "sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5",
+    "RuntimeIdentifier": "linux-arm64",
+    "Pull": "Never by the driver. Base is the repo digest of the image of the tag 10.0.15 for linux/arm64; the preparation of the machine pulls it once by that digest, and the driver builds on it without pulling and refuses a gate run on a base image whose Id is not BaseId. Under the containerd image store of the machine's Docker the Id is that digest",
+    "Node": "The measurement program published for linux-arm64, RuntimeIdentifier, in the Release configuration on top of the base, tagged with the commit it was built from"
+  },
+  "DotNet": {
+    "Sdk": "10.0.404, on the machine, which publishes the program",
+    "Runtime": "10.0.15, in the image"
+  },
+  "GcSettings": {
+    "DOTNET_gcServer": "0",
+    "DOTNET_gcConcurrent": "1"
+  },
+  "GcMode": "Workstation GC with background collection, the default of a console program, set explicitly by GcSettings in every container, the same for the engine and for both variants of the managed reference",
+  "Node": {
+    "Cpus": 8,
+    "MemoryBytes": 2147483648,
+    "Swap": "None: the driver passes --memory-swap equal to --memory"
+  },
+  "Issue": "One side runs at a time, each in a container of its own with the limits of Node. The driver on the host issues no read and no write: it runs the check of the machine, builds the image, starts the containers one after another and collects their reports through a folder under src/.local mounted into each.",
+  "Departure": {
+    "Condition": "The accepted measurement conditions say that the load driver stays outside the containers of the nodes (docs/design/performance-requirements.md, Accepted measurement conditions).",
+    "Departure": "In these runs the reads and the writes are issued by threads inside the node's process, in its container.",
+    "Reason": "A local read can only be issued in the process that holds the data; it is what the small-read gate measures. In one MemoryOnly node the writes are local calls of the same process as well; there is no child and no network between a caller and the master.",
+    "Cost": "The issuing threads share the node's CPUs and its memory scope. What they allocate is not in any component of G1, which counts only what each side retains after it has settled, but it is in the totals of the container, the RSS and memory.current and memory.peak of its cgroup, which are reported beside the ratio and not in it.",
+    "Overhead": "The issuing threads sleep to each scheduled start with clock_nanosleep on CLOCK_MONOTONIC at an absolute time, with a timer slack of one nanosecond set by prctl in place of Linux's default of 50 microseconds, and never spin, so that they take no CPU of the container while they wait, and each operation is still timed from its scheduled start. Their cost is measured inside the container in every latency run and reported beside its figures. How late each wake-up came after its scheduled start is inside every latency, since each is timed from its scheduled start; it holds the wake-up of the harness, pauses of the runtime and the scheduling of the container, and is given under the lines of each run. The CPU time the issuing threads used outside their operations is the harness's alone, but not all of it: the CPU time of each sleep and wake-up is counted with the operation it issued.",
+    "Approval": "This departure is approved with the manifest or not at all."
+  },
+  "Load": {
+    "OfferedReadsPerSecond": 10000,
+    "ReaderThreads": 4,
+    "OfferedViewsPerSecond": 1000,
+    "WriteCyclesPerSecond": 4,
+    "WriteCallers": 16,
+    "WarmUpSeconds": 120,
+    "DurationSeconds": 600,
+    "ScalingThreads": [ 1, 2, 4, 8 ],
+    "ScalingWarmUpSeconds": 10,
+    "ScalingSeconds": 30,
+    "Statement": "The read mix is offered open-loop at 10,000 reads a second by 4 reader threads together, 2,500 each, every read timed from its scheduled start. The views are a stream of their own at 1,000 a second on one more thread, on top of the 10,000. The write trace runs at 4 cycles a second, 200 changes, by 16 concurrent callers. Each latency run has 2 minutes of warm-up and 10 minutes of measurement."
+  },
+  "Runs": {
+    "MemoryRuns": 3,
+    "LatencyRuns": 3,
+    "ScalingRounds": 3,
+    "LoadAllowanceSeconds": 900,
+    "MostSettleCollections": 10,
+    "Bounds": "A container that does not end within the time its run is set to take and LoadAllowanceSeconds, 15 minutes to load and settle the fixture, is ended and the run fails. The managed heap of a memory run is collected until two readings in a row agree, at most MostSettleCollections times; a heap that has not settled by then fails the run.",
+    "Order": "First the memory runs: three rounds, each round the engine, then the String variant, then the Utf8 variant of the managed reference, every side in a fresh container that loads, settles and measures after load, applies the churn trace, settles and measures after churn. Then the three latency runs of the engine, one after another, each in a fresh container. Then the scaling: the read mix closed-loop at 1, 2, 4 and 8 reader threads for 30 seconds each after 10 seconds of warm-up, three rounds in rotation, in one container.",
+    "Spread": "Every run is reported. For the memory gate the spread of each side and phase is its smallest and its largest total; the verdict takes the engine's largest and each variant's smallest. For the early figure of G2 each run's percentiles are reported with the smallest and the largest p99 of each class, and the early figure is the largest. For the scaling each number of threads is reported with the smallest and the largest total of its rounds.",
+    "Scaling": "The scaling is judged up to 4 readers, half of the 8 CPUs of the container; 8 is reported. The check against what S08 reached compares the shape of the scaling, whether the total grows with the threads, never absolute figures across the host and the container."
+  },
+  "MachineCheck": {
+    "MemoryMarginBytes": 2147483648,
+    "QuietWindowSeconds": 30,
+    "SampleIntervalMilliseconds": 1000,
+    "MostProcessorUtilization": 0.15,
+    "Readings": "Free memory of the host from MemAvailable of its /proc/meminfo, and of the virtual machine of the check from MemAvailable of /proc/meminfo read in a throwaway container of the node's image; on this machine the containers run on the host's kernel, so both are readings of one machine, as the report states. The utilization of the machine's processors from /proc/stat, one sample a second; the running containers from docker ps, those of this run marked by a label. A run of one node at a time needs its 2 GiB limit and the 2 GiB margin free."
+  },
+  "Fit": "These runs need one container at a time: the 2 GiB of Node and the margin of 2 GiB of MachineCheck, 4 GiB of the 64 GiB of the machine, and 8 of its 16 cores. No separate driver is budgeted: the load is issued inside the node, as the departure above says, and the driver on the host only starts containers and collects reports. The topologies of the later gates, their limits and where their load is issued are fixed by their own manifests."
+}

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.TestSupport.Enumeration;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -14,8 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // the engine past the limit, and whose token is then cancelled, ends in OperationCanceledException.
 //
 // The test keeps a step inside the engine for as long as it likes, as ReadTimeInsideTheEngineTests does: it
-// holds every slot of the epoch table with reads by key (HeldRead), so that the next step of a search waits
-// for a slot, and lets one go once the step has waited longer than the limit. The engine checks the limit
+// holds every slot of the epoch table with reads by key (FullEpochTable), so that the next step of a search
+// waits for a slot, and lets one go once the step has waited longer than the limit. The engine checks the limit
 // at the points of a step where it can stop safely, so the step that waited may still return its entity:
 // the search then fails at its next step. The limit is that of ReadTimes, which the first steps, which do
 // not wait, reach only if the machine holds them up for two seconds. Before it counts, the test takes the
@@ -39,7 +38,6 @@ public sealed class SearchTimeInsideTheEngineTests
         }
 
         var database = await OpenWithRowsAsync(ReadTimes.Limit);
-        var held = new List<HeldRead>();
 
         try
         {
@@ -48,7 +46,7 @@ public sealed class SearchTimeInsideTheEngineTests
 
             Assert.True(walk.MoveNext());
 
-            await HoldEverySlotAsync(database, held);
+            using var table = await HoldEverySlotAsync(database);
 
             using var started = new CountdownEvent(2);
             var lazy = OwnThread.Run(() =>
@@ -71,9 +69,10 @@ public sealed class SearchTimeInsideTheEngineTests
 
             Assert.True(started.Wait(Bound), "The searches did not start.");
             await Task.Delay(ReadTimes.BeyondTheLimit);
-            Assert.False(lazy.IsCompleted || whole.IsCompleted, "A step ended while every slot of the epoch table was held.");
+            table.ExpectWaiting(lazy);
+            table.ExpectWaiting(whole);
 
-            await held[0].ReleaseAsync();
+            await table.ReleaseOneAsync();
 
             ExpectReadTime(await lazy.WaitAsync(Bound));
             ExpectReadTime(await whole.WaitAsync(Bound));
@@ -81,11 +80,6 @@ public sealed class SearchTimeInsideTheEngineTests
         }
         finally
         {
-            foreach (var read in held)
-            {
-                read.Dispose();
-            }
-
             await database.CloseAsync().AsTask().WaitAsync(Bound);
         }
     }
@@ -94,21 +88,19 @@ public sealed class SearchTimeInsideTheEngineTests
     public async Task FindAsync_cancelled_while_its_step_waits_inside_the_engine_past_the_time_limit_ends_in_cancellation()
     {
         var database = await OpenWithRowsAsync(ReadTimes.Limit);
-        var held = new List<HeldRead>();
 
         try
         {
             var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
             using var cancellation = new CancellationTokenSource();
-
-            await HoldEverySlotAsync(database, held);
+            using var table = await HoldEverySlotAsync(database);
 
             // On a thread of its own: a search without a session takes its steps inside the call, which
             // waits there for a slot.
             var search = OwnThread.Run(() => OwnThread.Wait(byNumber.FindAsync(Walk, new LatticeFindOptions { Reverse = true, Limit = 2 }, cancellation.Token)));
 
             await Task.Delay(ReadTimes.BeyondTheLimit);
-            Assert.False(search.IsCompleted, "The search ended while every slot of the epoch table was held.");
+            table.ExpectWaiting(search);
 
             await cancellation.CancelAsync();
 
@@ -116,27 +108,16 @@ public sealed class SearchTimeInsideTheEngineTests
         }
         finally
         {
-            foreach (var read in held)
-            {
-                read.Dispose();
-            }
-
             await database.CloseAsync().AsTask().WaitAsync(Bound);
         }
     }
 
     // Every slot of the epoch table held by a read by key of a row.
-    private static async Task HoldEverySlotAsync(EngineDatabase database, List<HeldRead> held)
+    private static Task<FullEpochTable> HoldEverySlotAsync(EngineDatabase database)
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
         var counted = database.Set<IndexSchema.Counted>();
 
-        for (var read = 0; read < slots; read++)
-        {
-            var key = (long)((read % Rows) + 1);
-
-            held.Add(await HeldRead.StartAsync(database, () => counted.Get(key)?.Number));
-        }
+        return FullEpochTable.StartAsync(database, slot => counted.Get((long)((slot % Rows) + 1))?.Number);
     }
 
     // A master of the engine with the rows 1 to 4 of Counted, of the Number of their id, under the time

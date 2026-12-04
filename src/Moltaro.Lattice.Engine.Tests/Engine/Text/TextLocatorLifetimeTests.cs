@@ -119,7 +119,7 @@ public sealed class TextLocatorLifetimeTests
 
                 Assert.True(UnderWrites(node, _ => IsAllocated(native, original.Address)));
                 Assert.Equal(target, node.Set<TextSchema.Depot>().Get(1L)?.Area);
-                ExpectAccounting(node, Capacity(node));
+                ExpectAccounting(node);
             }
         }
         finally
