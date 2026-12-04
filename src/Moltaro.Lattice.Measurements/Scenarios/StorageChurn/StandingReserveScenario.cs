@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -42,7 +43,7 @@ internal static class StandingReserveScenario
 
         string output = Path.Combine(".local", "measurements", $"{mode}-{lane}-{round}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss.fffffff}");
         Directory.CreateDirectory(output);
-        var ledger = new ChurnLedger();
+        var ledger = new CountingAllocator();
         var inventory = new StandingReserveInventory();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var stop = deadline.Token;

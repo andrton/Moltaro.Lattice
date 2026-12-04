@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Schema;
 
@@ -52,8 +53,8 @@ internal static class ChurnScenario
         Directory.CreateDirectory(output);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes((smoke || cyclicSmoke) ? 1 : quick ? 3 : 12));
         var stop = deadline.Token;
-        var ledgerMaster = new ChurnLedger();
-        var ledgerChild = new ChurnLedger();
+        var ledgerMaster = new CountingAllocator();
+        var ledgerChild = new CountingAllocator();
         var masterTurns = new ChurnTurns();
         var childTurns = new ChurnTurns();
         Task writeMaster = masterTurns.WriteAsync(Path.Combine(output, "master-turns.bin"));
@@ -510,8 +511,8 @@ internal static class ChurnScenario
         new(GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalPauseDuration().Ticks);
 
     private sealed record GcState(int Gen0, int Gen1, int Gen2, long ProcessGcPauseTimeSpanTicks);
-    private sealed record Node(string Role, EngineDatabase Database, ChurnLedger Ledger);
-    private sealed record Snapshot(long Ticks, string Mark, string Role, int CompletedFrames, ChurnLedger.Totals Native, EngineCounters Engine, GcState Gc);
+    private sealed record Node(string Role, EngineDatabase Database, CountingAllocator Ledger);
+    private sealed record Snapshot(long Ticks, string Mark, string Role, int CompletedFrames, CountingAllocator.Totals Native, EngineCounters Engine, GcState Gc);
     private readonly record struct FrameTiming(long Due, long Start, long Done);
     private sealed record Phase(int Frames, int UserWrites, int CollectionWrites, int Transactions, int LateStarts,
         int CrossedFrameBoundary, long MaximumStartLatenessTicks, long LastFrameDoneFromMeasuredStart);

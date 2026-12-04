@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 
 internal static class ChurnInputs
 {
-    public static EngineTestInputs Create(ChurnLedger ledger, bool off, ChurnTurns turns) => new()
+    public static EngineTestInputs Create(CountingAllocator ledger, bool off, ChurnTurns turns) => new()
     {
         Allocator = ledger,
         IndexSeed = ChurnTrace.Seed,

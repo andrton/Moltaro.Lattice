@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.TestSupport.Memory;
@@ -14,7 +15,7 @@ internal sealed class BudgetInventory
 {
     private static readonly long SegmentObjectBytes = RuntimeLayout.ObjectBytes(typeof(ArenaSegment));
 
-    public Snapshot Read(string boundary, int frames, EngineDatabase database, ChurnLedger ledger, long limit)
+    public Snapshot Read(string boundary, int frames, EngineDatabase database, CountingAllocator ledger, long limit)
     {
         for (int attempt = 0; attempt < 8; attempt++)
         {
@@ -66,7 +67,7 @@ internal sealed class BudgetInventory
         long DeliveryCapacityBytes);
 
     internal sealed record Snapshot(string Boundary, int Frames, long Ticks, long IndependentBytes,
-        Figures Budget, ChurnLedger.Totals Native, IReadOnlyDictionary<string, Owner> Owners,
+        Figures Budget, CountingAllocator.Totals Native, IReadOnlyDictionary<string, Owner> Owners,
         long ProcessAllocatedBytes, long LastGcHeapBytes, long LastGcFragmentedBytes, long LastGcIndex,
         long ProcessGcPauseTimeSpanTicks);
 }
