@@ -355,6 +355,13 @@ conditions under which a target is judged as passed or failed.
 - **Where.** One reference machine, the owner's workstation. This is enough to close the
   first milestone; a network-separated run is not required for it. A result on this
   machine says that the engine meets a target here, not that every deployment does.
+  **Amended by the owner on 4 December 2026.** The single-node gate runs of Epic 1,
+  sprint S25, the memory gate G1 and the early figure of G2, run on the rented ARM64
+  machine of the timing series instead of the workstation: a quiet machine given to the
+  run fits the check of the state of the machine, and the workstation is used for
+  development. There the containers run under Docker on the machine's own Linux, with no
+  virtual machine of their own, and the early figure of G2 is a figure of that machine.
+  Where the runs of the later gates take place is not decided by this amendment.
 - **Isolation.** The master, every child and PostgreSQL run as separate containers with
   declared limits of CPU and memory; the load driver stays outside them. The memory of a
   container is the measurement scope of its node. The manifest records that the
