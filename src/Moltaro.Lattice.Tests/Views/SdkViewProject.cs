@@ -11,9 +11,12 @@ internal sealed class SdkViewProject : IDisposable
 {
     public const string Version = "0.0.0-s22-sdk-test";
 
-    // The bound of one command, its start and its stop included. A command that reaches it fails the test
-    // with a timeout.
-    private static readonly TimeSpan CommandBound = TimeSpan.FromMinutes(2);
+    // The bound of one command, its start and its stop included. It guards against a command that hangs and
+    // against nothing else: a command that reaches it fails the test with a timeout. The commands take a few
+    // seconds on an idle machine; with a full test run, two clean builds and spinning threads beside them
+    // one took 104 s, and under heavier load a pack took more than 120 s. Five minutes is above both, and
+    // a larger bound costs nothing while the commands end.
+    private static readonly TimeSpan CommandBound = TimeSpan.FromMinutes(5);
 
     private readonly string _root = Directory.CreateTempSubdirectory("lattice-view-").FullName;
 
