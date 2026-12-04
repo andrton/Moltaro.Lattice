@@ -164,27 +164,28 @@ public sealed class HeldBlocksProbes
     }
 
     // The delete of the only entity of Ranked empties its trees and takes no node, but reserves two in each index
-    // from the held blocks. An insert after it, whose root and texts fit the slots the delete freed, needs one
-    // node in each empty tree; the arena has no free slot of their size, so only what the delete took from the
-    // held blocks could serve it.
+    // from the held blocks. The drain frees the leaves of the emptied trees and the segments that held only its
+    // root and its texts, and fillers take all of it again until one is refused. An insert after it needs one
+    // node in each empty tree and finds no free slot of their size, nor a place for its root and its texts.
     [Fact]
     public async Task Insert_after_a_delete_that_took_the_held_blocks_in_a_full_arena_is_refused_for_memory()
     {
         await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new CountingNativeAllocator());
         var ranked = database.Set<IndexSchema.Ranked>();
-        await FullArena.FillAsync(database);
+        var filled = await FullArena.FillAsync(database);
         FullArena.ExpectFull(database);
         Assert.Equal(0, database.ReservedNodeBytes());
 
         Assert.True((await ranked.DeleteAsync(FullArena.First.Id).AsTask().WaitAsync(Bound)).Changed);
         database.DrainRetired();
+        var refilled = await FullArena.FillUntilRefusedAsync(database, filled + 1, FullArena.TagLength);
         var pools = database.ReservedNodeBytes() / IndexSchema.NodeBytes;
         var held = database.HeldNodeBlocks();
 
         var insert = await Record.ExceptionAsync(() => ranked.InsertAsync(Third).AsTask().WaitAsync(Bound));
 
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"After the delete: held {string.Join(", ", held)}, nodes in the pools {pools}; the insert {(insert is null ? "committed" : "ended with " + insert.Message)}, " +
+            $"After the delete and {refilled} fillers more: held {string.Join(", ", held)}, nodes in the pools {pools}; the insert {(insert is null ? "committed" : "ended with " + insert.Message)}, " +
             $"then held {string.Join(", ", database.HeldNodeBlocks())}, nodes in the pools {database.ReservedNodeBytes() / IndexSchema.NodeBytes}.");
         Assert.Equal(LatticeLimitEnum.Memory, Assert.IsType<LatticeException>(insert).Limit);
         Assert.Null(ranked.Get(Third.Id));
