@@ -28,7 +28,12 @@ public sealed class PublisherScratchTests
     public async Task Publisher_keeps_no_scratch_of_a_large_batch_on_a_master_and_on_a_child_once_a_single_write_has_followed()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        // The child waits beyond the bound for the application of a write it forwarded, so that the bound of
+        // the test decides how long the batch may take. Its synchronization deadline, 10 s by default, counts
+        // from the reply of the master to the child's publication of the position; on a machine busy with
+        // other work, the child's application of the 5,000 moves took longer than that.
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(master.ListenUri!), new EngineTestInputs());
         var session = new LatticeSession();
 
         await InsertInPartsAsync(master, session);
