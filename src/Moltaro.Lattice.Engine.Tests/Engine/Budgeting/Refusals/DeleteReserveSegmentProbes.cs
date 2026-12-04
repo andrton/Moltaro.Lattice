@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -159,6 +160,44 @@ public sealed class DeleteReserveSegmentProbes
 
         Assert.Null(refusal);
         Assert.Null(wide.Get(1L));
+    }
+
+    // An arena alone, of segments of one region, whose budget is at its limit with three segments: the table of
+    // segments has four places, the first unused, so a fourth segment doubles it. With the reserve for one delete
+    // open, its part would hold the room the growth makes first in the store of the arrays released after the
+    // reads, but not the larger table: the budget lends nothing to the growth, and the refused allocation leaves
+    // the charge and the store as they were.
+    [Fact]
+    public void Growth_of_the_segment_table_with_the_reserve_for_one_delete_open_takes_no_lent_byte_and_is_refused_at_the_limit()
+    {
+        const long part = 32_320;
+        var owner = new RootHandle(1, 1);
+        var budget = new MemoryBudget();
+        budget.ReserveHeadroom(part, part);
+        using var arena = new Arena(new ArenaOptions { SegmentSize = Region, MemoryLimit = 16L * Region, ReservedSegments = 0 }, budget);
+
+        for (var segment = 0; segment < 3; segment++)
+        {
+            Assert.True(arena.TryAllocatePrepared(Region - 32, BlockKindEnum.Value, owner, out _));
+        }
+
+        Assert.Equal(3, arena.Counters.Segments);
+        budget.Open(budget.Charged);
+        var charged = budget.Charged;
+        budget.OpenReserve();
+
+        try
+        {
+            Assert.False(arena.TryAllocatePrepared(Region - 32, BlockKindEnum.Value, owner, out _));
+        }
+        finally
+        {
+            budget.CloseReserve();
+        }
+
+        Assert.Equal(charged, budget.Charged);
+        Assert.Equal((0, 0), budget.AfterReadsRoom);
+        Assert.Equal(3, arena.Counters.Segments);
     }
 
     // Wide with the indexes given, and Filler.

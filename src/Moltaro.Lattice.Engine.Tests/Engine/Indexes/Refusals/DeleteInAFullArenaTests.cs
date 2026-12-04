@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
+using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
@@ -20,6 +21,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // - The open takes nothing for the blocks: no native memory, and a charge of the headroom and the arrays of the
 //   structures alone. The first index node of their size brings them, before any block of that size was
 //   freed; in the arena the writes then filled, a delete of the first entity of Ranked commits.
+// - A block of their size freed before the first index node of that size is freed, not held: the first node
+//   brings them all still.
+// - Once a delete that took them is published, its pools hold no node and the blocks are whole again, while a
+//   read still holds what the delete retired.
 // - A delete of the first entity of Ranked commits. Once what it retired is released and fillers have taken
 //   every free slot again, a delete of the second entity of Ranked commits too, and every block of the arena
 //   belongs to what the database holds (OwnershipAudit).
@@ -78,6 +83,50 @@ public sealed class DeleteInAFullArenaTests
 
         Assert.Null(database.Set<IndexSchema.Ranked>().Get(FullArena.First.Id));
         RankedSearch.ExpectFound(database, FullArena.First, []);
+        OwnershipAudit.Expect(database);
+    }
+
+    [Fact]
+    public async Task Block_of_the_size_of_the_nodes_freed_before_the_first_index_node_of_that_size_is_freed_and_not_held()
+    {
+        await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new CountingNativeAllocator());
+
+        // The text entry of a filler takes a block of the size of a node; the filler deleted and drained frees it.
+        await FullArena.InsertFillersAsync(database, 1);
+        await FullArena.FreeAsync(database, 1, 1);
+
+        Assert.Equal([(IndexSchema.NodeBytes, 0)], database.HeldNodeBlocks());
+        Assert.Equal(0, database.Counters.Arena.HeldBytes);
+
+        await database.Set<IndexSchema.Ranked>().InsertAsync(FullArena.First).AsTask().WaitAsync(Bound);
+
+        Assert.Equal([(IndexSchema.NodeBytes, 6)], database.HeldNodeBlocks());
+        OwnershipAudit.Expect(database);
+    }
+
+    // The delete of the only entity of Ranked empties its trees and uses no node of what its pools took from the
+    // held blocks.
+    [Fact]
+    public async Task Delete_that_took_the_held_blocks_leaves_its_pools_empty_and_the_held_blocks_whole_once_published_while_a_read_holds_what_it_retired()
+    {
+        await using var database = await FullArena.OpenEmptyAsync(FullArena.Schema, new CountingNativeAllocator());
+        var ranked = database.Set<IndexSchema.Ranked>();
+        await FullArena.FillAsync(database);
+        FullArena.ExpectFull(database);
+        Assert.Equal(0, database.ReservedNodeBytes());
+
+        using var read = await HeldRead.StartAsync(database, () => ranked.Get(FullArena.First.Id)?.Id);
+
+        var deleted = await Task.Run(() => ranked.DeleteAsync(FullArena.First.Id).AsTask()).WaitAsync(Bound);
+
+        Assert.True(deleted.Changed);
+        Assert.True(database.Counters.Arena.RetiredBytes > 0, "What the delete retired was released while a read held it.");
+        Assert.Equal(0, database.ReservedNodeBytes());
+        Assert.Equal([(IndexSchema.NodeBytes, 6)], database.HeldNodeBlocks());
+
+        await read.ReleaseAsync();
+        database.DrainRetired();
+
         OwnershipAudit.Expect(database);
     }
 
