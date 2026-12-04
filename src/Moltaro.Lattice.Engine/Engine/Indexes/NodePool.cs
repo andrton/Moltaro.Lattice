@@ -18,10 +18,13 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // the base of a ledger leaves after what was taken and used since the base. The bound by levels counts the
 // splits each level can make from the progress of its nodes, which the pool keeps from what the tree reports
 // of every node it publishes and replaces (Added, Removed). Once a preparation has touched the index it also
-// keeps the standing reserve. A publication takes its nodes from the pool and allocates nothing; a
-// reservation that is refused, or meets an OutOfMemoryException, leaves the pool as it was. A Debug build
-// asserts after every change that the pool holds the lesser bound and no more than the larger of it and the
-// reserve (AssertReserved).
+// keeps the standing reserve, but after the changes of a single delete reserved with the reserve for one
+// delete open: their publication, or their withdrawal, gives back every node above the bound of the changes
+// still waiting, so that the nodes the delete took from the blocks the arena holds for it and did not use go
+// back to them (Storage.Arena.HoldNodeBlocks) and no other write takes them. A publication takes its nodes from
+// the pool and allocates nothing; a reservation that is refused, or meets an OutOfMemoryException, leaves the
+// pool as it was. A Debug build asserts after every change that the pool holds the lesser bound and no more
+// than the larger of it and the reserve (AssertReserved).
 //
 // What protects its state. Only the publishing thread calls it, under the lock of the writes, and the tree
 // tells it its height and the room of its root at the end of every publication. The reserved nodes are linked
@@ -81,6 +84,10 @@ internal sealed class NodePool
     private int _room;
 
     private long _reserve;
+
+    // Whether changes were reserved while the reserve for one delete was open on this thread and are not
+    // published or withdrawn yet (see the class).
+    private bool _reservedForOneDelete;
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): whether the next growth of the
     // arrays of the levels fails in place of its last allocation (ArmLevelsFault).
@@ -175,6 +182,8 @@ internal sealed class NodePool
                         MoveBase();
                     }
 
+                    _reservedForOneDelete |= _arena.Budget.IsReserveOpen;
+
                     AssertReserved();
 
                     return true;
@@ -221,6 +230,7 @@ internal sealed class NodePool
         _removes -= removes;
         _ledger.ChargedInserts -= inserts;
         _ledger.ChargedRemoves -= removes;
+        _reservedForOneDelete = false;
         Trim(keepsReserve: false);
     }
 
@@ -283,7 +293,8 @@ internal sealed class NodePool
 
     // The end of a publication, which retired the nodes counted and left the tree of the height and the room
     // of its root given: the places they took are used, and what is above the larger of the bound of the
-    // changes still waiting and the standing reserve goes back.
+    // changes still waiting and the standing reserve goes back; after the publication of a single delete
+    // reserved with the reserve for one delete open, what is above that bound alone (see the class).
     public void AfterPublication(int retired, int height, int room)
     {
         _places -= retired;
@@ -291,7 +302,8 @@ internal sealed class NodePool
         _height = height;
         _room = room;
         _reserve = StandingReserve(height, room);
-        Trim(keepsReserve: true);
+        Trim(keepsReserve: !_reservedForOneDelete);
+        _reservedForOneDelete = false;
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next growth of the arrays of the
