@@ -1,8 +1,8 @@
 {
   "Name": "single-node",
   "Purpose": "The single-node runs of the gates of Epic 1 on the reference machine (docs/work/epic-1/decisions.md, O11): the retained memory gate G1, engine against the optimized managed reference in both text variants, after load and after the churn trace; the early figure of the small-read gate G2 on one MemoryOnly node; the scaling of reads with threads. For a gate run the driver reads the virtual machine, the base image, the limits of the container, the settings of the garbage collector, the thresholds of the check of the machine, the load and the runs from this file and from nowhere else. A smoke run takes the base image, the limits, the settings of the garbage collector, the rates and the bounds of Runs from it, and its short durations from constants of the driver (NodeDriver.Smoke): 5 seconds of warm-up and 10 of measurement, one memory run, one latency run, and one round of the scaling at 1 and 2 readers, each for 3 seconds after 1 second of warm-up.",
-  "Status": "Draft for the owner's approval, together with the departure below. The driver refuses a gate run under it until Approved records the approval; a smoke run, whose figures are withheld, may run under it.",
-  "Approved": null,
+  "Status": "Approved by the owner, together with the departure below. The driver refuses a gate run under a manifest whose Approved records no approval; a smoke run, whose figures are withheld, may run under it.",
+  "Approved": "By the owner on 4 December 2026, the manifest as at commit 96aff777 with its departure, before any figure of G1 or G2 was read.",
   "Machine": {
     "Processor": "Intel Core i9-13900H, 14 cores, 20 logical processors",
     "Memory": "64 GiB DDR5, two modules of 32 GiB at 5,200 MT/s"
