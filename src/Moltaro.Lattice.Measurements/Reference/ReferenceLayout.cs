@@ -15,22 +15,44 @@ internal static class ReferenceLayout
         attribution[component] = attribution.GetValueOrDefault(component) + bytes;
 
     // A container object and every array its fields hold, by their lengths.
-    public static long Container(object container)
-    {
-        var bytes = RuntimeLayout.ObjectBytes(container.GetType());
+    public static long Container(object container) =>
+        RuntimeLayout.ObjectBytes(container.GetType()) + Arrays(container).Sum(array => RuntimeLayout.ArrayBytes(array.GetType().GetElementType()!, array.Length));
 
+    // A primary map presized to the fixture, which holds count entries: the map object and, of each array
+    // its fields hold, the slots up to count under Indexes, and the slots beyond them, which hold no entry,
+    // under UnusedCapacity, as the unused rows of a table are.
+    public static void PrimaryMap(Dictionary<FootprintComponentEnum, long> attribution, object map, int count)
+    {
+        var used = RuntimeLayout.ObjectBytes(map.GetType());
+        var unused = 0L;
+
+        foreach (var array in Arrays(map))
+        {
+            var element = array.GetType().GetElementType()!;
+            var whole = RuntimeLayout.ArrayBytes(element, array.Length);
+            var filled = RuntimeLayout.ArrayBytes(element, Math.Min(array.Length, count));
+
+            used += filled;
+            unused += whole - filled;
+        }
+
+        Add(attribution, FootprintComponentEnum.Indexes, used);
+        Add(attribution, FootprintComponentEnum.UnusedCapacity, unused);
+    }
+
+    // The arrays the fields of a container hold, its base types' included.
+    private static IEnumerable<Array> Arrays(object container)
+    {
         for (var level = container.GetType(); level is not null; level = level.BaseType)
         {
             foreach (var field in level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
                 if (field.GetValue(container) is Array array)
                 {
-                    bytes += RuntimeLayout.ArrayBytes(array.GetType().GetElementType()!, array.Length);
+                    yield return array;
                 }
             }
         }
-
-        return bytes;
     }
 
     // An ordered map of Arc.Collections: the map and its arrays, and an object of the node type for each

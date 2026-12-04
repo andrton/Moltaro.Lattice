@@ -23,6 +23,7 @@ internal abstract class ManagedReference : IFixtureSide
         "Text: in the variant of the side; the values of a Dictionary field, and the Plain values that repeat, such as the 16 option pairs of a setting, are shared as one instance each.",
         "Collections: arrays of exactly their length; a Set keeps its members distinct; a List of references holds the keys it references in their key type.",
         "Indexes: a hash map of Arc.Collections (UnorderedMapSlim) for every primary key, an ordered map of Arc.Collections for every declared index, OrderedMap for a unique one and OrderedMultiMap for the others; text compares ordinally, a compound key by its parts in order.",
+        "It keeps no revision per entity, which the engine keeps: that makes it 8 to 16 bytes a row leaner, an omission that favors the reference and so leaves the comparison conservative.",
     ];
 
     public abstract string Name { get; }

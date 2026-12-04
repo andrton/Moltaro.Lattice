@@ -155,8 +155,8 @@ internal sealed class SettingTable<TText, TForm>(LatticeEntityType entityType, T
         }
 
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
+        ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.Container(_primary) +
             ReferenceLayout.OrderedMap(_bySectionAndName, typeof(OrderedMultiMap<TextPair<TText, TForm>, int>.Node), _bySectionAndName.Count));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }

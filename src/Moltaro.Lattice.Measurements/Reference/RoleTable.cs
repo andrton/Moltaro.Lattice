@@ -132,8 +132,8 @@ internal sealed class RoleTable<TText, TForm>(LatticeEntityType entityType, Text
         }
 
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
+        ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.Container(_primary) +
             ReferenceLayout.OrderedMap(_byName, typeof(OrderedMap<TextKey<TText, TForm>, int>.Node), _byName.Count));
         ReferenceLayout.Add(attribution, FootprintComponentEnum.ControlAndGateMetadata, RuntimeLayout.ObjectBytes(GetType()));
     }

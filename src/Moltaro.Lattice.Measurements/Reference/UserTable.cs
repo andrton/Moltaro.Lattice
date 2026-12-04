@@ -179,8 +179,8 @@ internal sealed class UserTable<TText, TForm>(LatticeEntityType entityType, Text
         }
 
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Data, data);
+        ReferenceLayout.PrimaryMap(attribution, _primary, _primary.Count);
         ReferenceLayout.Add(attribution, FootprintComponentEnum.Indexes,
-            ReferenceLayout.Container(_primary) +
             ReferenceLayout.OrderedMap(_byLogin, typeof(OrderedMap<TextKey<TText, TForm>, int>.Node), _byLogin.Count) +
             ReferenceLayout.OrderedMap(_byEmail, typeof(OrderedMultiMap<TextKey<TText, TForm>, int>.Node), _byEmail.Count) +
             ReferenceLayout.OrderedMap(_byRegionAndLogin, typeof(OrderedMultiMap<TextPair<TText, TForm>, int>.Node), _byRegionAndLogin.Count));
