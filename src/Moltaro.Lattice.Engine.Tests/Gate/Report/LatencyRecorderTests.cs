@@ -8,7 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Report;
 // maximum per class, the reads by identifier and by exact index judged together, the range reads, the
 // view reads, the single-root writes and the batches each apart and never mixed; offered, completed,
 // refused and uncertain counts; and a slow or failed operation stays in the denominator. A percentile is
-// the nearest rank. Synthetic latencies; nothing is timed here.
+// the nearest rank. An operation in flight when the run ends is recorded as uncertain with the time to the
+// end of the run. Synthetic latencies; nothing is timed here.
 public sealed class LatencyRecorderTests
 {
     private static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(1);
@@ -88,13 +89,31 @@ public sealed class LatencyRecorderTests
     public void An_offered_operation_that_never_ended_is_counted_as_offered_and_not_as_completed()
     {
         var recorder = new LatencyRecorder();
-        recorder.Offer(LatencyClassEnum.SingleRootWrites);
+        recorder.Offer(LatencyClassEnum.SingleRootWrites, TimeSpan.Zero);
         Record(recorder, LatencyClassEnum.SingleRootWrites, OperationOutcomeEnum.Completed, Fast, 1);
 
         var summary = recorder.Summary(LatencyClassEnum.SingleRootWrites);
 
         Assert.Equal(2, summary.Offered);
         Assert.Equal(1, summary.Completed);
+    }
+
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public void An_operation_in_flight_at_the_end_of_the_run_is_uncertain_and_stays_in_the_denominator()
+    {
+        var recorder = new LatencyRecorder();
+        Record(recorder, LatencyClassEnum.Batches, OperationOutcomeEnum.Completed, Fast, 98);
+        recorder.Offer(LatencyClassEnum.Batches, TimeSpan.Zero);
+        recorder.Offer(LatencyClassEnum.Batches, TimeSpan.FromMilliseconds(10));
+
+        recorder.EndRun(TimeSpan.FromMilliseconds(70));
+        var summary = recorder.Summary(LatencyClassEnum.Batches);
+
+        // The two in flight took 70 and 60 ms to the end of the run: of 100 operations the 99th by rank.
+        Assert.Equal((100L, 98L, 0L, 2L), (summary.Offered, summary.Completed, summary.Refused, summary.Uncertain));
+        Assert.Equal(TimeSpan.FromMilliseconds(60), summary.P99);
+        Assert.Equal(TimeSpan.FromMilliseconds(70), summary.Maximum);
+        Assert.Equal(0, recorder.Summary(LatencyClassEnum.JudgedReads).Offered);
     }
 
     [Fact(Skip = GateHarness.NotBuilt)]
@@ -114,8 +133,8 @@ public sealed class LatencyRecorderTests
     {
         for (var operation = 0; operation < count; operation++)
         {
-            recorder.Offer(latencyClass);
-            recorder.Record(latencyClass, outcome, latency);
+            var ticket = recorder.Offer(latencyClass, TimeSpan.Zero);
+            recorder.Record(ticket, outcome, latency);
         }
     }
 }

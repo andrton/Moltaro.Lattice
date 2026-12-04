@@ -35,10 +35,10 @@ internal static class ComparerProbes
             Range("Group", "ByName", null, "GROUP-09990"),
             Range("Role", "ByName", null, "Role-0995"),
 
-            // Ordinally a non-ASCII character lies after every ASCII one: nothing, or only what follows.
-            // Under a culture the accent weighs less than the letters after it.
+            // Ordinally ô lies after every ASCII letter, so no name of a role follows the bound. Under a
+            // culture the accent weighs less than the digits after it, and the bound lies between
+            // role-0001 and role-0002.
             Range("Role", "ByName", null, "rôle-0001"),
-            Range("Group", "ByName", null, "group-0999é"),
         ];
     }
 

@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Fixture;
 
-namespace Moltaro.Lattice.Engine.Tests.Gate;
+namespace Moltaro.Lattice.Engine.Tests.Gate.Workload;
 
 // The keys and the indexed values the full form of the reference fixture holds, taken from its generated
 // records, so that a test can say whether a read names something the fixture has, independently of the

@@ -1,9 +1,10 @@
+using System.Text;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Fixture;
 using Moltaro.Lattice.Measurements;
+using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Footprint;
 using Moltaro.Lattice.Measurements.Reference;
-using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
 
@@ -15,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 // trace, after the whole churn trace, and after a few cycles of the write trace. At every point every side
 // answers the same reads, and the model says how many entities each finds. The engine is opened with an
 // independent counting allocator, and at the two points the gate compares it is settled and its footprint
-// read. Loading 121,000 roots and churning them takes seconds, so it is done once, and in a fixed order,
+// read, and each variant of the reference is asked for the instances of its shared text. Loading 121,000 roots and churning them takes seconds, so it is done once, and in a fixed order,
 // whatever order the tests run in: the first test that asks for the states starts the work, and every test
 // reads what was recorded. Nothing is done before a test asks, so a class whose tests are all skipped
 // costs nothing.
@@ -28,7 +29,9 @@ public sealed class LoadedSides : IAsyncDisposable
 
     private readonly List<IFixtureSide> _sides = [];
 
-    private readonly ChurnLedger _allocator = new();
+    private readonly List<ManagedReference> _references = [];
+
+    private readonly CountingAllocator _allocator = new();
 
     public LoadedSides() => _states = new(RunAsync);
 
@@ -54,8 +57,9 @@ public sealed class LoadedSides : IAsyncDisposable
 
         var engine = await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = _allocator }, cancellationToken);
         _sides.Add(engine);
-        _sides.Add(ManagedReference.Load(TextVariantEnum.String, schema, records));
-        _sides.Add(ManagedReference.Load(TextVariantEnum.Utf8, schema, records));
+        _references.Add(ManagedReference.Load(TextVariantEnum.String, schema, records));
+        _references.Add(ManagedReference.Load(TextVariantEnum.Utf8, schema, records));
+        _sides.AddRange(_references);
 
         // The reads every side answers at every point: four blocks of the read mix, the first views of the
         // stream, range reads near the end of an index, where fewer than 20 entities match, and the probes
@@ -123,11 +127,13 @@ public sealed class LoadedSides : IAsyncDisposable
         List<ReadRequest> pointReads, FootprintPhaseEnum? phase, CancellationToken cancellationToken)
     {
         EngineRest? rest = null;
+        List<TextSharing> sharing = [];
 
         if (phase is { } footprintPhase)
         {
             await engine.SettleAsync(cancellationToken);
             rest = Rest(engine, footprintPhase);
+            sharing.AddRange(Sharing());
         }
 
         List<ReadRequest> requests = [.. reads, .. pointReads];
@@ -140,7 +146,25 @@ public sealed class LoadedSides : IAsyncDisposable
             [.. _sides.Select(side => ReferenceFixture.Digest(side.Records()))],
             [.. _sides.Select(side => (IReadOnlyList<ReadAnswer>)[.. requests.Select(side.Read)])],
             [.. requests.Select(expected.Count)],
-            rest);
+            rest,
+            sharing);
+    }
+
+    // For every variant of the reference and every sharing probe, whether its two roots hold the text as
+    // one instance, and what that instance is.
+    private IEnumerable<TextSharing> Sharing()
+    {
+        foreach (var reference in _references)
+        {
+            foreach (var probe in SharingProbes.All())
+            {
+                var first = reference.StoredText(probe.EntityType, probe.FirstKey, probe.Field, probe.Text);
+                var second = reference.StoredText(probe.EntityType, probe.SecondKey, probe.Field, probe.Text);
+                var text = first is byte[] bytes ? Encoding.UTF8.GetString(bytes) : (string)first;
+
+                yield return new TextSharing(reference.Name, probe, ReferenceEquals(first, second), text, first is byte[]);
+            }
+        }
     }
 
     // The engine at rest: the native component of its footprint beside the independent allocator, the

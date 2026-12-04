@@ -12,7 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 // a plain model of the fixture does, so a stale or a leaked index entry shows: at the moved state the moved
 // values are found and the fixture's values find nothing. Probes of the comparers tell Ordinal text and
 // compound keys compared by their parts from other comparers. At the points the gate compares, the engine
-// is at rest and the native component of its footprint is what an independent counting allocator granted.
+// is at rest and the native component of its footprint is what an independent counting allocator granted,
+// and in both variants of the reference two roots that hold the same Dictionary value, or the same Plain
+// value that repeats, hold it as one instance.
 // These tests state correctness only; what a side holds in bytes is never asserted.
 public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<LoadedSides>
 {
@@ -169,6 +171,29 @@ public sealed class SideAgreementTests(LoadedSides sides) : IClassFixture<Loaded
             Assert.Equal(0, rest.RetiredIndexBytes);
             Assert.Equal(0, rest.QueuedWrites);
             Assert.Equal(0, rest.PendingDeliveryBytes);
+        }
+    }
+
+    [Fact(Skip = GateHarness.NotBuilt)]
+    public async Task At_the_points_the_gate_compares_both_variants_of_the_reference_hold_a_shared_text_as_one_instance()
+    {
+        var states = await sides.States;
+        var probes = SharingProbes.All();
+
+        // 16 Regions, 16 Sections, 64 permissions, and 16 keys and 16 values of the options.
+        Assert.Equal(128, probes.Count);
+
+        foreach (var point in new[] { states.AfterLoad, states.AfterChurn })
+        {
+            Assert.Equal(["String", "Utf8"], point.Sharing.Select(sharing => sharing.Side).Distinct());
+            Assert.Equal(2 * probes.Count, point.Sharing.Count);
+
+            foreach (var sharing in point.Sharing)
+            {
+                Assert.Equal(sharing.Probe.Text, sharing.Text);
+                Assert.Equal(sharing.Side == "Utf8", sharing.Utf8Bytes);
+                Assert.True(sharing.SameInstance, $"{point.Name}: {sharing.Side} holds {sharing.Probe} in two instances.");
+            }
         }
     }
 
