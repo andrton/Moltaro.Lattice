@@ -11,9 +11,10 @@ using Moltaro.Lattice.Measurements.Sides;
 
 namespace Moltaro.Lattice.Measurements.Node.Driver;
 
-// The driver of the single-node runs, on the host: it reads the manifest, publishes the program for the
-// manifest's runtime identifier, records the host and its Docker engine for the report, builds the image of the node tagged with the commit on the base image the manifest names,
-// which is present locally and never pulled, checks the machine before every container of a gate run,
+// The driver of the single-node runs, on the host: it reads the manifest, records the host and its Docker
+// engine for the report, publishes the program for the manifest's runtime identifier, builds the image of
+// the node tagged with the commit on the base image the manifest names, which is present locally and
+// never pulled, checks the machine before every container of a gate run,
 // runs every side in a container of its own with the manifest's limits, one container at a time, and
 // collects the reports from a folder under .local mounted into each. It issues no read and no write
 // itself. It runs from src, where the project of the program and .local are.
@@ -184,8 +185,9 @@ internal static class NodeDriver
             settings = Smoke(settings);
         }
 
-        var image = await BuildImageAsync(settings, gate, cancellationToken);
+        // The host first: it fails on a platform the check of the machine cannot read, before the build.
         var host = await HostReadings.DescribeAsync(cancellationToken);
+        var image = await BuildImageAsync(settings, gate, cancellationToken);
         var folder = Path.GetFullPath(Path.Combine(".local", "node", "reports", FolderName(kind, DateTimeOffset.UtcNow)));
         var checks = new List<MachineVerdict>();
         var observed = new List<ObservedConditions>();
@@ -303,8 +305,9 @@ internal static class NodeDriver
         ScalingRounds = 1,
     };
 
-    // Publishes the program for the manifest's runtime identifier and builds the node's image on the manifest's base image, tagged
-    // with the commit of the working tree, marked dirty when the tree has changes that are not committed.
+    // Publishes the program for the manifest's runtime identifier and builds the node's image on the
+    // manifest's base image, tagged with the commit of the working tree, marked dirty when the tree has
+    // changes that are not committed.
     // Returns the tag. The base image is never pulled: without it the run fails. A gate run is refused
     // before the build when ImageRefusal does not allow the image.
     private static async Task<string> BuildImageAsync(NodeSettings settings, bool gate, CancellationToken cancellationToken)
