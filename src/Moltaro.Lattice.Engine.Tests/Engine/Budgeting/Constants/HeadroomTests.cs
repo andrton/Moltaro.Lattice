@@ -21,13 +21,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // secondary indexes, for the part of each index. A schema with texts keeps the fixed objects of the
 // text table covered.
 //
-// The heap of the process changes beside the instance, and the measurement leaves those changes out.
-// A thread that allocates takes an allocation context of 8 KiB, which GC.GetTotalMemory counts as in
-// use until the next collection: the threads that finish the work of an open or a close right after it
-// returns, and the work of other tests. And earlier tests let go of what they held. So each window
-// runs from a still heap, two readings in a row that agree, to a still heap with the instance open,
-// and each figure is the median of MeasuredOpens windows: what other work does falls into some of
-// them, what the instance retains is in every one.
+// The heap of the process changes beside the instance, and the measurement leaves those changes out:
+// the threads that finish the work of an open or a close right after it returns allocate, and so does
+// the work of other tests; and earlier tests let go of what they held. So each window runs from a still
+// heap, two readings in a row that agree, to a still heap with the instance open, and each figure is the
+// median of MeasuredOpens windows: what other work does falls into some of them, what the instance
+// retains is in every one. A reading is what a compacting full collection found live (Retained), which
+// neither the layout of the heap nor the allocation context of a thread moves.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class HeadroomTests
 {
@@ -171,11 +171,20 @@ public sealed class HeadroomTests
         ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, Limit),
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
 
+    // The bytes a forced, blocking and compacting full collection found live, once the finalizers that the
+    // collection before it queued have run; that collection is the last full blocking one, which
+    // GC.GetGCMemoryInfo reports. GC.GetTotalMemory is not read, because it also counts what the layout of
+    // the heap leaves: the runtime, left to choose, may alternate between sweeping and compacting full
+    // collections, and with a pinned object holding a gap it read up to about 210 KB less after a compacting
+    // one than after a sweeping one, with the same live bytes and nothing allocated, so that two readings in
+    // a row did not agree for as long as the alternation went on; and even after a compacting one it counted,
+    // in some readings, the allocation context of about 8 KiB of a thread, which moved the median of a figure
+    // past its headroom.
     private static long Retained()
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        GC.Collect();
-        return GC.GetTotalMemory(forceFullCollection: true);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        return GC.GetGCMemoryInfo(GCKind.FullBlocking).PromotedBytes;
     }
 }
