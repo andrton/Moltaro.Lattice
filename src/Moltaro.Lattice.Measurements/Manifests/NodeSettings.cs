@@ -10,7 +10,8 @@ namespace Moltaro.Lattice.Measurements.Manifests;
 // the garbage collector passed into it as variables of its environment, the thresholds of
 // the check of the machine, the load and the runs of the gates, and whether the owner approved the
 // manifest.
-// - The node's image is built on BaseImage, whose Id has to be BaseId for a gate run. A container that
+// - The node's image holds the program published for RuntimeIdentifier and is built on BaseImage, whose
+//   Id has to be BaseId for a gate run. A container that
 //   does not end within the time its run is set to take and LoadAllowance is ended. A memory run settles
 //   the heap with at most MostSettleCollections collections.
 // - The read mix is offered open-loop at OfferedReadsPerSecond by ReaderThreads threads together, the
@@ -23,6 +24,7 @@ internal sealed record NodeSettings(
     string Virtualization,
     string BaseImage,
     string BaseId,
+    string RuntimeIdentifier,
     TimeSpan LoadAllowance,
     int MostSettleCollections,
     ContainerLimits Limits,
@@ -99,12 +101,18 @@ internal sealed record NodeSettings(
         var mostCollections = Number<int>(runs!, "MostSettleCollections", ref missing);
         var baseImage = Text(image!, "Base");
         var baseId = Text(image!, "BaseId");
+        var runtimeIdentifier = Text(image!, "RuntimeIdentifier");
         var scaling = Positives(load!["ScalingThreads"]);
         var gcSettings = Texts(gc!);
 
         if (baseImage is null || baseId is null)
         {
             missing ??= "the base image and its Id, Image.Base and Image.BaseId";
+        }
+
+        if (runtimeIdentifier is null)
+        {
+            missing ??= "the runtime identifier the program is published for, Image.RuntimeIdentifier";
         }
 
         if (scaling is null)
@@ -144,6 +152,7 @@ internal sealed record NodeSettings(
             virtualization!,
             baseImage!,
             baseId!,
+            runtimeIdentifier!,
             TimeSpan.FromSeconds(loadAllowance),
             mostCollections,
             limits,
