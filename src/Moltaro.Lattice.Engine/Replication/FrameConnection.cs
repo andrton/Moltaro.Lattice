@@ -11,8 +11,13 @@ namespace Moltaro.Lattice.Replication;
 // socket and closes it when it is disposed.
 //
 // Sending. Add writes a frame, with the next stream sequence of this side, into the buffer of the frames
-// waiting to be sent, and SendAsync sends them all. The buffer keeps its capacity between sends; it holds
-// what was added since the last send, a few frames.
+// waiting to be sent, and SendAsync sends them all. The buffer has the capacity of an Applied and the
+// largest frame (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and it never
+// grows (FixedByteWriter): a caller that adds several frames before a send asks Fits before each and sends
+// what waits when the next one does not fit. A frame that does not fit is a defect of its caller, refused
+// with InvalidOperationException, and nothing of it is added. So once the connection is made, a full budget
+// never refuses a frame, and never ends a live connection (docs/design/storage-and-maintenance.md, "The
+// memory budget").
 //
 // Receiving. The connection reads from the socket into one buffer of two of the largest frames and
 // takes whole frames from it. A frame is used before the next is received, so one frame and the start of
@@ -54,7 +59,7 @@ internal sealed class FrameConnection : IDisposable
     private int _end;
 
     // The frames added and not sent yet.
-    private readonly BudgetByteWriter _outgoing;
+    private readonly FixedByteWriter _outgoing;
 
     // The stream sequence of the last frame added, and of the next frame expected.
     private ulong _added;
@@ -72,7 +77,7 @@ internal sealed class FrameConnection : IDisposable
         _received = budget.Allocate<byte>(2 * Protocol.MaxFrame);
         try
         {
-            _outgoing = new BudgetByteWriter(budget, Protocol.MaxFrame);
+            _outgoing = new FixedByteWriter(budget, Protocol.AppliedAndMaxFrame);
         }
         catch
         {
@@ -81,14 +86,22 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
+    // Whether a frame of the payload length fits beside the frames waiting to be sent (see the class).
+    public bool Fits(int payloadLength) =>
+        _outgoing.WrittenCount + Protocol.HeaderSize + payloadLength + Protocol.CheckSize <= _outgoing.Capacity;
+
     // Writes a frame of the kind, with the flags and the payload, into the frames waiting to be sent; its
-    // correlation id is 0, as in every frame of the load and of the stream.
+    // correlation id is 0, as in every frame of the load and of the stream. InvalidOperationException when
+    // the frame does not fit (see the class); the frame then takes no stream sequence.
     public void Add(FrameKindEnum kind, uint flags, ReadOnlySpan<byte> payload) =>
-        FrameCodec.Write(_outgoing, kind, flags, correlationId: 0, ++_added, payload);
+        Add(kind, flags, correlationId: 0, payload);
 
     // The same, for a frame of a forwarded write or of its reply, with the id that pairs the two.
-    public void Add(FrameKindEnum kind, uint flags, ulong correlationId, ReadOnlySpan<byte> payload) =>
-        FrameCodec.Write(_outgoing, kind, flags, correlationId, ++_added, payload);
+    public void Add(FrameKindEnum kind, uint flags, ulong correlationId, ReadOnlySpan<byte> payload)
+    {
+        FrameCodec.Write(_outgoing, kind, flags, correlationId, _added + 1, payload);
+        _added++;
+    }
 
     // Writes a Hello or a HelloReply.
     public void AddHello(FrameKindEnum kind, in HelloBody hello)

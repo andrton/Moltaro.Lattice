@@ -792,10 +792,10 @@ public sealed class CompoundRelocationTests
     }
 
     // The buffers of the connection of one child on the master: the receive buffer of two frames and the
-    // send buffer of one frame (FrameConnection), and the scratch of the import of its forwarded roots, a
+    // send buffer of an Applied and a frame (FrameConnection), and the scratch of the import of its forwarded roots, a
     // block payload, a chunk payload and the descriptors of a chunk (BlockImport).
     private static long ConnectionBuffers() =>
-        ArrayBytes(typeof(byte), 2 * Protocol.MaxFrame) + ArrayBytes(typeof(byte), Protocol.MaxFrame) +
+        ArrayBytes(typeof(byte), 2 * Protocol.MaxFrame) + ArrayBytes(typeof(byte), Protocol.AppliedAndMaxFrame) +
         ArrayBytes(typeof(byte), Arena.MaxBlockSize - BlockHeader.Size) + ArrayBytes(typeof(byte), ValueBlocks.ChunkPayload) +
         ArrayBytes(typeof(uint), ValueBlocks.ChunkPayload / ValueBlocks.DescriptorSize);
 
