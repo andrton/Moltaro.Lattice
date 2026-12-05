@@ -135,6 +135,15 @@ in the meantime.
 | **Until answered** | The criterion stands as written. The planner judges a line that falls or rises by it, with its reason per line, as S25F's were judged. |
 | **Decides** | The planner, with the harness items of [S41](epic-1/sprints/s41.md). |
 
+### Q81. A child's charge at rest 224 bytes lower after it resumed, once on the windows check
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the windows check of the pull request of Epic 1, sprint S25F, at `43a0fa33` |
+| **Question** | `ChildReusableCapacityTests.A_ready_child_resumes_after_maintenance_makes_its_required_capacity_available(limit: RootSlots, returnsSegment: False)` failed once in Release on the GitHub windows runner, under ordinary load. After the child resumed, `HeldInventory.ExpectAtRest` found 4,905,008 bytes charged, where the test expects the 4,905,232 charged before the pause: 224 bytes less. Both states held the identity of a state at rest, the inventory plus the headroom equal to the charge. The same engine code passed the windows check one commit earlier, and build and arm64 passed at both commits. What does the child hold before its pause that it no longer holds after it resumes? Is the test's equality the rule, or may that part change at rest? |
+| **Until answered** | Nothing changes; the checks of the pull request were run again. |
+| **Decides** | The planner, with the coordinator of the next sprint that touches the budget of a child. |
+
 ## Answered
 
 ### Q72. Index leaves left half full by interleaved ascending runs and by churn
