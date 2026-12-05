@@ -114,7 +114,7 @@ S01 ground
                              └─ S19 maps, sets ── S20 partial updates
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
-                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25L one lifecycle ── S26 operation identity
+                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25L one lifecycle ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
                                              └─ S27 provider ── S28 durable commit
                                                  └─ S29 storage failures ── S30 saved base
                                                      └─ S31 journal limits ── S31S SQL Server provider ── S32 recovery
@@ -212,6 +212,8 @@ Why this order:
 | [S25R](sprints/s25r.md) | Refactoring after S25 | Refactoring | Not started. Asked for by the owner on 5 December 2026, to run at once |
 | [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Not started. Placed by the owner on 4 December 2026; the split rule alone, by his choice of 5 December 2026. After S25R |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Not started |
+| [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
+| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |

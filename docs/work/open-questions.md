@@ -99,6 +99,42 @@ in the meantime.
 | **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
 | **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, [S25F](epic-1/sprints/s25f.md), and chose its scope on 5 December 2026: the split rule alone. An ascending run that ends anywhere in the tree leaves full leaves, as the last leaf of the tree already does, and the bound of the reservation of nodes is proven again; PostgreSQL's split after the new item covers none of the fixture's cases, and the study of S25F says which source fits. The estimated saving is about 3.9 MB of the retained total after load, and the same rule keeps an index full when ordinary writes rename its keys in order. The leaves the churn trace splits in the middle stay about half full: the planner measured on 5 December 2026 that this is a one-time step of two segments on the fixture, with no segment granted over four more passes, and the owner chose not to pack them. Whether compaction moves index nodes is decided in [S41](epic-1/sprints/s41.md) beside Q71. The figures are in the [record of S25](epic-1/sprints/s25.md) and the brief of S25F. |
 
+### Q76. Should an entity type have variants?
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application |
+| **Question** | One type of that data comes in one of several variants, each with fields of its own beside the common ones, as a .NET class hierarchy holds them. The schema has no polymorphic or union type, so the trial typed the common fields and kept the part of each variant as Binary. Should an entity type, or an owned type, declare variants, each with its fields, so that a read returns the right variant and an index can address their fields? |
+| **Until answered** | An application types the common fields and keeps the rest as Binary or as an owned value per variant, each nullable. |
+| **Decides** | The owner. He asked on 5 December 2026 for it to be discussed, not planned yet. |
+
+### Q77. Should an index hold a value computed from other fields?
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application |
+| **Question** | That application indexes values computed from other fields, such as a status that is the first of three set fields, computed by a function of the object. A Lattice schema is the same on every node and is saved, so it cannot hold a .NET function. An index of computed values would need a language of expressions in the schema. Is that wanted, or does the application store the computed value as a field it keeps in step? |
+| **Until answered** | The application stores the value as an ordinary field and keeps it in step when it writes. |
+| **Decides** | The owner. The planner recommended on 5 December 2026 to leave it until a language of queries is planned. |
+
+### Q78. Fields that are usually null still take their whole width
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application |
+| **Question** | Lattice took several times the size of the data in its serialized form. The largest part was a list element of 28 fields, many of them usually null: 376 bytes each in Lattice against 127 bytes serialized. The root layout reserves every fixed field at its width and 16 bytes for every String, Binary and collection, null or not ([milestone 1 engine contract](../design/milestone-1-engine-contract.md), the root layout). Every Dictionary text keeps a descriptor of 16 bytes. A small Map in each element cost about 55 bytes. Should the layout give less to absent fields, and at what cost to a read? |
+| **Until answered** | The layout stays as it is; G1 reports its bytes by component. |
+| **Decides** | The planner, with a study of established layouts (such as a bitmap of present fields, or a table of offsets per record) and a measurement of the read, when stage 6 is planned. A change that costs read speed goes to the owner. |
+
+### Q79. Loading large nested entities is slow
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application, a partial measurement of load speed |
+| **Question** | One thread loaded 440,646 entities through the access by name, in write batches of 2,000, into a MemoryOnly master with 15 indexes. Most of the entities hold a list of about ten elements of 28 fields, with several Dictionary texts and a small Map in each element. Storing them took about 62 µs an entity, 27.3 s in all; the mapping of the application's objects to `LatticeRecord` is inside that figure and was not timed apart. Reading the serialized data into the application's objects took about 7 s, so storing was about three quarters of the load. The write lanes of the engine measure small entities. What does a write of a large nested entity cost, part by part: the record's mapping, the copy of values, collections and texts into the arena, the indexes? Which part is waste? The runs shared a loaded workstation, three runs each. |
+| **Until answered** | Nothing changes. The figure is a hint, not a measurement of the engine. |
+| **Decides** | The owner, 5 December 2026: loading is made faster once the storage providers exist, in a sprint of its own after S31S. It measures, part by part, the load of a master from each provider and the load of a child with such entities, then removes what is waste. The planner writes its brief with the contract of stage 6. Reads come first and writes must meet their targets (`AGENTS.md`, Quality Priorities). |
+
 ## Answered
 
 ### Q74. The payload of the framer of a load is not charged
