@@ -168,7 +168,7 @@ internal sealed class ChildConnection
     {
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
-        var framer = new RootFramer(_connection);
+        var framer = new RootFramer(_connection, _writes.Budget);
 
         // The copy buffer is released, and no longer reported, before LoadEnd is sent: a child may be Ready
         // as soon as it has LoadEnd, and from then on the master holds no charge for the buffer of its load.

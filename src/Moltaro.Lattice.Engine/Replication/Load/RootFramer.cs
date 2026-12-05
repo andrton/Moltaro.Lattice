@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
 
@@ -17,7 +18,7 @@ namespace Moltaro.Lattice.Replication.Load;
 // A root waits in the buffer its capture filled (TransferBuffer) while its frames are sent, and each
 // frame is sent before the next is made, so the sender holds one root and one frame at a time outside
 // the arena. The frame being filled is sent when the next root does not fit it, and by FlushAsync.
-internal sealed class RootFramer
+internal sealed class RootFramer : IDisposable
 {
     private const int CountSize = sizeof(uint);
 
@@ -33,8 +34,9 @@ internal sealed class RootFramer
 
     private uint _count;
 
-    public RootFramer(FrameConnection connection)
+    public RootFramer(FrameConnection connection, MemoryBudget budget)
     {
+        _ = budget;
         _connection = connection;
     }
 
@@ -86,6 +88,15 @@ internal sealed class RootFramer
         _used = 0;
 
         await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public void ReportHeld(List<HeldArray> held)
+    {
+        _ = held;
+    }
+
+    public void Dispose()
+    {
     }
 
     // A root larger than a frame, in frames of its own (see the class); no frame is being filled.
