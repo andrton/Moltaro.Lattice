@@ -106,9 +106,9 @@ public sealed class TreeShapeTests
 
     // The node at next of the walk and its subtree, every entry of which lies at or above lower and below
     // upper.
-    private static void Walk(List<(int Level, List<byte[]> Items)> nodes, ref int next, IndexOrder order, byte[]? lower, byte[]? upper, List<byte[]> entries)
+    private static void Walk(List<(int Level, List<byte[]> Items, int RunLength)> nodes, ref int next, IndexOrder order, byte[]? lower, byte[]? upper, List<byte[]> entries)
     {
-        var (level, items) = nodes[next++];
+        var (level, items, _) = nodes[next++];
 
         foreach (var item in items)
         {

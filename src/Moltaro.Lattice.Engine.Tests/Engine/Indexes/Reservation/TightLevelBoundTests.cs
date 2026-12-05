@@ -328,7 +328,7 @@ public sealed class TightLevelBoundTests
         // reserved and those it published, and the least slack after a change and the last, nodes and places.
         private bool _began;
 
-        private List<(int Level, int Bytes)> _start = [];
+        private List<(int Level, int Bytes, int RunLength)> _start = [];
 
         private ArenaCounters _before;
 
@@ -500,7 +500,7 @@ public sealed class TightLevelBoundTests
 
             Node Read()
             {
-                var (level, items) = walk[next++];
+                var (level, items, _) = walk[next++];
                 var node = new Node
                 {
                     Level = level,

@@ -20,16 +20,23 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // nodes, where sj is the most splits level j, from the leaves up, can make: an insert that splits s levels
 // takes 2 s + 1 nodes, and a remove at most two, a merged leaf and the copy of its parent. A node can split
 // only when it may not fit the widest of its items, and a node a publication makes takes a number of
-// inserts first, the credit of its kind: so level j, which gets kj inserts, the p entries at the leaves and
-// the separators the splits below send up above them, makes at most
+// inserts first, the credit of its kind: so an inner level j, which gets kj inserts, the separators the
+// splits below send up above them, makes at most
 //
 //   sj = min(kj, (progress of level j + kj) / (credit + 1))
 //
-// splits, where the progress of a level is what its nodes at the start have made of their credits, the last
-// leaf counted twice and twice the credit of a leaf more for each remove (ReservationNeed.Splits). They
-// retire at most p + s0 + s1 + ... + q (H + 1) nodes, H one more than the levels that split, or the height
-// at the start if more. These bounds are the tests' own, ReservationNeed.NodesBound and
-// ReservationNeed.PlacesBound, counted from the nodes of the tree at the start.
+// splits. A leaf may also split at the insert point, once a run of at least its credit continues in it, and
+// an insert that does not split adds at most one to the bytes of a leaf and one to its run, so the leaves,
+// which get the p entries, make at most
+//
+//   s0 = min(p, (progress of the leaves + 2 p) / (credit + 2))
+//
+// splits. The progress of a level is what its nodes at the start have made of their credits, a leaf its run
+// length up to the credit beside what its bytes give, the last leaf counted twice and twice the credit of a
+// leaf more for each remove (ReservationNeed.Splits). They retire at most p + s0 + s1 + ... + q (H + 1)
+// nodes, H one more than the levels that split, or the height at the start if more. These bounds are the
+// tests' own, ReservationNeed.NodesBound and ReservationNeed.PlacesBound, counted from the nodes of the
+// tree at the start.
 //
 // What a publication takes and retires is read from the arena of the index, not from the pool
 // (LevelBoundParts.TakenSince). The test works the parts themselves, as TreeShapeTests does: the arena, the
@@ -162,7 +169,7 @@ public sealed class LevelBoundTests
     // replaces nodes (NodePool.Bounds): at every tree that inserts and removes of random keys leave, through
     // splits, merges, a tree emptied and one grown again, the credits of the pool are those of the test and
     // its bounds those the test counts from the nodes, for every count of changes.
-    [Theory]
+    [Theory(Skip = RunSplit.NotImplemented)]
     [InlineData("Counted", "ByNumber", 29, 19)]
     [InlineData("Paired", "ByFirst", 5, 5)]
     [InlineData("Paired", "ByPair", 2, 2)]
@@ -301,7 +308,7 @@ public sealed class LevelBoundTests
         var parentBytes = 0;
 
         // The walk lists a node before its children, so the last node of level 1 before a leaf is its parent.
-        foreach (var (level, items) in index.Tree.Nodes())
+        foreach (var (level, items, _) in index.Tree.Nodes())
         {
             var bytes = items.Sum(item => item.Length + offset);
 

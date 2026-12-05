@@ -38,13 +38,13 @@ internal static class ReservationNeed
     // The bound by levels of the nodes the inserts and the removes given take from the tree whose nodes are
     // given, published in any order: p + 2 (s0 + s1 + ...) + 2 q, where sj is the most splits level j, from
     // the leaves up, can make (Splits).
-    public static long NodesBound(IndexLayout layout, IReadOnlyList<(int Level, int Bytes)> nodes, long inserts, long removes) =>
+    public static long NodesBound(IndexLayout layout, IReadOnlyList<(int Level, int Bytes, int RunLength)> nodes, long inserts, long removes) =>
         inserts + (2 * Splits(layout, nodes, inserts, removes).Sum()) + (2 * removes);
 
     // The bound by levels of the places in the retired list the same publications use: an insert retires
     // the nodes it splits and the one it copies, p + s0 + s1 + ...; a remove at most the nodes of its path
     // and the neighbour of a merge, at a height of at most one more than the levels that split.
-    public static long PlacesBound(IndexLayout layout, IReadOnlyList<(int Level, int Bytes)> nodes, long inserts, long removes)
+    public static long PlacesBound(IndexLayout layout, IReadOnlyList<(int Level, int Bytes, int RunLength)> nodes, long inserts, long removes)
     {
         var splits = Splits(layout, nodes, inserts, removes);
         var height = nodes.Count == 0 ? 0 : nodes.Max(node => node.Level) + 1;
@@ -53,14 +53,14 @@ internal static class ReservationNeed
         return inserts + splits.Sum() + (removes * (reach + 1L));
     }
 
-    // Every live node of the tree of the index, its level and the bytes it holds as a split counts them: the
+    // Every live node of the tree of the index, its level, the bytes it holds as a split counts them — the
     // entries of a leaf with their offsets, the separators of an inner node with their offsets and the child
-    // after each.
-    public static List<(int Level, int Bytes)> NodesOf(SecondaryIndex index)
+    // after each — and the run length of the record of a leaf, 0 for an inner node.
+    public static List<(int Level, int Bytes, int RunLength)> NodesOf(SecondaryIndex index)
     {
         var offset = index.Layout.HasText ? IndexLayout.OffsetBytes : 0;
 
-        return [.. index.Tree.Nodes().Select(node => (node.Level, node.Items.Sum(item => item.Length + offset + (node.Level == 0 ? 0 : IndexLayout.ChildBytes))))];
+        return [.. index.Tree.Nodes().Select(node => (node.Level, node.Items.Sum(item => item.Length + offset + (node.Level == 0 ? 0 : IndexLayout.ChildBytes)), node.RunLength))];
     }
 
     // The levels the inserts given can add to the tree.
@@ -70,13 +70,17 @@ internal static class ReservationNeed
     // The most splits of each level, from the leaves up, while a level can make one. A node can split only
     // when it may not fit the widest of its items; a node a split makes, a leaf of one entry and a new root
     // take some inserts before they can, the credit of their kind (Rule). Each node holds the part of its
-    // credit its inserts have made, its progress; the progress of a level grows by at most one at an insert
-    // that does not split, falls by the credit at a split, and grows by at most twice the credit at a remove
-    // of a leaf: the last leaf counts its progress twice, since a full one that an entry after its end
-    // leaves full may still split, and a remove may make another leaf the last one or merge two. So a level
-    // that gets k inserts makes at most min(k, (progress + k) / (credit + 1)) splits, and sends as many
-    // separators up.
-    private static List<long> Splits(IndexLayout layout, IReadOnlyList<(int Level, int Bytes)> nodes, long inserts, long removes)
+    // credit its inserts have made, its progress; the progress of a level falls by the credit at a split,
+    // and grows by at most twice the credit at a remove of a leaf: the last leaf counts its progress twice,
+    // since a full one that an entry after its end leaves full may still split, and a remove may make
+    // another leaf the last one or merge two. An inner node's progress grows by at most one at an insert
+    // that does not split, so an inner level that gets k inserts makes at most
+    // min(k, (progress + k) / (credit + 1)) splits. A leaf may also split at the insert point when a run of
+    // at least the credit continues in it, a full leaf whose bytes give no more progress: a leaf adds its
+    // run length, up to the credit, to the progress its bytes give, and an insert that does not split adds
+    // at most two, one to its bytes and one to its run. So the leaves make at most
+    // min(k, (progress + 2 k) / (credit + 2)) splits. Each level sends as many separators up as it makes.
+    private static List<long> Splits(IndexLayout layout, IReadOnlyList<(int Level, int Bytes, int RunLength)> nodes, long inserts, long removes)
     {
         var leaf = Rule.ForLeaves(layout);
         var inner = Rule.ForInnerNodes(layout);
@@ -86,14 +90,16 @@ internal static class ReservationNeed
         for (var level = 0; arriving > 0; level++)
         {
             var rule = level == 0 ? leaf : inner;
-            var progress = nodes.Where(node => node.Level == level).Sum(node => (long)rule.ProgressOf(node.Bytes));
+            var progress = nodes.Where(node => node.Level == level).Sum(node => (long)rule.ProgressOf(node.Bytes) + Math.Min(node.RunLength, rule.Credit));
 
             if (level == 0)
             {
                 progress += rule.Credit + (2L * rule.Credit * removes);
             }
 
-            var made = Math.Min(arriving, (progress + arriving) / (rule.Credit + 1));
+            var made = level == 0
+                ? Math.Min(arriving, (progress + (2 * arriving)) / (rule.Credit + 2))
+                : Math.Min(arriving, (progress + arriving) / (rule.Credit + 1));
 
             if (made == 0)
             {

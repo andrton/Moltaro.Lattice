@@ -77,16 +77,16 @@ internal static class IndexReserve
         return Math.Max(0, leastSeparators - items);
     }
 
-    // Every node of the tree, its level and its bytes as a split counts them (ReservationNeed.NodesOf), from
-    // the keys of its items: an entry is its identity, its null bitmap and its parts, a fixed part at its
-    // width, a text a head and a copy of up to TextCopyLimit bytes in the encoding of the database, or a
-    // reference to a longer one; in an index with a text part each item has an offset, and in an inner node
-    // each separator a child after it (IndexLayout).
-    private static List<(int Level, int Bytes)> NodesOf(IndexContents tree, IndexLayout layout)
+    // Every node of the tree, its level, its bytes as a split counts them and the run length of its record
+    // (ReservationNeed.NodesOf), the bytes from the keys of its items: an entry is its identity, its null
+    // bitmap and its parts, a fixed part at its width, a text a head and a copy of up to TextCopyLimit bytes
+    // in the encoding of the database, or a reference to a longer one; in an index with a text part each
+    // item has an offset, and in an inner node each separator a child after it (IndexLayout).
+    public static List<(int Level, int Bytes, int RunLength)> NodesOf(IndexContents tree, IndexLayout layout)
     {
         var offset = layout.HasText ? IndexLayout.OffsetBytes : 0;
 
-        return [.. tree.NodeKeys.Select(node => (node.Level, node.Keys.Sum(key => EntryBytes(layout, key) + offset + (node.Level == 0 ? 0 : IndexLayout.ChildBytes))))];
+        return [.. tree.NodeKeys.Select(node => (node.Level, node.Keys.Sum(key => EntryBytes(layout, key) + offset + (node.Level == 0 ? 0 : IndexLayout.ChildBytes)), node.RunLength))];
     }
 
     private static int EntryBytes(IndexLayout layout, object?[] key)

@@ -405,10 +405,11 @@ internal sealed class OrderedTree
 
     // For the tests of the engine (EngineDatabase.IndexNodes): every live node, in the order of a walk
     // from the root, a node before its children and the children of an inner node in their order, with
-    // its level and a copy of each of its entries or separators. Under the lock of the writes.
-    public List<(int Level, List<byte[]> Items)> Nodes()
+    // its level, a copy of each of its entries or separators, and the run length of its record, 0 for an
+    // inner node (IndexNode.RunLength). Under the lock of the writes.
+    public List<(int Level, List<byte[]> Items, int RunLength)> Nodes()
     {
-        var nodes = new List<(int Level, List<byte[]> Items)>();
+        var nodes = new List<(int Level, List<byte[]> Items, int RunLength)>();
 
         if (_root != 0)
         {
@@ -418,7 +419,7 @@ internal sealed class OrderedTree
         return nodes;
     }
 
-    private void Walk(ArenaAddress address, List<(int Level, List<byte[]> Items)> nodes)
+    private void Walk(ArenaAddress address, List<(int Level, List<byte[]> Items, int RunLength)> nodes)
     {
         var node = NodeAt(address);
         var items = new List<byte[]>(node.Count);
@@ -428,7 +429,7 @@ internal sealed class OrderedTree
             items.Add(node.EntryAt(place).ToArray());
         }
 
-        nodes.Add((node.Level, items));
+        nodes.Add((node.Level, items, node.RunLength));
 
         if (!node.IsLeaf)
         {
