@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Measurements.Footprint;
 //   the rest of the segments, the slack of the size classes and the free regions, is UnusedCapacity;
 // - managed, when a managed figure is given: the arrays the budget charges, each sized by its length,
 //   by the exact name of their owner (ComponentOf): those of the text table as TextTables, of the
-//   primary index as Indexes, the others as ControlAndGateMetadata.
+//   primary index and the secondary indexes as Indexes, the others as ControlAndGateMetadata.
 internal static class EngineFootprint
 {
     // The component that a managed array of the engine is counted in, by the exact name of its owner in
@@ -27,7 +27,7 @@ internal static class EngineFootprint
     public static FootprintComponentEnum ComponentOf(string owner) => owner switch
     {
         "TextTable" => FootprintComponentEnum.TextTables,
-        "PrimaryIndex" => FootprintComponentEnum.Indexes,
+        "PrimaryIndex" or "SecondaryIndex" or "OrderedTree" => FootprintComponentEnum.Indexes,
         "Arena" or "RootTable" or "ChangePublisher" or "RetiredQueue" or "RetiredMemory" or "CollectionTails" or "ChargedSet"
             or "HeldBudgetBacking" or "ReceivedChanges" or "BlockImport" or "TransferBuffer" or "RootFramer" or "FrameConnection"
             or "MessageAssembler"

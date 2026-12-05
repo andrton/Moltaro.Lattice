@@ -472,8 +472,11 @@ S25F when he resumes the work.
 - **The scenario `standing-reserve`?** In S25FR: F7.
 - **The two arrays of the widest entry that each secondary index keeps,
   `SecondaryIndex._entry` and, since S25F, `OrderedTree._separator`, uncharged?** A fix
-  of the accuracy of the budget, not a refactoring, as Q74 was: they are charged when the
-  index opens, in a pull request of its own after the small fixes after S25F.
+  of the accuracy of the budget, not a refactoring, as Q74 was, made in a pull request of
+  its own after the small fixes after S25F: both are charged when the index opens and
+  reported under their owners, twice the bytes of an array of the widest entry for each
+  index — 80 bytes for an index of one Int64, about 32 KiB for the widest entry a node
+  holds.
 
 ## Order
 

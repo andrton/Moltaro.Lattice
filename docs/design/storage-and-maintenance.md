@@ -261,6 +261,10 @@ a test has an unlimited one.
 - *The root image of an ordinary write*: one workspace of the arena, charged at its size
   and grown under the writes lock when a wider root is written. A write whose image fits
   allocates none.
+- *The scratch of each secondary index*: two arrays of its widest entry, the entry a write
+  builds and the separator of a split, charged when the index opens and kept while it is
+  open. Their length follows the schema, up to the widest entry a node holds, so no fixed
+  part of the headroom covers them.
 - *A write unit*: an ordinary write, a batch, a child transaction, a write a child forwards
   and the request it arrives as on the master. Every unit reserves one estimate by one
   rule: `BatchInputCharge.PerUnitBytes` (2,048 bytes) once, the base of the unit;

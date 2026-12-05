@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Values;
 
@@ -70,7 +71,8 @@ internal sealed class OrderedTree
     private bool _rightmost;
 
     // The separator a split at the insert point writes when it is not the first entry of the right part as
-    // it is (SeparatorOf), of the widest entry's bytes; made once, so that a split allocates nothing.
+    // it is (SeparatorOf), of the widest entry's bytes; made once and charged to the budget when the index
+    // opens, so that a split allocates nothing.
     private readonly byte[] _separator;
 
     // The nodes one publication replaced, retired after its store.
@@ -87,8 +89,11 @@ internal sealed class OrderedTree
         _arena = arena;
         _retired = retired;
         _pool = new NodePool(layout, arena, retired);
-        _separator = new byte[layout.WidestEntryBytes];
+        _separator = arena.Budget.Allocate<byte>(layout.WidestEntryBytes);
     }
+
+    // Adds the array of the separator, which the budget charges.
+    public void ReportHeld(List<HeldArray> held) => held.Add(new HeldArray(nameof(OrderedTree), typeof(byte), _separator.Length));
 
     // How many nodes the pool of the tree holds reserved, prepared blocks no reader reaches (NodePool.Count).
     public int ReservedNodes => _pool.Count;

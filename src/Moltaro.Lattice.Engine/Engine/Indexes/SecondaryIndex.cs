@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -50,7 +51,8 @@ namespace Moltaro.Lattice.Engine.Indexes;
 //
 // Memory. The nodes are blocks of the arena, counted in its live, prepared and retired bytes and so in
 // the budget of the instance. The close frees them with the arena. An entry of a write is made in
-// scratch of the writer that the index holds, of the widest entry, allocated when the database opens.
+// scratch of the writer that the index holds, of the widest entry, charged to the budget and allocated
+// when the database opens, as the separator of a split is in the tree (ReportHeld).
 // Readers take no lock; only the holder of the lock of the writes calls the members of a write.
 internal sealed class SecondaryIndex
 {
@@ -69,7 +71,7 @@ internal sealed class SecondaryIndex
         _roots = roots;
         _arena = arena;
         _order = order;
-        _entry = new byte[layout.WidestEntryBytes];
+        _entry = arena.Budget.Allocate<byte>(layout.WidestEntryBytes);
         Layout = layout;
         Tree = tree;
         IsUnique = definition.IsUnique;
@@ -89,6 +91,14 @@ internal sealed class SecondaryIndex
 
     // The order of its entries, by which a walk tells where it ends (IndexWalk).
     public IndexOrder Order => _order;
+
+    // Adds the two arrays of the widest entry that the budget charges for the index: the entry of a write
+    // and the separator of its tree.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        held.Add(new HeldArray(nameof(SecondaryIndex), typeof(byte), _entry.Length));
+        Tree.ReportHeld(held);
+    }
 
     // The index of the declaration for the entity type whose roots have the layout given, empty and so
     // without a node, its nodes in the arena given, its replaced nodes retired into the list given; when
