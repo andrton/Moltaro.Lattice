@@ -210,7 +210,7 @@ internal sealed class NodePool
     {
         try
         {
-            while (_count < _reserve && TryAllocate(reclaimCollectionSlots: false))
+            while (_count < _reserve && TryAllocate(required: false))
             {
             }
         }
@@ -366,6 +366,22 @@ internal sealed class NodePool
     // growth bounds the levels as well, but grows with the inserts.
     public static int MostLevels(int height, int inserts) => Math.Max(height, 1) + 1 + BitOperations.Log2((uint)inserts);
 
+    // The most levels any tree reaches, whatever waits: a tree reaches H levels only after at least
+    // (c + 1)^(H - 2) entries were inserted into it, c the credit of an inner node, since an inner node is never
+    // merged and splits only after c + 1 separators arrived. The credit is 1 at least, since an inner node holds
+    // four of its widest separators, and fewer than 2^64 entries are ever inserted into one index, so
+    // H <= 2 + 64. The reserve for one delete counts the places of a remove at it (Headroom.DeleteReserveBytes).
+    public const int MostLevelsOfAnyTree = 66;
+
+    // What one remove takes, which Bounds counts for every remove and the reserve for one delete for each index
+    // of the delete (Headroom): at most two nodes, a merged leaf and the copy of its parent, since every other
+    // node of its path changes only one child address, in place; and at most as many places in the retired list
+    // as the levels of the tree it reaches and one more, the nodes of its path and the neighbour of a merge
+    // (docs/design/ordered-index.md, "The reservation").
+    public const int NodesOfOneRemove = 2;
+
+    public static long PlacesOfOneRemove(long levels) => levels + 1;
+
     // The bounds by levels (docs/design/ordered-index.md, "The reservation") of the inserts and the removes
     // given from a tree whose levels have the progress given, the leaves first, one for each level of its
     // height, and whose leaves and inner nodes have the credits given. A level of credit c that gets k inserts
@@ -410,8 +426,9 @@ internal sealed class NodePool
         }
 
         var reach = inserts == 0 ? height : Math.Max(height, splitting + 1);
+        var placesOfRemove = PlacesOfOneRemove(reach);
 
-        return (inserts + (2 * splits) + (2 * removes), inserts + splits + (removes * (reach + 1L)));
+        return (inserts + (2 * splits) + (NodesOfOneRemove * removes), inserts + splits + (removes * placesOfRemove));
     }
 
     // The progress of a node of the level and the used bytes given (docs/design/ordered-index.md, "The
@@ -625,9 +642,9 @@ internal sealed class NodePool
     // loops of a reservation and of a top-up, so that a node refilled costs the calls of the arena and no call
     // of its own (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryAllocate(bool reclaimCollectionSlots = true)
+    private bool TryAllocate(bool required = true)
     {
-        if (!_arena.TryAllocatePrepared(_layout.PayloadBytes, BlockKindEnum.IndexNode, default, out var node, reclaimCollectionSlots))
+        if (!_arena.TryAllocatePrepared(_layout.PayloadBytes, BlockKindEnum.IndexNode, default, out var node, required))
         {
             return false;
         }

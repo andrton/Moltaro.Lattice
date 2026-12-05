@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Maintenance;
+using Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;

@@ -4,7 +4,7 @@ using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 internal static class ProtectedExport
 {

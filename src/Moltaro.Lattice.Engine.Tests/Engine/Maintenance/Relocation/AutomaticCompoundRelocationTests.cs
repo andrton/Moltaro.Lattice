@@ -12,7 +12,7 @@ using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // The budget covers old physical copies regardless of the shape at the next
 // source. Every vacancy and source here comes from application commits.

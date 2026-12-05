@@ -7,10 +7,10 @@ using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.Engine.Tests.Engine.Protection.SegmentEvacuationTests;
+using static Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation.SegmentEvacuationTests;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation;
 
 // Each epoch that acquired an old chunk address independently keeps the
 // source segment alive until that epoch ends (arena-protocol.md).

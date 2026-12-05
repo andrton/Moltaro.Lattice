@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
@@ -50,7 +51,7 @@ internal sealed class RetiredMemory
     private readonly Action<int, int, int>? _beforePublishedTrim;
 
     // In the order they were retired, and so in the order of their epochs.
-    private readonly RetiredQueue _items = new();
+    private readonly RetiredQueue<RetiredItem> _items = new();
 
     // Only the FIFO head can be partial. A safe head stays safe across yields,
     // even when later publications enqueue younger items.
@@ -91,7 +92,7 @@ internal sealed class RetiredMemory
     private int _reserved;
 
     // For the tests of the engine: the queue of what was retired and the places reserved in it.
-    internal RetiredQueue Items => _items;
+    internal RetiredQueue<RetiredItem> Items => _items;
 
     internal int ReservedPlaces => _reserved;
 
@@ -295,8 +296,7 @@ internal sealed class RetiredMemory
 
         if (_items.Count == 0)
         {
-            // Nothing waits any more only when no array handed over waits either.
-            if (!Budget.HasAfterReads)
+            if (!WaitsForReads)
             {
                 ForgetLook();
             }
@@ -410,7 +410,7 @@ internal sealed class RetiredMemory
 
         if (_items.Count == 0)
         {
-            _leftBehind = Budget.HasAfterReads;
+            _leftBehind = WaitsForReads;
             return false;
         }
 
@@ -433,7 +433,7 @@ internal sealed class RetiredMemory
             }
         }
 
-        _leftBehind = _items.Count > 0 || Budget.HasAfterReads;
+        _leftBehind = WaitsForReads;
 
         // The list keeps the capacity of its peak, 48 bytes a place, which reads held long can make
         // large: a read held for a second beside a million writes a second leaves a million places.
@@ -444,6 +444,15 @@ internal sealed class RetiredMemory
         // one or two looks' worth, from trimming and growing again: only a peak of 64 looks' worth
         // does, and its growth costs about as much as it retired.
         return CanTrimEmptyQueue();
+    }
+
+    // Whether anything waits for the reads: a retired thing in the queue, or an array handed over to the budget
+    // (see the class). Inlined, as the checks it stands for were, so that a drain makes no call for it (JIT
+    // listing at full optimization).
+    private bool WaitsForReads
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _items.Count != 0 || Budget.HasAfterReads;
     }
 
     private bool CanTrimEmptyQueue() =>
@@ -465,7 +474,7 @@ internal sealed class RetiredMemory
     private void TrimEmptyQueue() => _items.TrimWhenEmpty(_arena.Budget);
 
     // Once the queue is empty and no place is reserved in it: a ring that grew while the reserve for one delete
-    // was open goes back to the length it had before (RetiredQueue.ReturnLentGrowth).
+    // was open goes back to the length it had before (Storage.Budgeting.RetiredQueue.ReturnLentGrowth).
     private void ReturnLentGrowth()
     {
         if (_items.Count == 0 && _reserved == 0)
@@ -483,7 +492,7 @@ internal sealed class RetiredMemory
     {
         TagHandedOver();
 
-        if (_items.Count == 0 && !Budget.HasAfterReads)
+        if (!WaitsForReads)
         {
             return 0;
         }

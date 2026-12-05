@@ -11,7 +11,7 @@ using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation;
 
 // A large live block can keep an otherwise empty segment active even though
 // its region does not qualify for ordinary compaction (allocation-and-compaction.md).

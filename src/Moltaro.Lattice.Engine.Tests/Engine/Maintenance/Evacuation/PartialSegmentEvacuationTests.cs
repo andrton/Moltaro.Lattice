@@ -2,10 +2,10 @@ using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using static Moltaro.Lattice.Engine.Tests.Engine.Protection.SegmentEvacuationTests;
+using static Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation.SegmentEvacuationTests;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation;
 
 // Reclaiming a segment can take successive moves when external space becomes
 // available between them (allocation-and-compaction.md).

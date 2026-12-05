@@ -19,7 +19,7 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // The current holder owns its immediate children. An older view can still reach
 // their previous addresses until its epoch ends (docs/design/arena-protocol.md).

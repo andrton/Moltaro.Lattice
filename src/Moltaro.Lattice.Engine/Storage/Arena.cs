@@ -274,7 +274,7 @@ internal sealed unsafe class Arena : IDisposable
     // The block is prepared: no reader can reach it, its whole slot counts in PreparedBytes, and nothing of it
     // in LiveBytes or ClassSlackBytes, until Publish makes it live.
     public bool TryAllocatePrepared(int payloadLength, BlockKindEnum kind, RootHandle root, out ArenaAddress address,
-        bool reclaimCollectionSlots = true)
+        bool required = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -290,12 +290,12 @@ internal sealed unsafe class Arena : IDisposable
         {
             // A node of a delete with the reserve open takes a held block before any region or segment: the bytes
             // part of the reserve counts no segment (Budgeting.MemoryBudget.TryReserveWithinLimit).
-            if (reclaimCollectionSlots && TryTakeHeld(sizeClass, header, out address))
+            if (required && TryTakeHeld(sizeClass, header, out address))
             {
                 return true;
             }
 
-            if (!TryTakeRegion(sizeClass, reclaimCollectionSlots))
+            if (!TryTakeRegion(sizeClass, required))
             {
                 address = default;
 
@@ -305,7 +305,7 @@ internal sealed unsafe class Arena : IDisposable
 
         address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
 
-        if (_heldWaiting != 0 && kind == BlockKindEnum.IndexNode && !TryHoldBesideFirstNode(sizeClass, address, reclaimCollectionSlots))
+        if (_heldWaiting != 0 && kind == BlockKindEnum.IndexNode && !TryHoldBesideFirstNode(sizeClass, address, required))
         {
             address = default;
 
@@ -351,7 +351,7 @@ internal sealed unsafe class Arena : IDisposable
     // the class waits for its first node still. An OutOfMemoryException of the native allocator gives them
     // back too. A delete copies only nodes of a class its indexes use, so a class with no node yet is one no
     // delete needs.
-    private bool TryHoldBesideFirstNode(int sizeClass, ArenaAddress node, bool reclaimCollectionSlots)
+    private bool TryHoldBesideFirstNode(int sizeClass, ArenaAddress node, bool required)
     {
         var held = HeldIndexOf(sizeClass);
 
@@ -368,7 +368,7 @@ internal sealed unsafe class Arena : IDisposable
         {
             while (_held[held].Count < _held[held].Target)
             {
-                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, reclaimCollectionSlots))
+                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, required))
                 {
                     GiveBackFirstNode(ref _held[held], taken, node);
 
@@ -527,7 +527,24 @@ internal sealed unsafe class Arena : IDisposable
         return -1;
     }
 
-    // Under the writes lock: recheck source eligibility and the selected vacancy.
+    // The terms of relocation (docs/design/arena-protocol.md, "Reclamation and relocation"), defined here
+    // once for this class and for Engine.Maintenance.AutomaticMaintenance:
+    // - A coordinate numbers a region across the segments: (segment slot - 1) * regions per segment + region
+    //   index (RelocationCoordinates), so that a cursor of maintenance holds a number, never a reference,
+    //   and its walk stays bounded while the arena changes between turns.
+    // - The extent of a sweep is the number of coordinates below the next unused segment slot when the sweep
+    //   starts (RelocationRegionExtent). It includes the gaps where native segments were returned; a
+    //   coordinate there names no segment.
+    // - A vacancy is a region that may receive the block moved. By the region rule, for the classes below
+    //   SizeClasses.FirstEvacuationClass, it is a region of an earlier segment already assigned to the size
+    //   class of the block, with a block allocated and a free slot (HasRelocationVacancy, HasAssignedVacancy).
+    //   By the segment rule, for the classes from FirstEvacuationClass, it is either such a region or an
+    //   empty region, free and assigned to no class, in another segment in use that holds more live slot
+    //   bytes than the source's, or as many and is lower (HasEvacuationVacancy); PrepareRelocatedCopy assigns
+    //   an empty region to the class when it places the copy.
+    //
+    // Under the writes lock: checks again that the source may still move (RelocationSlots) and
+    // that the selected destination is still a vacancy.
     public bool TryFindRelocationDestination(ArenaAddress source, long destination, out int sizeClass)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -555,8 +572,8 @@ internal sealed unsafe class Arena : IDisposable
             HasRelocationVacancy(SegmentSlotOf(destination), RegionIndexOf(destination), sizeClass);
     }
 
-    // Under the writes lock: numeric coordinates give a bounded view of the current arena.
-    // Their extent includes gaps where native segments were returned.
+    // Under the writes lock: the extent of a sweep, for the arena as it is now (see the terms of
+    // relocation, before TryFindRelocationDestination).
     public long RelocationRegionExtent => (long)(_tally.NextUnusedSegmentSlot - 1) * _regionsPerSegment;
 
     public int RelocationSlotsAt(long coordinate)
@@ -629,6 +646,8 @@ internal sealed unsafe class Arena : IDisposable
         return HasAssignedVacancy(entry.Regions[region], sizeClass);
     }
 
+    // The region is assigned to the size class, with a block allocated and a free slot: a vacancy by the
+    // region rule, given an earlier segment (see the terms of relocation, before TryFindRelocationDestination).
     private static bool HasAssignedVacancy(in ArenaRegion region, int sizeClass) =>
         region.SizeClass == sizeClass && region.Allocated > 0 &&
         region.Allocated < ArenaSegment.RegionSize / SizeClasses.SizeOf(sizeClass);
@@ -1168,7 +1187,7 @@ internal sealed unsafe class Arena : IDisposable
     // region of a reserved segment, else the first region of a new segment. False when none of them
     // is there, a new segment would exceed the memory limit, and no ready collection capacity
     // can make the allocation fit. Only the hard limit can reclaim such capacity.
-    private bool TryTakeRegion(int sizeClass, bool reclaimCollectionSlots)
+    private bool TryTakeRegion(int sizeClass, bool required)
     {
         long regionNumber;
 
@@ -1189,8 +1208,8 @@ internal sealed unsafe class Arena : IDisposable
         {
             // A returned region is now either free, in reserve, or has
             // reduced SegmentCount. A same-class return already made a slot.
-            return reclaimCollectionSlots && _collectionTails?.ReleaseForPressure(sizeClass) == true &&
-                (_regionsWithFreeSlot[sizeClass] != NoRegion || TryTakeRegion(sizeClass, reclaimCollectionSlots: false));
+            return required && _collectionTails?.ReleaseForPressure(sizeClass) == true &&
+                (_regionsWithFreeSlot[sizeClass] != NoRegion || TryTakeRegion(sizeClass, required: false));
         }
 
         AssignRegion(sizeClass, regionNumber);

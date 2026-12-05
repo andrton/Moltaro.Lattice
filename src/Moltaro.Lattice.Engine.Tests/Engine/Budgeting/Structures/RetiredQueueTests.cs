@@ -18,7 +18,7 @@ public sealed class RetiredQueueTests
     public void Items_leave_in_the_order_they_were_retired_across_a_wrap_and_a_growth()
     {
         var budget = new MemoryBudget(1024 * 1024);
-        var queue = new RetiredQueue();
+        var queue = new RetiredQueue<RetiredItem>();
         queue.EnsureRoom(4, budget);
         var next = 0;
         var expected = 0;
@@ -49,7 +49,7 @@ public sealed class RetiredQueueTests
     public void An_item_enqueued_into_the_room_ensured_before_allocates_nothing()
     {
         var budget = new MemoryBudget(1024 * 1024);
-        var queue = new RetiredQueue();
+        var queue = new RetiredQueue<RetiredItem>();
         queue.EnsureRoom(8, budget);
         queue.Enqueue(Item(0));
         _ = queue.Dequeue();
@@ -67,7 +67,7 @@ public sealed class RetiredQueueTests
     public void The_ring_is_charged_by_its_bytes_kept_when_a_growth_is_refused_and_given_back_when_trimmed_empty()
     {
         var budget = new MemoryBudget(1024 * 1024);
-        var queue = new RetiredQueue();
+        var queue = new RetiredQueue<RetiredItem>();
         queue.EnsureRoom(4, budget);
         queue.Enqueue(Item(0));
         queue.Enqueue(Item(1));

@@ -22,7 +22,7 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // Moving an owner repairs only its current owned edges. Old physical copies
 // remain readable but never dispose the children that the current owner adopted.

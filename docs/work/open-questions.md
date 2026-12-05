@@ -99,6 +99,15 @@ in the meantime.
 | **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
 | **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, [S25F](epic-1/sprints/s25f.md), and chose its scope on 5 December 2026: the split rule alone. An ascending run that ends anywhere in the tree leaves full leaves, as the last leaf of the tree already does, and the bound of the reservation of nodes is proven again; PostgreSQL's split after the new item covers none of the fixture's cases, and the study of S25F says which source fits. The estimated saving is about 3.9 MB of the retained total after load, and the same rule keeps an index full when ordinary writes rename its keys in order. The leaves the churn trace splits in the middle stay about half full: the planner measured on 5 December 2026 that this is a one-time step of two segments on the fixture, with no segment granted over four more passes, and the owner chose not to pack them. Whether compaction moves index nodes is decided in [S41](epic-1/sprints/s41.md) beside Q71. The figures are in the [record of S25](epic-1/sprints/s25.md) and the brief of S25F. |
 
+### Q75. A child's connection ended while it sent its own batch, once on the arm64 check
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the arm64 check of a documents-only pull request on `main` at `13386cf5`, at the start of S25R of Epic 1 |
+| **Question** | `ChildBatchChargeTests.A_batch_committed_on_a_child_returns_its_charge_at_the_reply_and_the_child_applies_it_within_its_limit` failed once in Release on the GitHub arm64 runner, under ordinary load. The child's commit of its own batch (`Engine.Tests/Engine/Budgeting/Child/ChildBatchChargeTests.cs:64`) threw `LatticeException` from `Forwarder.ForwardAsync`: the connection of the child to its master ended before the child had sent the whole write. The build and windows checks of the same commit passed, and so did all three when the same documents were checked again on `525de4e2`. The child runs at a memory limit only a little above what it needs to apply the batch. Why did the connection end: did the child's budget refuse something on its connection, did the master close it, or something else? |
+| **Until answered** | The test stays as it is. Each further failure is recorded here with its run. The log of the run is kept outside the repository. |
+| **Decides** | The planner places it. |
+
 ### Q76. Should an entity type have variants?
 
 | | |
