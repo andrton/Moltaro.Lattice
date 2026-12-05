@@ -3,14 +3,20 @@ using Moltaro.Lattice.Storage.Hashing;
 
 namespace Moltaro.Lattice.Storage;
 
-// The writer's spare lookup slots (Q17, allocation-and-compaction.md). A slot
-// is reachable from its old immutable lookup until the safe FIFO walk cools it.
-// Ready slots stay allocated in the arena. A preparation unlinks a slot, and
-// either publishes it as active or puts the same grant back on refusal.
+// The spare lookup slots of the collections, which only the thread that holds the
+// writes lock uses (Q17, docs/decisions/allocation-and-compaction.md;
+// docs/design/storage-and-maintenance.md, "Allocation and fragmentation"). A slot of a replaced lookup stays reachable from
+// that old immutable lookup until the drain of the retirement queue passes it, once
+// no read can reach the old lookup (docs/design/arena-protocol.md, "Deferred
+// reclamation"). Only then is it cooled (Arena.CoolRetiredLookupSlot): it keeps its
+// allocation, and neither a live lookup, ordinary allocation nor relocation reaches it.
+// Ready slots stay allocated in the arena. A preparation borrows a slot, and either
+// publishes it as active or puts the same slot back when the write is refused.
 //
 // One maintenance call considers one owner and gives back at most one slot.
-// The lease never belongs to a published descriptor and all changes to
-// membership, age and native allocation hold Writes.
+// The spare slots one tail holds for a field of a root, called its lease below,
+// never belong to a published descriptor, and all changes to membership, age and
+// native allocation hold Writes.
 //
 // The tails are records in one array, charged to the budget of the arena when
 // it grows (docs/design/storage-and-maintenance.md, "The memory budget"): the

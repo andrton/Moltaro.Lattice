@@ -3,11 +3,21 @@ using Moltaro.Lattice.Storage.Allocation;
 
 namespace Moltaro.Lattice.Engine.Maintenance;
 
-// One node's bounded maintenance. Each admitted turn drains the eligible FIFO
-// prefix before seeking existing capacity for at most one move. The writes lock
-// protects the cursors. A turn keeps only numeric coordinates and the expected
-// owner across unlock, and the mover verifies them against the current blocks
-// (docs/design/arena-protocol.md, "Reclamation and relocation").
+// One node's bounded maintenance (docs/design/arena-protocol.md, "Reclamation and
+// relocation"). Each admitted turn first frees, oldest first, the retired items that
+// no read can still reach, within its reclamation work units ("Deferred
+// reclamation"), and then seeks existing capacity for at most one move.
+//
+// The search walks the arena by coordinate: a region numbered across the segments,
+// (segment slot - 1) * regions per segment + region index (Arena.RelocationCoordinates).
+// A sweep covers the coordinates below its extent, the number of coordinates below
+// the next unused segment slot when the sweep starts. A move goes to a vacancy: a
+// region assigned to the size class of the block with a free slot, in an earlier
+// segment by the region rule, or in a denser segment by the segment rule.
+//
+// The writes lock protects the cursors. Across unlock a turn keeps only coordinates,
+// the source address and its expected owner and kind, never a reference into the
+// arena, and the mover verifies them against the current blocks.
 internal sealed class AutomaticMaintenance(
     Action? beforeTextMigrationPageAllocation = null, Action? beforeRootReclamationAllocation = null)
 {
@@ -31,8 +41,8 @@ internal sealed class AutomaticMaintenance(
     {
         var arena = parts.Arena;
         var segments = arena.Counters.Segments;
-        // Text work gets one chance even when every raw retirement unit
-        // is needed. An idle text table leaves the entire allowance to the FIFO.
+        // Text work gets one unit first, even when the drain of the retirement queue
+        // could use every unit. An idle text table leaves all the units to the drain.
         var textWork = arena.Texts.MaintainBackground(1, beforeTextMigrationPageAllocation, out var deferred);
         var reclaimed = parts.Retired.DrainStep(ReclamationWorkLimit - textWork, beforeRootReclamationAllocation);
         var remaining = ReclamationWorkLimit - textWork - reclaimed;

@@ -527,7 +527,8 @@ internal sealed unsafe class Arena : IDisposable
         return -1;
     }
 
-    // Under the writes lock: recheck source eligibility and the selected vacancy.
+    // Under the writes lock: checks again that the source may still move (RelocationSlots) and
+    // that the selected destination is still a vacancy (HasAssignedVacancy, HasEvacuationVacancy).
     public bool TryFindRelocationDestination(ArenaAddress source, long destination, out int sizeClass)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -555,8 +556,11 @@ internal sealed unsafe class Arena : IDisposable
             HasRelocationVacancy(SegmentSlotOf(destination), RegionIndexOf(destination), sizeClass);
     }
 
-    // Under the writes lock: numeric coordinates give a bounded view of the current arena.
-    // Their extent includes gaps where native segments were returned.
+    // Under the writes lock: the extent of a relocation sweep, the number of coordinates below the
+    // next unused segment slot. A coordinate numbers a region across the segments (RelocationCoordinates),
+    // so that a cursor of maintenance holds a number, never a reference, and the walk stays bounded
+    // while the arena changes between turns. The extent includes the gaps where native segments were
+    // returned; a coordinate there names no segment.
     public long RelocationRegionExtent => (long)(_tally.NextUnusedSegmentSlot - 1) * _regionsPerSegment;
 
     public int RelocationSlotsAt(long coordinate)
@@ -629,6 +633,9 @@ internal sealed unsafe class Arena : IDisposable
         return HasAssignedVacancy(entry.Regions[region], sizeClass);
     }
 
+    // A vacancy: a region already assigned to the size class, with a block allocated and a free slot
+    // (docs/design/arena-protocol.md, "Reclamation and relocation"). The segment rule also takes an
+    // empty region of a denser segment (HasEvacuationVacancy).
     private static bool HasAssignedVacancy(in ArenaRegion region, int sizeClass) =>
         region.SizeClass == sizeClass && region.Allocated > 0 &&
         region.Allocated < ArenaSegment.RegionSize / SizeClasses.SizeOf(sizeClass);
