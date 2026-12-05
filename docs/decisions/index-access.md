@@ -48,6 +48,23 @@ First-milestone capability set:
   can precede indexed reads; the following access retains the dependency in its
   options or request context and revalidates current readiness/history.
 
+**Several values and several indexes, the owner, 5 December 2026.** Two capabilities
+join this set:
+
+- Equality over a set of values ("in") on the leading part of one index, followed where
+  requested by the rest of its key or a range, as one search.
+- The intersection of conditions on several named indexes of one entity type, each
+  condition an equality, a set of values or a range that this set already allows.
+
+Both are evaluated in the engine before an entity is copied. Reads return owned copies,
+so filtering in the application copies every candidate, kept or not; inside the engine
+only the entities returned are copied. The caller still names every index; nothing is
+selected automatically and nothing scans. Every entity returned matches every condition
+in the state it is returned in. The shapes of both ways of access, the order of results,
+Limit and Offset, duplicates and nulls are the contract of
+[S25Q](../work/epic-1/sprints/s25q.md). A partial index, which holds only the entities
+that meet a condition, is not planned (the owner, 5 December 2026).
+
 An index on (Section, Name) supports Section equality plus a Name range. It does not
 give an efficient Name-only lookup: declare another index or explicitly enumerate
 in application code. Do not silently present a whole-index/table scan as a selective
