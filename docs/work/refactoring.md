@@ -429,6 +429,52 @@ listings and the review. What changed in the doing:
   which tests of ten areas use, stands in `Engine.Tests/Engine` beside the other helpers
   the whole project shares.
 
+## Architect's review after S25F, 5 December 2026
+
+A read-only review at `611d2817`, after S25F merged. Line numbers are those of `611d2817`,
+in `src/Moltaro.Lattice.Engine` unless a path says otherwise. The owner stopped the work
+after S25F on 5 December 2026, except small fixes: the small entries are done in the pull
+request of the small fixes after S25F, and the rest wait for a refactoring sprint after
+S25F when he resumes the work.
+
+| # | Place | What is wrong | The simpler form | What must be shown unchanged | Status |
+| --- | --- | --- | --- | --- | --- |
+| F1 | "Lease": `Storage/CollectionTails.cs:17, 68, 118, 318, 366`, `Storage/CollectionTail.cs:4`, `Storage/CollectionSlotOwnership.cs:3`, `Storage/Roots/Edits/RootUpdate.cs:176-177` and the tests of the collection tails. "The writer": about 130 comment lines in 36 files of the engine and the core library, the most in `Engine/Indexes` (`OrderedTree` 17, `SecondaryIndex` 14) and `ReadEpochs` (7); in `docs/design`, `arena-protocol` 14, `ordered-index` 11, `epoch-protection` 10, `milestone-1-engine-contract` 6, and `write-path`, `storage-and-maintenance`, `performance-requirements` | `AGENTS.md` calls the thread that holds the lock of the writes the publishing thread, and the design calls the slots a tail holds spare slots | "The publishing thread", or the prefix "Under the lock of the writes:"; "spare slots" for "lease". "Writer" stays where it names an object (`RootWriter`, `NodeWriter`, "a second active writer"), and the decision records stay as accepted, since `replication-and-hosting.md` says how to read "single writer". Comments, names of tests and documents only; `epoch-protection.html` and `write-path.html` rebuilt if their sources change | The format check | "lease" done (`d5837c17`); "the writer" open, for the refactoring sprint after S25F |
+| F2 | `docs/design/arena-protocol.md:436-442, 749-754` | Two passages describe what the engine no longer does: the image of a root reused through a weak reference, and a withdrawal that gives back the growth of the retirement queue | The image pointed to "Writing a root"; the queue stated as `RetiredQueue` behaves | — | done (`ffcfa096`) |
+| F3 | `Engine/Headroom.cs:91-92`; `Storage/Budgeting/RetiredQueue.cs:73` | The reserve for one delete copies the doubling of `RetiredQueue.EnsureRoom` as two literals | `RetiredQueue<T>.MostGrowthBytes` beside `EnsureRoom`, which `Headroom` uses | The reserve of 32,320 bytes on the reference fixture and 3,544 without a secondary index, the headroom of 73,432 bytes; the delete-reserve, headroom and inventory tests | done (`1c341857`) |
+| F4 | `src/Moltaro.Lattice.Measurements/Scenarios/Indexes/IndexLeavesScenario.cs:196-198, 204-257, 278, 314` | The scenario reads the run length of a node through `ITuple`, so that its source built against the engine before S25F, and reports what the pool holds under the leaf term of before the run lengths from a copy of its own of the bound | The run length read directly; the reservation reported from the engine alone | The printed nodes, the leaf fill, the series of Group.ByName, the need and the bound | done in part (`67619d95`): the run length read directly. The three terms are *refused* while `docs/design/ordered-index.md`, "The reservation", cites the share of the run each waiting insert may add, which only they give |
+| F5 | `src/Moltaro.Lattice.Engine.Tests/Engine/Indexes`: `Splits/SplitTree.cs:19-42`, `Reservation/LevelBoundTests.cs:672-705`, `TightLevelBoundTests.cs:482-531`, and six copies inline in the tests of the shape of a tree, a contradiction, a failed level growth, an uncountable need and the allocation of the level bound | The set-up of one index opened by its parts — two `RootArena`s, a `RetiredMemory`, `SecondaryIndex.Open` and the disposal — is written nine times | One small shared type in `Engine.Tests/Engine/Indexes` for the arenas, the retired list, the index and the disposal; each set-up keeps its own policy of reservation | The number of tests; no assertion changes | open, for the refactoring sprint after S25F |
+| F6 | `Engine/Protection/RetiredMemory.cs:461-471` (`TryTrimEmptyQueue`); the hook `BeforePublishedRetiredTrim` and its throwing cases in `src/Moltaro.Lattice.Engine.Tests/Engine/Protection/PublishedRetirementTrimTests.cs:31-37`; `docs/design/arena-protocol.md:756-763` | A catch for an `OutOfMemoryException` that `RetiredQueue.TrimWhenEmpty` can no longer raise, since it allocates nothing; its only source is a hook of a test whose message speaks of a replacement backing that no longer exists, and the design describes the same allocation | The catch, the hook with its throwing cases and the sentences removed together, as old code goes with its test | The other cases of the trim tests; the format check | taken (S25FR), by the planner on 5 December 2026: the throwing cases go with the code they test, which `AGENTS.md` asks of old code |
+| F7 | `src/Moltaro.Lattice.Measurements`: the scenario `standing-reserve` of S24, with `StandingReserveInventory` and `ManagedPeakWitness` | Its inventory reads 28 private fields of the engine by name and an array of a runtime collection, and no coming run names the scenario | Removed, if the tests of the engine or the memory gate already hold its figures; otherwise given named internal members of inspection, as the tests use since S24BR | Its figures, held elsewhere or by the scenario | taken (S25FR), by the planner on 5 December 2026 |
+
+**Carried from S25R and refused by the review.**
+
+- **`MemoryBudget.TryReserve(bytes, lendsReserve)` public.** The flag is the meaning the
+  queue carries from its two callers, `TryReserveAfterReads` and `EnsureRoom`; a choice
+  between two named members inside `TryGrow` would move the branch and remove nothing,
+  and `MemoryBudget` is internal and in the folder of the queue.
+- **The indexer of the ring returning `ref` for both owners.** The store of the budget
+  writes the epoch of an item in place, and `RetiredMemory` reads an item of about 40
+  bytes without a copy; two indexers would add a member and remove nothing.
+- **The raw link read at `StandingReserveInventory.cs:40`.** Not on its own: the same file
+  reads 28 private fields of the engine by name and an array of a runtime collection, so
+  one link made clean would not make the file clean. What becomes of the scenario is a
+  question to the planner, below.
+
+**The architect's questions, answered by the planner on 5 December 2026.**
+
+- **One separator rule for every split between two keys?** Not now: it changes what the
+  engine writes and how many descents a read makes, so it is not a refactoring. It is
+  [Q82](open-questions.md#q82-one-separator-rule-for-every-split-between-two-keys),
+  decided by a measurement of `index-search` with S25Q.
+- **The catch for a failure that nothing raises any more?** Removed with its test in
+  S25FR: F6.
+- **The scenario `standing-reserve`?** In S25FR: F7.
+- **The two arrays of the widest entry that each secondary index keeps,
+  `SecondaryIndex._entry` and, since S25F, `OrderedTree._separator`, uncharged?** A fix
+  of the accuracy of the budget, not a refactoring, as Q74 was: they are charged when the
+  index opens, in a pull request of its own after the small fixes after S25F.
+
 ## Order
 
 Gone through by the planner and the coordinator on 18 November 2026.
