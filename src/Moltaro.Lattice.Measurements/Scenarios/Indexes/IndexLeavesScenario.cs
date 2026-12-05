@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Measurements.Allocation;
@@ -27,13 +26,12 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 //   batch has it reserve them, and the nodes its pool holds then are counted and given back, the standing
 //   reserve taken again. Beside the count, what the written proof gives for the same tree: the lesser bound
 //   the pool holds under the leaf term of before the run lengths over the leaves' bytes alone, the same with
-//   the run lengths the tree holds, and the leaf term that counts them, so that a rise against an engine that
-//   keeps no record of a run splits into its three causes in that order.
+//   the run lengths the tree holds, and the leaf term that counts them, so that what the pool holds splits
+//   into the part of the bytes, that of the runs the tree holds and that of the run each waiting insert may
+//   add, in that order.
 // - On the same database, 20,000 cycles of the write trace, each call awaited before the next: the nodes of
 //   Group.ByName after the load and every 2,500 cycles.
-// Every figure is of a deterministic run. The same source builds against an engine that keeps no record of a
-// run, whose tree reports a node as its level and its items alone; its leaves then count no run length. A
-// run takes about three minutes on the development machine.
+// Every figure is of a deterministic run. A run takes about three minutes on the development machine.
 internal static class IndexLeavesScenario
 {
     public const string Name = "index-leaves";
@@ -267,15 +265,11 @@ internal static class IndexLeavesScenario
         {
             var child = node.Level == 0 ? 0 : IndexLayout.ChildBytes;
 
-            nodes.Add((node.Level, node.Items.Sum(item => item.Length + offset + child), node.Items.Count, RunLengthOf(node)));
+            nodes.Add((node.Level, node.Items.Sum(item => item.Length + offset + child), node.Items.Count, node.RunLength));
         }
 
         return nodes;
     }
-
-    // The run length of a node as the tree reports it, after its level and its items; an engine that keeps no
-    // record of a run reports the two alone, and its nodes count none.
-    private static int RunLengthOf(object node) => node is ITuple { Length: 3 } tuple ? (int)tuple[2]! : 0;
 
     private static int GroupByNameNodes(EngineSide side) =>
         InStep(side, parts => Nodes(parts.Tables.InSchemaOrder.Single(table => table.EntityType.Name == "Group").Indexes.ToArray().Single(index => index.Definition.Name == "ByName")).Count);
