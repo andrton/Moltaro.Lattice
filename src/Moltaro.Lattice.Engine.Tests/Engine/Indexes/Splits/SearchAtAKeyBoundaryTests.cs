@@ -1,6 +1,6 @@
-using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Ordered;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 
@@ -55,7 +55,7 @@ public sealed class SearchAtAKeyBoundaryTests
     {
         var probe = (byte[])entry.Clone();
 
-        MemoryMarshal.Write(probe, edge);
+        IndexLayout.WriteIdentity(probe, edge);
 
         return probe;
     }

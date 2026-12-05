@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Ordered;
@@ -547,8 +546,7 @@ internal sealed class OrderedTree
     // entry, and again from the root at its fence. Every entry of the left part stays below the separator,
     // since its key is lower, and every entry of the right part at or after it. As PostgreSQL truncates the
     // heap TID of a pivot made between two keys to minus infinity (ordered-index.md, "Writes"). A split in
-    // the middle and an append keep the first entry of the second leaf as their separator, so the layouts
-    // they make are those they made before the split at the insert point.
+    // the middle and an append keep the first entry of the second leaf as their separator.
     private ReadOnlySpan<byte> SeparatorOf(ReadOnlySpan<byte> last, ReadOnlySpan<byte> first)
     {
         if (_order.SameKey(last, first))
@@ -559,13 +557,14 @@ internal sealed class OrderedTree
         var separator = _separator.AsSpan(0, first.Length);
 
         first.CopyTo(separator);
-        MemoryMarshal.Write(separator, default(RootHandle));
+        IndexLayout.WriteIdentity(separator, default);
 
         return separator;
     }
 
     // The leaf of the level, changed: published by a copy when it fits a node, otherwise split into two
-    // leaves, the first entry of the second the separator between them (ordered-index.md, "Writes"). For an
+    // leaves, the first entry of the second the separator between them, or for a split at the insert point
+    // the separator SeparatorOf makes (ordered-index.md, "Writes"). For an
     // insert into a leaf that is not the last, recordsInsert: the copy records the insert as its last, and a
     // run one longer when the insert continues the run of the leaf, at the place right after its last insert,
     // up to the threshold of a run; a leaf at that threshold that a continuation does not fit splits at the

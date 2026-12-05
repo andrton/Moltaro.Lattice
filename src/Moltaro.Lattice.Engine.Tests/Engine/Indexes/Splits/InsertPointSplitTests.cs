@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 // A leaf that is not the last and does not fit an insert that continues its run, with a run length of at
 // least the threshold, splits at the insert point (docs/design/ordered-index.md, "Writes"): the first part
 // holds the entries before the insert point and the new entry when they fit a leaf (form A), otherwise the
-// entries before it alone (form B); the second part holds the rest and its first entry is the separator. At
+// entries before it alone (form B); the second part holds the rest, and the separator names its first key. At
 // the end of the leaf that rewrites the leaf whole and the new entry starts a leaf alone. The part with the
 // new entry stores its place there plus 1 and a run length of 0, the other part a cleared record. A shorter
 // run splits the leaf in the middle, as any other insert does. The threshold is the leaf credit of the index,

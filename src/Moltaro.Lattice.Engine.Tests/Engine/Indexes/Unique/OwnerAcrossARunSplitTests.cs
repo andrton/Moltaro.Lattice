@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Unique;
 // descent that finds it across any fence (docs/design/ordered-index.md, "The search by a full key";
 // OwnerAtLeafBoundaryTests): a run that fills a leaf that is not the last and splits it at its end leaves
 // the entry before the fence as the last of the full leaf and the entry after it alone in the new leaf,
-// equal to the separator that names it. Numbered of UniqueSchema, 123 entities in ascending order, Number a
+// whose key the separator names under the edge identity. Numbered of UniqueSchema, 123 entities in ascending order, Number a
 // thousand times the Id minus one, whose entries fill two leaves of 61 and start a third; the last 30 of
 // the first leaf go, and a run of 31 numbers after the 31 left fills it and splits it at its end. Each of
 // the two values beside the fence is taken by its entity alone: an insert of another entity with it and a

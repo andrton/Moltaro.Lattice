@@ -263,8 +263,7 @@ entry, a remove, or a rewrite of an entry at its place.
   ends a leaf where one key's run meets the next key's entries, so without this rule
   every search from the start of such a key would make two descents. On the rented ARM64
   machine that cost 11% to 16% of the reads of the first item of one of 16 keys. A split
-  in the middle and an append keep the first entry, so the layouts they make are
-  unchanged.
+  in the middle and an append keep the first entry of the second leaf as their separator.
 - **Remove.** The leaf is copied without the entry. A leaf left below a quarter of its
   bytes merges with a neighbour under the same parent when both fit three quarters of a
   node, and the parent is copied without the separator between them. A leaf left empty
@@ -349,8 +348,8 @@ What the record tells apart:
   leaves split in the middle, so no chain of leaves of one entry forms, the failure MySQL
   Bug #67718 reports of a full page left as it is when a split falls at its end.
 
-The writer reads the record in the 8 bytes of the header it reads anyway, and the test
-whether a leaf is the last is a walk over the path its descent has just loaded. A split at
+The writer reads the record in the 8 bytes of the header it reads anyway, and its descent
+records whether a leaf is the last as it takes the last child of each node on the way. A split at
 the insert point copies as many bytes as one in the middle; a run inside the tree splits
 about once a leaf instead of once a half leaf. A reader reads nothing new.
 
@@ -794,7 +793,9 @@ protection.
    the upper bound. A search key that gives fewer parts than the index stands before or
    after every entry those parts equal, an edge, which is an identity no root entry has,
    below or above every one; so the order compares the parts the key gives and then the
-   identity, and needs no rule of its own for it. An inclusive lower bound stands before
+   identity. Such a key stands before a separator under the edge below every identity
+   ("Writes", the separator of a split), which only a key of every part meets as equal.
+   An inclusive lower bound stands before
    every entry of its value, an exclusive one after them, and the upper bound the other way
    round. A null is in no range, so a range with no upper end on a part that can be null
    ends before the nulls of that part, at the search key of that null. The walk starts at
