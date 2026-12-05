@@ -8,19 +8,27 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 
-// What the tests of the bound by levels share, LevelBoundTests and TightLevelBoundTests: an entity type of two
-// texts beside those of IndexSchema, the entries of keys that order by a number, as wide as a case chooses,
-// and what the publications of an index took from its arena and retired since a moment.
+// What the tests of the bound by levels share, LevelBoundTests and TightLevelBoundTests: entity types of texts
+// beside those of IndexSchema, the entries of keys that order by a number, as wide as a case chooses, and
+// what the publications of an index took from its arena and retired since a moment.
 internal static class LevelBoundParts
 {
-    // An entity type of two texts, with an index of the first and one of both: the credits of their leaves
-    // are 5 and 2, as those of the users of the reference fixture by login and by region and login.
+    // Paired, an entity type of two texts, with an index of the first and one of both: the credits of their
+    // leaves are 5 and 2, as those of the users of the reference fixture by login and by region and login.
+    // Cased, an entity type of one text compared without case, with an index of it whose leaf credit is 5:
+    // a key in capitals is the same key, so its entry is rewritten at its place.
     public static LatticeSchema Paired { get; } = IndexSchema.With("Utf8", """
         {
           "Id": 30, "Name": "Paired",
           "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }, { "Id": 2, "Name": "First", "Type": "String" }, { "Id": 3, "Name": "Second", "Type": "String" } ],
           "PrimaryKey": [1],
           "Indexes": [ { "Id": 1, "Name": "ByFirst", "Fields": [2] }, { "Id": 2, "Name": "ByPair", "Fields": [2, 3] } ]
+        },
+        {
+          "Id": 31, "Name": "Cased",
+          "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }, { "Id": 2, "Name": "First", "Type": "String", "Comparison": "OrdinalIgnoreCase" } ],
+          "PrimaryKey": [1],
+          "Indexes": [ { "Id": 1, "Name": "ByFirst", "Fields": [2] } ]
         },
         """);
 

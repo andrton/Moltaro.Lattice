@@ -270,6 +270,72 @@ public sealed class TightLevelBoundTests
         batch.Report();
     }
 
+    // ByFirst of Paired, whose leaf credit and threshold of a run are both 5, its widest entry 75 bytes with the
+    // offset, the narrower m 64, a text of 53. A leaf that is not the last holds a widest entry, m, five widest
+    // and m: 578 bytes, room for exactly five widest, its last insert the m at its end, its record cleared
+    // before it. A cycle: five widest continue the run and fill the leaf to 953 bytes, at a run length of 5;
+    // a sixth splits it at its end and starts a leaf alone; an m at the end of the full leaf, whose record that
+    // split cleared, splits it in the middle of its 1,017 bytes after 439, and the heavier half holds a widest
+    // entry, m, five widest and the new m last: the leaf the cycle began with. So every c + 2 inserts make two
+    // leaf splits, as many as the new term of the leaves allows, (progress + 2 k) / (c + 2), at a progress of
+    // the credit of the last leaf alone. Six cycles in one reservation.
+    [Fact(Skip = RunSplit.NotImplemented)]
+    public void Runs_that_split_at_the_end_of_a_leaf_and_in_the_middle_by_turns_take_no_more_than_the_bound_by_levels()
+    {
+        const int Cycles = 6;
+        const int Narrower = 53;
+        using var batch = new Batch("Paired", "ByFirst");
+        var emptied = new List<byte[]>();
+        var widths = new[] { Wide, Narrower, Wide, Wide, Wide, Wide, Wide };
+
+        for (var place = 0; place < widths.Length; place++)
+        {
+            batch.Insert((place + 1) * Batch.Spacing, widths[place]);
+        }
+
+        for (var filler = 8; filler <= 13; filler++)
+        {
+            emptied.Add(batch.Insert(filler * Batch.Spacing, Wide));
+        }
+
+        var high = 14 * Batch.Spacing;
+
+        batch.Insert(high, Wide);
+
+        foreach (var entry in emptied)
+        {
+            batch.Remove(entry);
+        }
+
+        var low = (7 * Batch.Spacing) + (Batch.Spacing / 2);
+
+        batch.Insert(low, Narrower);
+
+        Assert.Equal(578, batch.Root().Children[0].Bytes);
+        Assert.Equal([2, 1], batch.Levels());
+
+        batch.Begin(inserts: Cycles * 7, removes: 0);
+
+        for (var cycle = 0; cycle < Cycles; cycle++)
+        {
+            for (var step = 1; step <= 5; step++)
+            {
+                batch.Insert(low + step, Wide);
+            }
+
+            high = low + ((high - low) / 2);
+            batch.Insert(high, Wide);
+            low += 6;
+            batch.Insert(low, Narrower);
+        }
+
+        var cycleKinds = new[] { SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.AtTheEnd, SplitKindEnum.Middle };
+
+        Assert.Equal(Enumerable.Repeat(cycleKinds, Cycles).SelectMany(kinds => kinds), batch.Kinds);
+        Assert.Equal(2 + (2 * Cycles), batch.Levels()[0]);
+        batch.Report();
+    }
+
     // An insert into the last leaf under the node given, which splits it, and every full node above it.
     private static void SplitOnce(Batch batch, Node node) => batch.InsertInto(Leaves(node)[^1], Wide);
 
@@ -355,10 +421,14 @@ public sealed class TightLevelBoundTests
 
         private IndexLayout Layout => Index.Layout;
 
+        // What each insert of the batch did to its leaf (SplitWatch).
+        public List<SplitKindEnum> Kinds { get; } = [];
+
         // Inserts an entry whose key orders by the number given, of texts as wide as given, and returns it.
         public byte[] Insert(long number, int width)
         {
             var entry = EntryOf(_roots, Index, new RootHandle(1, _identity++), KeyOf(number, width), _random);
+            var watch = SplitWatch.Before(Index, entry);
 
             _numbers[Convert.ToHexString(entry)] = number;
 
@@ -369,6 +439,12 @@ public sealed class TightLevelBoundTests
 
             Index.Tree.Insert(entry);
             _published.Inserts += _began ? 1 : 0;
+
+            if (_began)
+            {
+                Kinds.Add(watch.After(Index, entry));
+            }
+
             AfterChange();
 
             return entry;
