@@ -135,16 +135,16 @@ in the meantime.
 | **Until answered** | The criterion stands as written. The planner judges a line that falls or rises by it, with its reason per line, as S25F's were judged. |
 | **Decides** | The planner, with the harness items of [S41](epic-1/sprints/s41.md). |
 
+## Answered
+
 ### Q81. A child's charge at rest 224 bytes lower after it resumed, once on the windows check
 
 | | |
 | --- | --- |
 | **Found** | 5 December 2026, the windows check of the pull request of Epic 1, sprint S25F, at `43a0fa33` |
 | **Question** | `ChildReusableCapacityTests.A_ready_child_resumes_after_maintenance_makes_its_required_capacity_available(limit: RootSlots, returnsSegment: False)` failed once in Release on the GitHub windows runner, under ordinary load. After the child resumed, `HeldInventory.ExpectAtRest` found 4,905,008 bytes charged, where the test expects the 4,905,232 charged before the pause: 224 bytes less. Both states held the identity of a state at rest, the inventory plus the headroom equal to the charge. The same engine code passed the windows check one commit earlier, and build and arm64 passed at both commits. What does the child hold before its pause that it no longer holds after it resumes? Is the test's equality the rule, or may that part change at rest? |
-| **Until answered** | Nothing changes; the checks of the pull request were run again. |
-| **Decides** | The planner, with the coordinator of the next sprint that touches the budget of a child. |
-
-## Answered
+| **Answer** | The coordinator, 5 December 2026, with the cause proven against a fixed seed; the planner approved the fix. The premise of the test was wrong, and the engine behaved as designed. S25F did not cause it: `main` before the sprint failed the same way, 3 of 247 runs on the workstation. A child draws the seed of its hashes at every open. For some seeds, 8 of 480 tried, its load grows the overflow pages of its primary index, and the array of pages they replace waits for the reads in the store of the budget. Background maintenance is off in the test, and no later publication ran a look of the retirement, so the array still waited at the first inventory at rest. A look while the child resumed released it and let the empty store go. The 224 B were that array, an `OverflowPage[1]`, and the store's ring of four places. A case with such a seed failed every time. Once, in about 170 runs, the one key more that the child applies grew the overflow pages itself, and the second inventory was 4,416 B higher. |
+| **What the code does** | The test drains the child's retirement before each inventory at rest. Its case of root slots compares the charge without the arrays of the primary index, which one key more may grow, and every other charge to the byte. A case with a seed whose load grows the overflow pages is in the test; it failed before the fix and passes after it, and 200 runs of the test passed. |
 
 ### Q72. Index leaves left half full by interleaved ascending runs and by churn
 

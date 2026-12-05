@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Capacity;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -17,7 +18,8 @@ public sealed class ChildReusableCapacityTests
 {
     // The seed of the child's hashes is drawn at its open, unless a case gives one. The seed given makes the
     // child's load grow the overflow pages of its primary index, so that the array they replace waits for the
-    // reads when the child comes to rest.
+    // reads when the child comes to rest. Background maintenance is off, so each inventory at rest is taken
+    // after a drain of the retirement: it then holds no array that waits for the reads.
     [Theory]
     [InlineData(LatticeLimitEnum.Memory, false, null)]
     [InlineData(LatticeLimitEnum.RootSlots, false, null)]
@@ -72,6 +74,7 @@ public sealed class ChildReusableCapacityTests
             return default;
         });
         var initial = child.Position;
+        child.DrainRetired();
         var before = ExpectAtRest(child, allocator);
         var grantCount = allocator.Obtained;
         var returnedCount = allocator.Returned;
@@ -122,11 +125,15 @@ public sealed class ChildReusableCapacityTests
         Assert.Equal(slots ? null : 64_000, local.Get(key)?.Data?.Length);
         Assert.Equal(grantCount + (returnsSegment ? 1 : 0), allocator.Obtained);
         Assert.Equal(returnedCount + (returnsSegment ? 1 : 0), allocator.Returned);
+        child.DrainRetired();
         var resumed = ExpectAtRest(child, allocator);
         Assert.Equal(NativeBytes(before), NativeBytes(resumed));
         if (slots)
         {
-            Assert.Equal(before.Charged, resumed.Charged);
+            // The one key more may grow the child's primary index by an overflow page, as the seed of its hashes
+            // places the keys, which it may do: the arrays of that index are left out, and every other charge is
+            // the one before the pause, to the byte.
+            Assert.Equal(before.Charged - PrimaryIndexBytes(before), resumed.Charged - PrimaryIndexBytes(resumed));
         }
 
         _ = await MaintenanceStep.RunAfterAdmissionAsync(child, parts =>
@@ -140,4 +147,7 @@ public sealed class ChildReusableCapacityTests
         });
         OwnershipAudit.Expect(child);
     }
+
+    private static long PrimaryIndexBytes(HeldMemory held) =>
+        held.Arrays.Where(array => array.Owner == nameof(PrimaryIndex)).Sum(ArrayBytes);
 }
