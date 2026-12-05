@@ -29,7 +29,8 @@ internal static class EngineFootprint
         "TextTable" => FootprintComponentEnum.TextTables,
         "PrimaryIndex" => FootprintComponentEnum.Indexes,
         "Arena" or "RootTable" or "ChangePublisher" or "RetiredQueue" or "RetiredMemory" or "CollectionTails" or "ChargedSet"
-            or "HeldBudgetBacking" or "ReceivedChanges" or "BlockImport" or "TransferBuffer" or "FrameConnection" or "MessageAssembler"
+            or "HeldBudgetBacking" or "ReceivedChanges" or "BlockImport" or "TransferBuffer" or "RootFramer" or "FrameConnection"
+            or "MessageAssembler"
             => FootprintComponentEnum.ControlAndGateMetadata,
         _ => throw new InvalidOperationException($"The engine charges arrays to the owner {owner}, which the footprint does not know."),
     };
