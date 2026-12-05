@@ -6,20 +6,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 // What an insert did to the leaf it went into, for the tests of the split at the insert point
 // (docs/design/ordered-index.md, "Writes"), told from one descent before the insert and one after it
 // (OrderedTree.Seek), with nothing of the nodes kept. Before: the place p the entry takes in its leaf, the
-// count n of the leaf, the bytes of the entries before p and of the leaf with the new entry, offsets
-// included, and whether the leaf is the last. After: the count of the leaf that holds the entry, and its
-// place there. A leaf that fits the entry is copied (None). Otherwise:
-// - at the end of the full last leaf, the entry alone in a leaf of its own (Appended);
-// - at p == n of another leaf, the entry alone in a leaf of its own as well, the leaf rewritten whole
-//   (AtTheEnd), which a split in the middle never leaves, since its second half holds the entries that
-//   pass the middle;
-// - the entry last of a first part of the entries before p and itself (FormA), or first of a second part
-//   with more entries after it, the first part the entries before p alone (FormB), when that first part
-//   holds more than half the bytes of the edited leaf: a split in the middle leaves its first half half
-//   of them or less (OrderedTree.SplitOf), so a first part of the same entries means the insert point;
-// - any other split is in the middle (Middle).
-// For the tests that work the parts of an index themselves, in one thread, between two publications.
-internal readonly record struct SplitWatch(int Count, int Place, int BytesBefore, int Edited, bool IsLast)
+// count n of the leaf, the bytes of the leaf with the new entry, offsets included, whether the leaf is the
+// last, and where a split in the middle of the edited leaf falls: the entries of its first half, counted by
+// the rule of OrderedTree.SplitOf from the bytes of the entries. After: the count of the leaf that holds
+// the entry, and its place there, from which the entries of the first part of the split follow: that count
+// when the entry kept its place p, in the first part, otherwise p less its place in the second part. A leaf
+// that fits the entry is copied (None). Otherwise:
+// - a first part of exactly the entries a split in the middle gives is that split (Middle);
+// - at p == n, the entry alone in a leaf of its own: at the end of the full last leaf (Appended), or of
+//   another leaf, rewritten whole (AtTheEnd);
+// - a first part that ends with the new entry (FormA), or a second part that begins with it (FormB).
+// A split that is none of these is neither in the middle nor at the insert point, and fails the test that
+// watches it with InvalidOperationException. For the tests that work the parts of an index themselves, in
+// one thread, between two publications.
+internal readonly record struct SplitWatch(int Count, int Place, int Edited, bool IsLast, int MiddleSplit)
 {
     public static SplitWatch Before(SecondaryIndex index, ReadOnlySpan<byte> entry)
     {
@@ -28,18 +28,13 @@ internal readonly record struct SplitWatch(int Count, int Place, int BytesBefore
 
         if (found.IsEmpty)
         {
-            return new SplitWatch(0, 0, 0, entry.Length + offset, IsLast: true);
+            return new SplitWatch(0, 0, entry.Length + offset, IsLast: true, MiddleSplit: 1);
         }
 
         var leaf = found.Leaf;
-        var before = 0;
+        var edited = leaf.UsedBytes + entry.Length + offset;
 
-        for (var place = 0; place < found.Place; place++)
-        {
-            before += leaf.EntryAt(place).Length + offset;
-        }
-
-        return new SplitWatch(leaf.Count, found.Place, before, leaf.UsedBytes + entry.Length + offset, !found.HasFence);
+        return new SplitWatch(leaf.Count, found.Place, edited, !found.HasFence, MiddleSplitOf(leaf, found.Place, entry.Length, offset, edited));
     }
 
     // Once the entry is inserted: what the insert did.
@@ -51,30 +46,68 @@ internal readonly record struct SplitWatch(int Count, int Place, int BytesBefore
         }
 
         var found = index.Tree.Seek(entry, SeekSideEnum.AtOrAfter);
-        var count = found.Leaf.Count;
-        var half = Edited / 2;
-        var entryBytes = entry.Length + OffsetOf(index);
+        var split = found.Place == Place ? found.Leaf.Count : Place - found.Place;
 
-        if (Place == Count && count == 1)
+        if (split == MiddleSplit)
+        {
+            return SplitKindEnum.Middle;
+        }
+
+        if (Place == Count && split == Count)
         {
             return IsLast ? SplitKindEnum.Appended : SplitKindEnum.AtTheEnd;
         }
 
-        if (Place < Count && found.Place == count - 1 && count == Place + 1 && BytesBefore + entryBytes > half)
+        if (split == Place + 1)
         {
             return SplitKindEnum.FormA;
         }
 
-        if (Place < Count && found.Place == 0 && count == Count - Place + 1 && BytesBefore > half)
+        if (split == Place)
         {
             return SplitKindEnum.FormB;
         }
 
-        return SplitKindEnum.Middle;
+        throw new InvalidOperationException($"An insert at place {Place} of a leaf of {Count} entries split it after {split} entries, neither in the middle, after {MiddleSplit}, nor at the insert point.");
     }
 
     // Whether the kind is one of the splits at the insert point.
     public static bool AtTheInsertPoint(SplitKindEnum kind) => kind is SplitKindEnum.FormA or SplitKindEnum.FormB or SplitKindEnum.AtTheEnd;
+
+    // The entries of the first half of a split in the middle of the leaf with the new entry at its place, as
+    // OrderedTree.SplitOf counts them: the entries from the first while they take half the bytes of the
+    // edited leaf or less, one entry left for the second half and one taken at least.
+    private static int MiddleSplitOf(IndexNode leaf, int place, int entryBytes, int offset, int edited)
+    {
+        var half = edited / 2;
+        var count = leaf.Count + 1;
+        var bytes = 0;
+        var split = 0;
+
+        while (split < count - 1)
+        {
+            var length = entryBytes;
+
+            if (split < place)
+            {
+                length = leaf.EntryAt(split).Length;
+            }
+            else if (split > place)
+            {
+                length = leaf.EntryAt(split - 1).Length;
+            }
+
+            if (bytes + length + offset > half)
+            {
+                break;
+            }
+
+            bytes += length + offset;
+            split++;
+        }
+
+        return Math.Max(split, 1);
+    }
 
     private static int OffsetOf(SecondaryIndex index) => index.Layout.HasText ? IndexLayout.OffsetBytes : 0;
 }
