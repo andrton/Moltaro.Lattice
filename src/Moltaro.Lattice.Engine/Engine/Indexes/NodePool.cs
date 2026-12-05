@@ -253,7 +253,7 @@ internal sealed class NodePool
         var node = _head;
 
         payload = _arena.Payload(node);
-        _head = Arena.PayloadLink(payload);
+        _head = MemoryMarshal.Read<ArenaAddress>(payload);
         _count--;
         _ledger.Taken++;
         _arena.Publish(node);
@@ -649,7 +649,7 @@ internal sealed class NodePool
             return false;
         }
 
-        Arena.SetPayloadLink(_arena.Payload(node), in _head);
+        MemoryMarshal.Write(_arena.Payload(node), in _head);
         _head = node;
         _count++;
 
@@ -661,7 +661,7 @@ internal sealed class NodePool
     {
         var node = _head;
 
-        _head = Arena.PayloadLink(_arena.Payload(node));
+        _head = MemoryMarshal.Read<ArenaAddress>(_arena.Payload(node));
         _count--;
 
         return node;

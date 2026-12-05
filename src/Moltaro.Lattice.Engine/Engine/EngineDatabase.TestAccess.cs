@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Protection;
@@ -265,7 +266,7 @@ internal sealed partial class EngineDatabase
         {
             var count = 0;
 
-            for (var address = held.Head; !address.IsNull; address = Arena.PayloadLink(parts.Arena.Payload(address)))
+            for (var address = held.Head; !address.IsNull; address = MemoryMarshal.Read<ArenaAddress>(parts.Arena.Payload(address)))
             {
                 count++;
             }

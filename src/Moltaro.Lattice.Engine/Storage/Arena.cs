@@ -434,7 +434,7 @@ internal sealed unsafe class Arena : IDisposable
         var address = blocks.Head;
         var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
 
-        blocks.Head = PayloadLink(Payload(address));
+        blocks.Head = MemoryMarshal.Read<ArenaAddress>(Payload(address));
 
         if (blocks.NodeAllocated && blocks.Count == blocks.Target)
         {
@@ -502,7 +502,7 @@ internal sealed unsafe class Arena : IDisposable
         var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
 
         Header(address) = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(blockSize - BlockHeader.Size) };
-        SetPayloadLink(Payload(address), in blocks.Head);
+        MemoryMarshal.Write(Payload(address), in blocks.Head);
         blocks.Head = address;
         blocks.Count++;
         _tally.HeldBytes += blockSize;
@@ -1026,13 +1026,9 @@ internal sealed unsafe class Arena : IDisposable
         header.Flags = 0;
     }
 
-    // The link of a list threaded through the payloads of its blocks, so that the list takes no managed room:
-    // the address of the next block, in the first bytes of the payload given. The reserved nodes of a pool
-    // (Engine.Indexes.NodePool), the blocks held for one delete (HoldNodeBlocks) and the full cold lookup slots
-    // of a collection tail (CollectionTails) are such lists.
-    internal static ArenaAddress PayloadLink(ReadOnlySpan<byte> payload) => MemoryMarshal.Read<ArenaAddress>(payload);
+    internal ArenaAddress ColdLookupLink(ArenaAddress address) => MemoryMarshal.Read<ArenaAddress>(Payload(address));
 
-    internal static void SetPayloadLink(Span<byte> payload, in ArenaAddress next) => MemoryMarshal.Write(payload, in next);
+    internal void SetColdLookupLink(ArenaAddress address, ArenaAddress next) => MemoryMarshal.Write(Payload(address), in next);
 
     // At the hard limit: a same-class slot is immediately useful. For a
     // different class, the whole region must be returnable. Only its first
