@@ -361,6 +361,48 @@ in S25 ([open questions](open-questions.md)).
 
 The [record of S24BR](epic-1/sprints/s24br.md#closing-measurement) has the figures.
 
+## Architect's review after S25, 5 December 2026
+
+A read-only review of the whole engine at `13386cf5`, which closes stage 5. The
+coordinator checked E1 to E4 against the code, and the planner gave the disposition on
+the same day. Line numbers are those of `13386cf5`, in `src/Moltaro.Lattice.Engine` unless
+a path says otherwise. No entry changes a behavior, a charge or an assertion. Every entry
+is taken into [S25R](epic-1/sprints/s25r.md), which the owner asked on 5 December 2026 to
+start at once, before S25F changes the split rule of the ordered index.
+
+| # | Place | What is wrong | The simpler form | What must be shown unchanged | Status |
+| --- | --- | --- | --- | --- | --- |
+| E1 | `Engine/Headroom.cs:65-115`; `Engine/EngineDatabase.cs:972`, `:986-989`, `:1056-1069` (`HoldDeleteNodeBlocks`); `Engine/Indexes/NodePool.cs:367`, `:383-415` (`MostLevels`, `Bounds`); `Engine/Protection/RetiredQueue.cs:68` | The reserve for one delete copies three rules of other types as literals: the 2 nodes and the reach + 1 places of one remove (`Bounds`), the level bound 66 (`MostLevels` with an inner credit of at least 1), and the doubling of `RetiredQueue.EnsureRoom`. The child case is decided twice and the bytes are computed twice | `NodePool` states the remove once, as named constants that `Bounds` itself uses: the nodes of one remove, its places for a level count, the most levels any tree reaches. `Headroom` and the hold use them; `HoldDeleteNodeBlocks` moves beside `DeleteReserveBytes`; `Build` decides "master" once and computes the bytes once. No type is added | The reserve part 32,320 B and the headroom 73,432 B on the fixture, 3,544 B on `TreeSchema`, six held blocks of 1 KiB; the delete-reserve, headroom and reservation tests and the Debug assertion of the pool. The JIT listings of the callers of `Bounds` (`NodePool.cs:320`, `:499`) and of `OrderedTree` insert and remove: the constants fold as today | taken (S25R) |
+| E2 | `Storage/Budgeting/MemoryBudget.cs:74-84`, `:266-306`, `:320-420`; `Engine/Protection/RetiredQueue.cs`; `Engine/Protection/RetiredMemory.cs:258, 299, 402, 413, 436, 486, 565` | Since S25 the store of replaced arrays repeats the ring of `RetiredQueue`, and `RetiredMemory` asks the two lists separately in seven places | `RetiredQueue<T>` in `Storage/Budgeting` keeps the ring and its charged growth; each owner keeps its policy (below); `RetiredMemory` has one member that says something waits for the reads. The two lists stay separate | A publication enqueues without allocating; the close lets both lists go; the exact charges of the store and the queue in the structure tests; the allocation tests of reads and writes. The JIT listings of the retire on publication, `DrainStep`, `ReleaseHandedOver`, `MemoryBudget.ReleaseAfterReads<T>` from its callers, and `Arena.TryGrowSegmentTable` | taken (S25R) |
+| E3 | `Storage/Arena.cs:277-371`, `:1171-1193`; `Engine/Indexes/NodePool.cs:213`, `:628-630`; raw links at `NodePool.cs:256, 635, 647`, `Arena.cs:437, 505`, `:1022-1024`, `Engine/EngineDatabase.TestAccess.cs:269` | The flag `reclaimCollectionSlots` means "a required allocation, not a top-up of the standing reserve" and since S25 also gates the held blocks; four lists threaded through block payloads read and write their link by raw `MemoryMarshal` calls in six places | The parameter named `required`; one `PayloadLink` / `SetPayloadLink` pair on `Arena` for the four lists | Identical machine code: the JIT listings of `NodePool.TryAllocate` and `TakeNode`, `Arena.TryAllocatePrepared` and `Arena.Free` | taken (S25R) |
+| E4 | `src/Moltaro.Lattice.Engine.Tests/Engine/Protection/`, 44 files | 23 test files of compaction sit beside those of epochs, retirement and close | `Engine.Tests/Engine/Maintenance` with `Evacuation` and `Relocation` sub-folders; `Protection` keeps epochs, retirement and close | The number of tests and of skips | taken (S25R) |
+| E5 | `Engine/Maintenance/AutomaticMaintenance.cs:6-10, 30-99`; `Storage/CollectionTails.cs:6-12`; `Storage/Arena.cs:531-706` | The comments of the compaction code use words defined nowhere: "cools", "lease", "grant", "vacancy", "extent", "numeric coordinates", "eligible FIFO prefix" | Each word defined once or replaced by the term of the design document with its section; no code change | Comments only | taken (S25R) |
+
+**The architect's questions, answered by the planner on 5 December 2026.**
+
+- **Does a repack of underfull leaves run inside a delete?** No. A remove keeps its rule:
+  a leaf merges with its neighbour below a quarter, an inner node is never merged. So the
+  2 nodes and the reach + 1 places of one remove, and the argument behind the 66, stay
+  as they are. S25F changes where a leaf splits; if its proof of the bound changes one of
+  those numbers, it changes in the one place E1 makes. S25F packs no leaves: the owner
+  chose on 5 December 2026 to change only where a leaf splits.
+- **The two lists released after the reads differ in policy: intended?** Yes, and E2
+  keeps the difference. The retirement queue takes an item on almost every publication,
+  so it keeps its ring while the ring is at most 64 looks' worth: an ordinary load then
+  neither trims nor grows it, and a write allocates nothing. It trims only after a peak,
+  and gives back growth that the reserve for one delete lent. The store of the budget
+  takes an array only when a structure changes its size — a directory, a text leaf, the
+  table of segments — which is rare, so it lets its ring go once empty: nothing is
+  charged at rest for nothing, and the next growth of a structure makes room again, a
+  ring of four places beside the array it replaces.
+- **Should the resolution of the coordinator become a type of its own before S26?** No.
+  U1 and U3 stay joined to S27, as set after S17. S26 adds to admission and to the
+  delivery of outcomes, not to the resolution of a refused write. S27 rewrites the list
+  of the writes that wait and the persistence step, the same code U1 cuts, so the split
+  done before S26 would be moved again by S27. If the internal contract of S26, written
+  after its study, needs the states of the resolution, U1 and U3 move to the first step
+  of S26, and the planner says so in its brief.
+
 ## Order
 
 Gone through by the planner and the coordinator on 18 November 2026.

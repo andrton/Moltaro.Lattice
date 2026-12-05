@@ -146,6 +146,7 @@ at xhigh, no breaker.
 - [S24B · Budget accounting by structure](sprints/s24b.md)
 - [S24BR · Refactoring after S24B](sprints/s24br.md)
 - [S25 · Reference fixture, managed reference, the memory gate](sprints/s25.md)
+- [S25R · Refactoring after S25](sprints/s25r.md)
 - [S25L · One lifecycle of the instance](sprints/s25l.md)
 
 ## Stage 6. Durability
