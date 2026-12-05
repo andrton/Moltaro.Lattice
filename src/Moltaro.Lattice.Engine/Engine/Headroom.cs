@@ -1,6 +1,9 @@
 using Moltaro.Lattice.Access.Batches;
+using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine;
@@ -62,36 +65,25 @@ internal static class Headroom
     // slots.
     public static long ReadSlotArrayBytes() => MemoryBudget.ArrayBytes<EpochSlot>(ReadEpochs.HostSlotCount());
 
-    // The most levels a secondary index can have, from which the reserve for one delete counts the places a
-    // delete uses in the queue of what is retired (DeleteReserveBytes). A tree reaches H levels only after at
-    // least (c + 1)^(H - 2) entries were inserted into it, c the credit of an inner node: an inner node is never
-    // merged, and it splits only after c + 1 separators arrived. The credit is 1 at least, since an inner node
-    // holds four of its widest separators (Indexes.NodePool), and fewer than 2^64 entries are ever inserted
-    // into one index, so H <= 2 + 64. On the reference fixture, whose User has three secondary indexes, the
-    // reserve is 32,320 bytes with it; for a schema without a secondary index, 3,544 bytes.
-    public const int IndexLevels = 66;
-
-    // The bytes of the reserve for one delete on a master, none on a child, which admits no write
+    // The bytes of the reserve for one delete, which only a master holds, since a child admits no write
     // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget. Its estimate,
     // that of every write (BatchInputCharge.WriteBytes); and the growth of the queue of what is retired, whose
-    // ring is empty after the drain of the resolution. A delete uses P places there, P = 1 + (IndexLevels + 1)
-    // for each secondary index of its entity type: its root, and the nodes of the path in each index with
-    // the neighbour of a merge, the most the pool of an index reserves for one remove (Indexes.NodePool.Bounds).
-    // The ring grows by doubling, once for each index whose places are reserved, so that at its peak it holds
-    // a ring of at most 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four
-    // places grows once, from none. P is the largest over the entity types of the schema. Nothing else of a
-    // delete is charged: an index node is a block of a segment (Storage.Arena.HoldNodeBlocks).
-    public static long DeleteReserveBytes(LatticeSchema schema, LatticeDatabaseOptions options)
+    // ring is empty after the drain of the resolution. A delete uses P places there, P = 1 + 67 for each
+    // secondary index of its entity type: its root, and in each index the places of one remove at the most
+    // levels any tree reaches (Indexes.NodePool.PlacesOfOneRemove, MostLevelsOfAnyTree). The ring grows by
+    // doubling, once for each index whose places are reserved, so that at its peak it holds a ring of at most
+    // 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four places grows
+    // once, from none. P is the largest over the entity types of the schema. Nothing else of a delete is
+    // charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference fixture, whose
+    // User has three secondary indexes, the reserve is 32,320 bytes; for a schema without a secondary index,
+    // 3,544 bytes.
+    public static long DeleteReserveBytes(LatticeSchema schema)
     {
-        if (options.Role == LatticeRoleEnum.Child)
-        {
-            return 0;
-        }
-
+        var placesOfOneIndex = (int)NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree);
         var places = 1;
         foreach (var entityType in schema.EntityTypes)
         {
-            places = Math.Max(places, 1 + (entityType.Indexes.Count * (IndexLevels + 1)));
+            places = Math.Max(places, 1 + (entityType.Indexes.Count * placesOfOneIndex));
         }
 
         var grown = MemoryBudget.ArrayBytes<RetiredItem>(Math.Max(4, (2 * places) - 2));
@@ -100,9 +92,24 @@ internal static class Headroom
         return BatchInputCharge.WriteBytes(0) + grown + replaced;
     }
 
+    // For the build of a master: the arena holds blocks of the size of the index nodes for one delete
+    // (Storage.Arena.HoldNodeBlocks; docs/design/write-path.md, "The refusal"), for each size as many for each
+    // index of the entity type with the most indexes of that node size as one remove takes from an index
+    // (Indexes.NodePool.NodesOfOneRemove).
+    public static void HoldDeleteNodeBlocks(Arena arena, EntityTables tables)
+    {
+        foreach (var table in tables.InSchemaOrder)
+        {
+            foreach (var size in table.Indexes.ToArray().GroupBy(index => index.Layout.NodeBytes))
+            {
+                arena.HoldNodeBlocks(size.First().Layout.PayloadBytes, NodePool.NodesOfOneRemove * size.Count());
+            }
+        }
+    }
+
     // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
-    // each entity type and each secondary index, plus ChildBytes or ListenerBytes when the options open one,
-    // plus the reserve for one delete on a master (DeleteReserveBytes).
+    // each entity type and each secondary index; plus ChildBytes on a child, and on a master the reserve for
+    // one delete (DeleteReserveBytes) and ListenerBytes when the options open a listener.
     public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
     {
         var types = schema.EntityTypes.Count;
@@ -112,12 +119,14 @@ internal static class Headroom
             indexes += entityType.Indexes.Count;
         }
 
-        var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes + DeleteReserveBytes(schema, options);
+        var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes;
         if (options.Role == LatticeRoleEnum.Child)
         {
-            headroom += ChildBytes;
+            return headroom + ChildBytes;
         }
-        else if (options.ListenUri is not null)
+
+        headroom += DeleteReserveBytes(schema);
+        if (options.ListenUri is not null)
         {
             headroom += ListenerBytes;
         }

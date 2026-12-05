@@ -968,8 +968,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
         // The small fixed bookkeeping of the parts, reserved once, before anything is made for them, with the
-        // bytes of the reserve for one delete on a master.
-        _budget.ReserveHeadroom(Headroom.For(schema, _options), Headroom.DeleteReserveBytes(schema, _options));
+        // bytes of the reserve for one delete on a master; a child, which admits no write, holds none.
+        var deleteReserve = child ? 0 : Headroom.DeleteReserveBytes(schema);
+        _budget.ReserveHeadroom(Headroom.For(schema, _options), deleteReserve);
         var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, writes,
             _testInputs?.MaintenanceTimeProvider, _budget);
 
@@ -985,7 +986,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             if (!child)
             {
-                HoldDeleteNodeBlocks(arena, tables);
+                Headroom.HoldDeleteNodeBlocks(arena, tables);
             }
 
             var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery);
@@ -1050,21 +1051,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // could reach.
             arena.Dispose();
             throw;
-        }
-    }
-
-    // For the build of a master: the arena holds blocks of the size of the index nodes for one delete
-    // (Storage.Arena.HoldNodeBlocks; docs/design/write-path.md, "The refusal"), two for each index of the entity
-    // type with the most indexes of a node size, for each size. Two is the most nodes one remove takes from an
-    // index, its bound by levels (Indexes.NodePool.Bounds).
-    private static void HoldDeleteNodeBlocks(Arena arena, EntityTables tables)
-    {
-        foreach (var table in tables.InSchemaOrder)
-        {
-            foreach (var size in table.Indexes.ToArray().GroupBy(index => index.Layout.NodeBytes))
-            {
-                arena.HoldNodeBlocks(size.First().Layout.PayloadBytes, 2 * size.Count());
-            }
         }
     }
 
