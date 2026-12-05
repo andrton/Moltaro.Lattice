@@ -247,6 +247,12 @@ a test has an unlimited one.
   publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
   publication on a master and the end of the attempt on a child. A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
+  The two buffers of a connection, the bytes it receives and the frames it sends, are
+  charged once, when the connection is made, and never grow: the frames a connection sends
+  at once are at most an Applied and the largest frame, which a child's sender adds before
+  one send, and a sender that collects frames, the delivery of a master and its load, sends
+  what waits before it adds a frame that would not fit. So a full budget never ends a live
+  connection.
   The fixed owner objects of the structures are covered by the headroom; an object for
   each piece of a structure, a leaf or a branch of the text table or a piece of a
   transfer, is not charged by itself, only by its arrays. This is the one rule of

@@ -134,7 +134,7 @@ internal sealed class ChildConnection
             _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
             cursor = start.Cursor;
             _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
-            SchemaTransfer.Add(_connection, _capture.SavedSchema, start.Counts);
+            await SchemaTransfer.AddAsync(_connection, _capture.SavedSchema, start.Counts, finishing).ConfigureAwait(false);
 
             var readiness = await LoadAsync(start, finishing).ConfigureAwait(false);
 
@@ -248,10 +248,10 @@ internal sealed class ChildConnection
 
     // Sends the child every transaction of the tail after its start, as they come, and the replies owed to it
     // (docs/design/milestone-1-engine-contract.md, "A connection on the master"). It collects the frames of
-    // transactions that are there already and sends them together, up to a frame's worth at a time, so that a
-    // small transaction does not cost a send of its own while others wait. At the close of the master, once
-    // nothing is left, it sends Closed, ends its sending side and returns. The wait for more ends with
-    // waitEnds, the sends with the token.
+    // transactions that are there already and sends them together, as many as the buffer of the frames to
+    // send holds (MakeRoomAsync), so that a small transaction does not cost a send of its own while others
+    // wait. At the close of the master, once nothing is left, it sends Closed, ends its sending side and
+    // returns. The wait for more ends with waitEnds, the sends with the token.
     private async Task DeliverAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
         var reader = new DeliveryReader(cursor);
@@ -284,6 +284,7 @@ internal sealed class ChildConnection
 
             if (finishing)
             {
+                await MakeRoomAsync(0, cancellationToken).ConfigureAwait(false);
                 AddClosed();
                 await FlushAsync(cancellationToken).ConfigureAwait(false);
                 _connection.EndSending();
@@ -304,9 +305,9 @@ internal sealed class ChildConnection
     }
 
     // Cuts the transaction of the sequence into Transaction frames, its last one marked, each within one
-    // block of the tail, and sends whenever a frame's worth is waiting. A transaction is appended whole,
-    // but the link to a block it continues in is stored after the end of the block before, so the rest
-    // may be a wait away. The cursor counts the transaction as sent when its last frame is added, before
+    // block of the tail, and sends what waits before a frame that would not fit beside it. A transaction is
+    // appended whole, but the link to a block it continues in is stored after the end of the block before,
+    // so the rest may be a wait away. The cursor counts the transaction as sent when its last frame is added, before
     // that frame is sent: the child may apply and acknowledge it as soon as it is sent, which can be before
     // this task goes on, and an Applied of a transaction whose last frame was not added is refused
     // (Delivery.DeliveryTail.Acknowledge).
@@ -340,16 +341,14 @@ internal sealed class ChildConnection
                 await AddRepliesAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            // Room for the largest frame the rest can give; the block may give less.
+            await MakeRoomAsync((int)Math.Min(remaining, Protocol.MaxDataPayload), cancellationToken).ConfigureAwait(false);
+
             remaining -= AddFrame(reader, remaining);
 
             if (remaining == 0)
             {
                 cursor.Sent = sequence;
-            }
-
-            if (_connection.PendingBytes >= Protocol.MaxFrame)
-            {
-                await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -364,7 +363,7 @@ internal sealed class ChildConnection
         return part.Length;
     }
 
-    // Adds every reply recorded, each whole, and sends whenever a frame's worth is waiting.
+    // Adds every reply recorded, each whole, and sends what waits before a frame that would not fit beside it.
     private async ValueTask AddRepliesAsync(CancellationToken cancellationToken)
     {
         if (_replies.HasReplies && _beforeReplyDrain is { } beforeDrain)
@@ -376,6 +375,7 @@ internal sealed class ChildConnection
         {
             if (reply.Refusal is null && reply.Updates.Count == 0)
             {
+                await MakeRoomAsync(ResultPayloadSize, cancellationToken).ConfigureAwait(false);
                 AddResult(reply);
                 continue;
             }
@@ -383,12 +383,8 @@ internal sealed class ChildConnection
             var body = EncodeReply(reply);
             for (var index = 0; index < body.FrameCount; index++)
             {
+                await MakeRoomAsync(body.Frame(index).Length, cancellationToken).ConfigureAwait(false);
                 _connection.Add(FrameKindEnum.WriteReply, index == body.FrameCount - 1 ? Protocol.EndsABody : 0, reply.CorrelationId, body.Frame(index));
-
-                if (_connection.PendingBytes >= Protocol.MaxFrame)
-                {
-                    await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
-                }
             }
         }
     }
@@ -411,13 +407,27 @@ internal sealed class ChildConnection
         return body;
     }
 
-    // The reply of a write that succeeded, one frame: its announced length and its body.
+    // The payload of the reply of a write that succeeded: its announced length and its body.
+    private const int ResultPayloadSize = sizeof(ulong) + ForwardEncoding.ResultLength;
+
+    // The reply of a write that succeeded, one frame.
     private void AddResult(in RecordedReply reply)
     {
-        Span<byte> payload = stackalloc byte[sizeof(ulong) + ForwardEncoding.ResultLength];
+        Span<byte> payload = stackalloc byte[ResultPayloadSize];
 
         ForwardEncoding.WriteReply(payload, reply.Result);
         _connection.Add(FrameKindEnum.WriteReply, Protocol.EndsABody, reply.CorrelationId, payload);
+    }
+
+    // Sends what is waiting when a frame of the payload length would not fit beside it: the buffer of the
+    // frames to send never grows once the connection is accepted, so a full budget does not end it
+    // (Replication.FrameConnection).
+    private async ValueTask MakeRoomAsync(int payloadLength, CancellationToken cancellationToken)
+    {
+        if (!_connection.Fits(payloadLength))
+        {
+            await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // Sends what is waiting.
