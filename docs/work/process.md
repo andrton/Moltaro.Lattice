@@ -229,9 +229,9 @@ stops and has the plan corrected before the next sprint.
    sent elsewhere: to the refactoring backlog after the check of the fixes, or, for a
    document, to the open questions. An isolated pass after a recurring failure is a
    separate observation. Closure needs a verified explanation or correction, or a
-   disposition accepted under Review; a failure seen only under artificial overload is
-   recorded and placed instead, under [cost against value](#cost-against-value). The next
-   sprint starts, with another implementer.
+   disposition accepted under Review. A test that failed has its cause fixed before the
+   merge, under [cost against value](#cost-against-value). The next sprint starts, with
+   another implementer.
 
 **Small changes during a sprint.** A change that comes up while a sprint is open and is
 small — an answer of the owner that touches a rule, a document, a file of the
@@ -546,11 +546,18 @@ early is worth it, polishing tooling and chasing noise are not.
 - **No new work in an open sprint.** A finding that is not a defect of the sprint's own
   work goes to the [open questions](open-questions.md) or to the brief of a later
   sprint, unless it makes a figure of a gate wrong. A small change during a sprint, as
-  [above](#a-sprint-on-the-full-track) describes, is not new work.
-- **A failure seen only under artificial overload is recorded, not hunted.** A test that
-  fails only when the machine is loaded far beyond ordinary use is recorded with its
-  evidence and a place, and the investigation stops there. A failure on an idle machine
-  or under ordinary load is still closed with its cause.
+  [above](#a-sprint-on-the-full-track) describes, is not new work, and neither is a test
+  that fails (the next rule).
+- **A failing test stops the merge until its cause is fixed.** The owner's rule of
+  5 December 2026. A test that fails, even once and on any check, stops the merge until
+  its cause is found and fixed. Any check counts: a check of a pull request, a suite on a
+  workstation, a loaded machine.
+  - The fix is in the engine, or in the test when its premise is wrong.
+  - A test or a case that reproduces the failure comes first.
+  - The failure is not recorded as an open question and run again until it passes.
+
+  Q73, Q75 and Q81 were such failures. Q73 and Q75 were defects of the engine, Q81 a
+  premise of a test. The rule holds for a test outside the sprint's own work as well.
 - **No study of measurement noise unless a target depends on it.** Bands of a percentile
   across many conditions of the measurement machine are not measured for their own sake.
 - **Effort follows the zone.** Review outside the engine core runs at high, and the
