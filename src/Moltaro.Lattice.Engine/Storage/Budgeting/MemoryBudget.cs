@@ -260,8 +260,8 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // table of segments of the arena, which the part of the headroom that is the reserve does not count.
     public bool TryReserveAfterReadsWithinLimit(int count) => TryReserveAfterReads(count, lendsReserve: false);
 
-    // The store starts at four places and doubles until the arrays fit. Only the writer reads the store, so
-    // the old ring is released at once.
+    // The store starts at four places and doubles until the arrays fit. Only the publishing thread reads the
+    // store, so the old ring is released at once.
     private bool TryReserveAfterReads(int count, bool lendsReserve)
     {
         if (_afterReads.Count + count <= _afterReads.Capacity)

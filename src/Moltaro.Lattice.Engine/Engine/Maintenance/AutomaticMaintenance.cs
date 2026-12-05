@@ -8,12 +8,9 @@ namespace Moltaro.Lattice.Engine.Maintenance;
 // no read can still reach, within its reclamation work units ("Deferred
 // reclamation"), and then seeks existing capacity for at most one move.
 //
-// The search walks the arena by coordinate: a region numbered across the segments,
-// (segment slot - 1) * regions per segment + region index (Arena.RelocationCoordinates).
-// A sweep covers the coordinates below its extent, the number of coordinates below
-// the next unused segment slot when the sweep starts. A move goes to a vacancy: a
-// region assigned to the size class of the block with a free slot, in an earlier
-// segment by the region rule, or in a denser segment by the segment rule.
+// The search walks the arena by coordinate, a sweep covers the coordinates below its
+// extent, and a move goes to a vacancy. Storage.Arena defines the three terms, by the
+// region rule and the segment rule, before Arena.TryFindRelocationDestination.
 //
 // The writes lock protects the cursors. Across unlock a turn keeps only coordinates,
 // the source address and its expected owner and kind, never a reference into the

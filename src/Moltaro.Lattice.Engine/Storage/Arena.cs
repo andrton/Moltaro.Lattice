@@ -527,8 +527,24 @@ internal sealed unsafe class Arena : IDisposable
         return -1;
     }
 
+    // The terms of relocation (docs/design/arena-protocol.md, "Reclamation and relocation"), defined here
+    // once for this class and for Engine.Maintenance.AutomaticMaintenance:
+    // - A coordinate numbers a region across the segments: (segment slot - 1) * regions per segment + region
+    //   index (RelocationCoordinates), so that a cursor of maintenance holds a number, never a reference,
+    //   and its walk stays bounded while the arena changes between turns.
+    // - The extent of a sweep is the number of coordinates below the next unused segment slot when the sweep
+    //   starts (RelocationRegionExtent). It includes the gaps where native segments were returned; a
+    //   coordinate there names no segment.
+    // - A vacancy is a region that may receive the block moved. By the region rule, for the classes below
+    //   SizeClasses.FirstEvacuationClass, it is a region of an earlier segment already assigned to the size
+    //   class of the block, with a block allocated and a free slot (HasRelocationVacancy, HasAssignedVacancy).
+    //   By the segment rule, for the classes from FirstEvacuationClass, it is either such a region or an
+    //   empty region, free and assigned to no class, in another segment in use that holds more live slot
+    //   bytes than the source's, or as many and is lower (HasEvacuationVacancy); PrepareRelocatedCopy assigns
+    //   an empty region to the class when it places the copy.
+    //
     // Under the writes lock: checks again that the source may still move (RelocationSlots) and
-    // that the selected destination is still a vacancy (HasAssignedVacancy, HasEvacuationVacancy).
+    // that the selected destination is still a vacancy.
     public bool TryFindRelocationDestination(ArenaAddress source, long destination, out int sizeClass)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -556,11 +572,8 @@ internal sealed unsafe class Arena : IDisposable
             HasRelocationVacancy(SegmentSlotOf(destination), RegionIndexOf(destination), sizeClass);
     }
 
-    // Under the writes lock: the extent of a relocation sweep, the number of coordinates below the
-    // next unused segment slot. A coordinate numbers a region across the segments (RelocationCoordinates),
-    // so that a cursor of maintenance holds a number, never a reference, and the walk stays bounded
-    // while the arena changes between turns. The extent includes the gaps where native segments were
-    // returned; a coordinate there names no segment.
+    // Under the writes lock: the extent of a sweep, for the arena as it is now (see the terms of
+    // relocation, before TryFindRelocationDestination).
     public long RelocationRegionExtent => (long)(_tally.NextUnusedSegmentSlot - 1) * _regionsPerSegment;
 
     public int RelocationSlotsAt(long coordinate)
@@ -633,9 +646,8 @@ internal sealed unsafe class Arena : IDisposable
         return HasAssignedVacancy(entry.Regions[region], sizeClass);
     }
 
-    // A vacancy: a region already assigned to the size class, with a block allocated and a free slot
-    // (docs/design/arena-protocol.md, "Reclamation and relocation"). The segment rule also takes an
-    // empty region of a denser segment (HasEvacuationVacancy).
+    // The region is assigned to the size class, with a block allocated and a free slot: a vacancy by the
+    // region rule, given an earlier segment (see the terms of relocation, before TryFindRelocationDestination).
     private static bool HasAssignedVacancy(in ArenaRegion region, int sizeClass) =>
         region.SizeClass == sizeClass && region.Allocated > 0 &&
         region.Allocated < ArenaSegment.RegionSize / SizeClasses.SizeOf(sizeClass);

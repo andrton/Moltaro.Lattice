@@ -34,7 +34,9 @@ namespace Moltaro.Lattice.Engine;
 //
 // The headroom of a master also holds the bytes of the reserve for one delete (DeleteReserveBytes), which no
 // structure takes: they are computed from the schema, not measured, and the budget lends them only to the
-// one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve).
+// one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve). The other
+// part of that reserve is not bytes but blocks: the type also makes the arena of a master hold the blocks of
+// the index nodes one delete needs (HoldDeleteNodeBlocks).
 internal static class Headroom
 {
     // The fixed part of every instance beside the slots of the protection of reads. Beside its type and
@@ -68,15 +70,15 @@ internal static class Headroom
     // The bytes of the reserve for one delete, which only a master holds, since a child admits no write
     // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget. Its estimate,
     // that of every write (BatchInputCharge.WriteBytes); and the growth of the queue of what is retired, whose
-    // ring is empty after the drain of the resolution. A delete uses P places there, P = 1 + 67 for each
-    // secondary index of its entity type: its root, and in each index the places of one remove at the most
-    // levels any tree reaches (Indexes.NodePool.PlacesOfOneRemove, MostLevelsOfAnyTree). The ring grows by
-    // doubling, once for each index whose places are reserved, so that at its peak it holds a ring of at most
-    // 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four places grows
-    // once, from none. P is the largest over the entity types of the schema. Nothing else of a delete is
-    // charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference fixture, whose
-    // User has three secondary indexes, the reserve is 32,320 bytes; for a schema without a secondary index,
-    // 3,544 bytes.
+    // ring is empty after the drain of the resolution. A delete uses P places there,
+    // P = 1 + NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree) for each secondary index of its entity
+    // type: its root, and in each index the places of one remove at the most levels any tree reaches. The
+    // ring grows by doubling, once for each index whose places are reserved, so that at its peak it holds a
+    // ring of at most 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four
+    // places grows once, from none. P is the largest over the entity types of the schema. Nothing else of a
+    // delete is charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference
+    // fixture, whose User has three secondary indexes, the reserve is 32,320 bytes; for a schema without a
+    // secondary index, 3,544 bytes.
     public static long DeleteReserveBytes(LatticeSchema schema)
     {
         var placesOfOneIndex = (int)NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree);

@@ -12,7 +12,9 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // grows by doubling (EnsureRoom), keeps its ring while it is empty and gives back a growth the reserve for
 // one delete may have paid: it goes back to the length it had before once it is empty (ReturnLentGrowth),
 // and the reserve is whole again. The store of the budget sizes its own growth (TryGrow) and lets its ring
-// go once it is empty (TrimWhenEmpty).
+// go once it is empty (TrimWhenEmpty). Only the retirement queue uses EnsureRoom, ReturnLentGrowth with the
+// length kept before the reserve opens (_lengthBeforeReserve), Peek and ReportHeld; only the store calls
+// TryGrow itself, which EnsureRoom calls too. Both use the rest, TrimWhenEmpty included.
 internal sealed class RetiredQueue<T>
     where T : struct
 {
