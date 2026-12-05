@@ -15,12 +15,16 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
 public sealed class ChildReusableCapacityTests
 {
+    // The seed of the child's hashes is drawn at its open, unless a case gives one. The seed given makes the
+    // child's load grow the overflow pages of its primary index, so that the array they replace waits for the
+    // reads when the child comes to rest.
     [Theory]
-    [InlineData(LatticeLimitEnum.Memory, false)]
-    [InlineData(LatticeLimitEnum.RootSlots, false)]
-    [InlineData(LatticeLimitEnum.Memory, true)]
+    [InlineData(LatticeLimitEnum.Memory, false, null)]
+    [InlineData(LatticeLimitEnum.RootSlots, false, null)]
+    [InlineData(LatticeLimitEnum.Memory, true, null)]
+    [InlineData(LatticeLimitEnum.RootSlots, false, 16_975_194_365_423_769_395UL)]
     public async Task A_ready_child_resumes_after_maintenance_makes_its_required_capacity_available(
-        LatticeLimitEnum limit, bool returnsSegment)
+        LatticeLimitEnum limit, bool returnsSegment, ulong? childSeed)
     {
         var slots = limit == LatticeLimitEnum.RootSlots;
         var count = slots ? RootSlotBudgetTests.PageSlots - 1 : 1;
@@ -46,6 +50,7 @@ public sealed class ChildReusableCapacityTests
                 Allocator = allocator,
                 Arena = returnsSegment ? new ArenaOptions { MemoryLimit = memory, ReservedSegments = 0 } : null,
                 DisableBackgroundMaintenance = true,
+                IndexSeed = childSeed,
                 RootPageLimit = slots ? 1 : null,
                 ObserveChildPressure = sample => paused.TrySetResult(sample),
             });
