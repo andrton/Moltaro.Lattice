@@ -99,16 +99,25 @@ in the meantime.
 | **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
 | **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, and the next planner writes it. The candidate rules: split at the insert point on an ascending run, as PostgreSQL's `nbtsplitloc.c` does (PostgreSQL License); repack underfull leaves in maintenance; prove the bound of the reservation of nodes again. The estimated saving is about 3.9 MB after load and the 6.7 MB of growth after churn. The figures are in the [record of S25](epic-1/sprints/s25.md). |
 
+### Q74. The payload of the framer of a load is not charged
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the independent review of the fix of Q73, Epic 1, after S25 |
+| **Question** | `RootFramer._payload` (`Replication/Load/RootFramer.cs:29`) is a managed array of `Protocol.MaxDataPayload` bytes, 65,560 B as the budget sizes an array, made for every load a master sends. It is neither charged nor reported. [The memory budget](../design/storage-and-maintenance.md#the-memory-budget) lists the buffers of a load in transfer among the managed structures that are charged. The balance at rest holds, since the array is left out of both the charge and the inventory, but the code and the design document disagree. Is the payload charged and reported like the other buffers of a load, or does the document name it as not charged, with the reason? |
+| **Until answered** | The payload stays uncharged; it lives only while a load is sent. |
+| **Decides** | The planner, with the sprint that next changes the load of a child or the charge of its buffers. |
+
+## Answered
+
 ### Q73. Memory held at rest after a refused forwarded batch, once on the windows check
 
 | | |
 | --- | --- |
 | **Found** | 4 December 2026, the windows check of a documents-only pull request on `main` at `6db077e6`, after S25 of Epic 1 |
 | **Question** | `RootSlotBudgetTests.A_resource_refused_forwarded_batch_names_no_member_and_leaves_values_revisions_and_positions_unchanged(limit: RootSlots)` failed once in Release on the GitHub windows runner, under ordinary load. `HeldInventory.ExpectAtRest` expected 4,965,200 bytes at rest and found 5,030,816, which is 65,616 more: 64 KiB and 80 B. The build and arm64 checks of the same commit passed, and so did all three when S25 merged. What does the engine hold at rest that the inventory does not expect, and when is it released? |
-| **Until answered** | The test stays as it is. Each further failure is recorded here with its run. |
-| **Decides** | The coordinator of the next sprint, as its first item. A failure under ordinary load is closed with its cause ([cost against value](process.md#cost-against-value)). |
-
-## Answered
+| **Answer** | The coordinator, 5 December 2026, with the cause proven against a control; the owner approved the fix. The 65,616 B are the buffer through which the master copies the roots of a child's load: one piece of 64 KiB, 65,560 B, and its list of pieces at capacity 4, 56 B. The master's connection stopped reporting the buffer before it sent LoadEnd, and released its charge only when the send of LoadEnd had completed. A child whose catch-up is empty is Ready as soon as it has LoadEnd, so the inspection of the master right after the child opened could fall between the two. A delay after the send of LoadEnd reproduced it: the RootSlots case failed by exactly 65,616 B, and the Memory case by its grown buffer. It was an order of the engine's report, not memory kept: the charge was right, and the buffer was released a moment later. |
+| **What the code does** | Since the fix on `fix/q73-load-buffer-release`: the master releases the buffer, and stops reporting it, after the last frame of roots is flushed and before LoadEnd is sent (`Engine/Children/ChildConnection.cs`, `LoadAsync`). Against the same delay both cases pass. No test changed. |
 
 ### Q70. A delete refused for memory when the budget is nearly full
 
