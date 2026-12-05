@@ -552,6 +552,14 @@ engineering work; these do not keep the scalar inventory open.
 
 ### Primary-key types and Guid fields
 
+**Composite primary keys, the owner, 5 December 2026.** A primary key may be an ordered
+list of fields, each of a type of the key catalog below — the eight integer types, String
+and Guid — each required and immutable. A key of one field stays as it is. A reference to
+an entity type whose key has several fields carries every part. This replaces the
+sentences of this section and of Q03.4.2 that keep composite primary keys outside v1. The
+schema form, the key value of each way of access, the form of a reference and the
+encodings are the contract of [S25K](../work/epic-1/sprints/s25k.md).
+
 **Accepted on 13 November 2026:** option A. The schema selects the
 non-null scalar primary-key type from the catalog above. Keep existing identity,
 immutability, string-equality and key-reference contracts. Expose Guid as System.Guid
@@ -888,7 +896,9 @@ object graph representation or persistence backend.
 The accepted Boolean, String, Guid, temporal types and Binary remain unchanged. This
 completes the v1 scalar inventory alongside the eight fixed-width integer
 types, Float32/Float64 and Decimal. Arbitrary CLR serialization, BigInteger, Half,
-Int128/UInt128, Char and a separate Kind-preserving DateTime type are not added.
+Int128/UInt128, Char and a separate Kind-preserving DateTime type are not added. The
+owner kept DateTime out on 5 December 2026: DateTimeOffset serves the instants an
+application stores.
 Existing explicitly typed enum/Flags, references and owned collections keep their
 own contracts; the accepted collection type positions are recorded in Q03.4.2 below.
 
@@ -949,7 +959,8 @@ Examples below describe schema shapes, not finalized JSON or generated C# syntax
 The scalar identity catalog includes the eight integers, Float32/Float64, Decimal,
 Boolean, String, Guid and the four temporal types. Every schema position has a
 specific declared type. This does not add heterogeneous object lists, arbitrary CLR
-serialization, composite primary keys or equality supplied by application code.
+serialization or equality supplied by application code. Composite primary keys were
+added by the owner on 5 December 2026 (Primary-key types and Guid fields).
 Binary remains permitted as a List element or Map value; content equality for Binary
 keys/Set membership is deferred with complex value identity.
 
@@ -1118,7 +1129,12 @@ Map-key spelling on set-by-key and input-owned spelling on full replacement.
 **Accepted on 12 November 2026: option A.** Ordinary enums are logical schema
 types stored as fixed-width integers and exposed as typed .NET enums. Int32 is
 the default underlying type, with an explicit choice of another supported integer
-type. Only values declared in the active schema are accepted. Q03.6 separately
+type. Only values declared in the active schema are accepted. *An open enum, the owner,
+5 December 2026:* an enum type may declare in the schema that it accepts every value of
+its underlying integer, declared or not, as a .NET enum variable holds any value of its
+underlying type. An enum type that does not declare it accepts only its declared values,
+as below. The schema form, how a bound .NET enum and the Flags rules meet it, and how an
+index orders it are the contract of [S25K](../work/epic-1/sprints/s25k.md). Q03.6 separately
 accepts Flags combinations, and Q03.7 accepts numeric comparison/order by the
 underlying type. Q03.8 accepts aliases as schema metadata; numeric evolution uses
 the existing controlled schema-change rules.

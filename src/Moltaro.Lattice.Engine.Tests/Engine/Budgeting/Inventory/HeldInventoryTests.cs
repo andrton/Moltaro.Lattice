@@ -74,6 +74,10 @@ public sealed class HeldInventoryTests
         var childHeld = ExpectAtRest(child, childAllocator);
         Assert.Equal(Headroom.For(IndexSchema.Utf8, options), childHeld.Headroom);
 
+        // The master released the buffers of the load before its child could be Ready.
+        var masterLoaded = ExpectAtRest(master, masterAllocator);
+        Assert.DoesNotContain(masterLoaded.Arrays, array => array.Owner is "RootFramer" or "TransferBuffer");
+
         var later = await master.Set<IndexSchema.Ranked>().ReplaceAsync(
             new IndexSchema.Ranked { Id = 7, Number = 7, Login = "changed", Region = "a new region" });
         await child.WaitForPositionAsync(later.Position, Bound);

@@ -9,12 +9,15 @@ using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
+using static Moltaro.Lattice.Engine.Tests.Engine.Protection.ArenaBlocks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
@@ -34,6 +37,9 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
     private const int SlotBoundary = ValueBlocks.ChunkPayload / sizeof(ulong);
     private const int SlotCapacity = SlotBoundary + (LeafSlotSize - BlockHeader.Size) / sizeof(ulong);
     private const ulong Seed = 39;
+
+    // The master holds the payload of a frame while it loads a child.
+    private static readonly long MemoryLimit = 32L * Arena.MaxBlockSize + WholeBlocks(ArrayBytes(typeof(byte), Protocol.MaxDataPayload));
 
     private static readonly LatticeSchema Schema = LatticeSchema.Compile("""
         {"StringEncoding":"Utf8","OwnedTypes":[{"Id":1,"Name":"Row","Fields":[
@@ -489,7 +495,7 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
 
     private static EngineTestInputs Inputs(CountingNativeAllocator? allocator = null) => new()
     {
-        Arena = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = 32L * Arena.MaxBlockSize },
+        Arena = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = MemoryLimit },
         Allocator = allocator,
         IndexSeed = Seed,
         DisableBackgroundMaintenance = true,

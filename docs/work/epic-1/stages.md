@@ -147,7 +147,10 @@ at xhigh, no breaker.
 - [S24BR · Refactoring after S24B](sprints/s24br.md)
 - [S25 · Reference fixture, managed reference, the memory gate](sprints/s25.md)
 - [S25R · Refactoring after S25](sprints/s25r.md)
+- [S25F · Full index leaves](sprints/s25f.md)
 - [S25L · One lifecycle of the instance](sprints/s25l.md)
+- [S25K · Composite primary keys and open enums](sprints/s25k.md)
+- [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 
 ## Stage 6. Durability
 
@@ -167,6 +170,10 @@ contract of the stage, before S26, changes it and lists it, or keeps it with its
 - [S31 · Journal limits, cleanup and receipt retirement](sprints/s31.md)
 - [S31S · SQL Server provider](sprints/s31s.md)
 - [S32 · Recovery under failure](sprints/s32.md)
+
+**Load speed**, the owner, 5 December 2026: once both providers exist, a sprint of its own
+after S31S makes the load of a master from storage and the load of a child faster
+([Q79](../open-questions.md)). Its brief is written with the contract of the stage.
 
 ## Stage 7. Replication to release level
 
