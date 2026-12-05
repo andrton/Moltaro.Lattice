@@ -173,8 +173,8 @@ internal sealed class RootUpdate
         var hasOwner = tails?.HasOwner(handle) == true;
         if (hasOwner)
         {
-            // An update of an unrelated field preserves a lease. A full
-            // replacement has no sparse preparation and ends the lease.
+            // An update of an unrelated field keeps the spare slots of a tail. A full
+            // replacement has no sparse preparation and ends them.
             tails!.PrepareSparse(root);
         }
 

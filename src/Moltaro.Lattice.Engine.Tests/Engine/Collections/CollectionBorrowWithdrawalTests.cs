@@ -19,7 +19,7 @@ public sealed class CollectionBorrowWithdrawalTests
         _ = await pair.ResizeAsync(Full, Small);
         pair.TurnAll();
         var node = pair.Nodes[0];
-        Assert.NotEmpty(node.LeaseSnapshot());
+        Assert.NotEmpty(node.SpareSnapshot());
         ExpectOwners(ExpectAtRest(node.Database, node.Allocator), "CollectionTails");
     }
 
@@ -38,9 +38,9 @@ public sealed class CollectionBorrowWithdrawalTests
         var node = pair.Nodes[0];
         var engine = node.Database;
         var set = engine.Set("Item");
-        var stable = node.LeaseSnapshot().OrderBy(item => item.Lease.Address.Value).ToArray();
+        var stable = node.SpareSnapshot().OrderBy(item => item.Spare.Address.Value).ToArray();
         Assert.NotEmpty(stable);
-        Assert.All(stable, item => Assert.False(item.Lease.Borrowed));
+        Assert.All(stable, item => Assert.False(item.Spare.Borrowed));
         var revision = pair.ExpectCurrent(node, Small, origin);
         storage.Hold();
         try
@@ -59,7 +59,7 @@ public sealed class CollectionBorrowWithdrawalTests
                 var growth = update.CommitAsync(stop.Token).AsTask();
                 await CountersWait.UntilAsync(engine, counters => counters.QueuedWrites == 2,
                     "the growth holds its real native loans behind the predecessor");
-                Assert.Contains(node.LeaseSnapshot(), item => item.Lease.Borrowed);
+                Assert.Contains(node.SpareSnapshot(), item => item.Spare.Borrowed);
                 await stop.CancelAsync();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => growth.WaitAsync(Bound));
             }
@@ -78,7 +78,7 @@ public sealed class CollectionBorrowWithdrawalTests
                 var parts = await MaintenanceStep.RunAfterAdmissionAsync(engine, current => current);
                 bool? borrowed = null;
                 node.Allocator.HoldNextAllocation(() =>
-                    borrowed = parts.Arena.CollectionSlotOwnershipForTest().Any(lease => lease.Borrowed));
+                    borrowed = parts.Arena.CollectionSlotOwnershipForTest().Any(spare => spare.Borrowed));
                 var error = await Assert.ThrowsAsync<LatticeException>(() => duplicate.CommitAsync().AsTask().WaitAsync(Bound));
                 Assert.Equal(LatticeErrorEnum.DuplicateKey, error.Error);
                 Assert.Equal(1, error.OperationIndex);
@@ -88,12 +88,12 @@ public sealed class CollectionBorrowWithdrawalTests
             Assert.False(blocker.IsCompleted);
             Assert.Equal(origin, engine.Position);
             Assert.Equal(revision, pair.ExpectCurrent(node, Small, origin));
-            Assert.Equal(stable, node.LeaseSnapshot().OrderBy(item => item.Lease.Address.Value));
+            Assert.Equal(stable, node.SpareSnapshot().OrderBy(item => item.Spare.Address.Value));
             storage.ReleaseAll();
             var published = await blocker.WaitAsync(Bound);
             await pair.FollowAsync(published.Position);
             Assert.Equal(revision, pair.ExpectCurrent(node, Small, published.Position));
-            Assert.Equal(stable, node.LeaseSnapshot().OrderBy(item => item.Lease.Address.Value));
+            Assert.Equal(stable, node.SpareSnapshot().OrderBy(item => item.Spare.Address.Value));
             node.ExpectNativeLedger();
         }
         finally

@@ -67,7 +67,7 @@ public sealed class CollectionShrinkTests
             pair.ExpectCurrent(node, Full, grown);
             Assert.Equal(31, node.Database.Set("Item").Get(Key)!.Get<int?>("Stamp"));
             AssertSameGrants(original[role], ExpectFull(pair, node, Full, 2).Chunks);
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger();
         }
     }
@@ -100,7 +100,7 @@ public sealed class CollectionShrinkTests
             Assert.All(previous, slot => Assert.True(slot.Retired));
             AssertSameGrants(initial[role].Chunks, previous);
             Assert.True(node.Database.Counters.Arena.RetiredBytes >= 2 * WholeChunk);
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger(heldRoots: [initial[role]]);
         }
 
@@ -130,7 +130,7 @@ public sealed class CollectionShrinkTests
             var grown = ExpectFull(pair, node, Full, 2);
             AssertSameGrants(initial[role].Chunks, grown.Chunks);
             regrown[role] = grown;
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger();
             pair.ExpectCurrent(node, Full, grownPosition);
         }
@@ -201,7 +201,7 @@ public sealed class CollectionShrinkTests
             var grown = ExpectFull(pair, node, Full, 2);
             Assert.Empty(grown.Chunks.Select(slot => slot.Address).Intersect(held.Select(slot => slot.Address)));
             Assert.NotEqual(originalRevision, pair.ExpectCurrent(node, Full, grownPosition));
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger(heldRoots: [initial[role], small[role]]);
         }
 
@@ -317,8 +317,8 @@ public sealed class CollectionShrinkTests
             var node = pair.Nodes[role];
             var returns = node.Allocator.Returned;
             node.Turn();
-            var (lease, slot) = Assert.Single(node.LeaseSnapshot());
-            Assert.False(lease.Borrowed);
+            var (spare, slot) = Assert.Single(node.SpareSnapshot());
+            Assert.False(spare.Borrowed);
             Assert.Contains(original[role].Chunks, slot.SameGrantAs);
             Assert.Equal(1, node.Allocator.Returned - returns);
             var retained = pair.Shape(node).Active + WholeChunkSlots;
@@ -507,7 +507,7 @@ public sealed class CollectionShrinkTests
         {
             var node = pair.Nodes[role];
             AssertNoFormerGrants(node, original[role].Chunks);
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger();
             var items = node.Database.Set("Item");
             if (ending == "delete")
@@ -564,7 +564,7 @@ public sealed class CollectionShrinkTests
             var node = pair.Nodes[role];
             AssertSameGrants(original[role].Chunks, ExpectFull(pair, node, Full, 2).Chunks);
             node.Database.DrainRetired();
-            Assert.Empty(node.LeaseSnapshot());
+            Assert.Empty(node.SpareSnapshot());
             node.ExpectNativeLedger();
             pair.ExpectCurrent(node, Full, grown);
         }
@@ -583,25 +583,25 @@ public sealed class CollectionShrinkTests
     private static int ExpectCold(CollectionShrinkPair pair, CollectionShrinkNode node, CollectionNativeSlot[] original)
     {
         var shape = pair.Shape(node);
-        var leases = node.LeaseSnapshot();
-        Assert.Equal(original.Length, leases.Length);
-        foreach (var (lease, slot) in leases)
+        var spares = node.SpareSnapshot();
+        Assert.Equal(original.Length, spares.Length);
+        foreach (var (spare, slot) in spares)
         {
-            var old = Assert.Single(original, former => former.Address == lease.Address);
-            Assert.Equal((shape.Handle, shape.DescriptorOffset, old.Parent), (lease.Owner, lease.DescriptorOffset, lease.FormerLookup));
-            Assert.False(lease.Borrowed);
+            var old = Assert.Single(original, former => former.Address == spare.Address);
+            Assert.Equal((shape.Handle, shape.DescriptorOffset, old.Parent), (spare.Owner, spare.DescriptorOffset, spare.FormerLookup));
+            Assert.False(spare.Borrowed);
             Assert.True(slot.SameGrantAs(old));
             Assert.False(slot.Retired);
-            Assert.DoesNotContain(shape.Blocks, block => block.Address == lease.Address);
+            Assert.DoesNotContain(shape.Blocks, block => block.Address == spare.Address);
         }
 
         var counters = node.Database.Counters.Arena;
         Assert.Equal(0, counters.RetiredBytes);
         Assert.Equal(0, counters.ReservedSegments);
         Assert.Equal(node.Allocator.Outstanding, counters.Segments);
-        Assert.True((long)leases.Length * WholeChunk <= counters.LiveBytes + counters.ClassSlackBytes + counters.PreparedBytes);
+        Assert.True((long)spares.Length * WholeChunk <= counters.LiveBytes + counters.ClassSlackBytes + counters.PreparedBytes);
         node.ExpectNativeLedger();
-        return leases.Length;
+        return spares.Length;
     }
 
     private static void ExpectBoundedReturn(CollectionShrinkNode node, CollectionNativeSlot[] original)
@@ -620,7 +620,7 @@ public sealed class CollectionShrinkTests
         }
 
         Assert.Equal(0, remaining);
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         Assert.Equal(requests, node.Allocator.Requests);
         Assert.Equal(node.Allocator.Outstanding, node.Database.Counters.Arena.Segments);
         node.ExpectNativeLedger();

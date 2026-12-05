@@ -14,9 +14,9 @@ namespace Moltaro.Lattice.Storage;
 // publishes it as active or puts the same slot back when the write is refused.
 //
 // One maintenance call considers one owner and gives back at most one slot.
-// The spare slots one tail holds for a field of a root, called its lease below,
-// never belong to a published descriptor, and all changes to membership, age and
-// native allocation hold Writes.
+// The spare slots one tail holds for a field of a root never belong to a
+// published descriptor, and all changes to membership, age and native
+// allocation hold Writes.
 //
 // The tails are records in one array, charged to the budget of the arena when
 // it grows (docs/design/storage-and-maintenance.md, "The memory budget"): the
@@ -65,7 +65,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
 
     public bool HasSlots(RootHandle handle, int offset) => Find(handle, offset) is var tail && tail >= 0 && _records[tail].ReadySlots > 0;
 
-    // A sparse root keeps its leases even when none of their fields changes.
+    // A sparse root keeps its spare slots even when none of their fields changes.
     // Only an actual collection edit needs a field table.
     public void PrepareSparse(ArenaAddress root) => _preparations.Add(root, null);
 
@@ -115,7 +115,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
         TrimWhenEmpty(_preparations);
         if (!prepared)
         {
-            // A complete replacement or deletion ends every lease of this generation.
+            // A complete replacement or deletion ends the spare slots of every tail of this generation.
             var probe = new RootTails(handle, 0);
             if (_roots.TryGet(probe, out var owner))
             {
@@ -315,9 +315,10 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
         return false;
     }
 
-    // A lease is spare capacity even when the normal shrink threshold is not
-    // met. Under Writes, only detached slots can be donated. A borrowed slot
-    // is already out of these lists and a retired one has never entered them.
+    // A spare slot can be donated under pressure even when the normal shrink
+    // threshold is not met. Under Writes, only detached slots can be donated. A
+    // borrowed slot is already out of these lists and a retired one has never
+    // entered them.
     public bool ReleaseForPressure(int neededClass)
     {
         foreach (var tail in SpareTails())
@@ -363,7 +364,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
     private void ReleaseRegion(long region)
     {
         // Every allocated slot in this region was already checked. Slot
-        // donation does not add a lease, and a record released meanwhile
+        // donation does not add a spare slot, and a record released meanwhile
         // is no longer in use, which the walk skips.
         foreach (var tail in SpareTails())
         {
