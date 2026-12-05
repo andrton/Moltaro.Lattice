@@ -170,10 +170,11 @@ internal sealed class ChildConnection
 
         var framer = new RootFramer(_connection);
 
-        // The copy buffer is released, and no longer reported, before LoadEnd is sent: the child is Ready
-        // once it has LoadEnd, and a Ready child never finds the buffer of its load still charged to the
-        // master's budget. The framer copies every root into its own frame, so nothing reads the buffer
-        // after the last flush.
+        // The copy buffer is released, and no longer reported, before LoadEnd is sent: a child may be Ready
+        // as soon as it has LoadEnd, and from then on the master holds no charge for the buffer of its load.
+        // On a failure the disposed buffer reports nothing. The framer copies each root into its own payload
+        // and the connection's frames before AddAsync returns, so nothing reads the buffer after the last
+        // flush.
         using (var buffer = new TransferBuffer(_writes.Budget))
         {
             _copies = buffer;
