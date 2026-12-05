@@ -372,11 +372,11 @@ start at once, before S25F changes the split rule of the ordered index.
 
 | # | Place | What is wrong | The simpler form | What must be shown unchanged | Status |
 | --- | --- | --- | --- | --- | --- |
-| E1 | `Engine/Headroom.cs:65-115`; `Engine/EngineDatabase.cs:972`, `:986-989`, `:1056-1069` (`HoldDeleteNodeBlocks`); `Engine/Indexes/NodePool.cs:367`, `:383-415` (`MostLevels`, `Bounds`); `Engine/Protection/RetiredQueue.cs:68` | The reserve for one delete copies three rules of other types as literals: the 2 nodes and the reach + 1 places of one remove (`Bounds`), the level bound 66 (`MostLevels` with an inner credit of at least 1), and the doubling of `RetiredQueue.EnsureRoom`. The child case is decided twice and the bytes are computed twice | `NodePool` states the remove once, as named constants that `Bounds` itself uses: the nodes of one remove, its places for a level count, the most levels any tree reaches. `Headroom` and the hold use them; `HoldDeleteNodeBlocks` moves beside `DeleteReserveBytes`; `Build` decides "master" once and computes the bytes once. No type is added | The reserve part 32,320 B and the headroom 73,432 B on the fixture, 3,544 B on `TreeSchema`, six held blocks of 1 KiB; the delete-reserve, headroom and reservation tests and the Debug assertion of the pool. The JIT listings of the callers of `Bounds` (`NodePool.cs:320`, `:499`) and of `OrderedTree` insert and remove: the constants fold as today | taken (S25R) |
-| E2 | `Storage/Budgeting/MemoryBudget.cs:74-84`, `:266-306`, `:320-420`; `Engine/Protection/RetiredQueue.cs`; `Engine/Protection/RetiredMemory.cs:258, 299, 402, 413, 436, 486, 565` | Since S25 the store of replaced arrays repeats the ring of `RetiredQueue`, and `RetiredMemory` asks the two lists separately in seven places | `RetiredQueue<T>` in `Storage/Budgeting` keeps the ring and its charged growth; each owner keeps its policy (below); `RetiredMemory` has one member that says something waits for the reads. The two lists stay separate | A publication enqueues without allocating; the close lets both lists go; the exact charges of the store and the queue in the structure tests; the allocation tests of reads and writes. The JIT listings of the retire on publication, `DrainStep`, `ReleaseHandedOver`, `MemoryBudget.ReleaseAfterReads<T>` from its callers, and `Arena.TryGrowSegmentTable` | taken (S25R) |
-| E3 | `Storage/Arena.cs:277-371`, `:1171-1193`; `Engine/Indexes/NodePool.cs:213`, `:628-630`; raw links at `NodePool.cs:256, 635, 647`, `Arena.cs:437, 505`, `:1022-1024`, `Engine/EngineDatabase.TestAccess.cs:269` | The flag `reclaimCollectionSlots` means "a required allocation, not a top-up of the standing reserve" and since S25 also gates the held blocks; four lists threaded through block payloads read and write their link by raw `MemoryMarshal` calls in six places | The parameter named `required`; one `PayloadLink` / `SetPayloadLink` pair on `Arena` for the four lists | Identical machine code: the JIT listings of `NodePool.TryAllocate` and `TakeNode`, `Arena.TryAllocatePrepared` and `Arena.Free` | taken (S25R) |
-| E4 | `src/Moltaro.Lattice.Engine.Tests/Engine/Protection/`, 44 files | 23 test files of compaction sit beside those of epochs, retirement and close | `Engine.Tests/Engine/Maintenance` with `Evacuation` and `Relocation` sub-folders; `Protection` keeps epochs, retirement and close | The number of tests and of skips | taken (S25R) |
-| E5 | `Engine/Maintenance/AutomaticMaintenance.cs:6-10, 30-99`; `Storage/CollectionTails.cs:6-12`; `Storage/Arena.cs:531-706` | The comments of the compaction code use words defined nowhere: "cools", "lease", "grant", "vacancy", "extent", "numeric coordinates", "eligible FIFO prefix" | Each word defined once or replaced by the term of the design document with its section; no code change | Comments only | taken (S25R) |
+| E1 | `Engine/Headroom.cs:65-115`; `Engine/EngineDatabase.cs:972`, `:986-989`, `:1056-1069` (`HoldDeleteNodeBlocks`); `Engine/Indexes/NodePool.cs:367`, `:383-415` (`MostLevels`, `Bounds`); `Engine/Protection/RetiredQueue.cs:68` | The reserve for one delete copies three rules of other types as literals: the 2 nodes and the reach + 1 places of one remove (`Bounds`), the level bound 66 (`MostLevels` with an inner credit of at least 1), and the doubling of `RetiredQueue.EnsureRoom`. The child case is decided twice and the bytes are computed twice | `NodePool` states the remove once, as named constants that `Bounds` itself uses: the nodes of one remove, its places for a level count, the most levels any tree reaches. `Headroom` and the hold use them; `HoldDeleteNodeBlocks` moves beside `DeleteReserveBytes`; `Build` decides "master" once and computes the bytes once. No type is added | The reserve part 32,320 B and the headroom 73,432 B on the fixture, 3,544 B on `TreeSchema`, six held blocks of 1 KiB; the delete-reserve, headroom and reservation tests and the Debug assertion of the pool. The JIT listings of the callers of `Bounds` (`NodePool.cs:320`, `:499`) and of `OrderedTree` insert and remove: the constants fold as today | done (S25R, `01a3da07`, comment fixed in `c544a8cd`); the bytes of the reserve are still computed in `Build` and in `Headroom.For`, *refused*: below |
+| E2 | `Storage/Budgeting/MemoryBudget.cs:74-84`, `:266-306`, `:320-420`; `Engine/Protection/RetiredQueue.cs`; `Engine/Protection/RetiredMemory.cs:258, 299, 402, 413, 436, 486, 565` | Since S25 the store of replaced arrays repeats the ring of `RetiredQueue`, and `RetiredMemory` asks the two lists separately in seven places | `RetiredQueue<T>` in `Storage/Budgeting` keeps the ring and its charged growth; each owner keeps its policy (below); `RetiredMemory` has one member that says something waits for the reads. The two lists stay separate | A publication enqueues without allocating; the close lets both lists go; the exact charges of the store and the queue in the structure tests; the allocation tests of reads and writes. The JIT listings of the retire on publication, `DrainStep`, `ReleaseHandedOver`, `MemoryBudget.ReleaseAfterReads<T>` from its callers, and `Arena.TryGrowSegmentTable` | done (S25R, `f35aa45b`, comments in `c544a8cd`) |
+| E3 | `Storage/Arena.cs:277-371`, `:1171-1193`; `Engine/Indexes/NodePool.cs:213`, `:628-630`; raw links at `NodePool.cs:256, 635, 647`, `Arena.cs:437, 505`, `:1022-1024`, `Engine/EngineDatabase.TestAccess.cs:269` | The flag `reclaimCollectionSlots` means "a required allocation, not a top-up of the standing reserve" and since S25 also gates the held blocks; four lists threaded through block payloads read and write their link by raw `MemoryMarshal` calls in six places | The parameter named `required`; one `PayloadLink` / `SetPayloadLink` pair on `Arena` for the four lists | Identical machine code: the JIT listings of `NodePool.TryAllocate` and `TakeNode`, `Arena.TryAllocatePrepared` and `Arena.Free` | done in part (S25R, `8b25830a`, `52ce4a10`): the parameter is `required`; the shared pair is *refused*: below |
+| E4 | `src/Moltaro.Lattice.Engine.Tests/Engine/Protection/`, 44 files | 23 test files of compaction sit beside those of epochs, retirement and close | `Engine.Tests/Engine/Maintenance` with `Evacuation` and `Relocation` sub-folders; `Protection` keeps epochs, retirement and close | The number of tests and of skips | done (S25R, `c4f692e1`, `dd388adb`) |
+| E5 | `Engine/Maintenance/AutomaticMaintenance.cs:6-10, 30-99`; `Storage/CollectionTails.cs:6-12`; `Storage/Arena.cs:531-706` | The comments of the compaction code use words defined nowhere: "cools", "lease", "grant", "vacancy", "extent", "numeric coordinates", "eligible FIFO prefix" | Each word defined once or replaced by the term of the design document with its section; no code change | Comments only | done (S25R, `9d54e5bc`, `c544a8cd`) |
 
 **The architect's questions, answered by the planner on 5 December 2026.**
 
@@ -402,6 +402,32 @@ start at once, before S25F changes the split rule of the ordered index.
   done before S26 would be moved again by S27. If the internal contract of S26, written
   after its study, needs the states of the resolution, U1 and U3 move to the first step
   of S26, and the planner says so in its brief.
+
+**S25R verification.** Every entry is done on `refactor/s25r`, one commit an entry, the
+comments last; the [record of S25R](epic-1/sprints/s25r.md#record) has the checks, the
+listings and the review. What changed in the doing:
+
+- **E1, the bytes computed once,** *refused*. `Headroom.For(schema, options)` stays the
+  whole figure of a master, because `HeldInventoryTests` asserts it as such; computing the
+  reserve once in `Build` would change that assertion or add a member that only the tests
+  use. `Headroom.For` decides the role for the headroom; `Build` uses its own flag for
+  the reserve and the held blocks.
+- **E3, one `PayloadLink` / `SetPayloadLink` pair for the four lists,** *refused*.
+  Identical machine code is the Acceptance of E3, and no form of the pair gave it: a pair
+  over spans, the same with `AggressiveInlining`, and a pair over addresses each changed
+  the code of at least one list. `CollectionTails.Push` stopped being inlined into
+  `Accept` and `ReturnBorrowed`; `NodePool.Take` called `Payload` twice;
+  `NodePool.TopUp`, `TryReserve` and `Arena.Hold` computed the link's address in another
+  order. The links are read and written as before; E3 is the name `required`.
+- **E2.** `RetiredMemory.WaitsForReads` replaces four of the seven checks; the other three
+  ask about the store of the budget alone and stay. The members of the retirement queue's
+  policy stay on `RetiredQueue<T>`, whose tests call them there; the head of the type
+  names which owner uses which. The review's proposal to move them into `RetiredMemory`
+  is *refused* for that reason.
+- **E4.** The helpers that only the moved tests use moved with them: `ObservedCloseBarrier`
+  to `Maintenance`, `ProtectedExport` to `Maintenance/Relocation`. `MaintenanceStep`,
+  which tests of ten areas use, stands in `Engine.Tests/Engine` beside the other helpers
+  the whole project shares.
 
 ## Order
 
@@ -1450,11 +1476,11 @@ their disposition.
   [PausedExportBuffer](../../src/Moltaro.Lattice.Engine.Tests/Engine/Views/PausedExportBuffer.cs#L18)
   and added a pause after the old chunk is acquired. The normal protected export
   sequence was repeated in
-  [AutomaticCompoundRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Protection/AutomaticCompoundRelocationTests.cs#L564),
-  [CompoundCollectionRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Protection/CompoundCollectionRelocationTests.cs#L992),
-  [FixedRootRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Protection/FixedRootRelocationTests.cs#L652),
-  [OwnedValueRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Protection/OwnedValueRelocationTests.cs),
-  [CompoundRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Protection/CompoundRelocationTests.cs)
+  [AutomaticCompoundRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Maintenance/Relocation/AutomaticCompoundRelocationTests.cs#L564),
+  [CompoundCollectionRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Maintenance/Relocation/CompoundCollectionRelocationTests.cs#L992),
+  [FixedRootRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Maintenance/Relocation/FixedRootRelocationTests.cs#L652),
+  [OwnedValueRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Maintenance/Relocation/OwnedValueRelocationTests.cs),
+  [CompoundRelocationTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Maintenance/Relocation/CompoundRelocationTests.cs)
   and [RelocatedCollectionMatrixTests](../../src/Moltaro.Lattice.Engine.Tests/Engine/Collections/RelocatedCollectionMatrixTests.cs).
   Share only the equivalent capture setup. Keep each case's timing cuts, data,
   revision and physical placement assertions local.
