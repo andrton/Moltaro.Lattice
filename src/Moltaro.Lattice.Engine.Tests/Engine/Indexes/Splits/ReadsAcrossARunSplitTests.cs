@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 
@@ -11,7 +12,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 // meanwhile, each in turn: the range of a run, from its head to the next entry built first, forwards or
 // backwards, which holds the two entries at its ends, every entry of the run published before the read
 // began, each once and in order, and no other; and a search by the key of an entry of a run published
-// before.
+// before. After each run the writer waits until every reader has begun a read since, so that every reader
+// reads while the runs are written, however the threads are scheduled.
 public sealed class ReadsAcrossARunSplitTests
 {
     private const int Built = 2_000;
@@ -74,6 +76,13 @@ public sealed class ReadsAcrossARunSplitTests
             {
                 await counted.InsertAsync(new IndexSchema.Counted { Id = Built + 1 + entry, Number = runNumbers[entry] });
                 Volatile.Write(ref published, entry + 1);
+
+                if ((entry + 1) % RunLength == 0)
+                {
+                    var seen = Enumerable.Range(0, Readers).Select(reader => Volatile.Read(ref reads[reader])).ToArray();
+
+                    Assert.True(SpinWait.SpinUntil(() => Enumerable.Range(0, Readers).All(reader => Volatile.Read(ref reads[reader]) > seen[reader]), Bound), "A reader did not begin a read after a run.");
+                }
             }
         });
 
