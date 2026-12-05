@@ -90,15 +90,6 @@ in the meantime.
 | **Until answered** | Such a write is refused after the resolution of Q14, as today; nothing changes in S25 |
 | **Decides** | The planner, and the owner if it changes a guarantee, with the figure of the first step of [S41](epic-1/sprints/s41.md): at a full budget on the fixture, delete a given share of the entities spread across segments, and record the time until the first insert is admitted |
 
-### Q72. Index leaves left half full by interleaved ascending runs and by churn
-
-| | |
-| --- | --- |
-| **Found** | 4 December 2026, the cause of the figures of G1, Epic 1, sprint S25 |
-| **Question** | On the reference fixture, the leaves of two secondary indexes are 45% to 47% full after load: User.ByRegionAndLogin and Setting.BySectionAndName. Their keys arrive as 16 ascending runs side by side. A full leaf splits in the middle of its bytes, and only the tree's last leaf is biased toward full ([ordered index](../design/ordered-index.md), "Writes"). The index nodes take 15.07 MB and hold 9.41 MB of entries. The churn trace ends at the loaded logical state, yet it adds 6,550 nodes of 1 KiB, 6.7 MB. Its keys `x~moved` sort beside `x` and split every leaf of ByLogin, ByEmail, Group.ByName and Role.ByName. The leaves come back about half full, above the quarter at which a leaf merges, so they never merge. This is plain waste that costs no read speed to remove. Which rules fill these leaves and keep the reservation of nodes provable? |
-| **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
-| **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, [S25F](epic-1/sprints/s25f.md), and chose its scope on 5 December 2026: the split rule alone. An ascending run that ends anywhere in the tree leaves full leaves, as the last leaf of the tree already does, and the bound of the reservation of nodes is proven again; PostgreSQL's split after the new item covers none of the fixture's cases, and the study of S25F says which source fits. The estimated saving is about 3.9 MB of the retained total after load, and the same rule keeps an index full when ordinary writes rename its keys in order. The leaves the churn trace splits in the middle stay about half full: the planner measured on 5 December 2026 that this is a one-time step of two segments on the fixture, with no segment granted over four more passes, and the owner chose not to pack them. Whether compaction moves index nodes is decided in [S41](epic-1/sprints/s41.md) beside Q71. The figures are in the [record of S25](epic-1/sprints/s25.md) and the brief of S25F. |
-
 ### Q76. Should an entity type have variants?
 
 | | |
@@ -136,6 +127,15 @@ in the meantime.
 | **Decides** | The owner, 5 December 2026: loading is made faster once the storage providers exist, in a sprint of its own after S31S. It measures, part by part, the load of a master from each provider and the load of a child with such entities, then removes what is waste. The planner writes its brief with the contract of stage 6. Reads come first and writes must meet their targets (`AGENTS.md`, Quality Priorities). |
 
 ## Answered
+
+### Q72. Index leaves left half full by interleaved ascending runs and by churn
+
+| | |
+| --- | --- |
+| **Found** | 4 December 2026, the cause of the figures of G1, Epic 1, sprint S25 |
+| **Question** | On the reference fixture, the leaves of two secondary indexes are 45% to 47% full after load: User.ByRegionAndLogin and Setting.BySectionAndName. Their keys arrive as 16 ascending runs side by side. A full leaf splits in the middle of its bytes, and only the tree's last leaf is biased toward full ([ordered index](../design/ordered-index.md), "Writes"). The index nodes take 15.07 MB and hold 9.41 MB of entries. The churn trace ends at the loaded logical state, yet it adds 6,550 nodes of 1 KiB, 6.7 MB. Its keys `x~moved` sort beside `x` and split every leaf of ByLogin, ByEmail, Group.ByName and Role.ByName. The leaves come back about half full, above the quarter at which a leaf merges, so they never merge. This is plain waste that costs no read speed to remove. Which rules fill these leaves and keep the reservation of nodes provable? |
+| **Answer** | The owner chose the split rule alone on 5 December 2026, and S25F built it. A full leaf that is not the last of its level, and that an ascending run has continued at least *T* times in a row, splits at the insert point in place of the middle of its bytes, so a run that ends anywhere in the tree leaves full leaves, as the last leaf already did. *T* is the leaf credit `c`, and at least 4. The bound of the reservation of nodes is proven again with the run lengths ([ordered index](../design/ordered-index.md), "Writes" and "The reservation"). On the reference fixture the six secondary indexes are at least 90% full after load, User.ByRegionAndLogin and Setting.BySectionAndName from 50% and 53%. Their nodes fall from 14,714 to 10,853, and the retained total after load falls by 4.2 MB, 7.7%. Group.ByName keeps its size through the write trace. The leaves the churn trace splits stay about half full, by the owner's choice; whether compaction moves index nodes is decided in [S41](epic-1/sprints/s41.md) beside Q71. The figures are in the [record of S25F](epic-1/sprints/s25f.md#record). |
+| **What the code does** | The header of a leaf holds the place of its last insert and the length of the run (`Storage/Ordered/NodeHeader.cs`). An insert right after the one before continues the run, an insert elsewhere starts it again, and a remove, a rewrite or a merge clears the record (`Engine/Indexes/OrderedTree.cs`). A full leaf whose run length has reached `NodePool.RunThreshold` splits at the insert point (`RunSplitOf`). The last leaf keeps its own rule (`IsRightmost`), and every other split stays in the middle (`SplitOf`). `NodePool.Added` and `Removed` count the run length in the progress of a leaf, and the leaf term of `NodePool.Bounds` is the one of the new proof. The tests are under `Engine.Tests/Engine/Indexes/Splits`, with `Unique/OwnerAcrossARunSplitTests` and the run cases of `Reservation/LevelBoundTests` and `TightLevelBoundTests`. |
 
 ### Q75. A child's connection ended while it sent its own batch, once on the arm64 check
 
