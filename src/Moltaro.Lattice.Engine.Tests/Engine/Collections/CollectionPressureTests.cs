@@ -104,7 +104,7 @@ public sealed class CollectionPressureTests
             .Count(slot => !slot.First.SameGrantAs(slot.Second)));
         Assert.Equal((long)WholeChunk * (oldOutstanding + newGrants - returned),
             (long)WholeChunk * allocator.Outstanding);
-        Assert.Equal(readyGrants - returned, node.LeaseSnapshot().Length);
+        Assert.Equal(readyGrants - returned, node.SpareSnapshot().Length);
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
         Assert.Equal(0, database.Counters.Arena.ReservedSegments);
         node.ExpectNativeLedger();
@@ -149,7 +149,7 @@ public sealed class CollectionPressureTests
         Assert.Equal(reduced.Position, database.Position);
         Assert.Null(blobs.Get(2));
         Assert.Equal(revision, ExpectMap(items, Small));
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         Assert.All(node.Observe(original.Chunks).Zip(original.Chunks), slot =>
         {
             Assert.True(slot.First.SameGrantAs(slot.Second));
@@ -165,7 +165,7 @@ public sealed class CollectionPressureTests
         ExpectReady(node, original);
         time.Advance(TimeSpan.FromSeconds(5));
         node.Turn(12);
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         var retried = await InsertBinaryAsync(blobs, bytes);
         Assert.True(retried.Changed);
         Assert.Equal(reduced.Position.Sequence + 1, retried.Position.Sequence);
@@ -199,7 +199,7 @@ public sealed class CollectionPressureTests
         {
             growing = ResizeAsync(items, Small, Full);
             _ = await persistence.NextAsync();
-            var borrowed = ExpectLeaseState(node, original, borrowed: true);
+            var borrowed = ExpectSpareState(node, original, borrowed: true);
             Assert.All(borrowed, entry => Assert.False(entry.Slot.Parent.IsNull));
             Assert.Equal(7, allocator.Outstanding);
             var before = (allocator.Obtained, allocator.Returned, database.Counters.Arena.PreparedBytes);
@@ -209,7 +209,7 @@ public sealed class CollectionPressureTests
             await waiting.WaitAsync(Bound);
             Assert.False(competing.IsCompleted);
             Assert.Equal(before, (allocator.Obtained, allocator.Returned, database.Counters.Arena.PreparedBytes));
-            Assert.Equal(borrowed, ExpectLeaseState(node, original, borrowed: true));
+            Assert.Equal(borrowed, ExpectSpareState(node, original, borrowed: true));
             Assert.Equal(reduced.Position, database.Position);
             Assert.Equal(revision, ExpectMap(items, Small));
             Assert.Null(blobs.Get(2));
@@ -228,7 +228,7 @@ public sealed class CollectionPressureTests
         Assert.Null(blobs.Get(2));
         var published = node.LookupOf(Key, flattened: false);
         Assert.All(original.Chunks, old => Assert.Single(published.Chunks, slot => slot.SameGrantAs(old)));
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         node.ExpectNativeLedger();
     }
 
@@ -252,7 +252,7 @@ public sealed class CollectionPressureTests
 
         time.Advance(TimeSpan.FromSeconds(5));
         Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
-        var ready = Assert.Single(node.LeaseSnapshot()).Slot;
+        var ready = Assert.Single(node.SpareSnapshot()).Slot;
         Assert.Equal(shortSlotBytes, ready.NativeBytes);
         Assert.True(ready.SameGrantAs(Assert.Single(original.Chunks, slot => slot.NativeBytes == shortSlotBytes)));
         var bytes = Binary(3_250);
@@ -271,7 +271,7 @@ public sealed class CollectionPressureTests
         Assert.Equal(LatticeErrorEnum.WriteRejected, refused.Error);
         Assert.Equal(before, database.Position);
         Assert.Null(blobs.Get(2));
-        Assert.True(Assert.Single(node.LeaseSnapshot()).Slot.SameGrantAs(ready));
+        Assert.True(Assert.Single(node.SpareSnapshot()).Slot.SameGrantAs(ready));
 
         var accepted = await InsertBinaryAsync(blobs, bytes);
         Assert.True(accepted.Changed);
@@ -285,7 +285,7 @@ public sealed class CollectionPressureTests
         Assert.False(live.Prepared);
         Assert.False(live.Retired);
         Assert.Equal(native, (allocator.Obtained, allocator.Returned, allocator.Outstanding));
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         node.ExpectNativeLedger();
     }
 
@@ -313,19 +313,19 @@ public sealed class CollectionPressureTests
         }
 
         node.Turn(12);
-        Assert.Equal(4, node.LeaseSnapshot().Length);
+        Assert.Equal(4, node.SpareSnapshot().Length);
         var revisions = keys.Select(key => ExpectMap(items, Small, key)).ToArray();
         time.Advance(TimeSpan.FromSeconds(5));
         Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
         Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
-        var former = node.LeaseSnapshot();
+        var former = node.SpareSnapshot();
         Assert.Equal(2, former.Length);
         Assert.NotEqual(former[0].Slot.Address, former[1].Slot.Address);
         Assert.Same(former[0].Slot.Grant, former[1].Slot.Grant);
         foreach (var shape in original)
         {
             var slot = Assert.Single(shape.Chunks, chunk => chunk.NativeBytes == shortSlotBytes);
-            Assert.Single(former, entry => entry.Lease.Owner == shape.Handle && entry.Slot.SameGrantAs(slot));
+            Assert.Single(former, entry => entry.Spare.Owner == shape.Handle && entry.Slot.SameGrantAs(slot));
         }
 
         await FillCapAsync(node, blobs, nativeLimit);
@@ -340,7 +340,7 @@ public sealed class CollectionPressureTests
         Assert.Equal(revisions, keys.Select(key => ExpectMap(items, Small, key)));
         Assert.Equal((before.Obtained + 1, before.Returned + 1), (allocator.Obtained, allocator.Returned));
         Assert.Equal(nativeLimit, allocator.Outstanding);
-        Assert.Empty(node.LeaseSnapshot());
+        Assert.Empty(node.SpareSnapshot());
         var oldSlots = former.Select(entry => entry.Slot).ToArray();
         Assert.All(node.Observe(oldSlots).Zip(oldSlots), pair => Assert.False(pair.First.SameGrantAs(pair.Second)));
         node.ExpectNativeLedger();
@@ -432,25 +432,25 @@ public sealed class CollectionPressureTests
 
     private static int Value(int index) => 3 * index + 1;
 
-    private static (CollectionSlotOwnership Lease, CollectionNativeSlot Slot)[] ExpectReady(CollectionShrinkNode node,
-        CollectionLookupShape original) => ExpectLeaseState(node, original, borrowed: false);
+    private static (CollectionSlotOwnership Spare, CollectionNativeSlot Slot)[] ExpectReady(CollectionShrinkNode node,
+        CollectionLookupShape original) => ExpectSpareState(node, original, borrowed: false);
 
-    private static (CollectionSlotOwnership Lease, CollectionNativeSlot Slot)[] ExpectLeaseState(CollectionShrinkNode node,
+    private static (CollectionSlotOwnership Spare, CollectionNativeSlot Slot)[] ExpectSpareState(CollectionShrinkNode node,
         CollectionLookupShape original, bool borrowed)
     {
-        var leases = node.LeaseSnapshot().OrderBy(entry => entry.Slot.Address.Value).ToArray();
-        Assert.Equal(original.Chunks.Length, leases.Length);
-        Assert.All(leases, entry =>
+        var spares = node.SpareSnapshot().OrderBy(entry => entry.Slot.Address.Value).ToArray();
+        Assert.Equal(original.Chunks.Length, spares.Length);
+        Assert.All(spares, entry =>
         {
-            Assert.Equal(borrowed, entry.Lease.Borrowed);
-            Assert.Equal(original.Owner, entry.Lease.FormerLookup);
-            Assert.Equal(original.Handle, entry.Lease.Owner);
+            Assert.Equal(borrowed, entry.Spare.Borrowed);
+            Assert.Equal(original.Owner, entry.Spare.FormerLookup);
+            Assert.Equal(original.Handle, entry.Spare.Owner);
             Assert.True(entry.Slot.Prepared);
             Assert.False(entry.Slot.Retired);
             var matching = Assert.Single(original.Chunks, slot => slot.Address == entry.Slot.Address);
             Assert.True(entry.Slot.SameGrantAs(matching));
         });
-        return leases;
+        return spares;
     }
 
     private static LatticeRevision ExpectMap(ILatticeSet items, int count, int key = Key)

@@ -71,11 +71,11 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
         return result!;
     }
 
-    public (CollectionSlotOwnership Lease, CollectionNativeSlot Slot)[] LeaseSnapshot()
+    public (CollectionSlotOwnership Spare, CollectionNativeSlot Slot)[] SpareSnapshot()
     {
         (CollectionSlotOwnership, CollectionNativeSlot)[]? result = null;
         Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => result =
-            parts.Arena.CollectionSlotOwnershipForTest().Select(lease => (lease, Read(parts.Arena, lease.Address))).ToArray()), Bound));
+            parts.Arena.CollectionSlotOwnershipForTest().Select(spare => (spare, Read(parts.Arena, spare.Address))).ToArray()), Bound));
         return result!;
     }
 
@@ -105,13 +105,13 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
         // the time entry placement obtains its first segment. Nothing calls the database.
         void Watch()
         {
-            var leases = target.CollectionSlotOwnershipForTest();
-            var matching = leases.Where(lease => lease.Owner == source.Handle && lease.DescriptorOffset == source.DescriptorOffset).ToArray();
+            var spares = target.CollectionSlotOwnershipForTest();
+            var matching = spares.Where(spare => spare.Owner == source.Handle && spare.DescriptorOffset == source.DescriptorOffset).ToArray();
             seen = matching.Length == original.Length && original.All(slot =>
             {
-                var lease = matching.SingleOrDefault(entry => entry.Address == slot.Address);
+                var spare = matching.SingleOrDefault(entry => entry.Address == slot.Address);
                 var prepared = Read(target, slot.Address);
-                if (!lease.Borrowed || lease.FormerLookup != source.Owner || !prepared.SameGrantAs(slot) || !prepared.Prepared)
+                if (!spare.Borrowed || spare.FormerLookup != source.Owner || !prepared.SameGrantAs(slot) || !prepared.Prepared)
                 {
                     return false;
                 }
@@ -150,10 +150,10 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
             }
 
             Assert.Empty(texts);
-            var leases = arena.CollectionSlotOwnershipForTest();
-            Assert.DoesNotContain(leases, lease => lease.Borrowed);
-            var coldAddresses = leases.Select(lease => lease.Address.Value).ToHashSet();
-            Assert.Equal(leases.Length, coldAddresses.Count);
+            var spares = arena.CollectionSlotOwnershipForTest();
+            Assert.DoesNotContain(spares, spare => spare.Borrowed);
+            var coldAddresses = spares.Select(spare => spare.Address.Value).ToHashSet();
+            Assert.Equal(spares.Length, coldAddresses.Count);
 
             long live = 0;
             long slack = 0;

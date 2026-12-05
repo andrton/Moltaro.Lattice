@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.Storage;
 
 // The record of a single former lookup's spare slots for a flat collection in one root generation,
-// in the record array of CollectionTails. Writes protects the lease and the inactive links
+// in the record array of CollectionTails. Writes protects the spare slots and the inactive links
 // (arena-protocol.md). The former address may stop naming an allocation after the safe walk
 // completes. The links are indexes of records plus one, 0 for none: the next record of the same
 // root, and the neighbours in the list of tails that maintenance works on.

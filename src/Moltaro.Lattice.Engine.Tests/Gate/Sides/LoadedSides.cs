@@ -7,6 +7,7 @@ using Moltaro.Lattice.Measurements.Footprint;
 using Moltaro.Lattice.Measurements.Reference;
 using Moltaro.Lattice.Measurements.Sides;
 using Moltaro.Lattice.Measurements.Workload;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 
@@ -19,7 +20,9 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 // read, and each variant of the reference is asked for the instances of its shared text. Loading 121,000 roots and churning them takes seconds, so it is done once, and in a fixed order,
 // whatever order the tests run in: the first test that asks for the states starts the work, and every test
 // reads what was recorded. Nothing is done before a test asks, so a class whose tests are all skipped
-// costs nothing.
+// costs nothing. Each step that waits on the engine, the load, a write of a side or a settle, has
+// TestWait.Bound of its own (Step): one that hangs fails the tests, and the whole work has no bound, since
+// a loaded machine only makes it slower.
 public sealed class LoadedSides : IAsyncDisposable
 {
     // How many cycles of the write trace every side makes after the churn trace.
@@ -32,6 +35,9 @@ public sealed class LoadedSides : IAsyncDisposable
     private readonly List<ManagedReference> _references = [];
 
     private readonly CountingAllocator _allocator = new();
+
+    // Armed again for TestWait.Bound before every step that waits on the engine (Step).
+    private readonly CancellationTokenSource _bound = new();
 
     public LoadedSides() => _states = new(RunAsync);
 
@@ -46,16 +52,16 @@ public sealed class LoadedSides : IAsyncDisposable
                 await disposable.DisposeAsync();
             }
         }
+
+        _bound.Dispose();
     }
 
     private async Task<SideStates> RunAsync()
     {
-        using var bound = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        var cancellationToken = bound.Token;
         var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
         var model = new RecordModel();
 
-        var engine = await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = _allocator }, cancellationToken);
+        var engine = await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = _allocator }, Step());
         _sides.Add(engine);
         _references.Add(ManagedReference.Load(TextVariantEnum.String, schema, records));
         _references.Add(ManagedReference.Load(TextVariantEnum.Utf8, schema, records));
@@ -74,13 +80,13 @@ public sealed class LoadedSides : IAsyncDisposable
             .. ComparerProbes.All(),
         ];
 
-        var afterLoad = await ObserveAsync("after load", engine, model, reads, [], FootprintPhaseEnum.AfterLoad, cancellationToken);
+        var afterLoad = await ObserveAsync("after load", engine, model, reads, [], FootprintPhaseEnum.AfterLoad);
 
-        await ApplyAsync(RoundTripChurn.Away(schema, records), model, cancellationToken);
-        var moved = await ObserveAsync("moved", engine, model, reads, MovedReads(reads), null, cancellationToken);
+        await ApplyAsync(RoundTripChurn.Away(schema, records), model);
+        var moved = await ObserveAsync("moved", engine, model, reads, MovedReads(reads), null);
 
-        await ApplyAsync(RoundTripChurn.Return(schema, records), model, cancellationToken);
-        var afterChurn = await ObserveAsync("after churn", engine, model, reads, [], FootprintPhaseEnum.AfterChurn, cancellationToken);
+        await ApplyAsync(RoundTripChurn.Return(schema, records), model);
+        var afterChurn = await ObserveAsync("after churn", engine, model, reads, [], FootprintPhaseEnum.AfterChurn);
 
         var trace = new WriteTrace(schema, records);
         var written = new List<ReadRequest>();
@@ -91,7 +97,7 @@ public sealed class LoadedSides : IAsyncDisposable
             {
                 foreach (var side in _sides)
                 {
-                    await side.WriteAsync(call.Changes, cancellationToken);
+                    await side.WriteAsync(call.Changes, Step());
                 }
 
                 foreach (var change in call.Changes)
@@ -102,36 +108,43 @@ public sealed class LoadedSides : IAsyncDisposable
             }
         }
 
-        var afterWrites = await ObserveAsync("after writes", engine, model, reads, written, null, cancellationToken);
+        var afterWrites = await ObserveAsync("after writes", engine, model, reads, written, null);
 
         return new SideStates([.. _sides.Select(side => side.Name)], afterLoad, moved, afterChurn, afterWrites);
     }
 
     // Applies each change to every side, as one single-root write, and to the model.
-    private async Task ApplyAsync(IEnumerable<RootChange> changes, RecordModel model, CancellationToken cancellationToken)
+    private async Task ApplyAsync(IEnumerable<RootChange> changes, RecordModel model)
     {
         foreach (var change in changes)
         {
             foreach (var side in _sides)
             {
-                await side.WriteAsync([change], cancellationToken);
+                await side.WriteAsync([change], Step());
             }
 
             model.Apply(change);
         }
     }
 
+    // The token of one step that waits on the engine: TestWait.Bound from now.
+    private CancellationToken Step()
+    {
+        _bound.CancelAfter(Bound);
+        return _bound.Token;
+    }
+
     // Every side's digest and answers at one point, and what the model finds for each read; at a point the
     // gate compares, given by its phase, the engine is settled and its footprint read first.
     private async Task<SidePoint> ObserveAsync(string name, EngineSide engine, RecordModel model, List<ReadRequest> reads,
-        List<ReadRequest> pointReads, FootprintPhaseEnum? phase, CancellationToken cancellationToken)
+        List<ReadRequest> pointReads, FootprintPhaseEnum? phase)
     {
         EngineRest? rest = null;
         List<TextSharing> sharing = [];
 
         if (phase is { } footprintPhase)
         {
-            await engine.SettleAsync(cancellationToken);
+            await engine.SettleAsync(Step());
             rest = Rest(engine, footprintPhase);
             sharing.AddRange(Sharing());
         }

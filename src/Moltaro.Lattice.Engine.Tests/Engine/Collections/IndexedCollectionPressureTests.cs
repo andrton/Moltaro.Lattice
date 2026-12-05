@@ -210,13 +210,13 @@ public sealed class IndexedCollectionPressureTests
 
     private static void ExpectOriginal(CollectionShrinkNode node, CollectionLookupShape original, int count)
     {
-        var remaining = node.LeaseSnapshot();
+        var remaining = node.SpareSnapshot();
         Assert.Equal(count, remaining.Length);
         Assert.All(remaining, entry =>
         {
-            Assert.Equal(original.Handle, entry.Lease.Owner);
-            Assert.Equal(original.Owner, entry.Lease.FormerLookup);
-            Assert.False(entry.Lease.Borrowed);
+            Assert.Equal(original.Handle, entry.Spare.Owner);
+            Assert.Equal(original.Owner, entry.Spare.FormerLookup);
+            Assert.False(entry.Spare.Borrowed);
             Assert.False(entry.Slot.Retired);
             Assert.True(entry.Slot.Prepared);
             Assert.Equal(WholeChunk, entry.Slot.NativeBytes);

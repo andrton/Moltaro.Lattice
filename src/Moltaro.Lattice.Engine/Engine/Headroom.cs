@@ -70,13 +70,11 @@ internal static class Headroom
     // The bytes of the reserve for one delete, which only a master holds, since a child admits no write
     // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget. Its estimate,
     // that of every write (BatchInputCharge.WriteBytes); and the growth of the queue of what is retired, whose
-    // ring is empty after the drain of the resolution. A delete uses P places there,
-    // P = 1 + NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree) for each secondary index of its entity
-    // type: its root, and in each index the places of one remove at the most levels any tree reaches. The
-    // ring grows by doubling, once for each index whose places are reserved, so that at its peak it holds a
-    // ring of at most 2P - 2 places beside one of at most P - 1 the delete made before; a ring of at most four
-    // places grows once, from none. P is the largest over the entity types of the schema. Nothing else of a
-    // delete is charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference
+    // ring is empty after the drain of the resolution, at its largest (RetiredQueue.MostGrowthBytes). A delete
+    // uses P places there, P = 1 + NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree) for each secondary
+    // index of its entity type: its root, and in each index the places of one remove at the most levels any
+    // tree reaches. P is the largest over the entity types of the schema. Nothing else of a delete is
+    // charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference
     // fixture, whose User has three secondary indexes, the reserve is 32,320 bytes; for a schema without a
     // secondary index, 3,544 bytes.
     public static long DeleteReserveBytes(LatticeSchema schema)
@@ -88,10 +86,7 @@ internal static class Headroom
             places = Math.Max(places, 1 + (entityType.Indexes.Count * placesOfOneIndex));
         }
 
-        var grown = MemoryBudget.ArrayBytes<RetiredItem>(Math.Max(4, (2 * places) - 2));
-        var replaced = places > 4 ? MemoryBudget.ArrayBytes<RetiredItem>(places - 1) : 0;
-
-        return BatchInputCharge.WriteBytes(0) + grown + replaced;
+        return BatchInputCharge.WriteBytes(0) + RetiredQueue<RetiredItem>.MostGrowthBytes(places);
     }
 
     // For the build of a master: the arena holds blocks of the size of the index nodes for one delete

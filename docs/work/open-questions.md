@@ -135,6 +135,15 @@ in the meantime.
 | **Until answered** | The criterion stands as written. The planner judges a line that falls or rises by it, with its reason per line, as S25F's were judged. |
 | **Decides** | The planner, with the harness items of [S41](epic-1/sprints/s41.md). |
 
+### Q82. One separator rule for every split between two keys
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the architect's review after Epic 1, sprint S25F |
+| **Question** | Only a split at the insert point between two keys writes its separator under the edge identity, so that a search from the start of the key after it descends once ([ordered index](../design/ordered-index.md), "Writes", the separator of a split). A split in the middle and an append that fall between two keys still take the first entry of the second leaf as the separator, and such a search descends into the first leaf, lands after its last entry and descends again at the fence. In a unique index that is every boundary of two leaves. One rule, "a separator between two different keys carries the edge identity", would remove that second descent and a branch of `OrderedTree`. It changes what the engine writes and how many descents a read makes. Against it: an entry at the end of a leaf below a separator of its own key would then arise only from a split between two entries of one key, in a unique index only inside a write batch that inserts the new owner of a key before it removes the old one, with the split exactly between them. Seven tests build that layout through one helper, and the branch of the lazy search for it must stay tested. Is the read gain worth the change, and can the layout still be built deterministically? |
+| **Until answered** | The separators are written as S25F writes them. |
+| **Decides** | The planner, by a measurement of `index-search`, with `index-build` (ascending) and `index-writes`, placed with [S25Q](epic-1/sprints/s25q.md), which measures the searches anyway. |
+
 ## Answered
 
 ### Q81. A child's charge at rest 224 bytes lower after it resumed, once on the windows check

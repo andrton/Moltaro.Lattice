@@ -62,8 +62,8 @@ public sealed class CollectionTailMapsTests
             Assert.True(SpinWait.SpinUntil(database.TryRunMaintenanceTurn, Bound));
         }
 
-        var ready = Leases(database);
-        Assert.True(ready >= Items, $"The shrinks left {ready} leases.");
+        var ready = Spares(database);
+        Assert.True(ready >= Items, $"The shrinks left {ready} spares.");
 
         var batch = database.CreateWriteBatch();
         for (var key = 1; key <= Items; key++)
@@ -73,7 +73,7 @@ public sealed class CollectionTailMapsTests
 
         await batch.CommitAsync().AsTask().WaitAsync(Bound);
 
-        Assert.True(Leases(database) < ready, "The regrowths borrowed no slot of the tails.");
+        Assert.True(Spares(database) < ready, "The regrowths borrowed no slot of the tails.");
         var first = new Dictionary<int, int> { [0] = 0 }.EnsureCapacity(0);
         CollectionTails tails = null!;
         Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => tails = parts.Arena.CollectionTails!), Bound));
@@ -93,10 +93,10 @@ public sealed class CollectionTailMapsTests
         return update;
     }
 
-    private static int Leases(EngineDatabase database)
+    private static int Spares(EngineDatabase database)
     {
-        var leases = 0;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => leases = parts.Arena.CollectionSlotOwnershipForTest().Length), Bound));
-        return leases;
+        var spares = 0;
+        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => spares = parts.Arena.CollectionSlotOwnershipForTest().Length), Bound));
+        return spares;
     }
 }

@@ -12,9 +12,10 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // grows by doubling (EnsureRoom), keeps its ring while it is empty and gives back a growth the reserve for
 // one delete may have paid: it goes back to the length it had before once it is empty (ReturnLentGrowth),
 // and the reserve is whole again. The store of the budget sizes its own growth (TryGrow) and lets its ring
-// go once it is empty (TrimWhenEmpty). Only the retirement queue uses EnsureRoom, ReturnLentGrowth with the
-// length kept before the reserve opens (_lengthBeforeReserve), Peek and ReportHeld; only the store calls
-// TryGrow itself, which EnsureRoom calls too. Both use the rest, TrimWhenEmpty included.
+// go once it is empty (TrimWhenEmpty). Only the retirement queue uses EnsureRoom with the most it charges
+// (MostGrowthBytes), ReturnLentGrowth with the length kept before the reserve opens (_lengthBeforeReserve),
+// Peek and ReportHeld; only the store calls TryGrow itself, which EnsureRoom calls too. Both use the rest,
+// TrimWhenEmpty included.
 internal sealed class RetiredQueue<T>
     where T : struct
 {
@@ -74,6 +75,18 @@ internal sealed class RetiredQueue<T>
         {
             throw new BudgetRefusedException(LatticeLimitEnum.Memory);
         }
+    }
+
+    // For the retirement queue: the most bytes EnsureRoom charges at once while it grows the ring, by any
+    // number of steps, until it holds count items. The last growth is the largest: the ring it makes holds at
+    // most 2 * count - 2 places, and never fewer than four, beside the ring it replaces, of at most count - 1.
+    // A ring of at most four places grows once, from none, and replaces nothing.
+    public static long MostGrowthBytes(int count)
+    {
+        var grown = MemoryBudget.ArrayBytes<T>(Math.Max(4, (2 * count) - 2));
+        var replaced = count > 4 ? MemoryBudget.ArrayBytes<T>(count - 1) : 0;
+
+        return grown + replaced;
     }
 
     // Grows the ring to the length given, more than it has, charged before it is allocated, with the reserve
