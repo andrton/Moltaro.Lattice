@@ -34,77 +34,105 @@ public sealed class ClearedRecordTests
         Assert.Equal((25, 0), (next.LastInsert, next.RunLength));
     }
 
-    // The first leaf holds 20 entries and then a run of five, the second 16 entries; a remove leaves the
-    // second below a quarter of a leaf, and it merges with the first. The merged leaf holds the run and a
-    // cleared record.
-    [Fact(Skip = RunSplit.NotImplemented)]
-    public void A_merge_clears_the_record_of_the_leaf_it_writes_whichever_leaf_held_the_run()
+    // A run in a leaf and a remove that leaves a leaf below a quarter of a leaf, which merges with its
+    // neighbour, the leaf before it or, for the first leaf, the one after it; the merged leaf holds the run and
+    // a cleared record, and the next entry of the run starts the count again.
+    // - The neighbour held the run: the first leaf holds 20 entries and then a run of five, the second 16
+    //   entries; a remove from the second merges it with the first.
+    // - The leaf removed from held it: the first leaf holds 5 entries and then a run of ten, the second 25; a
+    //   remove of the first entry of the first merges it with the second.
+    [Theory(Skip = RunSplit.NotImplemented)]
+    [InlineData("the neighbour")]
+    [InlineData("the leaf removed from")]
+    public void A_merge_clears_the_record_of_the_leaf_it_writes_whichever_leaf_held_the_run(string heldBy)
     {
-        using var tree = SplitTree.Counted(before: 20, after: 0);
-        var last = 19 * SplitTree.Spacing;
+        var neighbour = heldBy == "the neighbour";
+        var (before, kept, runLength) = neighbour ? (20, 16, 5) : (5, 25, 10);
+        using var tree = SplitTree.Counted(before, after: 0);
+        var last = (before - 1) * SplitTree.Spacing;
         byte[] run = [];
 
-        foreach (var entry in tree.Leaves()[1].Entries.Skip(16))
+        foreach (var entry in tree.Leaves()[1].Entries.Skip(kept))
         {
             tree.Remove(entry);
         }
 
-        for (var insert = 1; insert <= 5; insert++)
+        for (var insert = 1; insert <= runLength; insert++)
         {
             run = tree.InsertNew(last + insert).Entry;
         }
 
-        Assert.Equal([25, 16, 1], tree.Leaves().Select(leaf => leaf.Count));
-        Assert.Equal(4, tree.LeafOf(run).RunLength);
+        Assert.Equal([before + runLength, kept, 1], tree.Leaves().Select(leaf => leaf.Count));
+        Assert.Equal(runLength - 1, tree.LeafOf(run).RunLength);
 
-        tree.Remove(tree.Leaves()[1].Entries[0]);
+        tree.Remove(tree.Leaves()[neighbour ? 1 : 0].Entries[0]);
+
+        Assert.Equal([before + runLength + kept - 1, 1], tree.Leaves().Select(leaf => leaf.Count));
 
         var merged = tree.LeafOf(run);
-        var next = tree.LeafOf(tree.InsertNew(last + 6).Entry);
+        var next = tree.LeafOf(tree.InsertNew(last + runLength + 1).Entry);
 
-        Assert.Equal([40, 1], tree.Leaves().Select(leaf => leaf.Count));
         Assert.Equal((0, 0), (merged.LastInsert, merged.RunLength));
-        Assert.Equal((26, 0), (next.LastInsert, next.RunLength));
+        Assert.Equal((merged.Place + 2, 0), (next.LastInsert, next.RunLength));
         tree.ExpectHeld();
     }
 
-    // ByName of Named: the first leaf holds 20 names of 10 bytes, 21 with the offset, and a run of 18 names of
-    // 20 bytes, 31, from a cleared record: 978 bytes, run length 5, the threshold. A rename of a name of the
-    // run in capitals keeps its bytes and clears the record of the copy. A rename of the last name of the run
-    // to dotless i in place of each i, the same name without case and 10 bytes longer in UTF-8, does not fit:
-    // the leaf splits in the middle, 22 entries and 16, not at the place of the rewritten entry, and both
-    // parts hold cleared records.
+    // ByName of Named: the first leaf, not the last, holds 20 names of 10 bytes, 21 with the offset, and a run
+    // of 18 names of 20 bytes, 31, from a cleared record: 978 bytes, run length 5, the threshold, its last
+    // insert at the end of the leaf. A rename of a name of the run in capitals keeps its bytes, and the copy
+    // stores a cleared record; so the next name of the run, which does not fit, splits the leaf in the middle,
+    // 22 entries and 17, where a run at the threshold would have split it at its end.
     [Fact(Skip = RunSplit.NotImplemented)]
-    public void A_rewrite_clears_the_record_and_never_splits_a_leaf_at_the_insert_point()
+    public void A_rewrite_clears_the_record_of_the_leaf_it_copies()
     {
-        using var tree = new SplitTree(SplitSchema.Schema, "Named", "ByName");
+        using var tree = SplitTree.Named([.. Enumerable.Range(0, 20).Select(number => KeyOf(number * SplitTree.Spacing, 10))]);
         var run = new List<byte[]>();
-
-        for (var number = 0; number <= 46; number++)
-        {
-            tree.InsertNew(KeyOf(number * SplitTree.Spacing, 10));
-        }
-
-        foreach (var entry in tree.Leaves()[0].Entries.Skip(20))
-        {
-            tree.Remove(entry);
-        }
 
         for (var number = 1; number <= 18; number++)
         {
             run.Add(tree.InsertNew(NameOf(19_000 + number, "i")).Entry);
         }
 
-        Assert.Equal([38, 1], tree.Leaves().Select(leaf => leaf.Count));
-        Assert.Equal(5, tree.LeafOf(run[^1]).RunLength);
+        Assert.Equal((38, 38, 5), (tree.LeafOf(run[^1]).Count, tree.LeafOf(run[^1]).LastInsert, tree.LeafOf(run[^1]).RunLength));
 
         tree.Rewrite(tree.RewriteOf(run[0], NameOf(19_001, "I")));
 
         var rewritten = tree.LeafOf(run[^1]);
 
         Assert.Equal((38, 0, 0), (rewritten.Count, rewritten.LastInsert, rewritten.RunLength));
+        Assert.Equal(SplitKindEnum.Middle, tree.InsertNew(NameOf(19_019, "i")).Kind);
+        Assert.Equal([22, 17, 1], tree.Leaves().Select(leaf => leaf.Count));
+        tree.ExpectHeld();
+    }
 
-        var wider = tree.RewriteOf(run[^1], NameOf(19_018, "ı"));
+    // ByName of Named: the first leaf, not the last, holds 20 names of 10 bytes, 21 with the offset, then ten
+    // names of 20 bytes, 31, inserted in descending order, which never count a run, and in front of them a run
+    // of eight more: 978 bytes, run length 5, the threshold, LastInsert 28, the place of the first of the ten,
+    // where the next entry of the run would go. A rename of that name to dotless i in place of each i, the
+    // same name without case and 10 bytes longer in UTF-8, does not fit: the leaf splits in the middle, 22
+    // entries and 16, not at the place of the rewritten entry, 29 and 9, and both parts store cleared records.
+    [Fact(Skip = RunSplit.NotImplemented)]
+    public void A_rewrite_at_the_place_a_run_would_continue_that_does_not_fit_splits_the_leaf_in_the_middle()
+    {
+        using var tree = SplitTree.Named([.. Enumerable.Range(0, 20).Select(number => KeyOf(number * SplitTree.Spacing, 10))]);
+        byte[] after = [];
+
+        for (var number = 19_510; number > 19_500; number--)
+        {
+            after = tree.InsertNew(NameOf(number, "i")).Entry;
+        }
+
+        for (var number = 19_001; number <= 19_008; number++)
+        {
+            tree.InsertNew(NameOf(number, "i"));
+        }
+
+        var full = tree.LeafOf(after);
+
+        Assert.Equal((38, 978, 28, 5), (full.Count, full.UsedBytes, full.LastInsert, full.RunLength));
+        Assert.Equal(full.LastInsert, full.Place);
+
+        var wider = tree.RewriteOf(after, NameOf(19_501, "\u0131"));
 
         tree.Rewrite(wider);
 

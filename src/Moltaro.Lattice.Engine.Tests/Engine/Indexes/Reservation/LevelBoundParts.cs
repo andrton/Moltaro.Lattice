@@ -9,8 +9,9 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 
 // What the tests of the bound by levels share, LevelBoundTests and TightLevelBoundTests: entity types of texts
-// beside those of IndexSchema, the entries of keys that order by a number, as wide as a case chooses, and
-// what the publications of an index took from its arena and retired since a moment.
+// beside those of IndexSchema, the entries of keys that order by a number, as wide as a case chooses, what
+// the publications of an index took from its arena and retired since a moment, and the bounds the pool
+// counts against those the tests count.
 internal static class LevelBoundParts
 {
     // Paired, an entity type of two texts, with an index of the first and one of both: the credits of their
@@ -81,5 +82,26 @@ internal static class LevelBoundParts
         Assert.True((liveGrowth + (retiredNodes * nodeLive)) % nodeLive == 0, $"{liveGrowth} live bytes and {retiredNodes} retired nodes are not whole nodes.");
 
         return ((liveGrowth + (retiredNodes * nodeLive)) / nodeLive, retiredNodes);
+    }
+
+    // The bounds of the pool at the tree as it is against those the test counts from its nodes, for counts of
+    // inserts and removes from none to many; each that differs is added to the list.
+    public static void CompareBounds(SecondaryIndex index, List<string> differ)
+    {
+        var nodes = ReservationNeed.NodesOf(index);
+
+        foreach (var inserts in new[] { 0, 1, 2, 7, 64, 1_000, 10_000 })
+        {
+            foreach (var removes in new[] { 0, 1, 3, 1_000 })
+            {
+                var pool = index.Tree.BoundsOf(inserts, removes);
+                var counted = (ReservationNeed.NodesBound(index.Layout, nodes, inserts, removes), ReservationNeed.PlacesBound(index.Layout, nodes, inserts, removes));
+
+                if (pool != counted)
+                {
+                    differ.Add($"height {index.Tree.Height}, {nodes.Count} nodes, {inserts} inserts, {removes} removes: the pool counts {pool}, the test {counted}");
+                }
+            }
+        }
     }
 }

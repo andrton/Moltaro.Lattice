@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -74,6 +75,44 @@ internal sealed class SplitTree : IDisposable
         }
 
         Assert.Equal([before + after, 61, 1], tree.Leaves().Select(leaf => leaf.Count));
+
+        return tree;
+    }
+
+    // ByName of Named whose first leaf, not the last, holds the names given, in their order, and a cleared
+    // record (CloseFirstLeaf). The names hold at least a quarter of a leaf, so that the removes merge nothing.
+    public static SplitTree Named(params string[] names)
+    {
+        var tree = new SplitTree(SplitSchema.Schema, "Named", "ByName");
+
+        foreach (var name in names)
+        {
+            tree.InsertNew(name);
+        }
+
+        tree.CloseFirstLeaf(number => [LevelBoundParts.KeyOf(number, IndexSchema.TextCopyLimit)]);
+        Assert.Equal([names.Length, 1], tree.Leaves().Select(leaf => leaf.Count));
+
+        return tree;
+    }
+
+    // ByPair of Paired, whose leaf credit 2 is below the entries a node holds of the widest, 4, so that its
+    // threshold of a run is 4: the first leaf, not the last, holds the entries given of two texts of 10 bytes,
+    // 32 bytes each, Spacing apart from 0, and a cleared record (CloseFirstLeaf). Eight entries or more, at
+    // least a quarter of a leaf, so that the removes merge nothing.
+    public static SplitTree Paired(int narrow)
+    {
+        var tree = new SplitTree(LevelBoundParts.Paired, "Paired", "ByPair");
+
+        for (var number = 0L; number < narrow; number++)
+        {
+            var key = LevelBoundParts.KeyOf(number * Spacing, 10);
+
+            tree.InsertNew(key, key);
+        }
+
+        tree.CloseFirstLeaf(number => [LevelBoundParts.KeyOf(number, IndexSchema.TextCopyLimit), LevelBoundParts.KeyOf(number, IndexSchema.TextCopyLimit)]);
+        Assert.Equal([narrow, 1], tree.Leaves().Select(leaf => leaf.Count));
 
         return tree;
     }
@@ -158,6 +197,24 @@ internal sealed class SplitTree : IDisposable
     {
         _item.Dispose();
         _roots.Dispose();
+    }
+
+    // Entries of texts of 64 bytes, the values given for each number, after every entry the tree holds, fill
+    // its one leaf until one starts a leaf of its own, and the others go again: the first leaf holds what it
+    // held, is no longer the last, and keeps the cleared record the removes leave.
+    private void CloseFirstLeaf(Func<long, object?[]> wide)
+    {
+        var fillers = new List<byte[]>();
+
+        for (var number = 9_000_000L; Leaves().Count == 1; number++)
+        {
+            fillers.Add(InsertNew(wide(number)).Entry);
+        }
+
+        foreach (var filler in fillers.SkipLast(1))
+        {
+            Remove(filler);
+        }
     }
 
     private byte[] EntryOf(RootHandle identity, object?[] values)
