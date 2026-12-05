@@ -416,7 +416,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
 
     private void AddReady(in CollectionTail tail, List<CollectionSlotOwnership> result)
     {
-        for (var slot = tail.Full; !slot.IsNull; slot = arena.ColdLookupLink(slot))
+        for (var slot = tail.Full; !slot.IsNull; slot = Arena.PayloadLink(arena.Payload(slot)))
         {
             result.Add(new(tail.Owner, tail.Offset, tail.Former, slot, Borrowed: false));
         }
@@ -526,7 +526,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
         ref var record = ref _records[tail];
         if (slots == FullSlots)
         {
-            arena.SetColdLookupLink(slot, record.Full);
+            Arena.SetPayloadLink(arena.Payload(slot), in record.Full);
             record.Full = slot;
         }
         else
@@ -544,7 +544,7 @@ internal sealed class CollectionTails(Arena arena, TimeProvider time)
         var slot = full ? record.Full : record.Last;
         if (full)
         {
-            record.Full = arena.ColdLookupLink(slot);
+            record.Full = Arena.PayloadLink(arena.Payload(slot));
         }
         else
         {

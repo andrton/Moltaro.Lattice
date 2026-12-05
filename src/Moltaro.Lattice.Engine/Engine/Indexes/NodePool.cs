@@ -210,7 +210,7 @@ internal sealed class NodePool
     {
         try
         {
-            while (_count < _reserve && TryAllocate(reclaimCollectionSlots: false))
+            while (_count < _reserve && TryAllocate(required: false))
             {
             }
         }
@@ -253,7 +253,7 @@ internal sealed class NodePool
         var node = _head;
 
         payload = _arena.Payload(node);
-        _head = MemoryMarshal.Read<ArenaAddress>(payload);
+        _head = Arena.PayloadLink(payload);
         _count--;
         _ledger.Taken++;
         _arena.Publish(node);
@@ -642,14 +642,14 @@ internal sealed class NodePool
     // loops of a reservation and of a top-up, so that a node refilled costs the calls of the arena and no call
     // of its own (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryAllocate(bool reclaimCollectionSlots = true)
+    private bool TryAllocate(bool required = true)
     {
-        if (!_arena.TryAllocatePrepared(_layout.PayloadBytes, BlockKindEnum.IndexNode, default, out var node, reclaimCollectionSlots))
+        if (!_arena.TryAllocatePrepared(_layout.PayloadBytes, BlockKindEnum.IndexNode, default, out var node, required))
         {
             return false;
         }
 
-        MemoryMarshal.Write(_arena.Payload(node), in _head);
+        Arena.SetPayloadLink(_arena.Payload(node), in _head);
         _head = node;
         _count++;
 
@@ -661,7 +661,7 @@ internal sealed class NodePool
     {
         var node = _head;
 
-        _head = MemoryMarshal.Read<ArenaAddress>(_arena.Payload(node));
+        _head = Arena.PayloadLink(_arena.Payload(node));
         _count--;
 
         return node;

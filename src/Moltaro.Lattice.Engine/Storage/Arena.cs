@@ -274,7 +274,7 @@ internal sealed unsafe class Arena : IDisposable
     // The block is prepared: no reader can reach it, its whole slot counts in PreparedBytes, and nothing of it
     // in LiveBytes or ClassSlackBytes, until Publish makes it live.
     public bool TryAllocatePrepared(int payloadLength, BlockKindEnum kind, RootHandle root, out ArenaAddress address,
-        bool reclaimCollectionSlots = true)
+        bool required = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -290,12 +290,12 @@ internal sealed unsafe class Arena : IDisposable
         {
             // A node of a delete with the reserve open takes a held block before any region or segment: the bytes
             // part of the reserve counts no segment (Budgeting.MemoryBudget.TryReserveWithinLimit).
-            if (reclaimCollectionSlots && TryTakeHeld(sizeClass, header, out address))
+            if (required && TryTakeHeld(sizeClass, header, out address))
             {
                 return true;
             }
 
-            if (!TryTakeRegion(sizeClass, reclaimCollectionSlots))
+            if (!TryTakeRegion(sizeClass, required))
             {
                 address = default;
 
@@ -305,7 +305,7 @@ internal sealed unsafe class Arena : IDisposable
 
         address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
 
-        if (_heldWaiting != 0 && kind == BlockKindEnum.IndexNode && !TryHoldBesideFirstNode(sizeClass, address, reclaimCollectionSlots))
+        if (_heldWaiting != 0 && kind == BlockKindEnum.IndexNode && !TryHoldBesideFirstNode(sizeClass, address, required))
         {
             address = default;
 
@@ -351,7 +351,7 @@ internal sealed unsafe class Arena : IDisposable
     // the class waits for its first node still. An OutOfMemoryException of the native allocator gives them
     // back too. A delete copies only nodes of a class its indexes use, so a class with no node yet is one no
     // delete needs.
-    private bool TryHoldBesideFirstNode(int sizeClass, ArenaAddress node, bool reclaimCollectionSlots)
+    private bool TryHoldBesideFirstNode(int sizeClass, ArenaAddress node, bool required)
     {
         var held = HeldIndexOf(sizeClass);
 
@@ -368,7 +368,7 @@ internal sealed unsafe class Arena : IDisposable
         {
             while (_held[held].Count < _held[held].Target)
             {
-                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, reclaimCollectionSlots))
+                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, required))
                 {
                     GiveBackFirstNode(ref _held[held], taken, node);
 
@@ -434,7 +434,7 @@ internal sealed unsafe class Arena : IDisposable
         var address = blocks.Head;
         var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
 
-        blocks.Head = MemoryMarshal.Read<ArenaAddress>(Payload(address));
+        blocks.Head = PayloadLink(Payload(address));
 
         if (blocks.NodeAllocated && blocks.Count == blocks.Target)
         {
@@ -502,7 +502,7 @@ internal sealed unsafe class Arena : IDisposable
         var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
 
         Header(address) = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(blockSize - BlockHeader.Size) };
-        MemoryMarshal.Write(Payload(address), in blocks.Head);
+        SetPayloadLink(Payload(address), in blocks.Head);
         blocks.Head = address;
         blocks.Count++;
         _tally.HeldBytes += blockSize;
@@ -1019,9 +1019,13 @@ internal sealed unsafe class Arena : IDisposable
         header.Flags = 0;
     }
 
-    internal ArenaAddress ColdLookupLink(ArenaAddress address) => MemoryMarshal.Read<ArenaAddress>(Payload(address));
+    // The link of a list threaded through the payloads of its blocks, so that the list takes no managed room:
+    // the address of the next block, in the first bytes of the payload given. The reserved nodes of a pool
+    // (Engine.Indexes.NodePool), the blocks held for one delete (HoldNodeBlocks) and the full cold lookup slots
+    // of a collection tail (CollectionTails) are such lists.
+    internal static ArenaAddress PayloadLink(ReadOnlySpan<byte> payload) => MemoryMarshal.Read<ArenaAddress>(payload);
 
-    internal void SetColdLookupLink(ArenaAddress address, ArenaAddress next) => MemoryMarshal.Write(Payload(address), in next);
+    internal static void SetPayloadLink(Span<byte> payload, in ArenaAddress next) => MemoryMarshal.Write(payload, in next);
 
     // At the hard limit: a same-class slot is immediately useful. For a
     // different class, the whole region must be returnable. Only its first
@@ -1168,7 +1172,7 @@ internal sealed unsafe class Arena : IDisposable
     // region of a reserved segment, else the first region of a new segment. False when none of them
     // is there, a new segment would exceed the memory limit, and no ready collection capacity
     // can make the allocation fit. Only the hard limit can reclaim such capacity.
-    private bool TryTakeRegion(int sizeClass, bool reclaimCollectionSlots)
+    private bool TryTakeRegion(int sizeClass, bool required)
     {
         long regionNumber;
 
@@ -1189,8 +1193,8 @@ internal sealed unsafe class Arena : IDisposable
         {
             // A returned region is now either free, in reserve, or has
             // reduced SegmentCount. A same-class return already made a slot.
-            return reclaimCollectionSlots && _collectionTails?.ReleaseForPressure(sizeClass) == true &&
-                (_regionsWithFreeSlot[sizeClass] != NoRegion || TryTakeRegion(sizeClass, reclaimCollectionSlots: false));
+            return required && _collectionTails?.ReleaseForPressure(sizeClass) == true &&
+                (_regionsWithFreeSlot[sizeClass] != NoRegion || TryTakeRegion(sizeClass, required: false));
         }
 
         AssignRegion(sizeClass, regionNumber);
