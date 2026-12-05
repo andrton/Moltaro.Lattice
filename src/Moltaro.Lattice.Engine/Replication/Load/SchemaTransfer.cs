@@ -22,8 +22,10 @@ internal static class SchemaTransfer
         return stream.ToArray();
     }
 
-    // Adds the Schema frames of the saved schema and of the counts to the connection.
-    public static void Add(FrameConnection connection, byte[] savedSchema, ReadOnlySpan<long> counts)
+    // Adds the Schema frames of the saved schema and of the counts to the connection, and sends what waits
+    // before a frame that would not fit beside it (FrameConnection.Fits). What stays waiting goes with the
+    // next send.
+    public static async ValueTask AddAsync(FrameConnection connection, byte[] savedSchema, long[] counts, CancellationToken cancellationToken)
     {
         var bytes = new byte[savedSchema.Length + (counts.Length * sizeof(ulong))];
 
@@ -34,16 +36,21 @@ internal static class SchemaTransfer
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(savedSchema.Length + (index * sizeof(ulong))), (ulong)counts[index]);
         }
 
-        var unsent = bytes.AsSpan();
+        var added = 0;
 
         do
         {
-            var part = Math.Min(unsent.Length, Protocol.MaxDataPayload);
+            var part = Math.Min(bytes.Length - added, Protocol.MaxDataPayload);
 
-            unsent = unsent[part..];
-            connection.Add(FrameKindEnum.Schema, unsent.IsEmpty ? Protocol.EndsABody : 0, bytes.AsSpan(bytes.Length - unsent.Length - part, part));
+            if (!connection.Fits(part))
+            {
+                await connection.SendAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            connection.Add(FrameKindEnum.Schema, added + part == bytes.Length ? Protocol.EndsABody : 0, bytes.AsSpan(added, part));
+            added += part;
         }
-        while (!unsent.IsEmpty);
+        while (added < bytes.Length);
     }
 
     // Reads what the Schema frames of a load carried: the schema, and the count of roots of each of its

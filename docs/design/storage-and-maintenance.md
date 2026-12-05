@@ -232,7 +232,7 @@ a test has an unlimited one.
 - *The managed structures that grow with the data*: the root pages, the tables and
   overflow buckets of the primary indexes, the arrays of the text table, the collection
   tails, the retirement queue, the publication scratch, a child's key set, and the buffers
-  of connections and of a load in transfer. Each is charged by the bytes
+  of a load in transfer. Each is charged by the bytes
   of its backing array — a header of 24 bytes and the elements, rounded up to 8 bytes —
   when it grows: the new array is reserved before it is allocated, and the old one is
   released once it is dropped, or, for a generation a reader may still hold, once the
@@ -247,6 +247,13 @@ a test has an unlimited one.
   publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
   publication on a master and the end of the attempt on a child. A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
+  The two buffers of a connection, the bytes it receives and the frames it sends, are
+  charged by their arrays in the same way, but once, when the connection is made, and
+  they never grow; a frame that would not fit is refused as a defect of its sender, and
+  nothing of it is charged. The frames a connection sends at once are at most an Applied
+  and the largest frame, which a child's sender adds before one send, and a sender that
+  collects frames, the delivery of a master and its load, sends what waits before it adds
+  a frame that would not fit. So a full budget never ends a live connection.
   The fixed owner objects of the structures are covered by the headroom; an object for
   each piece of a structure, a leaf or a branch of the text table or a piece of a
   transfer, is not charged by itself, only by its arrays. This is the one rule of
