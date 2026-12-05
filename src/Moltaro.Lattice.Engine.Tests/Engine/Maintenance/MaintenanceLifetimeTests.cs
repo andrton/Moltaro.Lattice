@@ -11,7 +11,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance;
 
 // The background loop is part of a Ready node's lifetime. An idle worker holds no write
 // lock, and close cancels and joins it before returning the arena (arena-protocol.md).

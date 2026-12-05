@@ -18,7 +18,7 @@ using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // A physical move repairs the current parent edge and leaves every earlier alias
 // readable until its epoch ends. See docs/design/arena-protocol.md, "Deferred reclamation".

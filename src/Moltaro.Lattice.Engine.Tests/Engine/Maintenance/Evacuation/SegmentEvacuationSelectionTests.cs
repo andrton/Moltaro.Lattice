@@ -4,10 +4,10 @@ using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.Engine.Tests.Engine.Protection.SegmentEvacuationTests;
+using static Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation.SegmentEvacuationTests;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation;
 
 // Segment evacuation counts published slots including slack, and breaks a
 // density tie towards the lower segment number (allocation-and-compaction.md).

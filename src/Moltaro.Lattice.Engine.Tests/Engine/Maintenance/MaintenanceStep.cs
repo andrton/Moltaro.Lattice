@@ -1,6 +1,6 @@
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance;
 
 // A child can still finish work under Writes after publishing its position.
 // Retry admission only. The first admitted operation supplies the test's result.

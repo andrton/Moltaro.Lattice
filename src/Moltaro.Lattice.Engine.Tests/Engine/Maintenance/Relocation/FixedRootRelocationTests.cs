@@ -16,7 +16,7 @@ using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // A move changes the native address behind the current handle. It neither writes a revision
 // nor takes the old block away from an entered view (docs/design/arena-protocol.md).

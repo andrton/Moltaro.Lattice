@@ -4,10 +4,10 @@ using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.Engine.Tests.Engine.Protection.SegmentEvacuationTests;
+using static Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation.SegmentEvacuationTests;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Evacuation;
 
 // A Ready worker discovers and evacuates a segment on its own cadence
 // (arena-protocol.md, "Reclamation and relocation").

@@ -15,7 +15,7 @@ using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Maintenance.Relocation;
 
 // Automatic movement uses spare slots in earlier regions, without retaining more than one
 // largest slot of old copies (arena-protocol.md). These layouts come from ordinary commits
