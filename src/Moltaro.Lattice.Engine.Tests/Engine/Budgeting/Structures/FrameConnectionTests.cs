@@ -10,8 +10,35 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 // "The memory budget"). Before one send, a child's sender adds an Applied and then a whole frame of a
 // forwarded write (Engine.Child.Forwarding.ChildSender): the buffer of the frames to send holds both, so
 // a send never asks the budget for more, and a full budget cannot end the connection of a ready child.
+// The buffer never grows: a frame that does not fit beside what waits is refused, and nothing of it is
+// added or charged.
 public sealed class FrameConnectionTests
 {
+    [Fact]
+    public void A_frame_that_does_not_fit_beside_what_waits_is_refused_and_charges_nothing()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var budget = new MemoryBudget();
+        var connection = new FrameConnection(socket, budget);
+        try
+        {
+            connection.Add(FrameKindEnum.Applied, 0, new byte[Protocol.AppliedPayloadSize]);
+            connection.Add(FrameKindEnum.Applied, 0, new byte[Protocol.AppliedPayloadSize]);
+            var charged = budget.Charged;
+            var pending = connection.PendingBytes;
+
+            Assert.False(connection.Fits(Protocol.MaxDataPayload));
+            Assert.Throws<InvalidOperationException>(() =>
+                connection.Add(FrameKindEnum.WriteRequest, Protocol.EndsABody, correlationId: 1, new byte[Protocol.MaxDataPayload]));
+            Assert.Equal(charged, budget.Charged);
+            Assert.Equal(pending, connection.PendingBytes);
+        }
+        finally
+        {
+            connection.ReleaseBacking();
+        }
+    }
+
     [Fact]
     public async Task A_connection_holds_an_Applied_and_a_full_request_frame_before_one_send_without_charging_its_budget_again()
     {

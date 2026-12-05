@@ -441,6 +441,9 @@ internal sealed class ChildConnection
 
     // Sends what is waiting, then waits for more of the tail or a reply, until the token of the wait ends
     // it: between two transactions the close of the master ends it as well, and the sender then finishes.
+    // Every wait of delivery goes through here, and delivery sends otherwise only when the next frame does
+    // not fit, so this send is what keeps a last Transaction frame or a reply from being held while the
+    // sender waits; Closed is sent by the flush that follows it.
     private async ValueTask WaitForMoreAsync(DeliveryReader reader, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
         await FlushAsync(cancellationToken).ConfigureAwait(false);

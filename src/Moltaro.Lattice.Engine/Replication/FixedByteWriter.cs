@@ -3,11 +3,12 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication;
 
-// A contiguous byte buffer whose array is charged to the budget given, as
-// docs/design/storage-and-maintenance.md, "The memory budget", says for an array that grows; the last
-// array is released by Dispose. The owner serializes the writes and disposes it only after the last
-// borrower of its memory has left.
-internal sealed class BudgetByteWriter(MemoryBudget budget, int capacity) : IBufferWriter<byte>, IDisposable
+// A contiguous byte buffer of a fixed capacity, whose array is charged to the budget given once, when it is
+// made, and released by Dispose (docs/design/storage-and-maintenance.md, "The memory budget"). It never
+// grows: a write beyond the capacity is refused with InvalidOperationException and leaves the buffer and
+// the charge as they were, so its owner checks the room before it writes (FrameConnection.Fits). The owner
+// serializes the writes and disposes it only after the last borrower of its memory has left.
+internal sealed class FixedByteWriter(MemoryBudget budget, int capacity) : IBufferWriter<byte>, IDisposable
 {
     private byte[] _buffer = budget.Allocate<byte>(capacity);
 
@@ -20,8 +21,6 @@ internal sealed class BudgetByteWriter(MemoryBudget budget, int capacity) : IBuf
 
     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
 
-    public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
-
     public void Advance(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
@@ -32,10 +31,10 @@ internal sealed class BudgetByteWriter(MemoryBudget budget, int capacity) : IBuf
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
-        var needed = checked(_written + Math.Max(sizeHint, 1));
-        if (needed > _buffer.Length)
+        var needed = Math.Max(sizeHint, 1);
+        if (needed > _buffer.Length - _written)
         {
-            budget.Grow(ref _buffer, Math.Max(needed, (int)Math.Min(2L * _buffer.Length, Array.MaxLength)));
+            throw new InvalidOperationException($"{needed} bytes do not fit beside the {_written} bytes written in a buffer of {_buffer.Length} bytes, which never grows: its owner checks the room before it writes.");
         }
 
         return _buffer.AsMemory(_written);
