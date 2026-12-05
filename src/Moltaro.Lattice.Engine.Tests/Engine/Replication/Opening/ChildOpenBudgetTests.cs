@@ -120,7 +120,7 @@ public sealed class ChildOpenBudgetTests
     }
 
     [Fact]
-    public async Task A_load_the_master_cannot_hold_both_the_frame_payload_and_the_copy_buffer_for_ends_and_leaves_nothing_charged()
+    public async Task A_load_refused_because_the_frame_payload_leaves_no_room_for_the_copy_buffer_leaves_nothing_charged()
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(64L * Segment, allocator, listen: true);
@@ -139,6 +139,8 @@ public sealed class ChildOpenBudgetTests
 
         // Room for that and the copy buffer of the one small root, its list included, with half a payload
         // to spare: a load that charged only the copy buffer fits, one that charges the payload as well does not.
+        // The refusal lands at the copy buffer: the framer takes the payload first, and it fits, and the piece of
+        // the copy buffer after it does not.
         var payload = MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload);
         var copyBuffer = MemoryBudget.ArrayBytes<byte>(TransferBuffer.PieceSize) + MemoryBudget.ArrayBytes<TransferPiece>(4);
         using (LeaveAbout(master, connected + copyBuffer + payload / 2, out _))

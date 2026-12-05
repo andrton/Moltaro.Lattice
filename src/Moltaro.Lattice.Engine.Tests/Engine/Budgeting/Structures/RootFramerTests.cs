@@ -39,4 +39,21 @@ public sealed class RootFramerTests
             connection.ReleaseBacking();
         }
     }
+
+    [Fact]
+    public void A_framer_whose_payload_the_budget_cannot_hold_is_refused_and_charges_nothing()
+    {
+        var budget = new MemoryBudget(MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload) - 8);
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var connection = new FrameConnection(socket, new MemoryBudget());
+        try
+        {
+            Assert.Throws<BudgetRefusedException>(() => new RootFramer(connection, budget));
+            Assert.Equal(0, budget.Charged);
+        }
+        finally
+        {
+            connection.ReleaseBacking();
+        }
+    }
 }

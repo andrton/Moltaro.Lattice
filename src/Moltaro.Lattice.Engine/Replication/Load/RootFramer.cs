@@ -98,12 +98,15 @@ internal sealed class RootFramer : IDisposable
         await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // Adds the payload, until the framer is disposed.
+    // Adds the payload, until the framer is disposed. The payload is read once, so that an inspection that
+    // races Dispose reports the whole array or nothing.
     public void ReportHeld(List<HeldArray> held)
     {
-        if (_payload.Length != 0)
+        var payload = _payload;
+
+        if (payload.Length != 0)
         {
-            held.Add(new HeldArray(nameof(RootFramer), typeof(byte), _payload.Length));
+            held.Add(new HeldArray(nameof(RootFramer), typeof(byte), payload.Length));
         }
     }
 
