@@ -168,22 +168,29 @@ internal sealed class ChildConnection
     {
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
-        using var buffer = new TransferBuffer(_writes.Budget);
         var framer = new RootFramer(_connection);
-        _copies = buffer;
 
-        for (var slot = 0; slot < start.SlotExtent; slot++)
+        // The copy buffer is released, and no longer reported, before LoadEnd is sent: the child is Ready
+        // once it has LoadEnd, and a Ready child never finds the buffer of its load still charged to the
+        // master's budget. The framer copies every root into its own frame, so nothing reads the buffer
+        // after the last flush.
+        using (var buffer = new TransferBuffer(_writes.Budget))
         {
-            buffer.Clear();
+            _copies = buffer;
 
-            if (_capture.TryCopy((uint)slot, buffer, closing))
+            for (var slot = 0; slot < start.SlotExtent; slot++)
             {
-                await framer.AddAsync(buffer, closing).ConfigureAwait(false);
-            }
-        }
+                buffer.Clear();
 
-        await framer.FlushAsync(closing).ConfigureAwait(false);
-        _copies = null;
+                if (_capture.TryCopy((uint)slot, buffer, closing))
+                {
+                    await framer.AddAsync(buffer, closing).ConfigureAwait(false);
+                }
+            }
+
+            await framer.FlushAsync(closing).ConfigureAwait(false);
+            _copies = null;
+        }
 
         var readiness = _capture.End(start.Cursor);
 
