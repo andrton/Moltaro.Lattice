@@ -55,6 +55,11 @@ internal static class Protocol
     // The payload of Applied: the sequence up to which the child has applied all it received, a UInt64.
     public const int AppliedPayloadSize = sizeof(ulong);
 
+    // An Applied frame and the largest frame: what a child's sender adds before one send, an Applied and
+    // then a frame of a forwarded write (Engine.Child.Forwarding.ChildSender). The buffer of the frames a
+    // connection sends holds this much (FrameConnection).
+    public const int AppliedAndMaxFrame = HeaderSize + AppliedPayloadSize + CheckSize + MaxFrame;
+
     // The format of what the bodies of a load and of the stream hold: the envelope of a root, the
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies

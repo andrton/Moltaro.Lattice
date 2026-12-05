@@ -18,6 +18,11 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // from then on the master may execute it. A connection that ends before gives Unavailable, not executed;
 // the master never executes a request whose last frame it did not receive.
 //
+// Memory. A send takes nothing from the budget of the child: the request and the estimate of its write
+// are charged in Forwarder before the call is queued, and what one send adds, an Applied and a frame of
+// the request, fits the buffer of the connection, charged when the connection was made
+// (Protocol.AppliedAndMaxFrame). So a full budget never ends the connection of a ready child.
+//
 // The end. The sender ends when the connection ends, whatever ended it: a send that failed, which ends the
 // following as well, or the end of the following, which cancels its waits and ends the connection under
 // a send that waits. Then the request it was sending, unless the socket accepted its last frame, and every

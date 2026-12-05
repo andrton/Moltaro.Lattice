@@ -12,7 +12,8 @@ namespace Moltaro.Lattice.Replication;
 //
 // Sending. Add writes a frame, with the next stream sequence of this side, into the buffer of the frames
 // waiting to be sent, and SendAsync sends them all. The buffer keeps its capacity between sends; it holds
-// what was added since the last send, a few frames.
+// what was added since the last send, a few frames, up to an Applied and the largest frame
+// (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send.
 //
 // Receiving. The connection reads from the socket into one buffer of two of the largest frames and
 // takes whole frames from it. A frame is used before the next is received, so one frame and the start of
@@ -72,7 +73,7 @@ internal sealed class FrameConnection : IDisposable
         _received = budget.Allocate<byte>(2 * Protocol.MaxFrame);
         try
         {
-            _outgoing = new BudgetByteWriter(budget, Protocol.MaxFrame);
+            _outgoing = new BudgetByteWriter(budget, Protocol.AppliedAndMaxFrame);
         }
         catch
         {
