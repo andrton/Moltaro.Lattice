@@ -210,7 +210,7 @@ Why this order:
 | [S24BR](sprints/s24br.md) | Refactoring after S24B | Refactoring | Done on 30 November 2026. [Record and closing measurement](sprints/s24br.md#closing-measurement) |
 | [S25](sprints/s25.md) | Reference fixture, managed reference, the memory gate | Full | Done on 4 December 2026. G1 is closed under the rule the owner set that day: the engine's bytes per entity are reported by component, and the ratio to the managed reference is reported without a threshold |
 | [S25R](sprints/s25r.md) | Refactoring after S25 | Refactoring | Not started. Asked for by the owner on 5 December 2026, to run at once |
-| [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Not started. Placed by the owner on 4 December 2026 |
+| [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Not started. Placed by the owner on 4 December 2026; the split rule alone, by his choice of 5 December 2026. After S25R |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Not started |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |
