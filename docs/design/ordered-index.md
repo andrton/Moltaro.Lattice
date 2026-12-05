@@ -143,7 +143,9 @@ A node keeps no fence of its own. The fences of a node are the separators of its
 parent on each side of it, or further up when it is the first or the last child: a
 descent passes them on its way down. LeanStore stores both fences in each node, which
 costs two keys a node and their copy with every copy of the node; here a reader that
-needs the next leaf already passed its fence.
+needs the next leaf already passed its fence. A fence may carry the edge identity below
+every one in place of an entry's ("Writes", the separator of a split). A descent at it
+still lands on the first entry of the next leaf, since no entry has that identity.
 
 ## Text keys
 
@@ -243,6 +245,26 @@ entry, a remove, or a rewrite of an entry at its place.
   more, or splits in turn; a root that splits gets a new root above it. An entry appended
   after the last entry of the last leaf leaves the full leaf as it is and starts a new
   one, as LMDB biases its split, so ascending keys leave full leaves.
+- **The separator of a split** is the first entry of the second leaf, except after a split
+  at the insert point between two keys ("A run inside the tree"). There it is that entry
+  under the edge identity below every one, the identity a search from the start of a key
+  compares ("The search by a full key"). Such a search compares equal to it and descends
+  right of it, onto the first entry of the key, in one descent. With the first entry itself as the
+  separator, it would descend into the first leaf, land after its last entry and descend
+  again at the fence. PostgreSQL does the same (`nbtsearch.c`, `_bt_compare`, at the
+  commit in "Sources"): it truncates the heap TID of a pivot made between two keys to
+  minus infinity, so that a search for the key does not descend to the left page. Only a
+  search that gives every part of the key meets that identity as equal. A search by fewer
+  parts stands before such a separator, since entries those parts equal may lie left of
+  it: the start of a walk, or a prefix of a composite key. nbtree draws the same line,
+  counting a scan key above a truncated pivot only when it gives every attribute the
+  pivot keeps. Every entry of the first leaf has a lower key and stays below the
+  separator, and every entry of the second is at or after it. A split at the insert point
+  ends a leaf where one key's run meets the next key's entries, so without this rule
+  every search from the start of such a key would make two descents. On the rented ARM64
+  machine that cost 11% to 16% of the reads of the first item of one of 16 keys. A split
+  in the middle and an append keep the first entry, so the layouts they make are
+  unchanged.
 - **Remove.** The leaf is copied without the entry. A leaf left below a quarter of its
   bytes merges with a neighbour under the same parent when both fit three quarters of a
   node, and the parent is copied without the separator between them. A leaf left empty
@@ -290,8 +312,8 @@ entry it placed.
   with a run one longer, up to *T*, when the insert continues the run, or with none. When
   the leaf does not fit the insert, a continuation of a run of *T* splits it at the insert
   point: the first part holds the entries before *p* and the new entry when they fit a
-  leaf, otherwise the entries before *p* alone, and the second part the rest, its first
-  entry the separator. At the end of the leaf that rewrites the full leaf whole and starts
+  leaf, otherwise the entries before *p* alone, and the second part the rest, with the
+  separator of a split above. At the end of the leaf that rewrites the full leaf whole and starts
   a leaf with the new entry alone: three nodes and two places, as a split in the middle.
   Any other overflow splits in the middle. After either split the part that holds the new
   entry records it as its last insert, with no run, and the other part keeps no record.
@@ -898,6 +920,7 @@ The design follows these, read under their licences; no code is ported, so
 | RFC 3629, UTF-8 | That the bytes of UTF-8 sort as code points, from which the one turn against the order of UTF-16 code units follows | — |
 | DuckDB `string_t`, `src/include/duckdb/common/types/string_type.hpp`, MIT, commit `aa87a115e8ad8affc3a4ee2e373525cbb2c6efd8`; the binary view of Apache Arrow, Apache-2.0 | The form of a prefix beside a shared key, measured in the engine | Not taken |
 | PostgreSQL nbtree, `src/backend/access/nbtree/nbtsplitloc.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | The split after the new item, which puts the new entry last in the left part (`_bt_afternewitemoff`), here the first part of a split at the insert point; the rightmost page with a rule of its own; the decision taken at the split from cheap evidence, so that a wrong guess costs one uneven split | Its conditions: an index of more than one part whose entries have one narrow width, which no index of the fixture meets. Adjacent heap TIDs as the evidence of recency: an identity here is a slot reused after a delete. The fillfactor, and the sort of candidate split points |
+| PostgreSQL nbtree, `src/backend/access/nbtree/nbtsearch.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | A pivot made between two keys carries a heap TID truncated to minus infinity, so that a search for the second key, which omits the TID, compares above it and descends right (`_bt_compare`); here the edge identity below every one in the separator of a split | The truncation of key attributes, which would shorten a separator: suffix truncation is not part of this design |
 | InnoDB, from its documentation alone, since its code is under the GPL and was not opened: the MySQL 8.4 Reference Manual, "Physical Structure of an InnoDB Index"; J. Cole, "The physical structure of InnoDB index pages", 2013 | A record in each page of the place of its last insert and of the inserts in one direction, so that neighbouring leaves follow their runs apart; the split at the insert point | The direction decided from two inserts; runs of descending keys; the free sixteenth of a page; the full page left as it is when a split falls at its end |
 | MySQL Bug #110412 and Bug #67718, InnoDB | From #110412, the threshold on the count of consecutive inserts that it proposes, so that random inserts do not split at the insert point; from #67718, the chain of pages of one record that a full page left as it is makes, so that here that page is rewritten with no record | — |
 
@@ -906,4 +929,4 @@ the adaptive radix tree of DuckDB, the synchronization of ARTSynchronized (Apach
 nbtree of PostgreSQL, `OrderedMultiMap` of `Arc.Collections` (MIT) and `ImmutableSortedSet`
 of .NET (MIT); the prototype's [README](../../src/Prototypes/SecondaryIndexComparison/README.md)
 names their commits. Of them only nbtree of PostgreSQL is part of the design, by its split
-after the new item in the table above.
+after the new item and its pivot between two keys in the table above.

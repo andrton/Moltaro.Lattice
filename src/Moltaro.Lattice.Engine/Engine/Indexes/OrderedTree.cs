@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Ordered;
@@ -65,6 +66,14 @@ internal sealed class OrderedTree
 
     private int[] _slots = [];
 
+    // Whether the writer's last descent took the last child of every inner node, so that its leaf is the
+    // last of its level: recorded by the descent, which reads those nodes anyway, for every insert.
+    private bool _rightmost;
+
+    // The separator a split at the insert point writes when it is not the first entry of the right part as
+    // it is (SeparatorOf), of the widest entry's bytes; made once, so that a split allocates nothing.
+    private readonly byte[] _separator;
+
     // The nodes one publication replaced, retired after its store.
     private ArenaAddress[] _replaced = [];
 
@@ -79,6 +88,7 @@ internal sealed class OrderedTree
         _arena = arena;
         _retired = retired;
         _pool = new NodePool(layout, arena, retired);
+        _separator = new byte[layout.WidestEntryBytes];
     }
 
     // How many nodes the pool of the tree holds reserved, prepared blocks no reader reaches (NodePool.Count).
@@ -266,12 +276,11 @@ internal sealed class OrderedTree
             PublishTexts(entry);
 
             var edited = new EditedLeaf(leaf, place, entry, EditedLeaf.Inserts);
-            var last = IsRightmost(level);
 
             // An entry after the last of the last leaf, which does not fit it, leaves the full leaf as it
             // is and starts a new one, so that ascending keys leave full leaves, as LMDB biases its split.
             // Every leaf an insert into the last leaf writes keeps no record: the last leaf keeps this rule.
-            if (last && !Fits(edited) && place == leaf.Count)
+            if (_rightmost && !Fits(edited) && place == leaf.Count)
             {
                 var alone = TakeNode(out var payload);
                 var writer = new NodeWriter(_layout, payload, 0, 1);
@@ -282,7 +291,7 @@ internal sealed class OrderedTree
             }
             else
             {
-                PlaceLeaf(level, leafAddress, edited, recordsInsert: !last);
+                PlaceLeaf(level, leafAddress, edited, recordsInsert: !_rightmost);
             }
         }
 
@@ -500,11 +509,13 @@ internal sealed class OrderedTree
         throw new InvalidOperationException($"The index {_layout.Index.Name} does not hold the entry it is to change: the entity of the identity {IndexLayout.IdentityOf(entry)} has no entry under this key.");
     }
 
-    // The writer's descent to the leaf of the entry, which records the path: returns the level of the
-    // leaf, the height less one. Only the writer changes the tree, so it reads it without the protection.
+    // The writer's descent to the leaf of the entry, which records the path and whether the leaf is the
+    // last of its level: returns the level of the leaf, the height less one. Only the writer changes the
+    // tree, so it reads it without the protection.
     private int Descend(ReadOnlySpan<byte> entry)
     {
         var address = LoadRoot();
+        var rightmost = true;
 
         for (var level = 0; ; level++)
         {
@@ -514,29 +525,43 @@ internal sealed class OrderedTree
 
             if (node.IsLeaf)
             {
+                _rightmost = rightmost;
+
                 return level;
             }
 
             var slot = ChildOf(node, entry);
 
+            rightmost &= slot == node.Count;
             _slots[level] = slot;
             address = node.ChildAt(slot);
         }
     }
 
-    // Whether every node above the level on the path took its last child: the node of the level is the
-    // last of its level. A walk over the path the writer has just loaded, made for every insert into a leaf.
-    private bool IsRightmost(int level)
+    // The separator of a split at the insert point, between a part that ends with the entry last and a part
+    // that starts with the entry first: first itself when the two have one key, otherwise first under the
+    // edge identity below every one, written into _separator. Such a split ends a leaf where the run of one
+    // key meets the entries of the next, the place a search from the start of that key descends to: it
+    // compares equal to this separator and descends right of it, onto the first entry of the key, in one
+    // descent, where the first entry of the right part would send it into the leaf before, after its last
+    // entry, and again from the root at its fence. Every entry of the left part stays below the separator,
+    // since its key is lower, and every entry of the right part at or after it. As PostgreSQL truncates the
+    // heap TID of a pivot made between two keys to minus infinity (ordered-index.md, "Writes"). A split in
+    // the middle and an append keep the first entry of the second leaf as their separator, so the layouts
+    // they make are those they made before the split at the insert point.
+    private ReadOnlySpan<byte> SeparatorOf(ReadOnlySpan<byte> last, ReadOnlySpan<byte> first)
     {
-        for (var above = 0; above < level; above++)
+        if (_order.SameKey(last, first))
         {
-            if (_slots[above] != NodeAt(_path[above]).Count)
-            {
-                return false;
-            }
+            return first;
         }
 
-        return true;
+        var separator = _separator.AsSpan(0, first.Length);
+
+        first.CopyTo(separator);
+        MemoryMarshal.Write(separator, default(RootHandle));
+
+        return separator;
     }
 
     // The leaf of the level, changed: published by a copy when it fits a node, otherwise split into two
@@ -565,13 +590,15 @@ internal sealed class OrderedTree
             return;
         }
 
-        var split = continues && leaf.RunLength >= _pool.RunThreshold ? RunSplitOf(edited) : SplitOf(edited);
+        var atTheInsertPoint = continues && leaf.RunLength >= _pool.RunThreshold;
+        var split = atTheInsertPoint ? RunSplitOf(edited) : SplitOf(edited);
         var leftInsert = recordsInsert && place < split ? place + 1 : 0;
         var rightInsert = recordsInsert && place >= split ? place - split + 1 : 0;
         var left = WriteLeaf(edited, 0, split, leftInsert, runLength: 0);
         var right = WriteLeaf(edited, split, edited.Count, rightInsert, runLength: 0);
+        var separator = atTheInsertPoint ? SeparatorOf(edited.At(split - 1), edited.At(split)) : NodeAt(right).EntryAt(0);
 
-        InsertIntoParent(level - 1, left, right, NodeAt(right).EntryAt(0));
+        InsertIntoParent(level - 1, left, right, separator);
     }
 
     private bool Fits(scoped in EditedLeaf edited) => BytesOf(edited) <= LeafCapacity;
