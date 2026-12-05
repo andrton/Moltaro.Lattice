@@ -65,9 +65,11 @@ internal sealed class ChildConnection
         _replies = new RecordedReplies(capture.Tail);
     }
 
-    // The buffer of the roots the load copies, while it runs, and the receiver of forwarded requests, from
-    // the registration of the child until the connection ends, for the inspection of what the connection
-    // holds (ReportHeld).
+    // The framer of the load and the buffer of the roots it copies, while it runs, and the receiver of
+    // forwarded requests, from the registration of the child until the connection ends, for the inspection
+    // of what the connection holds (ReportHeld).
+    private RootFramer? _framer;
+
     private TransferBuffer? _copies;
 
     private RequestReceiver? _requests;
@@ -84,6 +86,7 @@ internal sealed class ChildConnection
     public void ReportHeld(List<HeldArray> held)
     {
         _connection.ReportHeld(held);
+        _framer?.ReportHeld(held);
         _copies?.ReportHeld(held);
         _requests?.ReportHeld(held);
     }
@@ -168,15 +171,17 @@ internal sealed class ChildConnection
     {
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
-        var framer = new RootFramer(_connection);
+        ulong roots;
 
-        // The copy buffer is released, and no longer reported, before LoadEnd is sent: a child may be Ready
-        // as soon as it has LoadEnd, and from then on the master holds no charge for the buffer of its load.
-        // On a failure the disposed buffer reports nothing. The framer copies each root into its own payload
-        // and the connection's frames before AddAsync returns, so nothing reads the buffer after the last
-        // flush.
+        // The framer and the copy buffer are released, and no longer reported, before LoadEnd is sent: a child
+        // may be Ready as soon as it has LoadEnd, and from then on the master holds no charge for the buffers of
+        // its load. On a failure the disposed framer and buffer report nothing. The framer copies each root into
+        // its own payload and the connection's frames before AddAsync returns, and the last flush copies the
+        // last payload into the connection's frames, so nothing reads either after it.
+        using (var framer = new RootFramer(_connection, _writes.Budget))
         using (var buffer = new TransferBuffer(_writes.Budget))
         {
+            _framer = framer;
             _copies = buffer;
 
             for (var slot = 0; slot < start.SlotExtent; slot++)
@@ -191,11 +196,13 @@ internal sealed class ChildConnection
 
             await framer.FlushAsync(closing).ConfigureAwait(false);
             _copies = null;
+            _framer = null;
+            roots = framer.Roots;
         }
 
         var readiness = _capture.End(start.Cursor);
 
-        AddLoadEnd(new LoadEndBody(start.Sequence, readiness, framer.Roots));
+        AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
         return readiness;

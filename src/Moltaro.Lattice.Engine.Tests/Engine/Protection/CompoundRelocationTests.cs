@@ -17,6 +17,7 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Protection.ArenaBlocks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
@@ -797,8 +798,6 @@ public sealed class CompoundRelocationTests
         ArrayBytes(typeof(byte), 2 * Protocol.MaxFrame) + ArrayBytes(typeof(byte), Protocol.MaxFrame) +
         ArrayBytes(typeof(byte), Arena.MaxBlockSize - BlockHeader.Size) + ArrayBytes(typeof(byte), ValueBlocks.ChunkPayload) +
         ArrayBytes(typeof(uint), ValueBlocks.ChunkPayload / ValueBlocks.DescriptorSize);
-
-    private static long WholeBlocks(long bytes) => (bytes + Arena.MaxBlockSize - 1) / Arena.MaxBlockSize * Arena.MaxBlockSize;
 
     private static LatticeSchema MakeSchema()
     {

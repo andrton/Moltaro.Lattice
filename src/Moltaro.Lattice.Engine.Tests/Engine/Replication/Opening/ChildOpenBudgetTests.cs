@@ -2,7 +2,9 @@ using Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Capacity;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
@@ -115,6 +117,46 @@ public sealed class ChildOpenBudgetTests
         await using var witness = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
         Assert.Equal(committed.Position, witness.Position);
         Assert.Equal(large.Data, witness.Set<PieceSchema.Piece>().Get(2L)?.Data);
+    }
+
+    [Fact]
+    public async Task A_load_refused_because_the_frame_payload_leaves_no_room_for_the_copy_buffer_leaves_nothing_charged()
+    {
+        var allocator = new CountingNativeAllocator();
+        await using var master = await OpenAsync(64L * Segment, allocator, listen: true);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        var before = ExpectAtRest(master, allocator);
+
+        // What a loaded child holds on the master: the buffers of its connection and its receiver of requests.
+        long connected;
+        await using (var witness = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        {
+            connected = ExpectAtRest(master, allocator).Charged - before.Charged;
+        }
+
+        await Eventually.HoldsAsync(() => master.InspectHeld().Charged == before.Charged,
+            "The master still holds the connection of the closed witness.");
+
+        // Room for that and the copy buffer of the one small root, its list included, with half a payload
+        // to spare: a load that charged only the copy buffer fits, one that charges the payload as well does not.
+        // The refusal lands at the copy buffer: the framer takes the payload first, and it fits, and the piece of
+        // the copy buffer after it does not.
+        var payload = MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload);
+        var copyBuffer = MemoryBudget.ArrayBytes<byte>(TransferBuffer.PieceSize) + MemoryBudget.ArrayBytes<TransferPiece>(4);
+        using (LeaveAbout(master, connected + copyBuffer + payload / 2, out _))
+        {
+            var holding = master.InspectHeld().Charged;
+            await using var child = EngineDatabase.Create(
+                ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, 64L * Segment),
+                new EngineTestInputs());
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            await Eventually.HoldsAsync(() => master.InspectHeld().Charged == holding,
+                "The master still holds a charge of the load it ended.");
+        }
+
+        Assert.Equal(before.Charged, ExpectAtRest(master, allocator).Charged);
     }
 
     [Fact]

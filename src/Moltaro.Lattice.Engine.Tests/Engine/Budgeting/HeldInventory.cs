@@ -28,7 +28,7 @@ internal static class HeldInventory
     public static readonly IReadOnlyList<string> Structures =
     [
         "Arena", "RootTable", "PrimaryIndex", "TextTable", "CollectionTails", "ChargedSet", "RetiredQueue", "RetiredMemory",
-        "ChangePublisher", "FrameConnection", "TransferBuffer", "BlockImport", "ReceivedChanges", "MessageAssembler",
+        "ChangePublisher", "FrameConnection", "TransferBuffer", "RootFramer", "BlockImport", "ReceivedChanges", "MessageAssembler",
 
         // The array a test holds through EngineDatabase.HoldBudgetBacking.
         "HeldBudgetBacking",

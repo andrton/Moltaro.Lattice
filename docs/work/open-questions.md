@@ -99,16 +99,16 @@ in the meantime.
 | **Until answered** | The rules of the ordered index stay as they are. G1 reports these bytes. |
 | **Decides** | The owner placed the fix in a sprint of its own on 4 December 2026, [S25F](epic-1/sprints/s25f.md), and chose its scope on 5 December 2026: the split rule alone. An ascending run that ends anywhere in the tree leaves full leaves, as the last leaf of the tree already does, and the bound of the reservation of nodes is proven again; PostgreSQL's split after the new item covers none of the fixture's cases, and the study of S25F says which source fits. The estimated saving is about 3.9 MB of the retained total after load, and the same rule keeps an index full when ordinary writes rename its keys in order. The leaves the churn trace splits in the middle stay about half full: the planner measured on 5 December 2026 that this is a one-time step of two segments on the fixture, with no segment granted over four more passes, and the owner chose not to pack them. Whether compaction moves index nodes is decided in [S41](epic-1/sprints/s41.md) beside Q71. The figures are in the [record of S25](epic-1/sprints/s25.md) and the brief of S25F. |
 
+## Answered
+
 ### Q74. The payload of the framer of a load is not charged
 
 | | |
 | --- | --- |
 | **Found** | 5 December 2026, the independent review of the fix of Q73, Epic 1, after S25 |
 | **Question** | `RootFramer._payload` (`Replication/Load/RootFramer.cs:29`) is a managed array of `Protocol.MaxDataPayload` bytes, 65,560 B as the budget sizes an array, made for every load a master sends. It is neither charged nor reported. [The memory budget](../design/storage-and-maintenance.md#the-memory-budget) lists the buffers of a load in transfer among the managed structures that are charged. The balance at rest holds, since the array is left out of both the charge and the inventory, but the code and the design document disagree. Is the payload charged and reported like the other buffers of a load, or does the document name it as not charged, with the reason? |
-| **Until answered** | The payload stays uncharged; it lives only while a load is sent. |
-| **Decides** | The planner, with the sprint that next changes the load of a child or the charge of its buffers. |
-
-## Answered
+| **Answer** | The planner, 5 December 2026: the payload is charged and reported like the other buffers of a load, and the design document stays as it is. |
+| **What the code does** | Since the fix on `fix/q74-load-framer-charge`: a framer charges its payload before it allocates it and releases the charge when it is disposed (`Replication/Load/RootFramer.cs`). The master's connection disposes it with the copy buffer after the last frame of roots is flushed and before LoadEnd is sent, and on every failure (`Engine/Children/ChildConnection.cs`, `LoadAsync`). While it lives, the payload is reported under the owner `RootFramer`, which the memory gate counts as control and gate metadata (`EngineFootprint`). A framer whose payload the budget cannot hold is refused and charges nothing, and the load ends like any other refused load. One existing test, `CompoundCollectionRelocationTests`, had set its limit without room for the payload; the limit now includes it, and no assertion changed. |
 
 ### Q73. Memory held at rest after a refused forwarded batch, once on the windows check
 

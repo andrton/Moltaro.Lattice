@@ -14,6 +14,7 @@ public sealed class EngineFootprintTests
     [InlineData("RootTable", nameof(FootprintComponentEnum.ControlAndGateMetadata))]
     [InlineData("Arena", nameof(FootprintComponentEnum.ControlAndGateMetadata))]
     [InlineData("RetiredQueue", nameof(FootprintComponentEnum.ControlAndGateMetadata))]
+    [InlineData("RootFramer", nameof(FootprintComponentEnum.ControlAndGateMetadata))]
     public void An_array_is_counted_in_the_component_of_its_owner(string owner, string component)
     {
         Assert.Equal(Enum.Parse<FootprintComponentEnum>(component), EngineFootprint.ComponentOf(owner));

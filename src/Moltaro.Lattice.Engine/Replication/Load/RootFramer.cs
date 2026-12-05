@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
 
@@ -17,7 +18,11 @@ namespace Moltaro.Lattice.Replication.Load;
 // A root waits in the buffer its capture filled (TransferBuffer) while its frames are sent, and each
 // frame is sent before the next is made, so the sender holds one root and one frame at a time outside
 // the arena. The frame being filled is sent when the next root does not fit it, and by FlushAsync.
-internal sealed class RootFramer
+//
+// The payload of the frame is charged to the budget given, by the bytes of its array, from before it is
+// allocated until the framer is disposed (docs/design/storage-and-maintenance.md, "The memory budget").
+// One thread at a time uses a framer: the task of the connection that sends the load.
+internal sealed class RootFramer : IDisposable
 {
     private const int CountSize = sizeof(uint);
 
@@ -25,17 +30,22 @@ internal sealed class RootFramer
 
     private readonly FrameConnection _connection;
 
-    // The payload of the frame being filled; reused for every frame.
-    private readonly byte[] _payload = new byte[Protocol.MaxDataPayload];
+    private readonly MemoryBudget _budget;
+
+    // The payload of the frame being filled; reused for every frame. Empty once the framer is disposed.
+    private byte[] _payload;
 
     // Its bytes in use, the count included, and its roots; 0 and 0 while no frame is being filled.
     private int _used;
 
     private uint _count;
 
-    public RootFramer(FrameConnection connection)
+    // Refused with BudgetRefusedException when the budget cannot hold the payload.
+    public RootFramer(FrameConnection connection, MemoryBudget budget)
     {
         _connection = connection;
+        _budget = budget;
+        _payload = budget.Allocate<byte>(Protocol.MaxDataPayload);
     }
 
     // The roots added so far: the count LoadEnd announces.
@@ -86,6 +96,25 @@ internal sealed class RootFramer
         _used = 0;
 
         await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Adds the payload, until the framer is disposed. The payload is read once, so that an inspection that
+    // races Dispose reports the whole array or nothing.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        var payload = _payload;
+
+        if (payload.Length != 0)
+        {
+            held.Add(new HeldArray(nameof(RootFramer), typeof(byte), payload.Length));
+        }
+    }
+
+    // Releases the payload, once the last frame is sent or the load has ended; a second call does nothing.
+    public void Dispose()
+    {
+        _budget.Release(_payload);
+        _payload = [];
     }
 
     // A root larger than a frame, in frames of its own (see the class); no frame is being filled.
