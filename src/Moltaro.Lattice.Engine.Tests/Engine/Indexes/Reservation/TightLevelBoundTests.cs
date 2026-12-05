@@ -351,8 +351,8 @@ public sealed class TightLevelBoundTests
     // leaf splits for twelve inserts. Each full leaf has made its credit from its bytes and its run length, 58
     // of progress, and the last leaf counts its credit, 29, so the leaves allow (6 * 58 + 29 + 2 * 12) / 31 =
     // 12 splits, the twelve, and the twelve inserts take exactly the 36 nodes of the bound. Without the run
-    // lengths they would allow (6 * 29 + 29 + 12) / 30 = 7, and a pool that counts so is short of nodes at
-    // its take. The bounds the pool counts at the start are those the test counts.
+    // lengths they would allow (6 * 29 + 29 + 2 * 12) / 31 = 7, and a pool that counts so is short of nodes
+    // at its take. The bounds the pool counts at the start are those the test counts.
     [Fact(Skip = RunSplit.NotImplemented)]
     public void Continuations_that_split_full_leaves_at_the_threshold_and_inserts_that_split_the_leaves_they_leave_take_no_more_than_the_bound_by_levels()
     {

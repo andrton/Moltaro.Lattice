@@ -55,7 +55,9 @@ internal sealed class SplitTree : IDisposable
     // ByNumber of Counted whose first leaf, not the last, holds the first entries before given and the last
     // entries after given of 61, the numbers of the entries Spacing apart from 0, with a cleared record: 123
     // entries in the order of their keys make two full leaves and a last leaf of one entry, and removes take
-    // the entries between from the first, which stays above a quarter of a leaf, so that nothing merges.
+    // the entries between from the first. The first may fall below a quarter of a leaf, as Counted(5, 0)
+    // leaves it at 80 bytes, and still nothing merges: its neighbour is the second leaf, full at 976 bytes,
+    // and the two together do not fit three quarters of a leaf, 738.
     // A run inserted after the entry of before − 1 lands in the first leaf at the place before.
     public static SplitTree Counted(int before, int after)
     {

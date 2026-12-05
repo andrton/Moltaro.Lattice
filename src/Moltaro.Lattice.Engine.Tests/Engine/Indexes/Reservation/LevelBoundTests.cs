@@ -51,7 +51,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 //
 // The splits at the insert point have cases of their own, published one at a time from a tree with nothing
 // waiting as well: runs at the end of a leaf and in front of the entries of a leaf, in an index whose leaf
-// credit is the threshold and in one whose credit 2 is below it, interleaved runs, a run that turns random and
+// credit is the threshold and in one whose credit 2 is below it, of entries narrow enough that a run reaches
+// the threshold in the part of a split that holds it, interleaved runs, a run that turns random and
 // back, descending entries after runs, the churn pattern in the order of single writes and in that of a
 // write batch, rewrites, some of them wider so that they split leaves the runs filled, and removes that merge
 // a leaf with the nearly empty one a split at the insert point left before it; and, built by hand in an
@@ -281,13 +282,15 @@ public sealed class LevelBoundTests
     // The entity type and its index, the pattern, the seed, the entries of the tree built first, in the order
     // of their keys, Spacing apart, of texts of 12 bytes, two of them letters, and the changes counted:
     // inserts, or for the churn pairs of an insert and a remove. The entries of runs are of texts of 64 bytes,
-    // so that a text index has two widths, or for the rewrites of 40. ByPair has a leaf credit of 2 and a
-    // threshold of 4, so that its run lengths pass its credit. The tree of the merges after runs is small
-    // enough for its leaves to have one parent.
+    // so that a text index has two widths, or of 40 for the rewrites and for ByPair. ByPair has a leaf credit
+    // of 2 and a threshold of 4: an entry of two texts of 40, 92 bytes, ten to a leaf, leaves the part of a
+    // middle split that holds a run room for the run to reach the threshold, past the credit; an entry of two
+    // texts of 64, 140 bytes, seven to a leaf, leaves four entries in that part at most, and the run stops at
+    // 3. The tree of the merges after runs is small enough for its leaves to have one parent.
     public static IEnumerable<TheoryDataRow<string, string, string, int, int, int>> RunCases =>
     [
         new("Counted", "ByNumber", "runs", 11, 1_000, 2_000),
-        new("Paired", "ByPair", "runs", 19, 600, 1_500),
+        new("Paired", "ByPair", "runs of texts of 40", 19, 600, 1_500),
         new("Counted", "ByNumber", "interleaved", 12, 1_000, 2_000),
         new("Paired", "ByFirst", "turning", 13, 600, 1_500),
         new("Counted", "ByNumber", "descending", 14, 1_000, 1_600),
@@ -319,7 +322,11 @@ public sealed class LevelBoundTests
         switch (pattern)
         {
             case "runs":
-                Runs(publications, heads, length: 60, changes);
+                Runs(publications, heads, length: 60, width: 64, changes);
+                break;
+
+            case "runs of texts of 40":
+                Runs(publications, heads, length: 60, width: 40, changes);
                 break;
 
             case "interleaved":
@@ -362,7 +369,7 @@ public sealed class LevelBoundTests
                 break;
 
             case "merging after runs":
-                Runs(publications, heads, length: 40, changes);
+                Runs(publications, heads, length: 40, width: 64, changes);
                 Assert.True(publications.Index.Tree.Height == 2, $"The premise: the leaves have one parent, so that a leaf merges with the one before it; the tree has {publications.Index.Tree.Height} levels.");
 
                 MergeWithNearlyEmptyLeaves(publications);
@@ -518,8 +525,9 @@ public sealed class LevelBoundTests
         return text.PadRight(IndexSchema.TextCopyLimit, 'y');
     }
 
-    // Runs of the length given, each after the next of the heads, until the inserts given.
-    private static void Runs(Publications publications, long[] heads, int length, int inserts)
+    // Runs of the length given, each after the next of the heads, of texts of the width given, until the
+    // inserts given.
+    private static void Runs(Publications publications, long[] heads, int length, int width, int inserts)
     {
         var insert = 0;
 
@@ -527,7 +535,7 @@ public sealed class LevelBoundTests
         {
             for (var step = 1; step <= length && insert < inserts; step++, insert++)
             {
-                publications.Insert(heads[head] + step, 64);
+                publications.Insert(heads[head] + step, width);
             }
         }
     }

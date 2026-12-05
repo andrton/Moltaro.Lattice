@@ -34,25 +34,34 @@ public sealed class ClearedRecordTests
         Assert.Equal((25, 0), (next.LastInsert, next.RunLength));
     }
 
-    // A run in a leaf and a remove that leaves a leaf below a quarter of a leaf, which merges with its
-    // neighbour, the leaf before it or, for the first leaf, the one after it; the merged leaf holds the run and
-    // a cleared record, and the next entry of the run starts the count again.
-    // - The neighbour held the run: the first leaf holds 20 entries and then a run of five, the second 16
-    //   entries; a remove from the second merges it with the first.
-    // - The leaf removed from held it: the first leaf holds 5 entries and then a run of ten, the second 25; a
-    //   remove of the first entry of the first merges it with the second.
+    // A run in one of two leaves and a remove from the second that leaves it below a quarter of a leaf, so
+    // that it merges with its neighbour, the first; the merged leaf holds the run and a cleared record, and
+    // the next entry of the run starts the count again. The record of the leaf without the run is cleared, and
+    // the run is in the first leaf in one row and in the second in the other, so that a merged leaf that kept
+    // the record of either leaf it copies fails a row.
+    // - The neighbour held the run: the first leaf holds 20 entries and then a run of five, the second 16.
+    // - The leaf removed from held it: the first leaf holds 25 entries, the second 7 and then a run of five.
+    // Both leaves start full. The second is emptied first, and merges with nothing while the first is full,
+    // as the two together do not fit three quarters of a leaf, 738 bytes; the first then, which stays above a
+    // quarter of a leaf, 246. The remove of the first entry of the second leaves it 15 entries, 240 bytes, or
+    // 11, 176, and the two leaves 640 bytes or 576.
     [Theory(Skip = RunSplit.NotImplemented)]
     [InlineData("the neighbour")]
     [InlineData("the leaf removed from")]
     public void A_merge_clears_the_record_of_the_leaf_it_writes_whichever_leaf_held_the_run(string heldBy)
     {
         var neighbour = heldBy == "the neighbour";
-        var (before, kept, runLength) = neighbour ? (20, 16, 5) : (5, 25, 10);
-        using var tree = SplitTree.Counted(before, after: 0);
-        var last = (before - 1) * SplitTree.Spacing;
+        var (first, second, runLength) = neighbour ? (20, 16, 5) : (25, 7, 5);
+        using var tree = SplitTree.Counted(before: 61, after: 0);
+        var last = (neighbour ? first - 1 : 61 + second - 1) * SplitTree.Spacing;
         byte[] run = [];
 
-        foreach (var entry in tree.Leaves()[1].Entries.Skip(kept))
+        foreach (var entry in tree.Leaves()[1].Entries.Skip(second))
+        {
+            tree.Remove(entry);
+        }
+
+        foreach (var entry in tree.Leaves()[0].Entries.Skip(first))
         {
             tree.Remove(entry);
         }
@@ -62,12 +71,14 @@ public sealed class ClearedRecordTests
             run = tree.InsertNew(last + insert).Entry;
         }
 
-        Assert.Equal([before + runLength, kept, 1], tree.Leaves().Select(leaf => leaf.Count));
+        int[] counts = neighbour ? [first + runLength, second, 1] : [first, second + runLength, 1];
+
+        Assert.Equal(counts, tree.Leaves().Select(leaf => leaf.Count));
         Assert.Equal(runLength - 1, tree.LeafOf(run).RunLength);
 
-        tree.Remove(tree.Leaves()[neighbour ? 1 : 0].Entries[0]);
+        tree.Remove(tree.Leaves()[1].Entries[0]);
 
-        Assert.Equal([before + runLength + kept - 1, 1], tree.Leaves().Select(leaf => leaf.Count));
+        Assert.Equal([first + second + runLength - 1, 1], tree.Leaves().Select(leaf => leaf.Count));
 
         var merged = tree.LeafOf(run);
         var next = tree.LeafOf(tree.InsertNew(last + runLength + 1).Entry);
