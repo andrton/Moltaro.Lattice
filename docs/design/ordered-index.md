@@ -274,6 +274,10 @@ leaves behind stays full. A run is told only once it has continued *T* times in 
 (below), so it needs a leaf whose free half holds *T* of its entries: in an index whose
 leaf holds few of its entries, such as one of two texts near the length of their copy, a
 run that starts from a half leaf may split it in the middle again and keep today's fill.
+Where a run starts, it may leave one leaf about half full: the part a split at the insert
+point leaves with the new entry starts its count again, and when the entries of the other
+run beside it leave room for fewer than *T* more, the next entry of the run splits that
+part in the middle.
 
 Each leaf keeps a record in its header, written with the leaf: 1 plus the place of the
 entry its last insert placed, 0 for none, and its run length, the consecutive inserts each
