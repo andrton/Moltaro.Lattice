@@ -177,13 +177,13 @@ internal sealed partial class EngineDatabase
     // For the tests of the layout invariants of the secondary indexes (exception X3, docs/work/exceptions.md):
     // every live node of the tree of the index of the entity type, in the order of a walk from the root, a
     // node before its children and the children of an inner node in their order, with its level, 0 for a
-    // leaf, and its items: the entries of a leaf, each with the values of its parts as a record of the entity
+    // leaf, its items: the entries of a leaf, each with the values of its parts as a record of the entity
     // type holds them and the primary key of the entity its identity names, and the separators of an inner
-    // node, with no entity. Taken as
+    // node, with no entity; and the run length of its record, 0 for an inner node (OrderedTree.Nodes). Taken as
     // TextReferences is, under the lock of the writes between two changes of the engine, on a master and on
     // a child; it does not drain. ArgumentException for an index the entity type does not declare;
     // Unavailable before the open and once Faulted, ObjectDisposedException after the close.
-    public List<(int Level, List<(object?[] Key, object? Entity)> Items)> IndexNodes(LatticeEntityType entityType, string indexName)
+    public List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)> IndexNodes(LatticeEntityType entityType, string indexName)
     {
         ArgumentNullException.ThrowIfNull(entityType);
         LatticeIndex? definition = null;
@@ -192,12 +192,12 @@ internal sealed partial class EngineDatabase
         {
             var declaredIndex = definition!;
             var table = parts.Operations[entityType].Table;
-            var nodes = new List<(int Level, List<(object?[] Key, object? Entity)> Items)>();
+            var nodes = new List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)>();
 
             var index = table.IndexOf(declaredIndex);
             var values = new object?[entityType.FieldsByOrdinal.Length];
 
-            foreach (var (level, entries) in index.Tree.Nodes())
+            foreach (var (level, entries, runLength) in index.Tree.Nodes())
             {
                 var items = new List<(object?[] Key, object? Entity)>(entries.Count);
 
@@ -219,7 +219,7 @@ internal sealed partial class EngineDatabase
                     items.Add((key, entity));
                 }
 
-                nodes.Add((level, items));
+                nodes.Add((level, items, runLength));
             }
 
             return nodes;

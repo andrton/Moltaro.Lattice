@@ -23,12 +23,19 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // - the last leaf: a full last leaf beside half leaves under a full root, an entry after its end, which starts
 //   a leaf of its own and splits the root, and one inside it, which splits it as well, so that one leaf
 //   splits twice; then removes that make another leaf the last one, and appends again;
-// - and appends mixed with removes of random entries, where the two meet at the last leaf.
+// - appends mixed with removes of random entries, where the two meet at the last leaf;
+// - the run lengths of the leaves: full leaves before the last, each at a run length of the threshold, a
+//   continuation into each, which splits it at its end, and an insert into the leaf it leaves whole, which
+//   splits it in the middle: two splits a leaf, as many as the leaves allow when they count their run
+//   lengths, and more than they allow without them;
+// - and the new term of the leaves at a progress of the last leaf alone: runs that split a leaf at its end
+//   and in the middle by turns, two splits for every c + 2 inserts, through a split of the root.
 // Each case builds its tree change by change, reserves its whole batch in one reservation, as a write batch
 // is reserved, so that a publication short of a node fails at its take, publishes the changes one at a time,
 // and after each checks what they took and retired (LevelBoundParts.TakenSince) against the bounds the test
 // counts from the nodes at the start, ReservationNeed.NodesBound and PlacesBound. It reports the least slack,
-// the bound less what was taken, and asserts that the tree did what the case builds it for.
+// the bound less what was taken, and asserts that the tree did what the case builds it for. Beside them, the
+// reservation of the batch of the run lengths, withdrawn, gives back exactly what it took.
 public sealed class TightLevelBoundTests
 {
     // The widest text an entry holds a copy of, which makes the widest entry of a text index.
@@ -270,6 +277,179 @@ public sealed class TightLevelBoundTests
         batch.Report();
     }
 
+    // ByFirst of Paired, whose leaf credit and threshold of a run are both 5, its widest entry 75 bytes with the
+    // offset, the narrower m 64, a text of 53. A leaf that is not the last holds a widest entry, m, five widest
+    // and m: 578 bytes, room for exactly five widest, its last insert the m at its end, its record cleared
+    // before it. A cycle: five widest continue the run and fill the leaf to 953 bytes, at a run length of 5;
+    // a sixth splits it at its end and starts a leaf alone; an m at the end of the full leaf, whose record that
+    // split cleared, splits it in the middle of its 1,017 bytes after 439, and the heavier half holds a widest
+    // entry, m, five widest and the new m last: the leaf the cycle began with. So every c + 2 inserts make two
+    // leaf splits, as many as the new term of the leaves allows, (progress + 2 k) / (c + 2), at a progress of
+    // the credit of the last leaf alone. Six cycles in one reservation. Every split sends a widest separator
+    // to the root, which holds at most 11 of them: it holds one at the start and eleven after five cycles, and
+    // splits in the sixth.
+    [Fact]
+    public void Runs_that_split_at_the_end_of_a_leaf_and_in_the_middle_by_turns_take_no_more_than_the_bound_by_levels()
+    {
+        const int Cycles = 6;
+        const int Narrower = 53;
+        using var batch = new Batch("Paired", "ByFirst");
+        var emptied = new List<byte[]>();
+        var widths = new[] { Wide, Narrower, Wide, Wide, Wide, Wide, Wide };
+
+        for (var place = 0; place < widths.Length; place++)
+        {
+            batch.Insert((place + 1) * Batch.Spacing, widths[place]);
+        }
+
+        for (var filler = 8; filler <= 13; filler++)
+        {
+            emptied.Add(batch.Insert(filler * Batch.Spacing, Wide));
+        }
+
+        var high = 14 * Batch.Spacing;
+
+        batch.Insert(high, Wide);
+
+        foreach (var entry in emptied)
+        {
+            batch.Remove(entry);
+        }
+
+        var low = (7 * Batch.Spacing) + (Batch.Spacing / 2);
+
+        batch.Insert(low, Narrower);
+
+        Assert.Equal(578, batch.Root().Children[0].Bytes);
+        Assert.Equal([2, 1], batch.Levels());
+
+        batch.Begin(inserts: Cycles * 7, removes: 0);
+
+        for (var cycle = 0; cycle < Cycles; cycle++)
+        {
+            for (var step = 1; step <= 5; step++)
+            {
+                batch.Insert(low + step, Wide);
+            }
+
+            high = low + ((high - low) / 2);
+            batch.Insert(high, Wide);
+            low += 6;
+            batch.Insert(low, Narrower);
+        }
+
+        var cycleKinds = new[] { SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.None, SplitKindEnum.AtTheEnd, SplitKindEnum.Middle };
+
+        Assert.Equal(Enumerable.Repeat(cycleKinds, Cycles).SelectMany(kinds => kinds), batch.Kinds);
+        Assert.Equal([2 + (2 * Cycles), 2, 1], batch.Levels());
+        batch.Report();
+    }
+
+    // Six full leaves of ByNumber before the last, each at a run length of the threshold, 29 (LeavesAtTheThreshold).
+    // Each takes a continuation, which splits it at its end and starts a leaf alone, and an insert between its
+    // first two entries, which splits the leaf it left whole, with a cleared record, in the middle: twelve
+    // leaf splits for twelve inserts. Each full leaf has made its credit from its bytes and its run length, 58
+    // of progress, and the last leaf counts its credit, 29, so the leaves allow (6 * 58 + 29 + 2 * 12) / 31 =
+    // 12 splits, the twelve, and the twelve inserts take exactly the 36 nodes of the bound. Without the run
+    // lengths they would allow (6 * 29 + 29 + 2 * 12) / 31 = 7, and a pool that counts so is short of nodes
+    // at its take. The bounds the pool counts at the start are those the test counts.
+    [Fact]
+    public void Continuations_that_split_full_leaves_at_the_threshold_and_inserts_that_split_the_leaves_they_leave_take_no_more_than_the_bound_by_levels()
+    {
+        const int Leaves = 6;
+        using var batch = new Batch("Counted", "ByNumber");
+        var heads = LeavesAtTheThreshold(batch, Leaves);
+        var differ = new List<string>();
+
+        CompareBounds(batch.Index, differ);
+        Assert.Empty(differ);
+
+        batch.Begin(inserts: 2 * Leaves, removes: 0);
+
+        foreach (var head in heads)
+        {
+            batch.Insert(head + 31, Wide);
+            batch.Insert(head - (30 * Batch.Spacing) + (Batch.Spacing / 2), Wide);
+        }
+
+        Assert.Equal(Enumerable.Repeat(new[] { SplitKindEnum.AtTheEnd, SplitKindEnum.Middle }, Leaves).SelectMany(kinds => kinds), batch.Kinds);
+        Assert.Equal((3 * Leaves) + 1, batch.Levels()[0]);
+        batch.Report();
+    }
+
+    // The same leaves: a reservation of one insert, of the batch of the test before, with removes and without,
+    // and of many inserts, each withdrawn with nothing else waiting, gives back exactly what it took and the
+    // standing reserve with it (LevelBoundTests states it of a tree without runs).
+    [Fact]
+    public void Reservation_withdrawn_from_full_leaves_at_the_threshold_gives_back_exactly_what_it_took()
+    {
+        const int Leaves = 6;
+        using var batch = new Batch("Counted", "ByNumber");
+        var tree = batch.Index.Tree;
+        var layout = batch.Index.Layout;
+
+        LeavesAtTheThreshold(batch, Leaves);
+
+        foreach (var (inserts, removes) in new[] { (1, 0), (2 * Leaves, 0), (2 * Leaves, Leaves), (10_000, 0) })
+        {
+            tree.TopUp();
+
+            var before = batch.Counters;
+            var least = layout.LeastSeparators;
+            var room = Math.Max(0, least - tree.Nodes()[0].Items.Count);
+            var reserve = ReservationNeed.OfOneChangeOfKey(tree.Height, room, least) * layout.NodeBytes;
+
+            Assert.Equal(reserve, before.PreparedBytes);
+
+            Assert.True(tree.TryReserve(inserts, removes));
+            tree.Release(inserts, removes);
+
+            var after = batch.Counters;
+
+            Assert.Equal((before.LiveBytes, 0L, before.RetiredBytes), (after.LiveBytes, after.PreparedBytes, after.RetiredBytes));
+        }
+    }
+
+    // ByNumber of Counted, whose leaf credit and threshold of a run are 29: the leaves given, full, before a
+    // last leaf of one entry, each at a run length of 29 and its last insert at its end. Entries in the order
+    // of their keys make the full leaves and the last; each full leaf loses its last 30 entries, which leaves
+    // a cleared record, and a run of 30 after its 31st entry fills it again. Returns the number of the 31st
+    // entry of each leaf, the head of its run.
+    private static List<long> LeavesAtTheThreshold(Batch batch, int leaves)
+    {
+        var entries = new List<byte[]>();
+        var heads = new List<long>();
+
+        for (var entry = 1; entry <= (61 * leaves) + 1; entry++)
+        {
+            entries.Add(batch.Insert(entry * Batch.Spacing, Wide));
+        }
+
+        for (var leaf = 0; leaf < leaves; leaf++)
+        {
+            for (var place = 31; place < 61; place++)
+            {
+                batch.Remove(entries[(61 * leaf) + place]);
+            }
+
+            var head = ((61L * leaf) + 31) * Batch.Spacing;
+
+            for (var step = 1; step <= 30; step++)
+            {
+                batch.Insert(head + step, Wide);
+            }
+
+            heads.Add(head);
+        }
+
+        var leafNodes = batch.Index.Tree.Nodes().Where(node => node.Level == 0).ToList();
+
+        Assert.Equal([.. Enumerable.Repeat(61, leaves), 1], leafNodes.Select(node => node.Items.Count));
+        Assert.Equal([.. Enumerable.Repeat(29, leaves), 0], leafNodes.Select(node => node.RunLength));
+
+        return heads;
+    }
+
     // An insert into the last leaf under the node given, which splits it, and every full node above it.
     private static void SplitOnce(Batch batch, Node node) => batch.InsertInto(Leaves(node)[^1], Wide);
 
@@ -328,7 +508,7 @@ public sealed class TightLevelBoundTests
         // reserved and those it published, and the least slack after a change and the last, nodes and places.
         private bool _began;
 
-        private List<(int Level, int Bytes)> _start = [];
+        private List<(int Level, int Bytes, int RunLength)> _start = [];
 
         private ArenaCounters _before;
 
@@ -355,10 +535,17 @@ public sealed class TightLevelBoundTests
 
         private IndexLayout Layout => Index.Layout;
 
+        // What each insert of the batch did to its leaf (SplitWatch).
+        public List<SplitKindEnum> Kinds { get; } = [];
+
+        // The counters of the arena of the index.
+        public ArenaCounters Counters => _item.Arena.Counters;
+
         // Inserts an entry whose key orders by the number given, of texts as wide as given, and returns it.
         public byte[] Insert(long number, int width)
         {
             var entry = EntryOf(_roots, Index, new RootHandle(1, _identity++), KeyOf(number, width), _random);
+            var watch = SplitWatch.Before(Index, entry);
 
             _numbers[Convert.ToHexString(entry)] = number;
 
@@ -369,6 +556,12 @@ public sealed class TightLevelBoundTests
 
             Index.Tree.Insert(entry);
             _published.Inserts += _began ? 1 : 0;
+
+            if (_began)
+            {
+                Kinds.Add(watch.After(Index, entry));
+            }
+
             AfterChange();
 
             return entry;
@@ -500,7 +693,7 @@ public sealed class TightLevelBoundTests
 
             Node Read()
             {
-                var (level, items) = walk[next++];
+                var (level, items, _) = walk[next++];
                 var node = new Node
                 {
                     Level = level,

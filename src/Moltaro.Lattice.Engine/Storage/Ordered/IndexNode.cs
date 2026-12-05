@@ -46,6 +46,13 @@ internal readonly ref struct IndexNode
 
     public bool IsLeaf => Level == 0;
 
+    // The record of a leaf, which only the writer reads (NodeHeader.LastInsert, NodeHeader.RunLength): 1 plus
+    // the place of the entry its last insert placed, 0 for none, and the consecutive inserts each placed right
+    // after the one before. 0 for an inner node.
+    public int LastInsert => _header.LastInsert;
+
+    public int RunLength => _header.RunLength;
+
     // The bytes the entries or the separators take, their offsets and the children of an inner node
     // included: what a copy of the node with nothing more or less takes after the header.
     public int UsedBytes => EntriesStart + _header.Bytes - NodeHeader.Size;

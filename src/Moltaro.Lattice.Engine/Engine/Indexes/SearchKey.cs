@@ -17,7 +17,8 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // the key whose identity is From or later (docs/design/ordered-index.md, "The search by a full key"), or
 // before or after every one of them, an edge, for the start and the end of a walk ("How a range is
 // walked"). An edge is an identity no root entry has, below or above every one (default, AfterEvery), so
-// that the order compares the parts the key gives and then From, and needs no other rule for it.
+// that the order compares the parts the key gives and then From. One rule more: a key of fewer parts than
+// its index stands before a separator under the edge below every identity (IndexOrder.Compare).
 //
 // It is made once for each step of a search, outside the protection of reads, and allocates nothing: the
 // values of the fixed-width parts are written into scratch the caller gives on its stack, after the null

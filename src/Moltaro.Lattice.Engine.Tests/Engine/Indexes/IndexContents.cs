@@ -2,16 +2,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 
 // What the tree of one secondary index of a database holds, as the engine shows it to its tests
 // (EngineDatabase.IndexNodes, exception X3): every live node, in the order of a walk from the root, a node
-// before its children and the children of an inner node in their order, with its level, 0 for a leaf, and
-// its items — the entries of a leaf, each with the primary key of the entity its identity names, and the
-// separators of an inner node. A key is the values of the parts, as a record of the entity type holds
-// them. Taken under the lock of the writes between two changes of the engine; it does not drain, so a
-// test drains first when it states what a drain leaves.
+// before its children and the children of an inner node in their order, with its level, 0 for a leaf, its
+// items — the entries of a leaf, each with the primary key of the entity its identity names, and the
+// separators of an inner node — and the run length of the record of a leaf, 0 for an inner node. A key is
+// the values of the parts, as a record of the entity type holds them. Taken under the lock of the writes
+// between two changes of the engine; it does not drain, so a test drains first when it states what a
+// drain leaves.
 internal sealed class IndexContents
 {
-    private readonly List<(int Level, List<(object?[] Key, object? Entity)> Items)> _nodes;
+    private readonly List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)> _nodes;
 
-    private IndexContents(List<(int Level, List<(object?[] Key, object? Entity)> Items)> nodes)
+    private IndexContents(List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)> nodes)
     {
         _nodes = nodes;
     }
@@ -33,8 +34,9 @@ internal sealed class IndexContents
     // what a node holds a reference to the text of when a part is shared.
     public IEnumerable<object?[]> KeysInNodes => _nodes.SelectMany(node => node.Items).Select(item => item.Key);
 
-    // Every node in the order of the walk, its level and the keys of its items.
-    public IEnumerable<(int Level, IEnumerable<object?[]> Keys)> NodeKeys => _nodes.Select(node => (node.Level, node.Items.Select(item => item.Key)));
+    // Every node in the order of the walk, its level, the keys of its items and the run length of its record.
+    public IEnumerable<(int Level, IEnumerable<object?[]> Keys, int RunLength)> NodeKeys =>
+        _nodes.Select(node => (node.Level, node.Items.Select(item => item.Key), node.RunLength));
 
     // The separators of the root when it is an inner node, empty otherwise.
     public List<object?[]> RootSeparators => _nodes.Count == 0 || _nodes[0].Level == 0 ? [] : [.. _nodes[0].Items.Select(item => item.Key)];

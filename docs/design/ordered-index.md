@@ -86,8 +86,10 @@ is in the tree the whole time.
 
 A node is one block of the arena, of kind `IndexNode`, with the block header of every
 block. Its payload begins with an 8-byte header: the count of entries or separators, the
-level (0 for a leaf), flags, and the bytes its entries take. Every address in a node is a
-relative address of the arena; nothing is a pointer.
+level (0 for a leaf), the run length of a leaf, the bytes its entries take, and the place
+of the last insert into a leaf. The run length and the place are the record of a leaf
+("A run inside the tree"), which only the writer reads; an inner node holds zeros there.
+Every address in a node is a relative address of the arena; nothing is a pointer.
 
 | Node | After the header |
 | --- | --- |
@@ -141,7 +143,9 @@ A node keeps no fence of its own. The fences of a node are the separators of its
 parent on each side of it, or further up when it is the first or the last child: a
 descent passes them on its way down. LeanStore stores both fences in each node, which
 costs two keys a node and their copy with every copy of the node; here a reader that
-needs the next leaf already passed its fence.
+needs the next leaf already passed its fence. A fence may carry the edge identity below
+every one in place of an entry's ("Writes", the separator of a split). A descent at it
+still lands on the first entry of the next leaf, since no entry has that identity.
 
 ## Text keys
 
@@ -236,11 +240,30 @@ The writer is the holder of the lock of the writes. An index write is an insert 
 entry, a remove, or a rewrite of an entry at its place.
 
 - **Insert.** The leaf of the entry is copied with the entry in it. A full leaf splits
-  in the middle of its bytes into two new leaves, and its parent is copied with one
-  separator and one child more, or splits in turn; a root that splits gets a new root
-  above it. An entry appended after the last entry of the last leaf leaves the full leaf
-  as it is and starts a new one, as LMDB biases its split, so ascending keys leave full
-  leaves.
+  into two new leaves, in the middle of its bytes, or at the insert point when the insert
+  continues a run (below), and its parent is copied with one separator and one child
+  more, or splits in turn; a root that splits gets a new root above it. An entry appended
+  after the last entry of the last leaf leaves the full leaf as it is and starts a new
+  one, as LMDB biases its split, so ascending keys leave full leaves.
+- **The separator of a split** is the first entry of the second leaf, except after a split
+  at the insert point between two keys ("A run inside the tree"). There it is that entry
+  under the edge identity below every one, the identity a search from the start of a key
+  compares ("The search by a full key"). Such a search compares equal to it and descends
+  right of it, onto the first entry of the key, in one descent. With the first entry itself as the
+  separator, it would descend into the first leaf, land after its last entry and descend
+  again at the fence. PostgreSQL does the same (`nbtsearch.c`, `_bt_compare`, at the
+  commit in "Sources"): it truncates the heap TID of a pivot made between two keys to
+  minus infinity, so that a search for the key does not descend to the left page. Only a
+  search that gives every part of the key meets that identity as equal. A search by fewer
+  parts stands before such a separator, since entries those parts equal may lie left of
+  it: the start of a walk, or a prefix of a composite key. nbtree draws the same line,
+  counting a scan key above a truncated pivot only when it gives every attribute the
+  pivot keeps. Every entry of the first leaf has a lower key and stays below the
+  separator, and every entry of the second is at or after it. A split at the insert point
+  ends a leaf where one key's run meets the next key's entries, so without this rule
+  every search from the start of such a key would make two descents. On the rented ARM64
+  machine that cost 11% to 16% of the reads of the first item of one of 16 keys. A split
+  in the middle and an append keep the first entry of the second leaf as their separator.
 - **Remove.** The leaf is copied without the entry. A leaf left below a quarter of its
   bytes merges with a neighbour under the same parent when both fit three quarters of a
   node, and the parent is copied without the separator between them. A leaf left empty
@@ -248,7 +271,7 @@ entry, a remove, or a rewrite of an entry at its place.
   away from its own parent, and a root left with one child gives way to it. A tree left
   without entries has no node.
 - **Rewrite.** The leaf is copied with the entry's new bytes; when they do not fit, it
-  splits as for an insert.
+  splits in the middle of its bytes, never at the insert point.
 
 Each new node is written whole and published by one store, into the nearest node that is
 not copied, or into the root of the tree. A copy of a leaf, and a merge of two, moves the
@@ -258,6 +281,85 @@ block moved; the bytes the edited leaf takes are those of the leaf with the one 
 without a walk over its entries. After the store, the nodes it replaced are
 retired. A split of a full node into two always fits: a leaf holds at least four of the
 widest entries of its index, an inner node four of its widest separators.
+
+### A run inside the tree
+
+Ascending keys that end inside the tree would leave leaves half full if a leaf only split
+in the middle: a run that goes in front of the entries of another run, or runs loaded side
+by side, as an index by region and login is loaded in the order of the logins. The leaf
+that holds the end of the run holds the first entries after it too, so a new entry of the
+run goes inside a full leaf, and a split in the middle keeps the entries after the run
+beside its end, in every leaf the run passes. So a leaf that is not the last splits where a
+run inserts, as InnoDB splits a page after inserts in one direction, and the part the run
+leaves behind stays full. A run is told only once it has continued *T* times in one leaf
+(below), so it needs a leaf whose free half holds *T* of its entries: in an index whose
+leaf holds few of its entries, such as one of two texts near the length of their copy, a
+run that starts from a half leaf may split it in the middle again and keep today's fill.
+Where a run starts, it may leave one leaf about half full: the part a split at the insert
+point leaves with the new entry starts its count again, and when the entries of the other
+run beside it leave room for fewer than *T* more, the next entry of the run splits that
+part in the middle.
+
+Each leaf keeps a record in its header, written with the leaf: 1 plus the place of the
+entry its last insert placed, 0 for none, and its run length, the consecutive inserts each
+placed right after the one before, up to the threshold *T* of its index, the leaf credit
+*c* of the index ("The reservation") and at least four. An insert at place *p* continues
+the run of a leaf when the leaf records a last insert and *p* is the place right after the
+entry it placed.
+
+- **Into a leaf that is not the last.** A copy that fits records the insert as its last,
+  with a run one longer, up to *T*, when the insert continues the run, or with none. When
+  the leaf does not fit the insert, a continuation of a run of *T* splits it at the insert
+  point: the first part holds the entries before *p* and the new entry when they fit a
+  leaf, otherwise the entries before *p* alone, and the second part the rest, with the
+  separator of a split above. At the end of the leaf that rewrites the full leaf whole and starts
+  a leaf with the new entry alone: three nodes and two places, as a split in the middle.
+  Any other overflow splits in the middle. After either split the part that holds the new
+  entry records it as its last insert, with no run, and the other part keeps no record.
+- **Into the last leaf, or an empty tree.** The rule of the last leaf above; every leaf
+  such an insert writes keeps no record. So does every copy that a remove, a rewrite or a
+  merge writes.
+
+The bounds of the rule follow from the layout. A continuation has *p* of 1 at least, since
+the record of a last insert is, so a first part holds an entry. At the end of the leaf the
+entries before *p* and the new one are the whole edited leaf, which does not fit, so a
+first part that holds the new entry leaves entries in the second. Otherwise the entries
+before *p* take more than a leaf less the new entry, so the second part holds the new
+entry and fewer bytes than it beside it: less than two of the widest entries, which a
+leaf holds. The run length is at most 64, the most a credit is, and the place at most the
+count of the leaf, so the record takes the two fields the header had spare.
+
+What the record tells apart:
+
+- **Random inserts** seldom land right after the last one, and a split at the insert point
+  needs *T* of them in a row, so they keep the split in the middle and the fill they have.
+- **An entry placed after each entry in key order**, as the churn trace of the memory gate
+  places `x~moved` after `x`, never makes a run. In a single write the remove of `x`
+  clears the record before `(x+1)~moved` arrives. In a write batch, or a transaction a
+  child applies, every insert of a publication comes before every remove
+  (`ChangePublisher`), so `x+1` still lies between `x~moved` and `(x+1)~moved`, which lands
+  two places after the entry the last insert placed, not right after it. The same holds
+  where `x~moved` enters the next leaf at its start, or a split separates `x` from
+  `x~moved`.
+- **Descending keys.** An entry placed before the one the last insert placed is never a
+  continuation, so descending keys are treated as random. The first may continue a run
+  that ended at the end of a full leaf: the leaf is rewritten whole, with no record, and
+  the entry starts a leaf alone. Each later entry lands in front of the one before it, and
+  leaves split in the middle, so no chain of leaves of one entry forms, the failure MySQL
+  Bug #67718 reports of a full page left as it is when a split falls at its end.
+
+The writer reads the record in the 8 bytes of the header it reads anyway, and its descent
+records whether a leaf is the last as it takes the last child of each node on the way. A split at
+the insert point copies as many bytes as one in the middle; a run inside the tree splits
+about once a leaf instead of once a half leaf. A reader reads nothing new.
+
+On the reference fixture the six secondary indexes are 90% to 100% full after load, by the
+bytes their leaves hold in entries and offsets, and Group.ByName keeps 242 or 243 nodes
+through 20,000 cycles of the write trace, whose pass that renames every group to a name
+before the old ones is a run inside the tree (the scenario `index-leaves` of the
+measurement program). The churn trace still leaves the leaves it passes half full: it puts
+an entry beside every entry, which is no run, and the leaves keep the room for later
+inserts.
 
 ### The entries of one write
 
@@ -393,7 +495,13 @@ more than the levels that can split, or the height of the tree if more (`NodePoo
 a randomized test of the engine holds both against what publications take and retire, for
 an Int64 index and indexes of one, two and three text parts, random, ascending and spread
 keys, the widest entries put into the fullest leaf, and removes that merge and empty the
-tree, through splits of the root and growth of the height). An insert that splits *s*
+tree, through splits of the root and growth of the height; and for runs inside the tree:
+runs in front of the entries of another run, of the widest texts and of narrower ones,
+interleaved runs, a run that turns random and back, descending entries after a full leaf,
+the churn pattern in single writes and in a write batch, rewrites, and removes that merge
+the leaves splits at the insert point left nearly empty, with a test that builds a split
+at the insert point of each form, and at the end of a leaf, and states that each
+occurred). An insert that splits *s*
 levels takes 2*s* + 1 nodes and retires at most *s* + 1. A remove takes at most two nodes,
 a merged leaf and the copy of its parent, since every other node of its path changes only
 one child address, in place; it retires at most the nodes of its path and the neighbour
@@ -409,39 +517,50 @@ publication makes takes a number of them first, the *credit* *c* of its kind:
 - A leaf splits in the middle of its bytes, and each half holds at most half of them,
   rounded up, and one widest entry less a byte, since the first half stops before the
   entry that would pass the middle; a new leaf holds one entry. The credit of a leaf is
-  the lesser of the inserts a half takes and half of those a leaf of one entry takes.
+  the lesser of the inserts a half takes and half of those a leaf of one entry takes. A
+  split at the insert point is paid for by the run that leads to it (below).
 - An inner node splits around its middle separator, which goes up, so each half holds
   at most half its bytes; a new root holds one separator. The credit of an inner node is
   the inserts a half takes, 1 at least, since an inner node holds four of its widest
   separators.
 
 The *progress* of a node is what it has made of its credit, *c* − min(*c*, ⌊(*C* − *b*) /
-*w*⌋), and the progress *P* of a level the sum over its nodes; the last leaf counts its
-progress toward twice the credit, since an entry after its end leaves a full last leaf as
-it is and starts a new one, and the full leaf may split later. An insert that does not
-split a node raises its progress by at most one. A split takes *c* away: the node had all
-of its credit and its halves start with none, or the new last leaf with at most *c* of
-its two; an entry after the end of the full last leaf takes the second credit and leaves
-the first to the leaf, no longer last. A remove lowers what it copies, and at the leaves
+*w*⌋), and for a leaf its run length *R* up to the credit beside it, min(*R*, *c*) ("A run
+inside the tree"); the progress *P* of a level is the sum over its nodes, so at the leaves
+it holds *Q*, the sum of min(*R*, *c*) over the leaves. The last leaf counts its progress
+toward twice the credit, since an entry after its end leaves a full last leaf as it is and
+starts a new one, and the full leaf may split later. An insert that does not split a node
+raises the progress of its bytes by at most one, and at the leaves the run length of the
+leaf by at most one more, so by at most two; an insert into the last leaf records no run. A split takes *c*
+away: the node had all of its credit and its halves start with none, or the new last leaf
+with at most *c* of its two; an entry after the end of the full last leaf takes the second
+credit and leaves the first to the leaf, no longer last. A split at the insert point
+consumes a full leaf, *c* by its bytes, and a run length of at least *T*, no less than *c*,
+while its parts, neither with a run, have made at most *c* of their credits together: it
+takes *c* away too. A remove lowers what it copies and clears a run, and at the leaves
 raises the progress by at most 2*c*: a leaf it empties may make another the last leaf,
 which gains its second credit, and a merged leaf, of at most three quarters of a node,
-starts with at most its credit, or both as the last leaf. So a level that gets *k*
-inserts — the *p* entries at the leaves, and above them the separators the splits below
-send up — makes at most
+starts with at most its credit, or both as the last leaf. So a level above the leaves that
+gets *k* inserts — the separators the splits below send up — makes at most
 
 > *s* = min(*k*, ⌊(*P* + *k*) / (*c* + 1)⌋)
 
-splits, with *P* the progress of the level at the base, and at the leaves the second
-credit of the last leaf and 2*c* for each remove added to it; it sends as many separators
-up. The pool computes the quotient only when *P* < *k* · *c*. At or above that threshold,
-the bound is *k*. A level above the tree has no progress, so from there the splits at
-least halve from one level to the next, and the sum ends. The bound is linear in the
-changes or better.
+splits, and the leaves, whose *k* inserts are the *p* entries, at most
+
+> *s*₀ = min(*k*, ⌊(*P* + 2*k*) / (*c* + 2)⌋),
+
+with *P* the progress of the level at the base, and at the leaves the second credit of the
+last leaf and 2*c* for each remove added to it; a level sends as many separators up. Each
+quotient is less than *k* exactly when *P* < *k* · *c*, and the pool computes it only then;
+at or above that threshold, the bound is *k*. A level above the tree has no progress, so
+from there the splits at least halve from one level to the next, and the sum ends. The
+bound is linear in the changes or better.
 
 The pool keeps the progress of every level: the tree tells it of each node it writes into
-the tree and of each node it replaces, and the pool adds or takes away the progress of
-the node in the hold that publishes. A node with space for its full credit has zero
-progress, which the pool can tell without dividing. A read pays nothing. The pool keeps
+the tree and of each node it replaces, with its used bytes and the run length of a leaf,
+and the pool adds or takes away the progress of the node in the hold that publishes. A
+node with space for its full credit has no progress by its bytes, which the pool can tell
+without dividing. A read pays nothing. The pool keeps
 room for every level the tree can reach while the changes reserved wait, and the
 path of the writer as many: one more than the levels that can split, since only a split of
 the root adds a level, which are at most the levels of the tree, the leaves of an empty
@@ -470,15 +589,20 @@ The multiply in the split bound fits in `long`, including when the ledger counts
 than the current Int32 reservations. With positive leaf credit the base must move before
 it can retain 2⁵⁰ charged inserts. When removes are fewer than half the inserts, each
 split adds one leaf and each remove loses at most one. The leaf split bound then has at
-least ⌊*p* / (*c* + 1)⌋ minus the maximum live leaf count still unused. With at least half
-as many removes as inserts, the bound allows every insert to split. An ordinary split
-consumes a leaf ready to split, and its halves, a merged leaf and a new singleton each fit
-one more widest entry. An insert or rewrite without a split can make another leaf ready.
-A split by an append at the right edge saves a node and a retirement. The unused splits
-and those savings leave more than the bounds of the waiting changes at that threshold.
-There are fewer than 2³² live entries even while old and new keys overlap, and the credits
-are at most 64. With zero leaf credit the inner credit is one, so the product fits for
-any nonnegative `long` count.
+least ⌊2*p* / (*c* + 2)⌋, no less than ⌊*p* / (*c* + 1)⌋, minus the maximum live leaf
+count still unused. With at least half as many removes as inserts, the bound allows every
+insert to split. An ordinary split consumes a leaf ready to split, and its halves, a
+merged leaf and a new singleton each fit one more widest entry; a split at the insert
+point consumes a full leaf and a run length of at least *c*, one of its parts may be full,
+and neither has a run length. An insert or rewrite without a split can make another leaf
+ready, and an insert can add one to the run length of a leaf. A split by an append at the
+right edge saves a node and a retirement; a split at the end of a leaf inside the tree
+saves none. The unused splits and those savings leave more than the bounds of the waiting
+changes at that threshold. There are fewer than 2³² live entries even while old and new
+keys overlap, and the credits are at most 64, so the run lengths add at most 2³⁸ to the
+progress of the leaves, and twice the inserts arriving at them stay below 2⁵¹. With zero
+leaf credit the inner credit is one, so the product fits for any nonnegative `long`
+count.
 
 The reserved nodes are linked through their own payload, each holding the address of the
 next in its first bytes, so the pool takes no managed room for them: a reservation the
@@ -532,11 +656,14 @@ inserts before it can reach, so the need grows with the square of the inserts pr
 and not published, divided by *I*. By the formula, 600 inserts waiting on an index of one
 Int64 part, *I* = 40, of height 3 whose root has room for 20 need 13,170 nodes, about
 13 MiB, and the pool holds the lesser of that and their bound by levels. For the users of
-the reference fixture, 100,000 loaded in the order of their keys, whose indexes by login
-and by email have full leaves and the one by region and login leaves half full, a batch
-of new users waits with 9.3 nodes of 1 KiB a user in the pools of the three indexes at
-1,000 users, 6.0 at 10,000, 58.8 MiB in all, and 4.9 at 100,000, while its publication
-takes 3.3, gross. No mode built today lets more than one write wait: the persistence step
+the reference fixture, 100,000 loaded in the order of their keys, whose three indexes have
+full leaves, a batch of new users waits with 10.8 nodes of 1 KiB a user in the pools of
+the three indexes at 1,000 users, 7.4 at 10,000, 72.4 MiB in all, and 6.0 at 100,000
+(the scenario `index-leaves` of the measurement program). Of that, the run each waiting
+insert may add, which the bound of the leaves counts, takes 0.2 to 0.3 a user in each
+index at 10,000 and 0.3 to 0.5 at 100,000. Its publication takes, by construction, a copy
+of a leaf for each insert and two nodes for each split, gross, so a little more than one
+node a user in each index; the scenario does not publish the batch. No mode built today lets more than one write wait: the persistence step
 of MemoryOnly completes in the hold that prepares the write, and a child prepares one root
 of its load, or one transaction of its stream, at a time. A transaction of many changes
 reserves for all of them at once, each index once for their inserts and removes together,
@@ -666,7 +793,9 @@ protection.
    the upper bound. A search key that gives fewer parts than the index stands before or
    after every entry those parts equal, an edge, which is an identity no root entry has,
    below or above every one; so the order compares the parts the key gives and then the
-   identity, and needs no rule of its own for it. An inclusive lower bound stands before
+   identity. Such a key stands before a separator under the edge below every identity
+   ("Writes", the separator of a split), which only a key of every part meets as equal.
+   An inclusive lower bound stands before
    every entry of its value, an exclusive one after them, and the upper bound the other way
    round. A null is in no range, so a range with no upper end on a part that can be null
    ends before the nulls of that part, at the search key of that null. The walk starts at
@@ -772,6 +901,8 @@ nothing is repaired.
 - No posting lists: an entry names one entity, and the key repeats in each entry of a run.
 - No counts per subtree: Offset is linear in the entries it passes.
 - No suffix truncation and no prefix compression: a separator is a whole entry.
+- No run of descending keys: an entry placed before the one the last insert of its leaf
+  placed is treated as random, and descending keys split leaves in the middle.
 - No links between leaves: the next leaf is a new descent at the fence.
 - No merge of inner nodes, and no bulk build.
 - No change in place: every change of a published node but one child address is a copy.
@@ -789,9 +920,14 @@ The design follows these, read under their licences; no code is ported, so
 | LeanStore, `backend/leanstore/storage/btree/core/BTreeGenericIterator.hpp`, MIT, commit `fcb64bf39cf69c435173f76e062cbb305a9a998f` | The next leaf found by a new descent at the fence, the same way forwards and backwards, without links between leaves | Fences stored in each node; optimistic versions and restarts |
 | RFC 3629, UTF-8 | That the bytes of UTF-8 sort as code points, from which the one turn against the order of UTF-16 code units follows | — |
 | DuckDB `string_t`, `src/include/duckdb/common/types/string_type.hpp`, MIT, commit `aa87a115e8ad8affc3a4ee2e373525cbb2c6efd8`; the binary view of Apache Arrow, Apache-2.0 | The form of a prefix beside a shared key, measured in the engine | Not taken |
+| PostgreSQL nbtree, `src/backend/access/nbtree/nbtsplitloc.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | The split after the new item, which puts the new entry last in the left part (`_bt_afternewitemoff`), here the first part of a split at the insert point; the rightmost page with a rule of its own; the decision taken at the split from cheap evidence, so that a wrong guess costs one uneven split | Its conditions: an index of more than one part whose entries have one narrow width, which no index of the fixture meets. Adjacent heap TIDs as the evidence of recency: an identity here is a slot reused after a delete. The fillfactor, and the sort of candidate split points |
+| PostgreSQL nbtree, `src/backend/access/nbtree/nbtsearch.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | A pivot made between two keys carries a heap TID truncated to minus infinity, so that a search for the second key, which omits the TID, compares above it and descends right (`_bt_compare`); here the edge identity below every one in the separator of a split | The truncation of key attributes, which would shorten a separator: suffix truncation is not part of this design |
+| InnoDB, from its documentation alone, since its code is under the GPL and was not opened: the MySQL 8.4 Reference Manual, "Physical Structure of an InnoDB Index"; J. Cole, "The physical structure of InnoDB index pages", 2013 | A record in each page of the place of its last insert and of the inserts in one direction, so that neighbouring leaves follow their runs apart; the split at the insert point | The direction decided from two inserts; runs of descending keys; the free sixteenth of a page; the full page left as it is when a split falls at its end |
+| MySQL Bug #110412 and Bug #67718, InnoDB | From #110412, the threshold on the count of consecutive inserts that it proposes, so that random inserts do not split at the insert point; from #67718, the chain of pages of one record that a full page left as it is makes, so that here that page is rewritten with no record | — |
 
 The study read also the skip lists of LevelDB (BSD-3-Clause) and RocksDB (Apache-2.0),
 the adaptive radix tree of DuckDB, the synchronization of ARTSynchronized (Apache-2.0),
 nbtree of PostgreSQL, `OrderedMultiMap` of `Arc.Collections` (MIT) and `ImmutableSortedSet`
 of .NET (MIT); the prototype's [README](../../src/Prototypes/SecondaryIndexComparison/README.md)
-names their commits. None of them is part of the design.
+names their commits. Of them only nbtree of PostgreSQL is part of the design, by its split
+after the new item and its pivot between two keys in the table above.

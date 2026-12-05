@@ -17,7 +17,9 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // each true by itself: their need at the tree as it is (Need), and what their bound by levels (Bounds) from
 // the base of a ledger leaves after what was taken and used since the base. The bound by levels counts the
 // splits each level can make from the progress of its nodes, which the pool keeps from what the tree reports
-// of every node it publishes and replaces (Added, Removed). Once a preparation has touched the index it also
+// of every node it publishes and replaces, its used bytes and the run length of a leaf (Added, Removed); a
+// leaf that a run continues may split at the insert point once its run length reaches RunThreshold, at
+// least the leaf credit, as the proof of the bound needs. Once a preparation has touched the index it also
 // keeps the standing reserve, but not after a reservation made with the reserve for one delete open: the next
 // publication of the pool, or the next withdrawal of any of its changes, gives back every node above the bound
 // of the changes still waiting, and from then on the pool keeps the standing reserve again. Only a single
@@ -52,6 +54,9 @@ internal sealed class NodePool
     private readonly int _leafCredit;
 
     private readonly int _innerCredit;
+
+    // The run length at which a full leaf that is not the last splits at the insert point (RunThreshold).
+    private readonly int _runThreshold;
 
     // The first reserved node, null when none is, and how many there are.
     private ArenaAddress _head;
@@ -118,6 +123,7 @@ internal sealed class NodePool
 
         _leafCredit = Math.Min(InsertsBeforeFull(leafHalf, _leafWidest), InsertsBeforeFull(_leafWidest, _leafWidest) / 2);
         _innerCredit = InsertsBeforeFull(innerHalf, _innerWidest);
+        _runThreshold = Math.Max(_leafCredit, IndexLayout.LeastEntriesPerNode);
         _reserve = StandingReserve(height: 0, room: 0);
     }
 
@@ -132,6 +138,13 @@ internal sealed class NodePool
     public int LeafCredit => _leafCredit;
 
     public int InnerCredit => _innerCredit;
+
+    // The threshold of a run of this index: the run length at which a full leaf that is not the last, which an
+    // insert continuing its run does not fit, splits at the insert point (docs/design/ordered-index.md,
+    // "Writes"). The leaf credit, as the bound by levels needs, and at least the entries a node holds of the
+    // widest, so that an index with a small credit does not take a few inserts for a run. At most 64, the most
+    // a credit is.
+    public int RunThreshold => _runThreshold;
 
     // In the hold that prepares changes: reserves the nodes and the places that the inserts and the removes
     // given can take beside those waiting, the lesser bound of them all (see the class), and the room in
@@ -262,14 +275,15 @@ internal sealed class NodePool
     }
 
     // In a publication: a node of the level given, whose entries or separators take the bytes given with their
-    // offsets and children (IndexNode.UsedBytes), is in the tree from now on, written whole, or is replaced and
-    // leaves it; the progress of its level follows (docs/design/ordered-index.md, "The reservation"). Inlined,
-    // as the progress is, so that a publication makes no call for it (JIT listing at full optimization).
+    // offsets and children (IndexNode.UsedBytes), with the run length of its record given, 0 for an inner node,
+    // is in the tree from now on, written whole, or is replaced and leaves it; the progress of its level follows
+    // (docs/design/ordered-index.md, "The reservation"). Inlined, as the progress is, so that a publication
+    // makes no call for it (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Added(int level, int usedBytes) => ProgressAt(level) += ProgressOf(level, usedBytes);
+    public void Added(int level, int usedBytes, int runLength) => ProgressAt(level) += ProgressOf(level, usedBytes, runLength);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Removed(int level, int usedBytes) => ProgressAt(level) -= ProgressOf(level, usedBytes);
+    public void Removed(int level, int usedBytes, int runLength) => ProgressAt(level) -= ProgressOf(level, usedBytes, runLength);
 
     // In a publication: an insert or a rewrite of an entry, which was reserved as an insert.
     public void TakeInsert()
@@ -384,9 +398,12 @@ internal sealed class NodePool
 
     // The bounds by levels (docs/design/ordered-index.md, "The reservation") of the inserts and the removes
     // given from a tree whose levels have the progress given, the leaves first, one for each level of its
-    // height, and whose leaves and inner nodes have the credits given. A level of credit c that gets k inserts
-    // splits at most min(k, (P + k) / (c + 1)) times, P its progress, at the leaves with the second credit of
-    // the last leaf and 2 c for each remove. The most nodes they take are p + 2 (s0 + s1 + ...) + 2 q, and the
+    // height, and whose leaves and inner nodes have the credits given. An inner level of credit c that gets k
+    // inserts splits at most min(k, (P + k) / (c + 1)) times, P its progress. The leaves split at most
+    // min(k, (P + 2 k) / (c + 2)) times, their progress P counting the run lengths of the leaves up to the
+    // credit, the second credit of the last leaf and 2 c for each remove: an insert that does not split adds
+    // at most one to the bytes of a leaf and one to its run, and a split at the insert point consumes a full
+    // leaf and a run length of at least c. The most nodes they take are p + 2 (s0 + s1 + ...) + 2 q, and the
     // most places they use: an insert retires the nodes it splits and the one it copies, p + s0 + s1 + ...,
     // and a remove at most the nodes of its path and the neighbour of a merge, at a height of at most one more
     // than the levels that split, or the height of the tree if more. A level above the tree has no progress,
@@ -409,16 +426,21 @@ internal sealed class NodePool
             var credit = level == 0 ? leafCredit : innerCredit;
             var made = (uint)level < (uint)progress.Length ? progress[level] : 0;
 
+            // What an insert that does not split adds at most to the progress of the level: one to the bytes
+            // of a node, and at the leaves one more to the run of a leaf.
+            var gain = 1;
+
             if (level == 0)
             {
                 made += leafCredit + (2L * leafCredit * removes);
+                gain = 2;
             }
 
-            // (made + arriving) / (credit + 1) is no less than arriving exactly when made >= arriving * credit,
-            // so the division is made only when it can lower the count.
+            // (made + gain * arriving) / (credit + gain) is no less than arriving exactly when made >= arriving *
+            // credit, so the division is made only when it can lower the count.
             if (made < arriving * credit)
             {
-                arriving = (made + arriving) / (credit + 1);
+                arriving = (made + (gain * arriving)) / (credit + gain);
             }
 
             splits += arriving;
@@ -431,23 +453,25 @@ internal sealed class NodePool
         return (inserts + (2 * splits) + (NodesOfOneRemove * removes), inserts + splits + (removes * placesOfRemove));
     }
 
-    // The progress of a node of the level and the used bytes given (docs/design/ordered-index.md, "The
-    // reservation"): the part of the credit of its kind its bytes show it has made, c - min(c, the inserts of
-    // the widest item it takes before it may not fit one more).
+    // The progress of a node of the level, the used bytes and the run length given (docs/design/ordered-index.md,
+    // "The reservation"): the part of the credit of its kind its bytes show it has made, c - min(c, the inserts
+    // of the widest item it takes before it may not fit one more), and for a leaf its run length up to the
+    // credit beside it; an inner node has no run length.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private long ProgressOf(int level, int usedBytes)
+    private long ProgressOf(int level, int usedBytes, int runLength)
     {
         var credit = level == 0 ? _leafCredit : _innerCredit;
         var widest = level == 0 ? _leafWidest : _innerWidest;
+        var run = Math.Min(runLength, credit);
 
-        // A node with room for its whole credit of the widest item has made none of it: the division would
-        // give at least the credit, so it is not made.
+        // A node with room for its whole credit of the widest item has made none of it by its bytes: the
+        // division would give at least the credit, so it is not made.
         if (_capacity - usedBytes >= credit * widest)
         {
-            return 0;
+            return run;
         }
 
-        return credit - Math.Min(credit, InsertsBeforeFull(usedBytes, widest));
+        return credit - Math.Min(credit, InsertsBeforeFull(usedBytes, widest)) + run;
     }
 
     // The inserts of the widest item given a node of the used bytes given, which it holds, takes before it may

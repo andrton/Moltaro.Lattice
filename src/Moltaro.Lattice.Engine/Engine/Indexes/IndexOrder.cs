@@ -38,12 +38,16 @@ internal sealed class IndexOrder
     // bitmap, and a search key holds the number as its one fixed part (SearchKey.Number).
     private readonly bool _oneNumber;
 
+    // The parts of the index, which a search key of a full key gives every one of.
+    private readonly int _parts;
+
     // The order of the entries of the layout, whose shared keys lie in the arena.
     public IndexOrder(IndexLayout layout, Arena arena)
     {
         _layout = layout;
         _arena = arena;
         _oneNumber = OneNumber(layout);
+        _parts = layout.Parts.Length;
     }
 
     // The order of two entries of the index: below zero when the first comes first. For the writer, and
@@ -62,15 +66,27 @@ internal sealed class IndexOrder
     // The order of a search key, with the identity it starts at or its edge, against an entry: below zero
     // when the key comes first. Only the leading parts the key gives are compared, then its identity, so a
     // key of fewer parts stands before or after every entry those parts equal, as its edge says
-    // (SearchKey.From). For a reader inside the protection of reads. Inlined into the ends of a walk
-    // (IndexWalk) and the descent (OrderedTree), so that an index of one number makes no call for it and
-    // any other one call, CompareKey (JIT listing at full optimization).
+    // (SearchKey.From). A separator made between two keys holds the edge below every identity
+    // (OrderedTree.SeparatorOf): a key of every part from that edge compares equal to it and descends
+    // right of it, onto the first entry of its key, but a key of fewer parts stands before it, since entries
+    // those parts equal may lie left of it, as PostgreSQL's _bt_compare counts a scan key above a truncated
+    // pivot only when the key gives every attribute the pivot keeps (ordered-index.md, "Writes"). For a
+    // reader inside the protection of reads. Inlined into the ends of a walk (IndexWalk) and the descent
+    // (OrderedTree), so that an index of one number makes no call for it and any other one call, CompareKey
+    // (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Compare(scoped in SearchKey probe, ReadOnlySpan<byte> entry)
     {
         var order = _oneNumber && probe.Parts == 1 ? probe.Number.CompareTo(NumberOf(entry)) : CompareKey(probe, entry);
 
-        return order != 0 ? order : probe.From.Packed.CompareTo(IdentityOf(entry));
+        if (order != 0)
+        {
+            return order;
+        }
+
+        order = probe.From.Packed.CompareTo(IdentityOf(entry));
+
+        return order == 0 && probe.Parts < _parts ? -1 : order;
     }
 
     // Whether the two roots contribute entries of equal keys by the order (CompareKeys). For the writer,

@@ -103,16 +103,25 @@ internal ref struct NodeWriter
 
     public readonly int UsedBytes => _next - NodeHeader.Size;
 
-    // Writes the header, once every entry and child is written; the node is then ready to be published.
-    // InvalidOperationException when fewer entries or children were written than the count promised.
-    public readonly void Complete()
+    // Writes the header, once every entry and child is written, with the record of a leaf given
+    // (NodeHeader.LastInsert, NodeHeader.RunLength), 0 and 0 for a cleared record and for an inner node; the
+    // node is then ready to be published. InvalidOperationException when fewer entries or children were
+    // written than the count promised.
+    public readonly void Complete(int lastInsert, int runLength)
     {
         if (_added != _count || _children != (_level == 0 ? 0 : _count + 1))
         {
             throw new InvalidOperationException($"A node of {_count} entries at level {_level} was written with {_added} entries and {_children} children.");
         }
 
-        var header = new NodeHeader { Count = (ushort)_count, Level = (byte)_level, Bytes = (ushort)(_next - _entries) };
+        var header = new NodeHeader
+        {
+            Count = (ushort)_count,
+            Level = (byte)_level,
+            RunLength = (byte)runLength,
+            Bytes = (ushort)(_next - _entries),
+            LastInsert = (ushort)lastInsert,
+        };
 
         MemoryMarshal.Write(_payload, in header);
     }
