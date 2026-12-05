@@ -126,6 +126,15 @@ in the meantime.
 | **Until answered** | Nothing changes. The figure is a hint, not a measurement of the engine. |
 | **Decides** | The owner, 5 December 2026: loading is made faster once the storage providers exist, in a sprint of its own after S31S. It measures, part by part, the load of a master from each provider and the load of a child with such entities, then removes what is waste. The planner writes its brief with the contract of stage 6. Reads come first and writes must meet their targets (`AGENTS.md`, Quality Priorities). |
 
+### Q80. Two shifts the criterion of an ARM64 run cannot see
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the second ARM64 run of Epic 1, sprint S25F |
+| **Question** | The criterion of an ARM64 run takes its margins from the gauge G, a second build of the parent P at the same commit. The band of a rate is the largest ratio between G and P, at least 1.03; the threshold of a bytes line is the largest difference between them, at least 0.5 B. Two shifts escape that gauge. (1) G is the same binary as P, so the band holds the noise of the machine and of the run, but not a shift that comes only with a different binary, such as the placement and alignment of hot code. In S25F's second run three speed lines fell to 0.963–0.968, at the band's floor. Two of them run no code the sprint changed, and the third runs a path the sprint made cheaper. All three had been above 1 in the first run. (2) With 8 callers, the managed bytes per write move with the throughput on the same build, and a quiet machine keeps G and P in one regime. On the workstation, index-writes with 6 indexes and 8 callers that replace changing every key allocated 288.0 to 288.1 B per write at 106,000 to 130,000 writes a second on both builds. At 44,000 to 56,000, H allocated 288.6 to 288.7 and P mostly 288.1, once 288.7. Loaded, at about 20,000, P allocated up to 289.6 and H up to 290.0. On ARM64 that line rose 0.6 B against a threshold of 0.5, with no allocation the change added per write. The planner accepted all four lines ([record of S25F](epic-1/sprints/s25f.md#record)). How should the method tell such shifts from a cost the change causes? |
+| **Until answered** | The criterion stands as written. The planner judges a line that falls or rises by it, with its reason per line, as S25F's were judged. |
+| **Decides** | The planner, with the harness items of [S41](epic-1/sprints/s41.md). |
+
 ## Answered
 
 ### Q72. Index leaves left half full by interleaved ascending runs and by churn
