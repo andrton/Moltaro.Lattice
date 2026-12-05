@@ -183,7 +183,7 @@ public sealed class LevelBoundTests
     // replaces nodes (NodePool.Bounds): at every tree that inserts and removes of random keys leave, through
     // splits, merges, a tree emptied and one grown again, the credits of the pool are those of the test and
     // its bounds those the test counts from the nodes, for every count of changes.
-    [Theory(Skip = RunSplit.NotImplemented)]
+    [Theory]
     [InlineData("Counted", "ByNumber", 29, 19)]
     [InlineData("Paired", "ByFirst", 5, 5)]
     [InlineData("Paired", "ByPair", 2, 2)]
@@ -300,7 +300,7 @@ public sealed class LevelBoundTests
         new("Counted", "ByNumber", "merging after runs", 18, 300, 400),
     ];
 
-    [Theory(Skip = RunSplit.NotImplemented)]
+    [Theory]
     [MemberData(nameof(RunCases))]
     public void Publications_of_runs_from_a_tree_with_nothing_waiting_take_and_retire_no_more_nodes_than_the_bounds_by_levels(string entityType, string indexName, string pattern, int seed, int baseEntries, int changes)
     {
@@ -400,7 +400,7 @@ public sealed class LevelBoundTests
     // twelve narrow entries as well, fills it at the threshold, and descending entries follow, from the end of
     // its gap down (as in DescendingEntriesTests): the first continues the run and splits the leaf at its end,
     // and none of the others splits a leaf at the insert point.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Splits_at_the_insert_point_in_form_A_in_form_B_and_at_the_end_of_a_leaf_take_no_more_than_the_bounds_by_levels()
     {
         using var publications = new Publications("Paired", "ByFirst");

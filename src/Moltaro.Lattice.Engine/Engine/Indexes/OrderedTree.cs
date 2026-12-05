@@ -19,11 +19,15 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // copies each node it changes into a node reserved before its commit, writes the copy whole (NodeWriter),
 // publishes it by one store of its address with release semantics and retires what it replaced after that
 // store. A node holds one reference for each shared key among its entries and separators while it is
-// allocated (Storage.Ordered.NodeStorage; ordered-index.md, "Text references"). Nothing grows inside a
-// publication: the nodes and the places a publication takes were reserved before it, in the pool of the
-// index (NodePool), which also keeps the standing reserve and is never the reason of a refusal
-// (ordered-index.md, "The reservation", "The standing reserve"). The tree tells the pool of every node it
-// publishes and every node it replaces, from which the pool bounds what the changes waiting can take.
+// allocated (Storage.Ordered.NodeStorage; ordered-index.md, "Text references"). A leaf records its last
+// insert and its run (Storage.Ordered.NodeHeader), from which an insert that continues a run splits a full
+// leaf that is not the last at the insert point, so that the part the run leaves behind stays full; every
+// other change clears the record, and the last leaf keeps the rule of an append (ordered-index.md,
+// "Writes"). Nothing grows inside a publication: the nodes and the places a publication takes were reserved
+// before it, in the pool of the index (NodePool), which also keeps the standing reserve and is never the
+// reason of a refusal (ordered-index.md, "The reservation", "The standing reserve"). The tree tells the pool
+// of every node it publishes and every node it replaces, from which the pool bounds what the changes
+// waiting can take.
 //
 // What it holds: the address of its root, a leaf or an inner node, null for an empty tree, which the
 // writer stores with release semantics and a reader loads with acquire semantics; its height; the pool
@@ -242,7 +246,7 @@ internal sealed class OrderedTree
             var writer = new NodeWriter(_layout, payload, 0, 1);
 
             writer.Add(entry);
-            Complete(ref writer, leaf);
+            Complete(ref writer, leaf, lastInsert: 0, runLength: 0);
             StoreRoot(leaf);
             _height = 1;
         }
@@ -262,21 +266,23 @@ internal sealed class OrderedTree
             PublishTexts(entry);
 
             var edited = new EditedLeaf(leaf, place, entry, EditedLeaf.Inserts);
+            var last = IsRightmost(level);
 
             // An entry after the last of the last leaf, which does not fit it, leaves the full leaf as it
             // is and starts a new one, so that ascending keys leave full leaves, as LMDB biases its split.
-            if (!Fits(edited) && place == leaf.Count && IsRightmost(level))
+            // Every leaf an insert into the last leaf writes keeps no record: the last leaf keeps this rule.
+            if (last && !Fits(edited) && place == leaf.Count)
             {
                 var alone = TakeNode(out var payload);
                 var writer = new NodeWriter(_layout, payload, 0, 1);
 
                 writer.Add(entry);
-                Complete(ref writer, alone);
+                Complete(ref writer, alone, lastInsert: 0, runLength: 0);
                 InsertIntoParent(level - 1, leafAddress, alone, entry);
             }
             else
             {
-                PlaceLeaf(level, leafAddress, edited);
+                PlaceLeaf(level, leafAddress, edited, recordsInsert: !last);
             }
         }
 
@@ -315,7 +321,7 @@ internal sealed class OrderedTree
 
             if (level == 0 || BytesOf(edited) >= LeafCapacity / 4 || !TryMergeLeaf(level, leafAddress, edited))
             {
-                PlaceLeaf(level, leafAddress, edited);
+                PlaceLeaf(level, leafAddress, edited, recordsInsert: false);
             }
         }
 
@@ -323,16 +329,16 @@ internal sealed class OrderedTree
     }
 
     // For the writer, in a publication: replaces the entry the tree holds at the place of this one, the
-    // same key by the order and the same identity in other bytes, by a copy of its leaf, or a split when
-    // the new bytes do not fit; reserved as an insert. An entry with no equal is InvalidOperationException
-    // before any store, as for Remove.
+    // same key by the order and the same identity in other bytes, by a copy of its leaf, or a split in the
+    // middle when the new bytes do not fit, never at the insert point; reserved as an insert. An entry with
+    // no equal is InvalidOperationException before any store, as for Remove.
     public void Rewrite(ReadOnlySpan<byte> entry)
     {
         var level = FindHeld(entry, out var place);
 
         _pool.TakeInsert();
         PublishTexts(entry);
-        PlaceLeaf(level, _path[level], new EditedLeaf(NodeAt(_path[level]), place, entry, EditedLeaf.Replaces));
+        PlaceLeaf(level, _path[level], new EditedLeaf(NodeAt(_path[level]), place, entry, EditedLeaf.Replaces), recordsInsert: false);
         AfterPublication();
     }
 
@@ -519,7 +525,7 @@ internal sealed class OrderedTree
     }
 
     // Whether every node above the level on the path took its last child: the node of the level is the
-    // last of its level.
+    // last of its level. A walk over the path the writer has just loaded, made for every insert into a leaf.
     private bool IsRightmost(int level)
     {
         for (var above = 0; above < level; above++)
@@ -533,22 +539,37 @@ internal sealed class OrderedTree
         return true;
     }
 
-    // The leaf of the level, changed: published by a copy when it fits a node, otherwise split in the
-    // middle of its bytes into two leaves, the first entry of the second the separator between them.
-    private void PlaceLeaf(int level, ArenaAddress leafAddress, scoped in EditedLeaf edited)
+    // The leaf of the level, changed: published by a copy when it fits a node, otherwise split into two
+    // leaves, the first entry of the second the separator between them (ordered-index.md, "Writes"). For an
+    // insert into a leaf that is not the last, recordsInsert: the copy records the insert as its last, and a
+    // run one longer when the insert continues the run of the leaf, at the place right after its last insert,
+    // up to the threshold of a run; a leaf at that threshold that a continuation does not fit splits at the
+    // insert point (RunSplitOf), any other in the middle of its bytes (SplitOf), and the part that holds the
+    // new entry records it as its last insert, with no run. Every other leaf written keeps no record: those
+    // of a remove, a rewrite, and an insert into the last leaf.
+    private void PlaceLeaf(int level, ArenaAddress leafAddress, scoped in EditedLeaf edited, bool recordsInsert)
     {
-        Replaced(leafAddress, edited.Leaf);
+        var leaf = edited.Leaf;
+        var place = edited.Place;
+        var continues = recordsInsert && leaf.LastInsert != 0 && place == leaf.LastInsert;
+
+        Replaced(leafAddress, leaf);
 
         if (Fits(edited))
         {
-            Replace(level, WriteLeaf(edited, 0, edited.Count));
+            var lastInsert = recordsInsert ? place + 1 : 0;
+            var runLength = continues ? Math.Min(leaf.RunLength + 1, _pool.RunThreshold) : 0;
+
+            Replace(level, WriteLeaf(edited, 0, edited.Count, lastInsert, runLength));
 
             return;
         }
 
-        var split = SplitOf(edited);
-        var left = WriteLeaf(edited, 0, split);
-        var right = WriteLeaf(edited, split, edited.Count);
+        var split = continues && leaf.RunLength >= _pool.RunThreshold ? RunSplitOf(edited) : SplitOf(edited);
+        var leftInsert = recordsInsert && place < split ? place + 1 : 0;
+        var rightInsert = recordsInsert && place >= split ? place - split + 1 : 0;
+        var left = WriteLeaf(edited, 0, split, leftInsert, runLength: 0);
+        var right = WriteLeaf(edited, split, edited.Count, rightInsert, runLength: 0);
 
         InsertIntoParent(level - 1, left, right, NodeAt(right).EntryAt(0));
     }
@@ -577,14 +598,35 @@ internal sealed class OrderedTree
         return Math.Max(split, 1);
     }
 
-    // Writes the entries from first to end of the edited leaf into a new leaf, and returns it.
-    private ArenaAddress WriteLeaf(scoped in EditedLeaf edited, int first, int end)
+    // Where a leaf that is not the last splits when an insert continues its run at the threshold and does not
+    // fit it, at the place p of the new entry: after it when the entries before it and it fit a leaf (form A),
+    // otherwise before it (form B), so that the part the run leaves behind is as full as it can be and the
+    // entries after the run move into a leaf of their own. A continuation has p of 1 at least, so the first
+    // part of form B holds an entry; at p equal to the count of the leaf the edited leaf does not fit, so
+    // that is form B, the leaf rewritten whole and the new entry alone in the second part. Form A therefore
+    // has entries after p in its second part, and in form B the second part holds the new entry and fewer
+    // bytes than it beside it, below two widest entries, which a leaf fits (IndexLayout.LeastEntriesPerNode).
+    private int RunSplitOf(scoped in EditedLeaf edited)
+    {
+        var bytes = 0;
+
+        for (var place = 0; place <= edited.Place; place++)
+        {
+            bytes += edited.At(place).Length + OffsetBytes;
+        }
+
+        return bytes <= LeafCapacity ? edited.Place + 1 : edited.Place;
+    }
+
+    // Writes the entries from first to end of the edited leaf into a new leaf, with the record given, and
+    // returns it.
+    private ArenaAddress WriteLeaf(scoped in EditedLeaf edited, int first, int end, int lastInsert, int runLength)
     {
         var leaf = TakeNode(out var payload);
         var writer = new NodeWriter(_layout, payload, 0, end - first);
 
         edited.CopyTo(ref writer, first, end);
-        Complete(ref writer, leaf);
+        Complete(ref writer, leaf, lastInsert, runLength);
 
         return leaf;
     }
@@ -635,7 +677,7 @@ internal sealed class OrderedTree
         writer.AddChild(left);
         writer.AddChild(right);
         writer.Add(separator);
-        Complete(ref writer, root);
+        Complete(ref writer, root, lastInsert: 0, runLength: 0);
         StoreRoot(root);
         _height++;
     }
@@ -689,14 +731,14 @@ internal sealed class OrderedTree
             writer.AddChild(grown.ChildAt(child));
         }
 
-        Complete(ref writer, inner);
+        Complete(ref writer, inner, lastInsert: 0, runLength: 0);
 
         return inner;
     }
 
     // A leaf of the level left with few bytes after a remove merges with a neighbour under the same
-    // parent when both fit three quarters of a leaf, and the parent loses the separator between them;
-    // false, with nothing changed, when no neighbour is small enough.
+    // parent when both fit three quarters of a leaf, and the parent loses the separator between them; the
+    // merged leaf keeps no record. False, with nothing changed, when no neighbour is small enough.
     private bool TryMergeLeaf(int level, ArenaAddress leafAddress, scoped in EditedLeaf edited)
     {
         var parent = NodeAt(_path[level - 1]);
@@ -731,7 +773,7 @@ internal sealed class OrderedTree
             writer.AddRange(neighbour, 0, neighbour.Count);
         }
 
-        Complete(ref writer, merged);
+        Complete(ref writer, merged, lastInsert: 0, runLength: 0);
         Replaced(leafAddress, edited.Leaf);
         Replaced(neighbourAddress, neighbour);
 
@@ -816,7 +858,7 @@ internal sealed class OrderedTree
             }
         }
 
-        Complete(ref writer, copy);
+        Complete(ref writer, copy, lastInsert: 0, runLength: 0);
         Replace(level, copy);
     }
 
@@ -838,7 +880,7 @@ internal sealed class OrderedTree
     // it leaves the tree, as the pool counts its levels (NodePool.Removed), and is retired after the store.
     private void Replaced(ArenaAddress address, scoped in IndexNode node)
     {
-        _pool.Removed(node.Level, node.UsedBytes);
+        _pool.Removed(node.Level, node.UsedBytes, node.RunLength);
         _replaced[_replacedCount++] = address;
     }
 
@@ -846,15 +888,16 @@ internal sealed class OrderedTree
     // reaches it before the store that publishes it.
     private ArenaAddress TakeNode(out Span<byte> payload) => _pool.Take(out payload);
 
-    // Writes the header of a node the writer has filled, and takes the references of its shared keys; the
-    // node is in the tree from now on, as the pool counts its levels (NodePool.Added). Inlined, so that writing
-    // a node makes no call for it but those two (JIT listing at full optimization).
+    // Writes the header of a node the writer has filled, with the record of a leaf given, 0 and 0 for none and
+    // for an inner node, and takes the references of its shared keys; the node is in the tree from now on, as
+    // the pool counts its levels (NodePool.Added). Inlined, so that writing a node makes no call for it but
+    // those two (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Complete(ref NodeWriter writer, ArenaAddress node)
+    private void Complete(ref NodeWriter writer, ArenaAddress node, int lastInsert, int runLength)
     {
-        writer.Complete();
+        writer.Complete(lastInsert, runLength);
         NodeStorage.TakeReferences(_arena, _layout, node);
-        _pool.Added(writer.Level, writer.UsedBytes);
+        _pool.Added(writer.Level, writer.UsedBytes, runLength);
     }
 
     // The text entries the shared keys of an entry to be added reference are published before the node
@@ -975,8 +1018,10 @@ internal sealed class OrderedTree
 
         public int Count => _leaf.Count + _change;
 
-        // The leaf the change is made to.
+        // The leaf the change is made to, and the place of the change.
         public IndexNode Leaf => _leaf;
+
+        public int Place => _place;
 
         public ReadOnlySpan<byte> At(int place) => _change switch
         {

@@ -24,7 +24,7 @@ public sealed class ReadsAcrossARunSplitTests
 
     private const int Readers = 2;
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public async Task Reads_during_runs_inside_the_tree_see_every_entry_exactly_once_across_the_fences_of_their_splits()
     {
         await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8);

@@ -25,8 +25,8 @@ internal struct NodeHeader
 
     // The record of a leaf, by which the writer tells a run from other inserts (docs/design/ordered-index.md,
     // "Writes"): the consecutive inserts each placed right after the one before, capped at the threshold of a
-    // run of its index. 0 for an inner node. A reader never reads it. Every node is written with 0 for now:
-    // the writer keeps no record yet.
+    // run of its index (Engine.Indexes.NodePool.RunThreshold), at most 64, so a byte holds it. 0 for an
+    // inner node and for a cleared record. A reader never reads it.
     public byte RunLength;
 
     // The bytes the entries or the separators take, after the header, the children and the offsets:
@@ -34,7 +34,7 @@ internal struct NodeHeader
     public ushort Bytes;
 
     // The other half of the record of a leaf: 1 plus the place of the entry its last insert placed, 0 for
-    // none. 0 for an inner node; a reader never reads it, and every node is written with 0 for now, as
-    // RunLength is. The header keeps the alignment of the children.
+    // none, at most the count of the leaf. 0 for an inner node; a reader never reads it. The header keeps
+    // the alignment of the children.
     public ushort LastInsert;
 }

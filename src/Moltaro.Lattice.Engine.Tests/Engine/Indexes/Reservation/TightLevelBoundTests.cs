@@ -288,7 +288,7 @@ public sealed class TightLevelBoundTests
     // the credit of the last leaf alone. Six cycles in one reservation. Every split sends a widest separator
     // to the root, which holds at most 11 of them: it holds one at the start and eleven after five cycles, and
     // splits in the sixth.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Runs_that_split_at_the_end_of_a_leaf_and_in_the_middle_by_turns_take_no_more_than_the_bound_by_levels()
     {
         const int Cycles = 6;
@@ -353,7 +353,7 @@ public sealed class TightLevelBoundTests
     // 12 splits, the twelve, and the twelve inserts take exactly the 36 nodes of the bound. Without the run
     // lengths they would allow (6 * 29 + 29 + 2 * 12) / 31 = 7, and a pool that counts so is short of nodes
     // at its take. The bounds the pool counts at the start are those the test counts.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Continuations_that_split_full_leaves_at_the_threshold_and_inserts_that_split_the_leaves_they_leave_take_no_more_than_the_bound_by_levels()
     {
         const int Leaves = 6;
@@ -380,7 +380,7 @@ public sealed class TightLevelBoundTests
     // The same leaves: a reservation of one insert, of the batch of the test before, with removes and without,
     // and of many inserts, each withdrawn with nothing else waiting, gives back exactly what it took and the
     // standing reserve with it (LevelBoundTests states it of a tree without runs).
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Reservation_withdrawn_from_full_leaves_at_the_threshold_gives_back_exactly_what_it_took()
     {
         const int Leaves = 6;

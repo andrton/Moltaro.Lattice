@@ -12,7 +12,7 @@ public sealed class RunInsideTheTreeTests
 {
     private const int Teams = 3_000;
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public async Task Renames_to_names_that_sort_before_every_old_one_keep_the_index_within_a_tenth_of_its_nodes_after_load()
     {
         await using var database = await EngineMaster.OpenAsync(SplitSchema.Schema);

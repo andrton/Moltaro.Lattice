@@ -12,7 +12,7 @@ public sealed class RandomInsertsTests
 {
     private const int Users = 100_000;
 
-    [Theory(Skip = RunSplit.NotImplemented)]
+    [Theory]
     [InlineData("Counted", "ByNumber")]
     [InlineData("Member", "ByLogin")]
     public void Random_inserts_never_split_a_leaf_at_the_insert_point(string entityType, string indexName)

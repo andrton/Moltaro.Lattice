@@ -16,7 +16,7 @@ public sealed class LevelBoundAllocationTests
     // the progress of its levels take, a few small arrays, and holds exactly its nodes. Refused: a
     // reservation of 10,000 inserts, 11,358 nodes, in an arena of two segments of 4 MiB is refused before it
     // takes anything, so it allocates nothing and obtains no segment.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Reservation_made_or_refused_takes_no_managed_room_for_its_nodes()
     {
         const long Small = 4 * 1024;

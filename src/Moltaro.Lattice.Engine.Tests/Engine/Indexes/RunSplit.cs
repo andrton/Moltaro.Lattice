@@ -12,10 +12,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 // member of the engine it checks.
 internal static class RunSplit
 {
-    // The one reason of every test that needs the split at the insert point, or the bound of the reservation
-    // that counts it, while the engine does not make it.
-    public const string NotImplemented = "The split of a leaf at the insert point is not implemented yet.";
-
     // The run length at which a leaf that does not fit an insert continuing its run splits at the insert
     // point: the leaf credit of the index, and at least the entries a node holds of the widest.
     public static int ThresholdOf(IndexLayout layout) =>

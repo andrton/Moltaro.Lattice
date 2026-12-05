@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 // threshold is 4 (SplitTree.Paired).
 public sealed class RunRecordTests
 {
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Inserts_each_placed_right_after_the_one_before_count_a_run_up_to_the_threshold_in_a_leaf_that_is_not_the_last()
     {
         using var tree = SplitTree.Counted(before: 20, after: 10);
@@ -38,7 +38,7 @@ public sealed class RunRecordTests
 
     // The first leaf of ByPair holds eight narrow entries; a run of ten more, which fits it, counts its length
     // up to the threshold, 4, past the leaf credit, 2, and no further.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void The_run_length_counts_up_to_four_in_an_index_whose_leaf_credit_is_below_four()
     {
         using var tree = SplitTree.Paired(narrow: 8);
@@ -59,7 +59,7 @@ public sealed class RunRecordTests
         tree.ExpectHeld();
     }
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void An_insert_at_another_place_of_the_leaf_starts_the_count_again()
     {
         using var tree = SplitTree.Counted(before: 20, after: 10);
@@ -79,7 +79,7 @@ public sealed class RunRecordTests
         Assert.Equal((29, 0), (back.LastInsert, back.RunLength));
     }
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Inserts_at_the_first_place_of_a_leaf_never_continue_a_run()
     {
         using var tree = SplitTree.Counted(before: 20, after: 10);
@@ -95,7 +95,7 @@ public sealed class RunRecordTests
     // Appends make a first leaf and a last one; inserts at consecutive places inside the last leaf, which
     // would continue a run in another leaf, keep its record cleared, and the one that does not fit splits it
     // in the middle into two leaves with cleared records.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void The_last_leaf_and_every_leaf_an_insert_into_it_writes_keep_a_cleared_record()
     {
         using var tree = new SplitTree(IndexSchema.Utf8, "Counted", "ByNumber");
@@ -135,7 +135,7 @@ public sealed class RunRecordTests
     // of its 16 other entries. The leaves after it go, entry by entry, and it becomes the last leaf with the
     // record it held, since a remove copies only the leaf it edits. A continuation that does not fit then
     // splits it in the middle, by the rule of the last leaf, and both halves store a cleared record.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void A_leaf_that_becomes_the_last_with_a_run_at_the_threshold_splits_in_the_middle_and_keeps_cleared_records()
     {
         using var tree = new SplitTree(IndexSchema.Utf8, "Counted", "ByNumber");

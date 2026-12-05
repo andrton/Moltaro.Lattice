@@ -19,7 +19,7 @@ public sealed class OwnerAcrossARunSplitTests
 
     private const long RunStart = 1_000;
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public async Task The_values_on_either_side_of_the_fence_of_a_split_at_the_insert_point_are_taken_by_their_owners_alone()
     {
         await using var database = await EngineMaster.OpenAsync(UniqueSchema.Schema);

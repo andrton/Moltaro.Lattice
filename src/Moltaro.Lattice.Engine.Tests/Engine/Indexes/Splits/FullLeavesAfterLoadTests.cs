@@ -13,7 +13,7 @@ public sealed class FullLeavesAfterLoadTests
 {
     private const int Members = 16_000;
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public async Task A_load_of_interleaved_runs_leaves_every_index_at_least_ninety_percent_full()
     {
         await using var database = await EngineMaster.OpenAsync(SplitSchema.Schema);

@@ -26,7 +26,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // the need of the inserts and their bound by levels, which the test counts from the tree (ReservationNeed).
 public sealed class FailedLevelGrowthTests
 {
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Reservation_whose_growth_of_the_levels_fails_after_some_of_its_allocations_takes_nothing_and_leaves_the_pool_usable()
     {
         using var item = new RootArena(IndexSchema.Utf8, "Counted");

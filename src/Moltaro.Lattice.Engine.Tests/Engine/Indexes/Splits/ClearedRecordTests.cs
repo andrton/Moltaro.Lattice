@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 // where every insert comes before every remove, x + 1 still lies between x moved and x + 1 moved.
 public sealed class ClearedRecordTests
 {
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void A_remove_clears_the_record_of_the_leaf_it_copies()
     {
         using var tree = SplitTree.Counted(before: 20, after: 10);
@@ -45,7 +45,7 @@ public sealed class ClearedRecordTests
     // as the two together do not fit three quarters of a leaf, 738 bytes; the first then, which stays above a
     // quarter of a leaf, 246. The remove of the first entry of the second leaves it 15 entries, 240 bytes, or
     // 11, 176, and the two leaves 640 bytes or 576.
-    [Theory(Skip = RunSplit.NotImplemented)]
+    [Theory]
     [InlineData("the neighbour")]
     [InlineData("the leaf removed from")]
     public void A_merge_clears_the_record_of_the_leaf_it_writes_whichever_leaf_held_the_run(string heldBy)
@@ -93,7 +93,7 @@ public sealed class ClearedRecordTests
     // insert at the end of the leaf. A rename of a name of the run in capitals keeps its bytes, and the copy
     // stores a cleared record; so the next name of the run, which does not fit, splits the leaf in the middle,
     // 22 entries and 17, where a run at the threshold would have split it at its end.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void A_rewrite_clears_the_record_of_the_leaf_it_copies()
     {
         using var tree = SplitTree.Named([.. Enumerable.Range(0, 20).Select(number => KeyOf(number * SplitTree.Spacing, 10))]);
@@ -122,7 +122,7 @@ public sealed class ClearedRecordTests
     // where the next entry of the run would go. A rename of that name to dotless i in place of each i, the
     // same name without case and 10 bytes longer in UTF-8, does not fit: the leaf splits in the middle, 22
     // entries and 16, not at the place of the rewritten entry, 29 and 9, and both parts store cleared records.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void A_rewrite_at_the_place_a_run_would_continue_that_does_not_fit_splits_the_leaf_in_the_middle()
     {
         using var tree = SplitTree.Named([.. Enumerable.Range(0, 20).Select(number => KeyOf(number * SplitTree.Spacing, 10))]);
@@ -160,7 +160,7 @@ public sealed class ClearedRecordTests
     // the mark of the churn appended, each in a single write, an insert and a remove, or all in one write
     // batch, every insert before every remove. No insert splits a leaf at the insert point, and no leaf an
     // insert writes counts a run.
-    [Theory(Skip = RunSplit.NotImplemented)]
+    [Theory]
     [InlineData("single writes")]
     [InlineData("one write batch")]
     public void The_churn_pattern_is_never_taken_for_a_run_in_either_order_of_its_changes(string publication)

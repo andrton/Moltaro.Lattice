@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 // entry forms. ByNumber of Counted (SplitTree.Counted), whose last leaf holds one entry.
 public sealed class DescendingEntriesTests
 {
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Descending_entries_inside_the_tree_never_count_a_run_and_leave_no_leaf_of_one_entry()
     {
         using var tree = SplitTree.Counted(before: 61, after: 0);
@@ -30,7 +30,7 @@ public sealed class DescendingEntriesTests
     // A run of 30 fills the first leaf from 31 entries to the threshold; the first descending entry
     // continues it and splits at the end of the leaf; the others land in the full leaf, whose record that
     // split cleared, each in front of the one before.
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public void Descending_entries_after_a_run_at_the_end_of_a_full_leaf_split_it_once_at_the_end_and_then_in_the_middle()
     {
         using var tree = SplitTree.Counted(before: 31, after: 0);

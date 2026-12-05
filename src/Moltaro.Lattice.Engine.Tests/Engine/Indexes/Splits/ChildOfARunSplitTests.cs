@@ -14,7 +14,7 @@ public sealed class ChildOfARunSplitTests
 
     private const int Teams = 3_000;
 
-    [Fact(Skip = RunSplit.NotImplemented)]
+    [Fact]
     public async Task A_child_has_full_leaves_after_its_load_and_keeps_them_while_it_follows_the_renames_of_its_master()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(SplitSchema.Schema);
