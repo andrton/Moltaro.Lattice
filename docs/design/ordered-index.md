@@ -270,7 +270,10 @@ that holds the end of the run holds the first entries after it too, so a new ent
 run goes inside a full leaf, and a split in the middle keeps the entries after the run
 beside its end, in every leaf the run passes. So a leaf that is not the last splits where a
 run inserts, as InnoDB splits a page after inserts in one direction, and the part the run
-leaves behind stays full.
+leaves behind stays full. A run is told only once it has continued *T* times in one leaf
+(below), so it needs a leaf whose free half holds *T* of its entries: in an index whose
+leaf holds few of its entries, such as one of two texts near the length of their copy, a
+run that starts from a half leaf may split it in the middle again and keep today's fill.
 
 Each leaf keeps a record in its header, written with the leaf: 1 plus the place of the
 entry its last insert placed, 0 for none, and its run length, the consecutive inserts each
@@ -503,7 +506,7 @@ it holds *Q*, the sum of min(*R*, *c*) over the leaves. The last leaf counts its
 toward twice the credit, since an entry after its end leaves a full last leaf as it is and
 starts a new one, and the full leaf may split later. An insert that does not split a node
 raises the progress of its bytes by at most one, and at the leaves the run length of the
-leaf by at most one more, so by at most two; the last leaf keeps no run. A split takes *c*
+leaf by at most one more, so by at most two; an insert into the last leaf records no run. A split takes *c*
 away: the node had all of its credit and its halves start with none, or the new last leaf
 with at most *c* of its two; an entry after the end of the full last leaf takes the second
 credit and leaves the first to the leaf, no longer last. A split at the insert point
@@ -633,9 +636,9 @@ full leaves, a batch of new users waits with 10.8 nodes of 1 KiB a user in the p
 the three indexes at 1,000 users, 7.4 at 10,000, 72.4 MiB in all, and 6.0 at 100,000
 (the scenario `index-leaves` of the measurement program). Of that, the run each waiting
 insert may add, which the bound of the leaves counts, takes 0.2 to 0.3 a user in each
-index at 10,000 and 0.3 to 0.5 at 100,000. Its publication takes little more than one node
-a user in each index, gross: a copy of a leaf for each insert, and two nodes for each
-split. No mode built today lets more than one write wait: the persistence step
+index at 10,000 and 0.3 to 0.5 at 100,000. Its publication takes, by construction, a copy
+of a leaf for each insert and two nodes for each split, gross, so a little more than one
+node a user in each index; the scenario does not publish the batch. No mode built today lets more than one write wait: the persistence step
 of MemoryOnly completes in the hold that prepares the write, and a child prepares one root
 of its load, or one transaction of its stream, at a time. A transaction of many changes
 reserves for all of them at once, each index once for their inserts and removes together,
