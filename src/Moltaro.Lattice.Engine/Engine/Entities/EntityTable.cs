@@ -153,8 +153,16 @@ internal sealed class EntityTable
     // writes.
     public void Presize(long count) => _index.Presize(count);
 
-    // Adds the arrays of the primary index, for the inspection of the tests (EngineDatabase.InspectHeld).
-    public void ReportHeld(List<HeldArray> held) => _index.ReportHeld(held);
+    // Adds the arrays of the primary index and of each secondary index, for the inspection of the tests
+    // (EngineDatabase.InspectHeld).
+    public void ReportHeld(List<HeldArray> held)
+    {
+        _index.ReportHeld(held);
+        foreach (var index in _indexes)
+        {
+            index.ReportHeld(held);
+        }
+    }
 
     // What sizing the primary index for count entries charges, 0 when it is that size already.
     public long PresizeCapacity(long count) => _index.PresizeCapacity(count);

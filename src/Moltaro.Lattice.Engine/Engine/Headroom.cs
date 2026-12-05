@@ -50,8 +50,9 @@ internal static class Headroom
     public const long EntityTypeBytes = 1_024;
 
     // The part of each index: the primary index of each entity type and each secondary index. A child of
-    // one entity type with 32 secondary indexes, each on a field of its own, retains 1,170 bytes more for
-    // each index than one without; 1,344 is 15 % above.
+    // one entity type with 32 secondary indexes, each on a field of its own, retains 1,126 bytes more for
+    // each index than one without, beside the two arrays of the widest entry of a secondary index, which the
+    // budget charges; 1,344 is 19 % above.
     public const long IndexBytes = 1_344;
 
     // The fixed part a child adds. Beside the parts above at their constants a child retains at most 12,520
