@@ -88,12 +88,16 @@ internal static class ReplicationNodes
         return child;
     }
 
-    // The options of a child of the master at the address, with the default open timeout.
+    // The options of a child of the master at the address, with the default open timeout. Its waits for a
+    // position, the wait of a write it forwards for its application among them, have the patience of a test
+    // (TestWait): a test expects them to end, and a busy machine can hold a child behind for longer than the
+    // default of the options. A test that states what such a timeout does gives its own value.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,
+        SynchronizationTimeout = Bound,
     };
 
     // The options of a child of the master at the address whose waits for a position, among them the wait
@@ -108,7 +112,7 @@ internal static class ReplicationNodes
     };
 
     // The options of a child of the master at the address, with the open timeout and the memory limit
-    // given; null for the default limit.
+    // given, null for the default limit, and the patience of a test for its waits for a position, as above.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri, TimeSpan openTimeout, long? memoryLimit = null) => new()
     {
         Role = LatticeRoleEnum.Child,
@@ -116,5 +120,6 @@ internal static class ReplicationNodes
         MasterUri = masterUri,
         OpenTimeout = openTimeout,
         MemoryLimit = memoryLimit,
+        SynchronizationTimeout = Bound,
     };
 }
