@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
@@ -11,7 +12,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // such as an allocator that counts the native memory or the seed of the hashes; inputs left empty are
 // what an instance made without them uses. A master or a child whose socket the system refuses fails its
 // open with the state of the system in the message (ListenFailure), and an open that does not end within
-// the bound of the tests says which open it was (BoundedWait).
+// the bound of the tests, or within the bound a test gives the open of its child, says which open it was
+// (BoundedWait).
 internal static class ReplicationNodes
 {
     // An open timeout far beyond the bound of a wait of a test (TestWait.Bound): an open given it that ends
@@ -73,11 +75,16 @@ internal static class ReplicationNodes
     public static Task<EngineDatabase> OpenChildAsync(Uri masterUri, EngineTestInputs inputs) =>
         OpenChildAsync(ChildOptions(masterUri), inputs);
 
-    public static async Task<EngineDatabase> OpenChildAsync(LatticeDatabaseOptions options, EngineTestInputs inputs)
+    public static Task<EngineDatabase> OpenChildAsync(LatticeDatabaseOptions options, EngineTestInputs inputs) =>
+        OpenChildAsync(options, inputs, Bound);
+
+    // A child whose open has the bound given, for a test whose child loads more than an open within the
+    // bound of the tests can.
+    public static async Task<EngineDatabase> OpenChildAsync(LatticeDatabaseOptions options, EngineTestInputs inputs, TimeSpan bound)
     {
         var child = EngineDatabase.Create(options, inputs);
 
-        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of the child"));
+        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of the child", bound));
         return child;
     }
 
