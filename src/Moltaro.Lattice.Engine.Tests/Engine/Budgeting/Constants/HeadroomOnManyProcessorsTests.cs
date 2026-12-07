@@ -32,18 +32,7 @@ public sealed class HeadroomOnManyProcessorsTests
     [Fact]
     public async Task On_a_host_of_128_processors_the_headroom_covers_what_a_master_a_listener_and_a_child_retain()
     {
-        var host = Environment.ProcessPath!;
-        var start = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-
-        // The test application runs from its own executable, or through the host of the runtime.
-        if (Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-        {
-            start.ArgumentList.Add("exec");
-            start.ArgumentList.Add(typeof(HeadroomTests).Assembly.Location);
-        }
-
-        start.ArgumentList.Add("-method");
-        start.ArgumentList.Add($"{typeof(HeadroomTests).FullName}.{nameof(HeadroomTests.Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain)}");
+        var start = TestApplication.ForMethod($"{typeof(HeadroomTests).FullName}.{nameof(HeadroomTests.Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain)}");
         start.ArgumentList.Add("-showliveoutput");
         start.Environment["DOTNET_PROCESSOR_COUNT"] = Processors.ToString(CultureInfo.InvariantCulture);
 

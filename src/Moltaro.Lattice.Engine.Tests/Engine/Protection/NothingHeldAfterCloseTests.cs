@@ -194,20 +194,20 @@ public sealed class NothingHeldAfterCloseTests
     private static long HeapBytes() => GC.GetTotalMemory(forceFullCollection: true);
 
     // Runs the explicit test of this class named in a process of its own and returns its exit code and its
-    // output, the standard output before the standard error. The process is this executable, the one the
-    // build made for the platform and that runs the tests now (Environment.ProcessPath). Started without
-    // the switches of a server of the Microsoft Testing Platform, it runs the console runner of xUnit, and
-    // these are its switches: the one method, explicit tests only, and no colors, no logo and no reporter
-    // that the environment chooses, so that its summary reads the same on every platform. A process that
-    // has not ended within the timeout is killed, and the test fails with its output.
+    // output, the standard output before the standard error. The process is the test application, started
+    // as this process was (TestApplication). Started without the switches of a server of the Microsoft
+    // Testing Platform, it runs the console runner of xUnit, and these are its switches: the one method,
+    // explicit tests only, and no colors, no logo and no reporter that the environment chooses, so that its
+    // summary reads the same on every platform. A process that has not ended within the timeout is killed,
+    // and the test fails with its output.
     private static async Task<(int ExitCode, string Output)> RunAloneAsync(string method)
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath!, ["-method", $"{typeof(NothingHeldAfterCloseTests).FullName}.{method}", "-explicit", "only", "-noColor", "-noLogo", "-noAutoReporters"])
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
+        var start = TestApplication.ForMethod($"{typeof(NothingHeldAfterCloseTests).FullName}.{method}");
+        start.ArgumentList.Add("-explicit");
+        start.ArgumentList.Add("only");
+        start.ArgumentList.Add("-noColor");
+        start.ArgumentList.Add("-noLogo");
+        start.ArgumentList.Add("-noAutoReporters");
 
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
