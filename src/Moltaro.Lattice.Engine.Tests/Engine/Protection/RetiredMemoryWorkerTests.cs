@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
@@ -27,6 +28,7 @@ public sealed class RetiredMemoryWorkerTests
         var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var watching = false;
         var protectedTurns = 0;
+        var lastReclaimed = 0L;
         EngineDatabase? observed = null;
         var inputs = new EngineTestInputs
         {
@@ -43,9 +45,13 @@ public sealed class RetiredMemoryWorkerTests
                     protectedTurn.TrySetResult(sample);
                 }
 
-                if (sample.ReclamationWork > 0 && observed!.Counters.RootEntries == 0)
+                if (sample.ReclamationWork > 0)
                 {
-                    drained.TrySetResult();
+                    Volatile.Write(ref lastReclaimed, Stopwatch.GetTimestamp());
+                    if (observed!.Counters.RootEntries == 0)
+                    {
+                        drained.TrySetResult();
+                    }
                 }
             },
         };
@@ -72,9 +78,10 @@ public sealed class RetiredMemoryWorkerTests
         Assert.True(node.Counters.Arena.RetiredBytes > 0);
         Assert.False(set.TryGet(1L, out _, out _));
 
+        Volatile.Write(ref lastReclaimed, Stopwatch.GetTimestamp());
         view.Release();
         await reader.WaitAsync(Bound);
-        await drained.Task.WaitAsync(Bound);
+        await WhileReclaimingAsync(drained.Task, () => Volatile.Read(ref lastReclaimed));
 
         var emptied = await QueueStateAsync(node);
         Assert.Equal((0, largeBacklog ? 0 : held.Capacity), emptied);
@@ -237,6 +244,28 @@ public sealed class RetiredMemoryWorkerTests
         Assert.Equal(9L, survivor!.Get<long>("Stamp"));
         Assert.Equal(9L, current!.Get<long>("Stamp"));
         Assert.Equal(revision, currentRevision);
+    }
+
+    // Waits for the drain of a backlog, and fails when the bound passes with no turn of the worker that
+    // reclaimed anything, the time of the last one being what lastReclaimed returns. The bound is not on the
+    // whole drain: a turn comes every 16 ms and does at most 64 units of work (docs/design/arena-protocol.md),
+    // so the 8,193 roots of the large backlog take about 643 turns: 10.4 s at rest, 23 s on a loaded machine,
+    // and once more than a minute in a loaded suite, whose process the garbage collector paused for most of
+    // the time while the ticks that fell in a pause merged into one. Two turns that reclaim are 16 ms apart
+    // at rest and 36 ms on average on a loaded machine. A worker that stops reclaiming still fails the test,
+    // after the bound.
+    private static async Task WhileReclaimingAsync(Task drained, Func<long> lastReclaimed)
+    {
+        while (!drained.IsCompleted)
+        {
+            var idle = Stopwatch.GetElapsedTime(lastReclaimed());
+            if (idle >= Bound && !drained.IsCompleted)
+            {
+                throw new TimeoutException($"No turn of the worker reclaimed anything within the bound of {Bound}, and the backlog is not drained.");
+            }
+
+            await Task.WhenAny(drained, Task.Delay(Bound - idle));
+        }
     }
 
     private static Task HoldFirst(ILatticeSet set, ViewerPause pause) =>
