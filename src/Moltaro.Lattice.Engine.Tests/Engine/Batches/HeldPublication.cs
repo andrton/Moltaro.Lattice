@@ -45,7 +45,11 @@ internal sealed class HeldPublication : IDisposable
     }
 
     // Completes once a publication stands at the place, within the bound.
-    public Task ReachedAsync() => _reached.Task.WaitAsync(Bound);
+    public Task ReachedAsync() => ReachedAsync(Bound);
+
+    // Completes once a publication stands at the place, within the bound given, for a test whose
+    // publication comes after more work than the bound of the tests allows.
+    public Task ReachedAsync(TimeSpan bound) => _reached.Task.WaitAsync(bound);
 
     // The safety bound can let the publication continue without the test releasing it.
     public bool HasContinued => Volatile.Read(ref _hasContinued);

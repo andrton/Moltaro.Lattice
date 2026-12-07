@@ -24,6 +24,13 @@ public sealed class PublisherScratchTests
     // Below the size the scratch is kept for, so that the items inserted before grow nothing to watch.
     private const int Part = 500;
 
+    // Until the child publishes the batch of the moves, the master executes the 5,000 replaces, ships a
+    // transaction of 449 KB and the child applies it. That takes 0.9 s at rest and 15.8 s in the suite of the
+    // engine alone; in a loaded suite, whose process the garbage collector paused for most of the time, it
+    // took more than the minute of TestWait.Bound. A publication that never comes still fails the test,
+    // after this bound.
+    private static readonly TimeSpan BatchBound = TimeSpan.FromMinutes(3);
+
     [Fact]
     public async Task Publisher_keeps_no_scratch_of_a_large_batch_on_a_master_and_on_a_child_once_a_single_write_has_followed()
     {
@@ -75,7 +82,7 @@ public sealed class PublisherScratchTests
         using var childBefore = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
         var commit = CommitMovesAsync(child, session);
 
-        await childBefore.ReachedAsync();
+        await childBefore.ReachedAsync(BatchBound);
         var childScratch = WatchScratch(child);
 
         await timerArmed.Task.WaitAsync(Bound);
