@@ -58,12 +58,12 @@ sprint first.
 
 ## Record
 
-The refactoring is `62759656` to `aea969a9` on `8d24fea2`: one commit an entry, in the
+The refactoring is `62759656` to `a31e1b69` on `8d24fea2`: one commit an entry, in the
 order of the brief, then a change outside the entries, the fixes of the review, and the
-fixes of two tests that failed on a loaded machine. What each entry became is in the
-[backlog](../../refactoring.md#architects-review-after-s25f-5-december-2026), "S25FR
-verification". One coordinator session; its agents were one implementer, two narrow
-reviewers and one investigator of a test that timed out, all Opus 5.5 at high.
+fixes of the tests that timed out on a loaded machine, with the cause behind them. What
+each entry became is in the [backlog](../../refactoring.md#architects-review-after-s25f-5-december-2026),
+"S25FR verification". One coordinator session; its agents were one implementer, two narrow
+reviewers and five investigators of the tests that timed out, all Opus 5.5 at high.
 
 | Commit | Entry |
 | --- | --- |
@@ -77,6 +77,16 @@ reviewers and one investigator of a test that timed out, all Opus 5.5 at high.
 | `147b070c` | Outside the entries: each wait of the fixture of `SideAgreementTests` bounded on its own |
 | `591cc84e` | Two comments of the review of that fix |
 | `aea969a9` | Outside the entries: the commit of the large bitmap of `UpdateBitmapTests` bounded for its work |
+| `456b0311` | The first form of this record |
+| `a38212d6` | Outside the entries: the drain of the large reader backlog of `RetiredMemoryWorkerTests` bounded by its progress |
+| `a3784259` | Outside the entries: the wait for each maintenance turn of `TextMetadataCapacityTests` bounded, not all the turns |
+| `b872d51d` | Outside the entries: the open of the child of `ChildOfARunSplitTests` bounded for its load |
+| `efffcb8d` | Outside the entries: the children of `CollectionShrinkPair` and `TypedOwnedCollectionTransferTests` wait beyond the bound, and the bound of the tests decides |
+| `d4d5cd9b` | Outside the entries: the publication of the forwarded batch of `PublisherScratchTests` bounded for its work |
+| `c1209670` | Outside the entries: the same bound for the first test of `PublisherScratchTests` |
+| `70f95c19` | Outside the entries: one progress wait, `ProgressWait`, for the key pass and the drain of the worker |
+| `25670d49` | Outside the entries: the tests that force a garbage collection run alone |
+| `a31e1b69` | Outside the entries: no array of the value bound outlives its test |
 
 **F6, the cases removed.** `PublishedRetirementTrimTests`, the theory
 `A_failed_optional_trim_after_publication_leaves_the_node_able_to_write(useChild,
@@ -145,8 +155,37 @@ on purpose, with a small first generation of the collector and with one processo
 pass a minute, so that measurement stands as the reproduction. `aea969a9` gives the commit
 a bound of three minutes of its own, with these figures beside it; no assertion changed.
 
+**Eight more timeouts.** Under the load of that investigation, four whole suites at once
+beside another project's builds, eight other tests timed out on the workstation: four at
+`8d24fea2` and four at the sprint's code, none in a check on GitHub. By the owner's word
+each was investigated for its cause, in the test or in the engine, and fixed in this
+sprint. Three investigators found no defect of the engine: in each, the engine made steady
+progress, and the test's bound covered work that takes seconds at rest and grows with the
+slowdown of the test process. None failed again in repeated runs at rest and beside one
+more suite. Each failure was reproduced by a delay injected into a scratch copy, each
+passes after its fix with the delay kept, and a stall still fails after it.
+
+| Test | What its bound covered | Fix |
+| --- | --- | --- |
+| `RetiredMemoryWorkerTests`, the large backlog | about 643 turns of the worker, one each 16 ms: 10.4 s at rest | the time since the last turn that reclaimed (`a38212d6`, `70f95c19`) |
+| `TextMetadataCapacityTests`, two cases | 40,000 turns on the test's thread, at most 41 of them with work: 0.3 s at rest | the wait for the admission of each turn (`a3784259`) |
+| `ChildOfARunSplitTests` | the open of a child that loads 19,000 roots into four indexes: 0.75 s at rest | five minutes of its own (`b872d51d`) |
+| `CollectionShrinkTests`, `TypedOwnedCollectionTransferTests` | a child's default synchronization deadline of 10 s, against the rule of `TestWait`, for an apply of 50 ms at rest | the child waits beyond the bound, and the bound of the test decides (`efffcb8d`) |
+| `PublisherScratchTests`, two tests | a forwarded batch of 5,000 moves: 0.9 s at rest | three minutes of their own (`d4d5cd9b`, `c1209670`) |
+
+The cause behind the slowdown was found as well. The engine's test process, run alone,
+stood paused by the garbage collector 50 to 72% of the time. The largest single share:
+`BuilderCollectionAtCloseTests` forced 150 blocking full collections over a live heap of
+about 0.9 GB, about 0.4 s each, while about 20 classes ran beside it, and the process stood
+paused 89% of the time for about 70 s. `25670d49` puts the 17 classes that force a
+collection into a test collection of their own that runs alone; in a whole run they took
+23 s at the end and overlapped no other test. `a31e1b69` lets the 268 MB array of
+`ValueBoundTests` go with its test instead of with the process. The engine itself holds at
+most a few MB of managed memory. What remains is under [Open](#open).
+
 **Tests.** No assertion, expected value or test was changed or removed, apart from the
-two cases of F6. The reviewer counted `[Fact]` 1,763 and 1,763, `[Theory]` 623 and 623,
+two cases of F6; the fixes of tests change bounds, the options of children and test
+collections. The reviewer counted `[Fact]` 1,763 and 1,763, `[Theory]` 623 and 623,
 `InlineData` 1,540 and 1,538, `Skip =` 17 and 17. Assertion lines that F5 changed reach
 the same arena as `parts.Item`. Each suite ran in Debug on the workstation (Windows x64),
 each revision from a tree of its own, after the Debug build and the format check:
@@ -159,10 +198,11 @@ each revision from a tree of its own, after the Debug build and the format check
 | `900faccb` | 5,314 | 5,184 | 130 | 0 |
 | `93535a88` | 5,314 | 5,174 | 130 | 10 |
 | `e7bb294b` | 5,314 | 5,184 | 130 | 0 |
-| `aea969a9`, the head | 5,314 | 5,184 | 130 | 0 |
+| `aea969a9` | 5,314 | 5,184 | 130 | 0 |
+| `a31e1b69`, the head | 5,314 | 5,184 | 130 | 0 |
 
-`447a4d2d`, `ff7a69a8` and `591cc84e` change comments and documents only; the head covers
-them and the two fixes of tests. The samples run to the end at the head.
+`447a4d2d`, `ff7a69a8`, `591cc84e` and `456b0311` change comments and documents only; the
+head covers them and the fixes of tests. The samples run to the end at the head.
 
 The parent skips the same 130. In Debug that includes `WriteUnitBaseTests`, which runs
 only in an optimized build; the checks of the pull request build in Release and skip 129,
@@ -220,6 +260,9 @@ the same question.
   source of cancellation is disposed. Two P4s of its comments were taken in `591cc84e`:
   in the load the bound runs from one record taken to the next, and each insert is bounded
   on its own only because `EngineSide.LoadAsync` takes one record per insert.
+- **The fixes of the eight tests** came after the three rounds the process allows. The
+  coordinator read their diff against the investigators' findings: each bound still fails
+  a hang, and no assertion changed.
 - **Hardest to follow**, by the reviewer's word: which arena the counters of a test with
   `StandaloneIndex` cover, since five of its eleven set-ups keep their roots in the arena
   of the index.
@@ -227,6 +270,19 @@ the same question.
 ## Open
 
 - No architect's review follows, by the brief.
+- For the planner to place, from the investigation of the pauses of the engine's test
+  process, none of them a failing test:
+  - The steady share, 30 to 40% of the time paused while about 20 classes run in
+    parallel under the workstation collector, comes from ordinary collections, not from
+    the size of the heap. A first generation of 64 MB took about 10 points off; the
+    server collector about 20, but one of its two runs ended at 32 s with no message.
+  - `GeneratedRecords`, the reference fixture of the measurement program, keeps all three
+    forms of the fixture, about 0.35 GB, for the life of the process; the text of
+    `ValueBound`, 179 MB, is kept the same way, on purpose, for its 13 users.
+  - The load of `LoadedSides` takes 674 s inside the whole engine suite in Debug, against
+    15 s alone: the long pole of the suite, in time of the processor, not of the collector.
+  - Other tests whose `TestWait.Bound` covers work of seconds rather than a wait that can
+    hang share the pattern of the eight; none of them has failed.
 - What the sprint found outside its entries and did not take is listed for the planner in
   the [backlog](../../refactoring.md#architects-review-after-s25f-5-december-2026), "S25FR
   verification".
