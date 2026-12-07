@@ -1,0 +1,304 @@
+using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Tests.Engine.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
+
+// The precedence of the outcomes of a write through a child, by its stage.
+// - At the call: cancelled (OperationCanceledException) over Closed (ObjectDisposedException) over Faulted
+//   (Unavailable) over a session of another history (HistoryMismatch) over no master (Unavailable) over the
+//   memory of the child (WriteRejected).
+// - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
+//   end Unavailable, not executed. Whichever reaches the write first, its withdrawal by the token or the end
+//   of its queue, reads the state of the child and the token, so the order of the two does not decide.
+// - Taken by the sender: the token is no condition; the end of the connection decides.
+// - Answered by the master: success only if the child has applied the write within its budget and still
+//   serves at the decision, otherwise SynchronizationTimeout with the committed position.
+// A link holds what the child sends once a write of 32 MiB has begun (HeldChildLink), so that the sender is
+// in the middle of it and a second write stays queued. The close, the fault and the loss of the master are
+// each held where the child has marked them and has not yet ended its queue (EngineTestInputs:
+// AfterCloseStatePublication, BeforeFaultNotification, AfterMasterLost). The token's own callback waits
+// behind one of the test (HeldCancellation) when the end has to reach the write first.
+public sealed class ChildWritePrecedenceTests
+{
+    private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
+
+    // A limit whose free room a test can hold in one array (HeldInventory.LeaveAbout).
+    private const long SmallMemoryLimit = 16L * InstanceBudget.Segment;
+
+    [Fact]
+    public async Task A_write_with_a_cancelled_token_reports_its_token_on_a_closed_child()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var pieces = child.Set<PieceSchema.Piece>();
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var writing = pieces.InsertAsync(PieceSchema.Of(1, name: 8), cancellation.Token).AsTask();
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
+    }
+
+    [Fact]
+    public async Task A_write_on_a_child_that_faulted_and_then_closed_reports_ObjectDisposedException()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var pieces = child.Set<PieceSchema.Piece>();
+        await FaultAsync(master, child, id: 1);
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+
+        var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8)).AsTask();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
+    }
+
+    [Fact]
+    public async Task A_write_with_a_session_of_another_history_reports_Unavailable_on_a_faulted_child()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var pieces = child.Set<PieceSchema.Piece>();
+        var foreign = new LatticeSession(PositionOf(HistoryOf(child.Position) == 1 ? 2UL : 1UL, 1));
+        await FaultAsync(master, child, id: 1);
+
+        var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), foreign).AsTask();
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+    }
+
+    [Fact]
+    public async Task A_write_with_a_session_of_another_history_reports_HistoryMismatch_on_a_child_without_a_master()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var foreign = new LatticeSession(PositionOf(HistoryOf(child.Position) == 1 ? 2UL : 1UL, 1));
+        await LoseMasterAsync(master);
+
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), foreign).AsTask();
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.HistoryMismatch, refused.Error);
+    }
+
+    [Fact]
+    public async Task A_write_on_a_child_without_a_master_and_without_memory_for_it_reports_Unavailable()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, SmallMemoryLimit), new EngineTestInputs());
+        await LoseMasterAsync(master);
+        using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
+
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+    }
+
+    [Theory]
+    [InlineData(true, Skip = LifecycleNotBuilt.Reason)]
+    [InlineData(false)]
+    public Task A_queued_write_ends_in_Unavailable_when_the_child_closes_whether_its_token_or_the_close_reaches_it_first(bool withdrawnFirst) =>
+        ExpectQueuedWriteAsync(EndEnum.Closed, withdrawnFirst, expectsItsToken: false);
+
+    [Theory]
+    [InlineData(true, Skip = LifecycleNotBuilt.Reason)]
+    [InlineData(false)]
+    public Task A_queued_write_ends_in_Unavailable_when_the_child_faults_whether_its_token_or_the_fault_reaches_it_first(bool withdrawnFirst) =>
+        ExpectQueuedWriteAsync(EndEnum.Faulted, withdrawnFirst, expectsItsToken: false);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false, Skip = LifecycleNotBuilt.Reason)]
+    public Task A_queued_write_ends_with_its_token_when_the_child_loses_its_master_whether_its_token_or_the_loss_reaches_it_first(bool withdrawnFirst) =>
+        ExpectQueuedWriteAsync(EndEnum.Lost, withdrawnFirst, expectsItsToken: true);
+
+    [Fact]
+    public async Task A_write_the_sender_has_taken_whose_token_is_cancelled_reports_Unavailable_when_its_connection_is_cut()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        using var cancellation = new CancellationTokenSource();
+        await link.HoldOnceAcknowledgedAsync();
+
+        var taken = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes), cancellation.Token).AsTask();
+        await link.HeldAsync();
+        await cancellation.CancelAsync();
+        link.Cut();
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => taken.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+    }
+
+    [Fact(Skip = LifecycleNotBuilt.Reason)]
+    public async Task An_answered_write_the_child_applies_after_Closed_ends_in_SynchronizationTimeout_with_its_committed_position()
+    {
+        var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        using var notification = new HeldEngineCallback();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            PositionWaitTime = time,
+            AfterCloseStatePublication = notification.Hold,
+        });
+        using var publication = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
+
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+        await publication.ReachedAsync();
+
+        // The wait for the application arms its timer only once the reply of the master has come.
+        await timerArmed.Task.WaitAsync(Bound);
+        var committed = master.Position;
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+
+        try
+        {
+            await notification.ReachedAsync(closing);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+            Assert.False(writing.IsCompleted);
+
+            publication.Release();
+
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+            Assert.Equal(committed, failure.CommittedPosition);
+            Assert.False(notification.HasContinued);
+        }
+        finally
+        {
+            publication.Release();
+            notification.Release();
+            await closing.WaitAsync(Bound);
+        }
+    }
+
+    // A write of 32 MiB that the sender has taken and holds in the middle, and behind it a second write
+    // with a token, queued. The end given is brought about and held where the child has marked it; then
+    // the token is cancelled and its withdrawal reaches the queued write first, or the token is cancelled
+    // with its withdrawal held, and the end, let go, reaches the write first.
+    private static async Task ExpectQueuedWriteAsync(EndEnum end, bool withdrawnFirst, bool expectsItsToken)
+    {
+        using var held = new HeldEngineCallback();
+        var inputs = end switch
+        {
+            EndEnum.Closed => new EngineTestInputs { AfterCloseStatePublication = held.Hold },
+            EndEnum.Faulted => new EngineTestInputs { BeforeFaultNotification = held.Hold },
+            _ => new EngineTestInputs { AfterMasterLost = held.Hold },
+        };
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);
+        var pieces = child.Set<PieceSchema.Piece>();
+        using var cancellation = new CancellationTokenSource();
+        using var publication = end == EndEnum.Faulted ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
+        await link.HoldOnceAcknowledgedAsync();
+
+        var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
+        await link.HeldAsync();
+        var queued = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
+        var ending = Begin(end, master, child, publication);
+        HeldCancellation? notification = null;
+        Exception? outcome;
+
+        try
+        {
+            await held.ReachedAsync();
+            Assert.False(queued.IsCompleted);
+
+            if (withdrawnFirst)
+            {
+                await cancellation.CancelAsync();
+                outcome = await Record.ExceptionAsync(() => queued.WaitAsync(Bound));
+                Assert.False(held.HasContinued);
+            }
+            else
+            {
+                notification = new HeldCancellation(cancellation.Token);
+                var cancelling = cancellation.CancelAsync();
+                await notification.ReachedAsync();
+
+                held.Release();
+                outcome = await Record.ExceptionAsync(() => queued.WaitAsync(Bound));
+                Assert.False(cancelling.IsCompleted);
+
+                notification.Release();
+                await cancelling.WaitAsync(Bound);
+            }
+        }
+        finally
+        {
+            notification?.Dispose();
+            held.Release();
+            publication?.Release();
+            link.Release();
+            await ending.WaitAsync(Bound);
+            await Record.ExceptionAsync(() => taken.WaitAsync(Bound));
+        }
+
+        if (expectsItsToken)
+        {
+            var cancelled = Assert.IsAssignableFrom<OperationCanceledException>(outcome);
+            Assert.Equal(cancellation.Token, cancelled.CancellationToken);
+        }
+        else
+        {
+            var refused = Assert.IsType<LatticeException>(outcome);
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        }
+    }
+
+    // Brings about the end given, on threads other than the test's: the close of the child; a transaction
+    // of the master whose publication on the child fails; or the close of the master. Its task completes
+    // once that has run its course.
+    private static Task Begin(EndEnum end, EngineDatabase master, EngineDatabase child, HeldPublication? publication) => end switch
+    {
+        EndEnum.Closed => OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap(),
+        EndEnum.Faulted => FailPublicationAsync(master, publication!),
+        _ => OwnThread.Run(() => master.CloseAsync().AsTask()).Unwrap(),
+    };
+
+    private static async Task FailPublicationAsync(EngineDatabase master, HeldPublication publication)
+    {
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, name: 8));
+        await publication.ReachedAsync();
+        publication.Fail();
+    }
+
+    // Faults the child: the publication of a transaction of the master fails on it, and the test waits
+    // until the child has marked the fault (the place AfterFault).
+    private static async Task FaultAsync(EngineDatabase master, EngineDatabase child, long id)
+    {
+        using var publication = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(id, name: 8));
+        await publication.ReachedAsync();
+        using var fault = HeldPublication.Arm(child, PublicationPointEnum.AfterFault);
+
+        publication.Fail();
+        await fault.ReachedAsync();
+
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, child.State);
+    }
+
+    // The master closes. The close of a master waits for its child to end the connection, which the child
+    // does only once it has marked itself without a master.
+    private static Task LoseMasterAsync(EngineDatabase master) =>
+        master.CloseAsync().AsTask().WaitAsync(Bound);
+
+    private enum EndEnum
+    {
+        Closed,
+        Faulted,
+        Lost,
+    }
+}
