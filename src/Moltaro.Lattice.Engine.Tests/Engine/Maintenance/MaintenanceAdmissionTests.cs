@@ -366,7 +366,8 @@ public sealed class MaintenanceAdmissionTests
     private static void ExpectWritesAvailable(Lock writes)
     {
         Assert.False(writes.IsHeldByCurrentThread);
-        Assert.True(writes.TryEnter());
+        // A child's follower holds it briefly as the close ends it; a close holding it would outlast the bound, the attempt being released only after this.
+        Assert.True(writes.TryEnter(Bound));
         writes.Exit();
     }
 
