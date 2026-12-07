@@ -239,33 +239,38 @@ then gives up with `Unavailable` instead of waiting for a position that will nev
 
 ### Waiting for a published position
 
-Under the lock of the writes, step 2 takes the position clock's gate. `PositionClock`
-publishes the coherent sequence with a volatile store. Immediately afterwards, if
-the sequence reaches any registered targets, the clock samples monotonic time and
-records it as their first reach. Later publications leave that sample intact. Each
+Under the lock of the writes, step 2 publishes the coherent sequence in
+`PositionClock` by an interlocked exchange and then reads the lowest registered target.
+Only when that target is reached does it take the clock's gate, sample monotonic time
+and record it as the first reach of the targets reached; with no wait registered a
+publication takes no lock. Later publications leave that sample intact. Each
 waiter of a target compares the shared sample with its own deadline. The budget
 starts before registration, and a sample at the deadline counts as timely.
 
-Registration and recording first reach use the same gate. If publication has already
-reached the position when a wait registers, the clock samples time after observing
-the sequence under the gate. The wait can succeed if that observation is within its
-original budget and its token has not been cancelled. An already satisfied first
-check uses the local sequence and lifecycle state without a gate or time sample.
+A registration writes its target and the lowest target under the gate, makes a full
+fence and then reads the sequence; a publication writes the sequence and then reads the
+lowest target, behind the full fence of its exchange. Each writes one place and then
+reads the other's, so at least one sees the other: the registration finds its sequence,
+or the publication finds its target. A registration that finds its sequence samples time
+after reading it. The wait can succeed if that observation is within its original
+budget and its token has not been cancelled. An already satisfied first check uses the
+local sequence and the lifecycle word without a gate or time sample.
 
 A publisher calls `Wake` after it releases the lock of the writes. Timer delivery is
-independent of `Wake`. A registered waiter samples the target's reach time or the
-remaining budget, then the token. It checks the lifecycle before using those
-observations to decide the outcome. While the instance is healthy, a cancelled token
-takes precedence over reach, loss of the master or expiry. The token can already be
+independent of `Wake`. A registered waiter reads the target's reach time or the
+remaining budget, then the token, then the lifecycle word, and decides by the precedence
+of [the lifecycle of an instance](milestone-1-engine-contract.md#the-lifecycle-of-an-instance):
+`Closed` and `Faulted` outrank the token, and while the instance is healthy a cancelled
+token takes precedence over reach, loss of the master or expiry. The token can already be
 cancelled while another callback delays notification. When the token callback resumes
-the wait, the clock checks the lifecycle before propagating cancellation.
+the wait, the clock reads the lifecycle word before propagating cancellation.
 
-Close stops admitting reads and writes before publishing `Closed`. The master
-closes its existing operations barrier, which tracks admitted writes until they
-reach their outcomes. On a child, the same lifecycle mark that stops new reads
-also stops new submissions to the forwarder. The child's operations barrier
-stays open until after `Closed`, allowing application of the master's transactions
-to continue up to the state change.
+Close sets `Closed` in the lifecycle word first; from then on new reads, and new
+submissions to the forwarder of a child, are refused. Then it takes the read mark, and
+the master closes its operations barrier, which tracks admitted writes until they
+reach their outcomes. The child's operations barrier stays open until after the wake
+of the waiters and the cancellation of its open, allowing application of the master's
+transactions to continue up to then.
 
 A fresh uncancelled session read that observes `Closed` reports
 `ObjectDisposedException` through its task before entering the position clock.
@@ -273,27 +278,30 @@ The same check covers reads by key, protected views, index searches and the firs
 step of an asynchronous enumeration. A reached-position check still registers
 no waiter and samples no time.
 
-After publishing `Closed`, close notifies the position waiters outside the state
-lock. A registered wait whose outcome is still undecided at `Closed` reports
-`Unavailable` even if cancellation, `Wake` or the timer resumes it before the
-close notification. A result decided before `Closed` remains available to the
-caller. A forwarded write with a confirmed master reply can return that result
-on a child that is `Closed`, because it has stopped admitting reads. Successful
-completion of `CloseAsync` follows the end of protected operations and the
-release of the instance's native memory.
+After setting `Closed`, close wakes the position waiters outside the state lock
+(`PositionClock.WakeAll`). A registered wait whose outcome is still undecided at
+`Closed` reports `Unavailable` even if cancellation, `Wake` or the timer resumes it
+before that wake. A result decided before `Closed` remains available to the
+caller. A forwarded write whose master reply has arrived and whose wait for its
+application on the child has not ended in success when the child closes ends in
+`SynchronizationTimeout` with the committed position, as at a fault, a loss of the
+master or a timeout ([replication and
+hosting](../decisions/replication-and-hosting.md), "Completion of a write forwarded
+through a child"). Successful completion of `CloseAsync` follows the end of protected
+operations and the release of the instance's native memory.
 
 A wait can succeed on expiry when its target was reached in time, or time out when
 a late publication arrived before the timer ran.
 The sequence store and timestamp sample are separate operations. A scheduling pause
 between them can move the sample past the deadline. The clock then reports timeout
-because it lacks timely evidence. A wait checks `ReadEpochs.Fault`'s authoritative
-mark before returning success. A mark already set causes `Unavailable`, including
-during the interval before the position clock has been notified of the fault.
+because it lacks timely evidence. A wait reads the lifecycle word before returning
+success. A fault already marked there causes `Unavailable`, also before the wake that
+follows the mark has reached the clock.
 
 When the master has confirmed a forwarded write, an application timeout reports the
 committed position and the missed synchronization deadline. The child may have
 applied the position by the time the caller observes the error. The underlying failure
-identifies a lost master or a fault when either ends the wait early.
+identifies a lost master, a fault or the close when one of them ends the wait early.
 
 The clock gate protects in-memory waiter bookkeeping and its order is always the
 lock of the writes followed by the clock gate. A waiter takes only the clock gate
@@ -345,7 +353,7 @@ persistence step has no timeout yet), refused, cancelled, failed, or ended by a 
 starts the next write of its chain under the same lock (`AdvanceChain`). A write with a
 session takes its place when the wait for its position ends. It enters the barrier of the
 close before that wait, so that a close waits for it as for every write admitted; the
-close ends the wait first (`EngineDatabase.CloseAsync`, `PositionClock.Close`).
+close ends the wait first (`EngineDatabase.CloseAsync`, `PositionClock.WakeAll`).
 
 ### One way to wait for another write
 
@@ -568,14 +576,17 @@ its reply says Changed when a member changed an entity.
 
 ### A fault
 
-A failure of the persistence step or of a publication faults the database: reads are refused
+A failure of the persistence step or of a publication faults the database: the coordinator
+sets the mark of the fault in the lifecycle word under the lock of the writes
+(`FaultGroup`), so writes, reads and the public state see it at once. Reads are refused
 from then on, a read that retries on the mark of the publication that failed gives up, and
-the waits for a position end (`EngineDatabase.Fault`). The writes of the group published
-before the failure get their results; the write whose publication failed and the writes of
-the group after it get `IndeterminateOutcome`, the first with the failure as its
-`InnerException`, and when the persistence step itself failed the whole group does; every
-other write admitted, one that waits for another write among them, gets `Unavailable` once
-it has released what it held. Every later write is `Unavailable`, and a close works.
+after the lock the waits for a position are woken and end (`EngineDatabase.Fault`). The
+writes of the group published before the failure get their results; the write whose
+publication failed and the writes of the group after it get `IndeterminateOutcome`, the
+first with the failure as its `InnerException`, and when the persistence step itself
+failed the whole group does; every other write admitted, one that waits for another write
+among them, gets `Unavailable` once it has released what it held, its token being no
+condition beside the fault. Every later write is `Unavailable`, and a close works.
 
 ### What the executor does
 
