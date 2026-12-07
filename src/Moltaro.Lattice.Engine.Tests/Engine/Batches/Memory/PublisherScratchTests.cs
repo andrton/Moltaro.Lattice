@@ -17,6 +17,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
 // another. Each publisher's callback captures the scratch arrays before the position is stamped, without
 // holding publication across the forwarded write's wait for its position. After the batch and a single
 // write, a full collection leaves none of the four arrays alive. The arrays have no public surface.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class PublisherScratchTests
 {
     private const int Members = 5_000;

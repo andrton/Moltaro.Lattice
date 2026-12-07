@@ -9,6 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Batches;
 // Abandoned batches are collected, and their finalizers return their charges, while the instance
 // closes: once both have ended the charge of the budget is zero and every native grant is returned.
 // The budget is read through its field, since a closed instance reports nothing.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class BuilderCollectionAtCloseTests
 {
     private const long Limit = 16L * Segment;

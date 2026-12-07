@@ -11,6 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Batches;
 // The charge of a builder is its estimates, reserved by compare-and-swap on the one counter of the
 // budget, which no reservation passes; one finalizable owner returns it when the builder is
 // abandoned and collected. Deletes are used because their estimate is PerMemberBytes alone.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class BuilderChargeTests
 {
     private const long Limit = 16L * Segment;

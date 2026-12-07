@@ -18,6 +18,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // - A walk in reverse, held inside its steps at the roots it takes (HeldSearch) while rows move, returns
 //   every row that kept its key, none twice, in the reverse of the index order: the paused form of the
 //   reverse, which FindAsync takes in one call.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class PausedWalkTests
 {
     private const long Low = 100;

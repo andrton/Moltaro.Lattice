@@ -21,6 +21,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Load;
 // Capture supplies all of its roots before replay. A sparse effect missing its
 // root can be explained by a later Delete in the same catch-up interval.
 // A full Write cannot clear that outstanding obligation (replication-and-hosting.md).
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class PartialCatchUpTests
 {
     [Theory]

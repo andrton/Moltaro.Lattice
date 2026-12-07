@@ -14,6 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Batches;
 // largest of which holds the 100,000; after the next transaction, of one effect, and a full collection, none
 // of them is alive. The arrays are found through the applier of the child, which has no public surface for
 // them. Every wait is bounded.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class LargeTransactionRoomTests
 {
     private const int Effects = 100_000;
