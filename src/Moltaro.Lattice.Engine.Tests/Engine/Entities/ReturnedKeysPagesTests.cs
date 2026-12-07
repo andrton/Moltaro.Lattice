@@ -36,9 +36,9 @@ public sealed class ReturnedKeysPagesTests
     [InlineData("Guid")]
     public async Task Every_key_remembered_beyond_one_page_is_found_again_and_no_other(string keyType)
     {
-        var progress = new KeyPassProgress(TimeProvider.System);
+        var progress = KeyPass(TimeProvider.System);
         var worker = OwnThread.Run(() => RememberAndFind(keyType, progress.Report));
-        var outcome = await progress.WaitForCompletionAsync(worker);
+        var outcome = await progress.ForAsync(worker);
 
         Assert.Equal((0, 0, 0), outcome);
     }
@@ -50,8 +50,8 @@ public sealed class ReturnedKeysPagesTests
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
-        var progress = new KeyPassProgress(time);
-        var realTimeProgress = new KeyPassProgress(TimeProvider.System);
+        var progress = KeyPass(time);
+        var realTimeProgress = KeyPass(TimeProvider.System);
         var reached = new TaskCompletionSource[3];
         var released = new TaskCompletionSource[3];
 
@@ -82,7 +82,7 @@ public sealed class ReturnedKeysPagesTests
         try
         {
             await reached[0].Task.WaitAsync(Bound);
-            watching = progress.WaitForCompletionAsync(worker);
+            watching = progress.ForAsync(worker);
             await timerArmed.Task.WaitAsync(Bound);
             var absoluteWait = worker.WaitAsync(Bound, time);
 
@@ -120,7 +120,7 @@ public sealed class ReturnedKeysPagesTests
                 release.TrySetResult();
             }
 
-            Assert.Equal((0, 0, 0), await realTimeProgress.WaitForCompletionAsync(worker));
+            Assert.Equal((0, 0, 0), await realTimeProgress.ForAsync(worker));
         }
 
         if (keepProgress)
@@ -134,10 +134,10 @@ public sealed class ReturnedKeysPagesTests
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
-        var progress = new KeyPassProgress(time);
+        var progress = KeyPass(time);
         var work = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         time.Advance(Bound - TimeSpan.FromTicks(1));
-        var watching = OwnThread.Run(() => progress.WaitForCompletionAsync(work.Task)).Unwrap();
+        var watching = OwnThread.Run(() => progress.ForAsync(work.Task)).Unwrap();
 
         try
         {
@@ -156,13 +156,16 @@ public sealed class ReturnedKeysPagesTests
     public async Task The_progress_wait_propagates_the_workers_own_timeout()
     {
         var work = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var progress = new KeyPassProgress(TimeProvider.System);
-        var watching = progress.WaitForCompletionAsync(work.Task);
+        var progress = KeyPass(TimeProvider.System);
+        var watching = progress.ForAsync(work.Task);
         var failure = new TimeoutException("The key pass failed.");
 
         work.SetException(failure);
         Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => watching.WaitAsync(Bound)));
     }
+
+    // The wait for a key pass, which reports its completed keys at every chunk.
+    private static ProgressWait KeyPass(TimeProvider time) => new(time, "The key pass", "completed keys");
 
     // Remembers the keys of the numbers 1 to Remembered and asks for them again, and for as many keys
     // that were never remembered: the keys that were found before they were remembered, the remembered
