@@ -28,12 +28,13 @@ namespace Moltaro.Lattice.Engine.Writes;
 // class: the queue of the prepared writes, the group in the persistence step, the chains, the list of
 // the writes admitted that waited, the deferred list, the write being resolved, the admission number,
 // and the counters; and the mark of a fault of a master, which the coordinator sets in the lifecycle of
-// the instance under it (FaultGroup), so that writes, reads and State see it at once. It is held for work in memory only: no I/O, no await,
-// no code of the application; the persistence step is called under it and only takes the group
-// (IPersistence). Publication takes the position clock's gate inside the lock of the writes, and the
-// clock never takes the lock of the writes. What a hold decided for other threads — the fault of the
-// database, the outcomes of their writes, the end of a resolution, the position notification — is
-// carried out after the lock is released (CarryOutDecisions). A read takes no write lock.
+// the instance under it (FaultGroup), so that writes, reads and State see it at once. It is held for
+// work in memory only: no I/O, no await, no code of the application; the persistence step is called
+// under it and only takes the group (IPersistence). Publication takes the position clock's gate inside
+// the lock of the writes, and the clock never takes the lock of the writes. What a hold decided for
+// other threads — the fault of the database, the outcomes of their writes, the end of a resolution, the
+// position notification — is carried out after the lock is released (CarryOutDecisions). A read takes no
+// write lock.
 //
 // Why the hand-overs are ordered (the .NET memory model). Everything a write is and has passes between
 // threads only under the lock of the writes, which releases what a thread wrote before it and acquires
@@ -535,7 +536,9 @@ internal sealed class WriteCoordinator
                 large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
                 // Nothing refers to the record any more: no other thread saw it, and it was never
-                // registered (docs/design/write-path.md, "What a write allocates").
+                // registered (docs/design/write-path.md, "What a write allocates"). Only a write that ended
+                // in the hold of its call comes here, and its record never held a scope: the scope stays
+                // with the call, which leaves the barrier below, so a reuse of the record cannot lose one.
                 write.ResetAfterItsCall();
                 _spare = write;
             }

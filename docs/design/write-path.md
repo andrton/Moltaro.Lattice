@@ -273,9 +273,9 @@ of the waiters and the cancellation of its open, allowing application of the mas
 transactions to continue up to then.
 
 A fresh uncancelled session read that observes `Closed` reports
-`ObjectDisposedException` through its task before entering the position clock.
-The same check covers reads by key, protected views, index searches and the first
-step of an asynchronous enumeration. A reached-position check still registers
+`ObjectDisposedException` through its task: the position clock decides it at the call,
+the token first. The same holds for reads by key, protected views, index searches and
+the first step of an asynchronous enumeration. A reached-position check still registers
 no waiter and samples no time.
 
 After setting `Closed`, close wakes the position waiters outside the state lock

@@ -30,12 +30,12 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance". A committed write succeeds
 // only when this child has applied it within its budget and still serves at that decision; a wait for the
 // application that ends any other way, the close of the child included, ends in SynchronizationTimeout
-// with the committed position, never as not executed, since the write must not be repeated. A write batch is one call and one request, applied at its one
-// position, and no part of it is acknowledged. A write reserves the estimate of a write unit before its
-// request is encoded and the encoded length of the request before it is queued, released at the reply, as
-// docs/design/storage-and-maintenance.md, "The memory budget", says; a write the budget cannot hold is
-// WriteRejected with Memory unless a condition that outranks it holds (RefusalForMemory), and nothing is
-// sent.
+// with the committed position, never as not executed, since the write must not be repeated. A write
+// batch is one call and one request, applied at its one position, and no part of it is acknowledged. A
+// write reserves the estimate of a write unit before its request is encoded and the encoded length of
+// the request before it is queued, released at the reply, as docs/design/storage-and-maintenance.md,
+// "The memory budget", says; a write the budget cannot hold is WriteRejected with Memory unless a
+// condition that outranks it holds (RefusalForMemory), and nothing is sent.
 //
 // The waits, and how each ends. The wait for the reply has no timeout and no token, once the sender has
 // taken the call, as a write of a master after its dispatch: it ends with the reply, with the end of the
@@ -226,13 +226,9 @@ internal sealed class Forwarder
             return new OperationCanceledException(cancellationToken);
         }
 
-        try
+        if (state.RefusalIfNotReady() is { } refusal)
         {
-            state.ThrowIfNotReady();
-        }
-        catch (Exception exception)
-        {
-            return exception;
+            return refusal;
         }
 
         if (otherHistory)

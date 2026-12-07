@@ -5,7 +5,6 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
@@ -104,7 +103,7 @@ internal static class LargeWriteChildScenario
         var layout = RootLayout.Compile(entityType, schema);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = 64L * 1024 * 1024 }, new MemoryBudget());
         var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var lifecycle = ReadyLifecycle(roots);
+        var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
         var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle), seed: 0);
         var writer = new RootWriter(arena, layout, roots.Add((uint)entityType.Id));
@@ -167,7 +166,7 @@ internal static class LargeWriteChildScenario
         var layout = RootLayout.Compile(entityType, schema);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = 256L * 1024 * 1024 }, new MemoryBudget());
         var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var lifecycle = ReadyLifecycle(roots);
+        var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, roots);
         var table = EntityTable.Open(entityType, schema, arena, roots, epochs, retired, new PositionClock(1, lifecycle), seed: 0);
@@ -280,14 +279,6 @@ internal static class LargeWriteChildScenario
             _cursor.Sent = _sequence;
             _tail.Acknowledge(_cursor, _sequence);
         }
-    }
-
-    private static InstanceLifecycle ReadyLifecycle(object owner)
-    {
-        var lifecycle = new InstanceLifecycle(owner);
-        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
-
-        return lifecycle;
     }
 
     private static string Spread(List<TimeSpan> times)

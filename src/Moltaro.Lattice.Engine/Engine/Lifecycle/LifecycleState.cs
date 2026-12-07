@@ -56,16 +56,30 @@ internal readonly struct LifecycleState
         }
     }
 
-    // The refusal of an operation that needs the instance Ready: the refusal of a read, then Unavailable
-    // before Ready.
+    // The refusal of an operation that needs the instance Ready (RefusalIfNotReady).
     public void ThrowIfNotReady()
     {
-        ThrowForRead();
+        if (RefusalIfNotReady() is { } refusal)
+        {
+            throw refusal;
+        }
+    }
+
+    // The refusal of an operation that needs the instance Ready, for a decision that returns it: the
+    // refusal of a read, then Unavailable before Ready. Null for a Ready instance that refuses nothing.
+    public Exception? RefusalIfNotReady()
+    {
+        if (RefusesReads)
+        {
+            return ReadRefusal();
+        }
 
         if (Phase != LatticeDatabaseStateEnum.Ready)
         {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The database is {Phase}, not Ready.");
+            return new LatticeException(LatticeErrorEnum.Unavailable, $"The database is {Phase}, not Ready.");
         }
+
+        return null;
     }
 
     // What ThrowForRead throws, for a state that refuses reads: ObjectDisposedException when closed,
