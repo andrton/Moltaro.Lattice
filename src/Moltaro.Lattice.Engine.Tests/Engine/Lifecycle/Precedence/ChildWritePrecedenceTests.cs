@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -13,7 +14,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // The precedence of the outcomes of a write through a child, by its stage.
 // - At the call: cancelled (OperationCanceledException) over Closed (ObjectDisposedException) over Faulted
 //   (Unavailable) over a session of another history (HistoryMismatch) over no master (Unavailable) over the
-//   memory of the child (WriteRejected).
+//   memory of the child (WriteRejected), which the call reads after the rest and then decides again.
+// - On the master: a request the master cannot hold once it is Closed is answered as its close refuses a
+//   write, Unavailable, not as a refusal of memory.
 // - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
 //   end Unavailable, not executed. Whichever reaches the write first, its withdrawal by the token or the end
 //   of its queue, reads the state of the child and the token, so the order of the two does not decide.
@@ -30,10 +33,15 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // and is refused once the storage lets the first go. The close, the fault and the loss of the master are
 // each held where the child has marked them and has not yet ended its queue (EngineTestInputs:
 // AfterCloseStatePublication, BeforeFaultNotification, AfterMasterLost). The token's own callback waits
-// behind one of the test (HeldCancellation) when the end has to reach the write first.
+// behind one of the test (HeldCancellation) when the end has to reach the write first. A write of 64 MiB
+// takes long enough to encode that the whole close of the child runs between its decision at the call and
+// the reservation of its request. The master observes the frame of a request before it handles it
+// (ObserveMasterRequestFrame), where the test leaves it no room and closes it, held once it is Closed.
 public sealed class ChildWritePrecedenceTests
 {
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
+
+    private const int SixtyFourMebibytes = 64 * 1024 * 1024;
 
     // A limit whose free room a test can hold in one array (HeldInventory.LeaveAbout).
     private const long SmallMemoryLimit = 16L * InstanceBudget.Segment;
@@ -110,6 +118,81 @@ public sealed class ChildWritePrecedenceTests
 
         var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+    }
+
+    // The write reserves its estimate after its decision at the call, then encodes its request, and the close
+    // of the child, its last step the close of the budget, completes meanwhile; the reservation of the request
+    // is then refused, and the call, decided again, finds the child Closed.
+    [Fact]
+    public async Task A_write_whose_call_the_whole_close_of_the_child_overtakes_reports_ObjectDisposedException_and_not_a_refusal_of_memory()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var pieces = child.Set<PieceSchema.Piece>();
+        var charged = child.Budget.Charged;
+
+        var call = OwnThread.Run(() => pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: SixtyFourMebibytes)).AsTask());
+        Assert.True(SpinWait.SpinUntil(() => child.Budget.Charged > charged || call.IsCompleted, Bound), "The write did not reserve its estimate.");
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+        Assert.False(call.IsCompleted, "The write left its call before the close of the child completed.");
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await (await call.WaitAsync(Bound)).WaitAsync(Bound));
+    }
+
+    // The master has the request whole and has not handled it: the test leaves the master no room and
+    // closes it, held once it is Closed, before it ends the connection. The estimate of the request is then
+    // refused, and the master answers as its close refuses a write.
+    [Fact]
+    public async Task A_write_whose_request_the_master_cannot_hold_once_it_is_Closed_reports_Unavailable_and_not_a_refusal_of_memory()
+    {
+        using var held = new HeldEngineCallback();
+        EngineDatabase? accepting = null;
+        IDisposable? full = null;
+        Task? closing = null;
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            Schema = PieceSchema.Schema,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            ListenUri = MasterAndChild.Loopback,
+            MemoryLimit = SmallMemoryLimit,
+        }, new EngineTestInputs
+        {
+            DisableBackgroundMaintenance = true,
+            AfterCloseStatePublication = held.Hold,
+            ObserveMasterRequestFrame = receiver =>
+            {
+                if (closing is null)
+                {
+                    full = HeldInventory.LeaveAbout(accepting!, room: 0, out _);
+                    closing = OwnThread.Run(() => accepting!.CloseAsync().AsTask()).Unwrap();
+                    held.ReachedAsync(closing).GetAwaiter().GetResult();
+                }
+            },
+        });
+        accepting = master;
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+
+        try
+        {
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            Assert.Null(refused.Limit);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+            Assert.False(held.HasContinued);
+        }
+        finally
+        {
+            full?.Dispose();
+            held.Release();
+
+            if (closing is not null)
+            {
+                await closing.WaitAsync(Bound);
+            }
+        }
     }
 
     [Theory]
