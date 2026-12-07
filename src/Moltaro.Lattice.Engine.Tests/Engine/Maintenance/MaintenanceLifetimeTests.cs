@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -219,7 +218,7 @@ public sealed class MaintenanceLifetimeTests
     }
 
     [Theory]
-    [InlineData(LatticeRoleEnum.Master, Skip = InstanceLifecycle.NotBuilt)]
+    [InlineData(LatticeRoleEnum.Master)]
     [InlineData(LatticeRoleEnum.Child)]
     public async Task The_automatic_turn_is_refused_and_the_node_is_Faulted_once_the_fault_is_marked_before_notification(LatticeRoleEnum role)
     {

@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -172,7 +171,7 @@ public sealed class MaintenanceAdmissionTests
     }
 
     [Theory]
-    [InlineData(LatticeRoleEnum.Master, Skip = InstanceLifecycle.NotBuilt)]
+    [InlineData(LatticeRoleEnum.Master)]
     [InlineData(LatticeRoleEnum.Child)]
     public async Task The_fault_mark_makes_the_node_Faulted_and_refuses_a_step_before_database_fault_notification(LatticeRoleEnum role)
     {

@@ -7,31 +7,69 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // position waits and its writes report the loss on their own.
 internal readonly struct LifecycleState
 {
+    private readonly int _word;
+
+    // The object a read refused after the close is disposed of, for its message.
+    private readonly object _owner;
+
+    public LifecycleState(int word, object owner)
+    {
+        _word = word;
+        _owner = owner;
+    }
+
     // How far the instance had opened: Created, Connecting, Loading, CatchingUp or Ready. The marks do
     // not change it.
-    public LatticeDatabaseStateEnum Phase =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public LatticeDatabaseStateEnum Phase => (LatticeDatabaseStateEnum)(_word & InstanceLifecycle.PhaseBits);
 
-    public bool IsClosed =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public bool IsClosed => (_word & InstanceLifecycle.ClosedMark) != 0;
 
-    public bool IsFaulted =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public bool IsFaulted => (_word & InstanceLifecycle.FaultedMark) != 0;
 
     // For a child: its connection to its master has ended for good.
-    public bool IsLost =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public bool IsLost => (_word & InstanceLifecycle.LostMark) != 0;
 
     // Closed or Faulted: a new read is refused (ThrowForRead).
-    public bool RefusesReads =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public bool RefusesReads => (_word & (InstanceLifecycle.ClosedMark | InstanceLifecycle.FaultedMark)) != 0;
 
     // The public state: Closed when closed, otherwise Faulted when faulted, otherwise the phase.
-    public LatticeDatabaseStateEnum State =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public LatticeDatabaseStateEnum State
+    {
+        get
+        {
+            if (IsClosed)
+            {
+                return LatticeDatabaseStateEnum.Closed;
+            }
+
+            return IsFaulted ? LatticeDatabaseStateEnum.Faulted : Phase;
+        }
+    }
 
     // The refusal of a read: ObjectDisposedException after Closed, otherwise Unavailable after a fault.
     // It returns when neither mark is set.
-    public void ThrowForRead() =>
-        throw new NotSupportedException(InstanceLifecycle.NotBuilt);
+    public void ThrowForRead()
+    {
+        if (RefusesReads)
+        {
+            throw ReadRefusal();
+        }
+    }
+
+    // The refusal of an operation that needs the instance Ready: the refusal of a read, then Unavailable
+    // before Ready.
+    public void ThrowIfNotReady()
+    {
+        ThrowForRead();
+
+        if (Phase != LatticeDatabaseStateEnum.Ready)
+        {
+            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The database is {Phase}, not Ready.");
+        }
+    }
+
+    // What ThrowForRead throws, for a state that refuses reads: ObjectDisposedException when closed,
+    // Unavailable otherwise.
+    public Exception ReadRefusal() =>
+        IsClosed ? new ObjectDisposedException(_owner.GetType().FullName) : InstanceLifecycle.FaultedRefusal();
 }

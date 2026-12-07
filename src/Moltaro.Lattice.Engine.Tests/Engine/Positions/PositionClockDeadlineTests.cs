@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
@@ -15,7 +16,7 @@ public sealed class PositionClockDeadlineTests
     public async Task A_position_first_published_after_the_deadline_does_not_satisfy_a_pending_wait(bool wakeFirst)
     {
         var time = new PositionWaitTime();
-        var clock = new PositionClock(1, this, time);
+        var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var waiting = clock.WaitAsync(position, Second, CancellationToken.None).AsTask();
 
@@ -43,7 +44,7 @@ public sealed class PositionClockDeadlineTests
     public async Task Waiters_of_one_target_use_the_first_publication_and_each_own_deadline_even_after_a_later_publication()
     {
         var time = new PositionWaitTime();
-        var clock = new PositionClock(1, this, time);
+        var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var shortWait = clock.WaitAsync(position, Second, CancellationToken.None).AsTask();
         var exactWait = clock.WaitAsync(position, 2 * Second, CancellationToken.None).AsTask();
@@ -66,7 +67,7 @@ public sealed class PositionClockDeadlineTests
     [Fact]
     public async Task Cancellation_ends_a_wait_when_the_position_has_been_published_and_Wake_is_held()
     {
-        var clock = new PositionClock(1, this, new PositionWaitTime());
+        var clock = new PositionClock(1, ReadyLifecycle.Of(this), new PositionWaitTime());
         using var cancellation = new CancellationTokenSource();
         var waiting = clock.WaitAsync(clock.At(1), Second, cancellation.Token).AsTask();
 
@@ -81,11 +82,13 @@ public sealed class PositionClockDeadlineTests
     [Fact]
     public async Task Closing_ends_a_wait_with_Unavailable_when_the_position_has_been_published_and_Wake_is_held()
     {
-        var clock = new PositionClock(1, this, new PositionWaitTime());
+        var lifecycle = ReadyLifecycle.Of(this);
+        var clock = new PositionClock(1, lifecycle, new PositionWaitTime());
         var waiting = clock.WaitAsync(clock.At(1), Second, CancellationToken.None).AsTask();
 
         clock.Publish(1);
-        clock.Close();
+        lifecycle.TryClose();
+        clock.WakeAll();
 
         var refused = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
@@ -129,7 +132,7 @@ public sealed class PositionClockDeadlineTests
             started.SetResult();
             resume.Task.WaitAsync(Bound).GetAwaiter().GetResult();
         });
-        var clock = new PositionClock(1, this, time);
+        var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var token = cancellation?.Token ?? CancellationToken.None;
         var waiting = OwnThread.Run<Task>(() => clock.WaitAsync(position, Second, token).AsTask()).Unwrap();

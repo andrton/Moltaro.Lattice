@@ -15,6 +15,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
@@ -39,7 +40,8 @@ namespace Moltaro.Lattice.Engine;
 // whole database of its master over TCP, serves its reads, follows the writes of its master, and forwards
 // its own writes to its master, each returning once this child has applied it. This type holds the life of
 // an instance, its states, its open and its close, and hands every operation to its parts; each member says
-// what it does, the parts what they guarantee.
+// what it does, the parts what they guarantee. The state of the instance is one word (Lifecycle.InstanceLifecycle),
+// which every decision of an outcome reads.
 //
 // What the parts do, and where. The entity types and their reads are in Entities (EntityTable, one for
 // each entity type, with its root layout), the text entries of Dictionary strings in the arena
@@ -55,7 +57,7 @@ namespace Moltaro.Lattice.Engine;
 // EngineDatabase.TestAccess.cs.
 //
 // The order of the locks and of the lifetimes. The database has two locks: the lock of the state,
-// for an open, a close and a fault that race; and the lock of the writes (WriteCoordinator, which says
+// for an open and a close that race; and the lock of the writes (WriteCoordinator, which says
 // what it protects), under which writes are admitted, prepared, handed to the persistence step and
 // published, under which a drain or a count of the counters runs, under which the capture of a child
 // starts and ends and its acknowledgments release the tail on a master, and under which a root is
@@ -86,15 +88,16 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // instance, which uses what each null member of EngineTestInputs stands for.
     private readonly EngineTestInputs? _testInputs;
 
-    // The state. A master is Created, Loading during OpenAsync, Ready, Faulted, Closed. A child goes
-    // Connecting, Loading, CatchingUp, Ready (docs/decisions/replication-and-hosting.md, option A): it is
-    // Connecting while it has no connection to its master, the pauses between its attempts included,
-    // Loading from the accepted handshake until the last root of its load is placed, and CatchingUp from
-    // then until it has applied the transactions up to its readiness position R. Before Ready every
-    // operation is Unavailable, after a close it is ObjectDisposedException, and once the instance is
-    // Faulted (Fault) every operation, reads included, is Unavailable. Changed under the lock of the state,
-    // read without it. State also observes the fault mark of the reads before the transition is stored here.
-    private volatile LatticeDatabaseStateEnum _state = LatticeDatabaseStateEnum.Created;
+    // The lifecycle: the phase and the end marks. A master is Created, Loading during OpenAsync, Ready. A
+    // child goes Connecting, Loading, CatchingUp, Ready (docs/decisions/replication-and-hosting.md, option
+    // A): it is Connecting while it has no connection to its master, the pauses between its attempts
+    // included, Loading from the accepted handshake until the last root of its load is placed, and
+    // CatchingUp from then until it has applied the transactions up to its readiness position R. Before
+    // Ready every operation is Unavailable, after a close it is ObjectDisposedException, and once the
+    // instance is Faulted (Fault) every operation, reads included, is Unavailable. The phase moves on, and
+    // Closed is set, under the lock of the state; Faulted is set under the lock of the writes, and Lost by
+    // the forwarder of a child. Read without a lock.
+    private readonly InstanceLifecycle _lifecycle;
 
     // The close, once a call has begun it: completes when the arena has been freed. Set under the lock
     // of the state by the call that sets Closed, and never changed afterwards.
@@ -146,7 +149,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _options = options;
         _testInputs = testInputs;
         _barrier = new CloseBarrier(this);
-        _epochs = new ReadEpochs(this);
+        _lifecycle = new InstanceLifecycle(this);
+        _epochs = new ReadEpochs(_lifecycle);
         _maintenance = new AutomaticMaintenance(
             testInputs?.BeforeTextMigrationPageAllocation, testInputs?.BeforeRootReclamationAllocation);
         _runMaintenance = _maintenance.Run;
@@ -168,17 +172,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    public LatticeDatabaseStateEnum State
-    {
-        get
-        {
-            // Read the fault mark first so a close that preceded the mark still takes precedence.
-            var faulted = _epochs.IsFaulted;
-            var state = _state;
-
-            return faulted && state == LatticeDatabaseStateEnum.Ready ? LatticeDatabaseStateEnum.Faulted : state;
-        }
-    }
+    public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
 
     public LatticeSchema Schema
     {
@@ -245,15 +239,32 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // struct on the stack. A Debug build makes the state machine a class and allocates it at every call.
     private async ValueTask WaitAfterChecksAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        ThrowIfNotReady();
-        await Part(_parts).Clock.WaitAsync(position, timeout, cancellationToken).ConfigureAwait(false);
+        await ClockOfWait(cancellationToken).WaitAsync(position, timeout, cancellationToken).ConfigureAwait(false);
     }
 
     // The same for the position a session depends on, with the timeout of the session or of the options.
     private async ValueTask WaitAfterChecksAsync(LatticeSession session, CancellationToken cancellationToken)
     {
-        ThrowIfNotReady();
-        await Part(_parts).Clock.WaitAsync(session, _options.SynchronizationTimeout, cancellationToken).ConfigureAwait(false);
+        await ClockOfWait(cancellationToken).WaitAsync(session, _options.SynchronizationTimeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The clock that decides a wait for a position (PositionClock.WaitAsync). Before the parts are made,
+    // and once the close has let go of them, there is none, and the wait is decided here as the clock
+    // decides it at the call: the token, then the state. The parts are made before the instance is Ready
+    // and let go of only after it is Closed, so a state that refuses nothing finds them.
+    private PositionClock ClockOfWait(CancellationToken cancellationToken)
+    {
+        if (_parts is { } parts)
+        {
+            return parts.Clock;
+        }
+
+        var state = _lifecycle.Read();
+
+        cancellationToken.ThrowIfCancellationRequested();
+        state.ThrowIfNotReady();
+
+        return Part(_parts).Clock;
     }
 
     // Opens the database. A master compiles the root layout of every entity type, makes the parts of an
@@ -268,17 +279,19 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         lock (_stateLock)
         {
-            if (_state == LatticeDatabaseStateEnum.Closed)
+            var state = _lifecycle.Read();
+
+            if (state.IsClosed)
             {
                 return ValueTask.FromException(new ObjectDisposedException(GetType().FullName));
             }
 
-            if (_state != LatticeDatabaseStateEnum.Created)
+            if (state.Phase != LatticeDatabaseStateEnum.Created)
             {
                 return ValueTask.FromException(new InvalidOperationException("The database has already been opened."));
             }
 
-            _state = child ? LatticeDatabaseStateEnum.Connecting : LatticeDatabaseStateEnum.Loading;
+            _lifecycle.Enter(child ? LatticeDatabaseStateEnum.Connecting : LatticeDatabaseStateEnum.Loading);
             _budget.Open(MemoryLimitInForce());
 
             if (child)
@@ -385,7 +398,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.KeyArgument), go on a master to the write coordinator as one write
     // (Writes.WriteCoordinator.SubmitBatchAsync), and on a child to its master as one request
     // (Child.Forwarding.Forwarder.WriteBatchAsync), which returns the charge of the input at the reply of
-    // the master. The close, and every refusal, come through the task.
+    // the master. The close, and every refusal, come through the task. A batch whose parts the close has let
+    // go of is refused at the call: its token, then Closed.
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
         LatticeSession? session, CancellationToken cancellationToken)
     {
@@ -393,7 +407,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (parts is null)
         {
-            return ValueTask.FromException<LatticeWriteResult>(new ObjectDisposedException(GetType().FullName));
+            return cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled<LatticeWriteResult>(cancellationToken)
+                : ValueTask.FromException<LatticeWriteResult>(new ObjectDisposedException(GetType().FullName));
         }
 
         var members = new BatchMember[operations.Count];
@@ -426,14 +442,13 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // suspension of the application held at the close does not keep it from completing.
     //
     // The steps, in the order of the code, here and in FreeAfterOperationsAsync:
-    // 1. Under the lock of the state, make the close task and close admission. ReadEpochs.Close
-    //    refuses new reads and, on a child, new submissions to the forwarder. A read that entered
-    //    before the mark keeps its epoch, which step 8 waits for. On a master the close barrier
+    // 1. Under the lock of the state, make the close task and set Closed in the lifecycle. From then on
+    //    a new read and a new submission on a child are refused, and a pending position wait decides by
+    //    Closed (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance").
+    // 2. Under the same lock, the read mark (ReadEpochs.Close), after Closed is visible: a read that
+    //    entered before it keeps its epoch, which step 8 waits for. On a master the close barrier
     //    refuses new submissions and tracks those already admitted until they reach their outcome.
-    // 2. Under the same lock, publish Closed. This state decides pending position waits. A confirmed
-    //    write through a child can now return its result because new reads, including those through
-    //    existing sets, are refused.
-    // 3. Outside the lock of the state, notify all position waiters (PositionClock.Close).
+    // 3. Outside the lock of the state, wake all position waiters (PositionClock.WakeAll).
     // 4. The open of a child in progress is cancelled: it ends at its next wait, or at its next
     //    placement, which the barrier refuses.
     // 5. Close the child's barrier only now, so application of the master's changes can continue
@@ -461,14 +476,13 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             if (_closed is null)
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _lifecycle.TryClose();
                 readMark = _epochs.Close();
 
                 if (_options.Role == LatticeRoleEnum.Master)
                 {
                     masterOperationsEnded = _barrier.Close();
                 }
-
-                _state = LatticeDatabaseStateEnum.Closed;
             }
 
             closed = _closed;
@@ -479,7 +493,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _testInputs?.AfterCloseStatePublication?.Invoke();
 
             // Steps 3 to 5 (see above).
-            _parts?.Clock.Close();
+            _parts?.Clock.WakeAll();
 
             _closing.Cancel();
 
@@ -514,14 +528,14 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Returns true once the action completes, false if it was skipped, and propagates its failure.
     internal bool TryRunMaintenanceStep(Action<DatabaseParts> step)
     {
-        if (!_barrier.TryEnter())
+        if (!_barrier.TryEnter(out var scope))
         {
             return false;
         }
 
-        try
+        using (scope)
         {
-            if (State != LatticeDatabaseStateEnum.Ready)
+            if (_lifecycle.Read().State != LatticeDatabaseStateEnum.Ready)
             {
                 return false;
             }
@@ -536,10 +550,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             try
             {
-                // State includes the child's fault mark. The master coordinator can mark its
-                // own fault before the state observes it.
-                if (State != LatticeDatabaseStateEnum.Ready ||
-                    (_options.Role == LatticeRoleEnum.Master && parts.Coordinator.IsFaulted))
+                // Again under the lock of the writes, under which a fault is marked on both roles.
+                if (_lifecycle.Read().State != LatticeDatabaseStateEnum.Ready)
                 {
                     return false;
                 }
@@ -552,10 +564,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 parts.Writes.Exit();
             }
-        }
-        finally
-        {
-            _barrier.Exit();
         }
     }
 
@@ -731,9 +739,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var listenUri = _options.ListenUri;
         var schema = _options.Schema!;
 
-        _barrier.Enter();
-
-        try
+        using (_barrier.Enter())
         {
             // A new history at every open: nothing of a MemoryOnly database survives it, so no position
             // of an earlier run may be taken for one of this run.
@@ -754,14 +760,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
             }
         }
-        finally
-        {
-            _barrier.Exit();
-        }
 
         lock (_stateLock)
         {
-            if (_state == LatticeDatabaseStateEnum.Closed)
+            if (_lifecycle.Read().IsClosed)
             {
                 throw new ObjectDisposedException(GetType().FullName);
             }
@@ -835,7 +837,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             lock (_stateLock)
             {
-                if (_state == LatticeDatabaseStateEnum.Closed)
+                if (_lifecycle.Read().IsClosed)
                 {
                     master.Dispose();
                     master.ReleaseBacking();
@@ -843,7 +845,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 _master = master;
-                _state = LatticeDatabaseStateEnum.Loading;
+                _lifecycle.Enter(LatticeDatabaseStateEnum.Loading);
             }
 
             var memoryLimit = _budget.Limit;
@@ -859,12 +861,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // until it has applied R, and then Ready.
             lock (_stateLock)
             {
-                if (_state == LatticeDatabaseStateEnum.Closed)
+                if (_lifecycle.Read().IsClosed)
                 {
                     throw new ObjectDisposedException(GetType().FullName);
                 }
 
-                _state = LatticeDatabaseStateEnum.CatchingUp;
+                _lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
             }
 
             // The writes of the child go to its master through the sender of its connection, made here beside
@@ -880,7 +882,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             lock (_stateLock)
             {
-                if (_state == LatticeDatabaseStateEnum.Closed)
+                if (_lifecycle.Read().IsClosed)
                 {
                     throw new ObjectDisposedException(GetType().FullName);
                 }
@@ -901,7 +903,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // take the lock. The worker captures neither the arena nor the writes lock while it waits.
     private void BecomeReady()
     {
-        _state = LatticeDatabaseStateEnum.Ready;
+        _lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
         if (_testInputs?.DisableBackgroundMaintenance != true)
         {
             _maintaining = Task.Run(() => MaintainAsync(_closing.Token));
@@ -978,8 +980,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             var roots = new RootTable(_budget, _testInputs?.RootPageLimit);
             var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim);
-            var clock = new PositionClock(history, this, _testInputs?.PositionWaitTime, _epochs,
-                isDatabaseClosed: () => IsClosed);
+            var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime);
             var delivery = new DeliveryTail();
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType => EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
@@ -1002,7 +1003,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 clock,
                 _options.SynchronizationTimeout,
                 Fault);
-            var forwarder = child ? new Forwarder(clock, _epochs, _options.SynchronizationTimeout, _budget) : null;
+            var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget) : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
             var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();
@@ -1035,7 +1036,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             lock (_stateLock)
             {
-                if (_state == LatticeDatabaseStateEnum.Closed)
+                if (_lifecycle.Read().IsClosed)
                 {
                     throw new ObjectDisposedException(GetType().FullName);
                 }
@@ -1054,31 +1055,26 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // A publication failed (docs/design/write-path.md, "A fault"; on a child Child.Loading.ReceivedChanges): the
-    // instance is Faulted unless a close came first. The mark makes the fault visible to reads and to
-    // State at once. Then the stored state changes and the waits for a position end. Called after the
-    // lock of the writes, since it takes the lock of the state. A child marks the fault under the lock
-    // of the writes already (ReadEpochs.Fault, which takes no lock) and calls this after it. The writes
-    // in progress end as the write coordinator says, and a close works. A MemoryOnly instance that
-    // faulted has lost its data.
+    // A publication failed (docs/design/write-path.md, "A fault"; on a child Child.Loading.ReceivedChanges):
+    // the rest of the fault, after the lock of the writes under which the mark was set in the lifecycle,
+    // on a master by the write coordinator and on a child by ReceivedChanges. Writes, reads and State saw
+    // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
+    // the tests runs on a master (a child offers it under the lock of the writes,
+    // Entities.ChangePublisher.OfferFaultSwitch), and the waits for a position are woken. The writes in
+    // progress end as the write coordinator says, and a close works. A MemoryOnly instance that faulted has
+    // lost its data.
     private void Fault()
     {
         _testInputs?.BeforeFaultNotification?.Invoke();
 
-        if (_epochs.Fault())
+        var parts = Part(_parts);
+
+        if (_options.Role == LatticeRoleEnum.Master)
         {
-            Part(_parts).Publisher.OfferFaultSwitch();
+            parts.Publisher.OfferFaultSwitch();
         }
 
-        lock (_stateLock)
-        {
-            if (_state == LatticeDatabaseStateEnum.Ready)
-            {
-                _state = LatticeDatabaseStateEnum.Faulted;
-            }
-        }
-
-        Part(_parts).Clock.Fault();
+        parts.Clock.WakeAll();
     }
 
     // 64 bits from the random source of the system (RandomNumberGenerator).
@@ -1099,20 +1095,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         return new ClassSet<TEntity>(parts.Operations[binding.EntityType], binding);
     }
 
-    // The public close mark is set before the position clock notifies existing waiters.
-    internal bool IsClosed => _state == LatticeDatabaseStateEnum.Closed;
+    // Closed is set before the position clock wakes the waiters.
+    internal bool IsClosed => _lifecycle.Read().IsClosed;
 
-    internal void ThrowIfNotReady()
-    {
-        var state = State;
-
-        ObjectDisposedException.ThrowIf(state == LatticeDatabaseStateEnum.Closed, this);
-
-        if (state != LatticeDatabaseStateEnum.Ready)
-        {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The database is {state}, not Ready.");
-        }
-    }
+    // ObjectDisposedException after the close, Unavailable once Faulted or before Ready.
+    internal void ThrowIfNotReady() => _lifecycle.Read().ThrowIfNotReady();
 
     // After ThrowIfNotReady, for a member that reaches the parts of the open database or its network: the
     // part, read once, which is null only once the close has let go of it, and the state was Closed before

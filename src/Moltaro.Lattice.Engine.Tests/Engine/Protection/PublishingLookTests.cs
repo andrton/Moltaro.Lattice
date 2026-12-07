@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Text.TextMetadataTestAccess;
@@ -39,7 +40,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Replaces_that_retire_as_many_roots_as_the_epoch_table_has_slots_free_them_without_a_drain()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         await using var database = await EngineMaster.OpenAsync(StampSchema.Schema, WithoutBackgroundMaintenance);
         var stamps = database.Set<StampSchema.Stamp>();
@@ -106,7 +107,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Memory_a_held_read_kept_from_looks_is_freed_within_one_window_of_writes_after_it_left_also_when_they_retire_nothing()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         Assert.True(slots > 1, $"The epoch table has {slots} slot, so a window of writes is one write.");
 
@@ -151,7 +152,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Writes_that_retire_nothing_count_nothing_while_no_look_has_left_retired_memory_behind()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         await using var database = await EngineMaster.OpenAsync(StampSchema.Schema, WithoutBackgroundMaintenance);
         var stamps = database.Set<StampSchema.Stamp>();
@@ -190,7 +191,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Writes_that_retire_nothing_while_nothing_retired_waits_do_not_bring_the_next_look_forward()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         await using var database = await EngineMaster.OpenAsync(StampSchema.Schema, WithoutBackgroundMaintenance);
         var stamps = database.Set<StampSchema.Stamp>();
@@ -229,7 +230,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Arrays_that_inserts_of_new_texts_hand_over_count_toward_the_look_and_are_freed_without_a_drain()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         await using var database = await EngineMaster.OpenAsync(TextSchema.Utf8, WithoutBackgroundMaintenance);
         var depots = database.Set<TextSchema.Depot>();
@@ -261,7 +262,7 @@ public sealed class PublishingLookTests
     [Fact]
     public async Task Arrays_a_held_read_kept_from_looks_are_freed_within_one_window_of_writes_after_it_left_also_when_they_hand_nothing_over()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         Assert.True(slots > 1, $"The epoch table has {slots} slot, so a window of writes is one write.");
 

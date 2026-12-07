@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -52,7 +53,7 @@ public sealed class RetiredNodeTests
     [Fact]
     public async Task Nodes_a_held_read_kept_are_freed_without_a_drain_within_a_window_of_writes_after_it_leaves()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
 
         await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, new EngineTestInputs { DisableBackgroundMaintenance = true });
         var counted = database.Set<IndexSchema.Counted>();

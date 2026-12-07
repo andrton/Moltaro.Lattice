@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -24,7 +25,7 @@ public sealed class ReadSlotHeadroomTests
         await using var node = await OpenAsync(16L * Segment, new CountingNativeAllocator(), schema: schema);
 
         var parts = HeadroomParts(schema, LatticeRoleEnum.Master);
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
         Assert.Equal(parts + ArrayBytes(typeof(EpochSlot), slots), node.InspectHeld().Headroom);
     }
 }

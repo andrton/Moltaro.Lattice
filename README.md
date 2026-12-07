@@ -401,9 +401,10 @@ The decision and its reasons are in
 that safe to build on:
 
 - A write submitted through an open child completes when that child has applied it, so
-  the child's next read sees it. If the child closes after receiving the master's
-  successful reply, the caller still receives the committed result. Other children
-  can catch up later.
+  the child's next read sees it. If the child closes after the master's reply has arrived
+  but before the child has confirmed that it applied the write, the write ends in
+  `SynchronizationTimeout` with its committed position: it was committed and is not to be
+  submitted again. Other children can catch up later.
 - A `LatticeSession` carries "what I have already seen" from one operation to the next. An
   operation that takes a session first waits until the node that serves it has caught up,
   and fails with `SynchronizationTimeout` rather than answer from older data.

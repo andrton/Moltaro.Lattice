@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Schema;
@@ -306,13 +307,8 @@ internal sealed class EntityTable
 
     // Before the first binding of a typed view, which does not hold an epoch. The lookup
     // still checks this same state when it enters the protection of reads.
-    public void CheckViewAvailability()
-    {
-        if (_epochs.Refuses)
-        {
-            _epochs.ThrowForState();
-        }
-    }
+    public void CheckViewAvailability() => _epochs.Lifecycle.Read().ThrowForRead();
+
     // Takes one stamped root under its own epoch and holds that epoch while the
     // viewer runs. The answer's sequence is the one sampled by this lookup.
     public bool TryView<TState, TResult>(in EntityKey key, ResidentViews views, TState state,
@@ -548,9 +544,11 @@ internal sealed class EntityTable
 
         try
         {
-            if (_epochs.Refuses)
+            var state = _epochs.Lifecycle.Read();
+
+            if (state.RefusesReads)
             {
-                search.RefuseForState(_epochs);
+                search.RefuseForState(state);
             }
 
             search.CheckRound(started, cancellationToken, EntityType.Name, index.Definition.Name);
@@ -571,7 +569,8 @@ internal sealed class EntityTable
     {
         if (!_epochs.TryEnter(cancellationToken, out var protection))
         {
-            search.RefuseForState(_epochs);
+            // A mark, once set, stays: the word read again refuses the read as well.
+            search.RefuseForState(_epochs.Lifecycle.Read());
         }
 
         return protection;
@@ -1025,13 +1024,22 @@ internal sealed class EntityTable
                 // nothing; its position is published once every entity is stored. The read backs off
                 // until the position is. A publication that failed between its stores never publishes
                 // it, and it faulted the database: the read then reports Unavailable instead of retrying.
-                // Only this retry looks, at the state of the instance and at the token.
-                if (epochs.IsFaulted)
+                // Only this retry looks, at the token and then at the state of the instance, by the
+                // precedence of a read inside the protection (docs/design/milestone-1-engine-contract.md,
+                // "The lifecycle of an instance"): Faulted over the token; Closed is no condition, because
+                // the close waits for this read and for that publication.
+                var cancelled = cancellationToken.IsCancellationRequested;
+
+                if (epochs.Lifecycle.Read().IsFaulted)
                 {
-                    epochs.ThrowForState();
+                    throw InstanceLifecycle.FaultedRefusal();
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
+                if (cancelled)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+
                 backoff.SpinOnce();
 
                 continue;

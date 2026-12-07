@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -201,7 +200,7 @@ public sealed class ForwardedUpdateTests
         Assert.Throws<InvalidOperationException>(() => changed.Changed);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task Close_after_receiving_the_reply_and_before_applying_the_write_reports_SynchronizationTimeout_without_command_bits()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema);

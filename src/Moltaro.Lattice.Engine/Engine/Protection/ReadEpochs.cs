@@ -1,6 +1,6 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Protection;
@@ -37,8 +37,10 @@ namespace Moltaro.Lattice.Engine.Protection;
 //   acquires or releases; here what is retired lives in the arena, the table of root entries and
 //   the primary index, which only the thread holding the lock of the writes changes, so only that
 //   thread frees (RetiredMemory).
-// - The close marks the instance closed and waits for the reads that entered before the mark
-//   (Close, WaitForReadsBefore); LightEpoch's Dispose does not wait for protected threads.
+// - A read that enters after the close or a fault finds the mark in the lifecycle of the instance
+//   (Lifecycle.InstanceLifecycle) and leaves at once; the close takes its read mark after Closed is
+//   visible and waits for the reads that entered before it (Close, WaitForReadsBefore). LightEpoch's
+//   Dispose does not wait for protected threads.
 //
 // Why a read and the publishing thread never miss each other (the .NET memory model, not that of x64).
 // The publishing thread first unlinks what it retires, by a store with release semantics (the index, the root
@@ -63,38 +65,30 @@ internal sealed class ReadEpochs
     // A slot that no read holds.
     private const long Free = 0;
 
-    // The object a read refused after the close names, for ObjectDisposedException.
-    private readonly object _owner;
-
     private readonly EpochSlot[] _slots;
 
     // The slots less one: a number masked with it is a slot of the table.
     private readonly int _mask;
 
-    // The bits of State: the database is closed, the database is faulted.
-    private const int Closed = 1;
-
-    private const int Faulted = 2;
-
     // The current epoch; 1 when the database opens. Only the publishing thread and the close move it on.
     private long _current = 1;
-
-    // Closed once the database is closed, and Faulted once a publication failed (Close, Fault): a read
-    // that finds either leaves at once. 0 while the database serves reads, which is all a read loads
-    // of it on its ordinary path. A bit, once set, stays set.
-    private int _state;
 
     // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch).
     // The cuts are before reading a root found by key or search, and before confirming a
     // protected view's candidate miss. A read only loads a null field when the switch is unarmed.
     private Action<RootHandle>? _readSwitch;
 
-    public ReadEpochs(object owner)
+    public ReadEpochs(InstanceLifecycle lifecycle)
     {
-        _owner = owner;
+        Lifecycle = lifecycle;
         _slots = new EpochSlot[HostSlotCount()];
         _mask = _slots.Length - 1;
     }
+
+    // The lifecycle of the instance, whose marks Closed and Faulted refuse a read (TryEnter). A read
+    // loads its word, and only that, on its ordinary path; what reads the protection of reads reads the
+    // state of the instance there as well.
+    public InstanceLifecycle Lifecycle { get; }
 
     // The number of slots: how many reads can be inside at once without waiting.
     public int SlotCount => _slots.Length;
@@ -109,7 +103,7 @@ internal sealed class ReadEpochs
 
     // Enters a read and returns the slot it holds, which the read gives to Exit. A read takes no lock
     // and writes only its slot. ObjectDisposedException of the database after the close, and
-    // LatticeException with Unavailable once the database is faulted.
+    // LatticeException with Unavailable once the database is faulted (LifecycleState.ThrowForRead).
     //
     // When every slot is held it waits for one to be left, spinning and then yielding its processor.
     // An owned read holds its slot for one engine step. A protected view holds its slot while the
@@ -121,7 +115,8 @@ internal sealed class ReadEpochs
     {
         if (!TryEnter(cancellationToken, out var slot))
         {
-            ThrowForState();
+            // A mark, once set, stays: the word read again refuses the read as well.
+            throw Lifecycle.Read().ReadRefusal();
         }
 
         return slot;
@@ -129,7 +124,7 @@ internal sealed class ReadEpochs
 
     // Enters a read as Enter does, but returns false, holding no slot, where Enter refuses the read after
     // the close or once the database is faulted, so that the caller can let go of what it holds before it
-    // reports the refusal (ThrowForState).
+    // reports the refusal (LifecycleState.ReadRefusal).
     public bool TryEnter(CancellationToken cancellationToken, out int slot)
     {
         var start = Thread.GetCurrentProcessorId();
@@ -146,7 +141,7 @@ internal sealed class ReadEpochs
                     continue;
                 }
 
-                if (Volatile.Read(ref _state) != 0)
+                if (Lifecycle.Read().RefusesReads)
                 {
                     Exit(slot);
 
@@ -156,7 +151,7 @@ internal sealed class ReadEpochs
                 return true;
             }
 
-            if (Volatile.Read(ref _state) != 0)
+            if (Lifecycle.Read().RefusesReads)
             {
                 slot = 0;
 
@@ -167,28 +162,6 @@ internal sealed class ReadEpochs
             spinner.SpinOnce();
         }
     }
-
-    // The mark of a fault, visible to the database state, a child about to forward a write and a read
-    // retrying while a publication is incomplete (Entities.EntityTable). The publication will never
-    // finish, so the read gives up. The ordinary path of a read does not call this.
-    public bool IsFaulted => (Volatile.Read(ref _state) & Faulted) != 0;
-
-    // Whether a new read or a new write on a child would be refused (ThrowForState).
-    public bool Refuses => Volatile.Read(ref _state) != 0;
-
-    // The refusal of an operation that found the state set: ObjectDisposedException after the close, which
-    // comes first, Unavailable after a fault.
-    [DoesNotReturn]
-    public void ThrowForState()
-    {
-        ObjectDisposedException.ThrowIf((Volatile.Read(ref _state) & Closed) != 0, _owner);
-
-        throw FaultedRefusal();
-    }
-
-    // The refusal of an operation of a database that faulted: Unavailable, for good.
-    public static LatticeException FaultedRefusal() =>
-        new(LatticeErrorEnum.Unavailable, "The database is Faulted: a publication failed, and it serves nothing until a new instance is opened.");
 
     // Leaves the slot a read took. The release orders everything the read read before the slot is
     // seen free (see the class).
@@ -226,24 +199,16 @@ internal sealed class ReadEpochs
         }
     }
 
-    // Marks the database closed and returns the epoch the reads after the mark announce at the
-    // least. A read that entered before the mark goes on; one that enters after it sees the mark and
-    // leaves at once, and the close waits for the others with WaitForReadsBefore. The interlocked or
-    // and the increment are full fences: either a read sees the mark, or the close sees its slot.
-    public long Close()
-    {
-        Interlocked.Or(ref _state, Closed);
-
-        return Interlocked.Increment(ref _current);
-    }
-
-    // Marks the database faulted: a read that enters from now on reports Unavailable, and a read inside
-    // that retries on the mark of the write whose publication failed gives up (IsFaulted). Returns
-    // whether this call set the mark, so a test can hold the publishing thread once at that point.
-    public bool Fault() => (Interlocked.Or(ref _state, Faulted) & Faulted) == 0;
+    // The read mark of the close, taken once Closed is in the lifecycle: moves the epoch on and returns
+    // the epoch the reads after the mark announce at the least. A read that entered before it goes on;
+    // one that enters after it finds Closed and leaves at once, and the close waits for the others with
+    // WaitForReadsBefore. The interlocked or that set Closed and this increment are full fences, as the
+    // claim of a slot is: either a read finds Closed, or the close finds its slot held with an epoch
+    // below the mark.
+    public long Close() => Interlocked.Increment(ref _current);
 
     // A slot taken by a compare-and-swap of the current epoch into it, when it is free. The full fence
-    // of the exchange orders the read of the state and of everything the read reads after it (see the
+    // of the exchange orders the read of the lifecycle and of everything the read reads after it (see the
     // class).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryClaim(int slot)

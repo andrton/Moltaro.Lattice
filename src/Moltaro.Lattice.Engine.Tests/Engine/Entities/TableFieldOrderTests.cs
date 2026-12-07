@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
@@ -30,9 +31,10 @@ public sealed class TableFieldOrderTests
         Assert.True(schema.TryGetEntityType("Int64", out var entityType));
         var owner = new object();
         var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var epochs = new ReadEpochs(owner);
+        var lifecycle = ReadyLifecycle.Of(owner);
+        var epochs = new ReadEpochs(lifecycle);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
-        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, owner), seed: 0);
+        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle), seed: 0);
 
         ref var indexes = ref Unsafe.As<SecondaryIndex[], byte>(ref IndexesOf(table));
 

@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication;
@@ -94,9 +95,9 @@ internal sealed class Capture
     {
         lock (_writes)
         {
-            if (_epochs.IsFaulted)
+            if (_epochs.Lifecycle.Read().IsFaulted)
             {
-                throw ReadEpochs.FaultedRefusal();
+                throw InstanceLifecycle.FaultedRefusal();
             }
 
             var captureStart = _clock.Sequence;

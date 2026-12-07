@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
@@ -94,7 +95,7 @@ public sealed class OneHashChainTests
     private static Arena Arena() => new(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
 
     private static PrimaryIndex IndexOf(Arena arena) =>
-        new(new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new MemoryBudget(), pageLimit: null)));
+        new(new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), arena, new RootTable(new MemoryBudget(), pageLimit: null)));
 
     private static List<uint> Found(PrimaryIndex index, uint hash)
     {

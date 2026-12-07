@@ -7,6 +7,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage;
@@ -346,9 +347,10 @@ public sealed class PartialCatchUpTests
     {
         var owner = new object();
         var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var epochs = new ReadEpochs(owner);
+        var lifecycle = ReadyLifecycle.Of(owner);
+        var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, roots);
-        var clock = new PositionClock(1, owner);
+        var clock = new PositionClock(1, lifecycle);
         var type = Assert.Single(UpdateSchema.Schema.EntityTypes);
         var table = EntityTable.Open(type, UpdateSchema.Schema, arena, roots, epochs, retired, clock, seed: 0);
         var tables = new EntityTables([table]);

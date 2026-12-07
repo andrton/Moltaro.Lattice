@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -28,7 +29,7 @@ public sealed class LevelBoundAllocationTests
 
         using (var arena = new Arena(new ArenaOptions { MemoryLimit = RootArena.DefaultMemoryLimit, ReservedSegments = 2 }, new MemoryBudget()))
         {
-            var retired = new RetiredMemory(new ReadEpochs(new object()), arena, new RootTable(new MemoryBudget(), pageLimit: null));
+            var retired = new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), arena, new RootTable(new MemoryBudget(), pageLimit: null));
             var warm = SecondaryIndex.Open(definition, layout, arena, retired);
 
             Assert.True(warm.Tree.TryReserve(inserts: 1_500, removes: 0));

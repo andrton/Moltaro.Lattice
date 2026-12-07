@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Storage;
@@ -301,7 +302,7 @@ public sealed class ReclamationTests
     public void Read_that_took_a_root_reads_its_text_through_it_after_a_replace_texts_of_the_same_size_written_and_deleted_and_a_drain(int length)
     {
         using var item = new RootArena(ItemSchema.Compile("{ 'Id': 2, 'Name': 'Region', 'Type': 'String', 'StringStorage': 'Dictionary' }"));
-        var epochs = new ReadEpochs(new object());
+        var epochs = new ReadEpochs(ReadyLifecycle.Of(new object()));
         var retired = new RetiredMemory(epochs, item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
         var written = new string('N', length);
         var root = Write(item, 1, written);

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
@@ -110,7 +109,7 @@ public sealed class PositionWaitOutcomeTests
         }
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task Confirmed_forwarded_write_reports_SynchronizationTimeout_with_its_committed_position_when_the_timer_resumes_it_after_Closed()
     {
         var deadline = TimeSpan.FromSeconds(1);

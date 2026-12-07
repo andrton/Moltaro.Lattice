@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication.Updates;
@@ -26,7 +27,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // list (WriteExecutor) and the tail of the children (Delivery.DeliveryTail), and the state of this
 // class: the queue of the prepared writes, the group in the persistence step, the chains, the list of
 // the writes admitted that waited, the deferred list, the write being resolved, the admission number,
-// whether the database faulted, and the counters. It is held for work in memory only: no I/O, no await,
+// and the counters; and the mark of a fault of a master, which the coordinator sets in the lifecycle of
+// the instance under it (FaultGroup), so that writes, reads and State see it at once. It is held for work in memory only: no I/O, no await,
 // no code of the application; the persistence step is called under it and only takes the group
 // (IPersistence). Publication takes the position clock's gate inside the lock of the writes, and the
 // clock never takes the lock of the writes. What a hold decided for other threads — the fault of the
@@ -65,6 +67,10 @@ internal sealed class WriteCoordinator
 
     private readonly ReadEpochs _epochs;
 
+    // The lifecycle of the instance (the one of the protection of reads), which decides a write by the
+    // precedence of docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance".
+    private readonly InstanceLifecycle _lifecycle;
+
     // The tail of the transactions for the children, whose senders are woken after a hold that appended.
     private readonly DeliveryTail _delivery;
 
@@ -77,7 +83,8 @@ internal sealed class WriteCoordinator
     // How long a write waits for the position of its session when the session does not say.
     private readonly TimeSpan _synchronizationTimeout;
 
-    // Faults the database (EngineDatabase): its state, its reads and its waits for a position.
+    // The rest of a fault whose mark a hold set (EngineDatabase.Fault): the switch of the tests and the
+    // wake of the waits for a position.
     private readonly Action _faultDatabase;
 
     // The group handed to the persistence step, formed anew for every dispatch.
@@ -108,9 +115,6 @@ internal sealed class WriteCoordinator
 
     // The number of the last write admitted.
     private long _admitted;
-
-    // Set once the persistence step or a publication failed; never cleared.
-    private bool _faulted;
 
     // The counters (EngineCounters), written under the lock and read by the counters of the database.
     private int _queued;
@@ -144,6 +148,7 @@ internal sealed class WriteCoordinator
         _retired = retired;
         _budget = retired.Budget;
         _epochs = epochs;
+        _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
         _persistence = persistence;
         _barrier = barrier;
@@ -154,10 +159,6 @@ internal sealed class WriteCoordinator
 
     // The writes admitted and not completed (EngineCounters.QueuedWrites).
     public int QueuedWrites => Volatile.Read(ref _queued);
-
-    // Under the lock of the writes: this mark refuses maintenance before the database hears
-    // about the fault, while its state can still be Ready.
-    public bool IsFaulted => _faulted;
 
     // The most writes, and the most bytes, one group held since the open, each taken by itself.
     public int LargestCommitGroup => Volatile.Read(ref _largestGroup);
@@ -197,7 +198,7 @@ internal sealed class WriteCoordinator
             return ValueTask.FromCanceled<LatticeWriteResult>(cancellationToken);
         }
 
-        if (!TryEnter(session, cancellationToken, out var waited, out var refusal))
+        if (!TryEnter(session, cancellationToken, out var scope, out var waited, out var refusal))
         {
             return ValueTask.FromException<LatticeWriteResult>(refusal);
         }
@@ -205,10 +206,10 @@ internal sealed class WriteCoordinator
         // On a master the position of a session is published already, unless a caller made it up.
         if (!waited.IsCompletedSuccessfully)
         {
-            return AdmitAfterAsync(waited, submission, session, cancellationToken);
+            return AdmitAfterAsync(waited, scope, submission, session, cancellationToken);
         }
 
-        return Admit(submission, session, cancellationToken);
+        return Admit(submission, session, scope, cancellationToken);
     }
 
     // Submits a write batch and returns its task, with its position and whether a member changed the database:
@@ -251,7 +252,7 @@ internal sealed class WriteCoordinator
     // session is published when it has one; a refusal before its admission is its reply at once.
     private void SubmitForwarded(in WriteSubmission submission, LatticeSession? session)
     {
-        if (!TryEnter(session, CancellationToken.None, out var waited, out var refusal))
+        if (!TryEnter(session, CancellationToken.None, out var scope, out var waited, out var refusal))
         {
             submission.Forwarded!.Refuse(refusal);
 
@@ -260,12 +261,12 @@ internal sealed class WriteCoordinator
 
         if (!waited.IsCompletedSuccessfully)
         {
-            _ = ForwardAfterAsync(waited, submission, session);
+            _ = ForwardAfterAsync(waited, scope, submission, session);
 
             return;
         }
 
-        _ = Admit(submission, session, CancellationToken.None);
+        _ = Admit(submission, session, scope, CancellationToken.None);
     }
 
     // Arms a fault point for the tests of the engine (EngineDatabase.ArmFault).
@@ -361,10 +362,16 @@ internal sealed class WriteCoordinator
         write.LaterOfEntity = null;
     }
 
-    // Enters the barrier of the close and begins the wait for the position of the session, if there is
-    // one, so that the write is inside the barrier from its wait on (docs/design/write-path.md, "The order of writes
-    // to one entity"); waited completes when the position is published. False, with the refusal and
-    // outside the barrier: ObjectDisposedException after the close; for the session, HistoryMismatch.
+    // Enters the barrier of the close, with the scope the write leaves it by, and begins the wait for the
+    // position of the session, if there is one, so that the write is inside the barrier from its wait on
+    // (docs/design/write-path.md, "The order of writes to one entity"); waited completes when the position
+    // is published. False, with the refusal and outside the barrier, by the precedence of
+    // docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance", each decision reading its
+    // evidence, then the word or the token as its stage ranks them. Refused by the barrier, which refuses
+    // only after Closed, at the call: the token (OperationCanceledException), then Closed
+    // (ObjectDisposedException). Inside the barrier, with a session: Faulted (Unavailable), then the token,
+    // then a session of another history (HistoryMismatch); then the wait decides as a wait for a position.
+    // Without a session the write is decided at its admission (Start).
     //
     // The session is bound to the history of this database here, when the write is admitted and before
     // it runs (PositionClock.Bind; docs/decisions/session-consistency.md, "Facade handoff"): a session
@@ -372,18 +379,17 @@ internal sealed class WriteCoordinator
     // is executed. So the session of a write that committed is of this history, and moving it to the
     // position of the write cannot fail: the result of a commit is never replaced by a failure of the
     // session (ReturnOwnOutcome, GiveOutcome).
-    private bool TryEnter(LatticeSession? session, CancellationToken cancellationToken, out ValueTask waited, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out Exception? refusal)
+    private bool TryEnter(LatticeSession? session, CancellationToken cancellationToken, out CloseBarrier.Scope scope, out ValueTask waited,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out Exception? refusal)
     {
         waited = default;
         refusal = null;
 
-        try
+        if (!_barrier.TryEnter(out scope))
         {
-            _barrier.Enter();
-        }
-        catch (ObjectDisposedException exception)
-        {
-            refusal = exception;
+            var closed = _lifecycle.Read();
+
+            refusal = cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : closed.ReadRefusal();
 
             return false;
         }
@@ -393,27 +399,49 @@ internal sealed class WriteCoordinator
             return true;
         }
 
-        try
-        {
-            _clock.Bind(session);
-            waited = _clock.WaitAsync(session, _synchronizationTimeout, cancellationToken);
+        var otherHistory = session.MinPosition is { } position && position.History != _clock.History;
+        var cancelled = cancellationToken.IsCancellationRequested;
+        var state = _lifecycle.Read();
 
-            return true;
-        }
-        catch (Exception exception)
+        if (state.IsFaulted)
         {
-            _barrier.Exit();
-            refusal = exception;
-
-            return false;
+            refusal = InstanceLifecycle.FaultedRefusal();
         }
+        else if (cancelled)
+        {
+            refusal = new OperationCanceledException(cancellationToken);
+        }
+        else if (otherHistory)
+        {
+            refusal = PositionClock.OtherHistory();
+        }
+        else
+        {
+            try
+            {
+                _clock.Bind(session);
+                waited = _clock.WaitAsync(session, _synchronizationTimeout, cancellationToken);
+
+                return true;
+            }
+            catch (Exception exception)
+            {
+                refusal = exception;
+            }
+        }
+
+        scope.Dispose();
+        scope = default;
+
+        return false;
     }
 
     // A write with a session whose position is not published yet, inside the barrier: admitted once it
-    // is, so it takes its place among the writes of its entity when the wait ends; a wait that fails
-    // leaves the barrier with its failure.
+    // is, so it takes its place among the writes of its entity when the wait ends, and decided there
+    // (Start); a wait that fails leaves the barrier with its failure.
     private async ValueTask<LatticeWriteResult> AdmitAfterAsync(
         ValueTask waited,
+        CloseBarrier.Scope scope,
         WriteSubmission submission,
         LatticeSession? session,
         CancellationToken cancellationToken)
@@ -421,21 +449,21 @@ internal sealed class WriteCoordinator
         try
         {
             await waited.ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
         }
         catch
         {
-            _barrier.Exit();
+            scope.Dispose();
             throw;
         }
 
-        return await Admit(submission, session, cancellationToken).ConfigureAwait(false);
+        return await Admit(submission, session, scope, cancellationToken).ConfigureAwait(false);
     }
 
     // The same for a forwarded write: a wait that fails is its refusal, recorded before it leaves the
     // barrier, and nothing of it runs after that. The task never fails, and no one awaits it.
     private async Task ForwardAfterAsync(
         ValueTask waited,
+        CloseBarrier.Scope scope,
         WriteSubmission submission,
         LatticeSession? session)
     {
@@ -446,25 +474,29 @@ internal sealed class WriteCoordinator
         catch (Exception exception)
         {
             submission.Forwarded!.Refuse(exception);
-            _barrier.Exit();
+            scope.Dispose();
 
             return;
         }
 
-        _ = Admit(submission, session, CancellationToken.None);
+        _ = Admit(submission, session, scope, CancellationToken.None);
     }
 
     // The call of a write inside the barrier of the close (docs/design/write-path.md, "One write, and a
     // group"): one hold of the lock that admits it and, when nothing makes it wait, prepares, dispatches and
-    // publishes it; then the outcome, or the task when it waits. The write leaves the barrier when its outcome
-    // is given.
+    // publishes it; then the outcome, or the task when it waits. The scope its call entered the barrier
+    // with is moved here. The write leaves the barrier once its outcome is given: by its call when it ends
+    // in the hold of its call, whose record serves the next write at once; otherwise from its own state,
+    // which takes the scope over before another thread can give the outcome (PendingWrite.HoldScope,
+    // GiveOutcome).
     private ValueTask<LatticeWriteResult> Admit(
         in WriteSubmission submission,
         LatticeSession? session,
+        CloseBarrier.Scope scope,
         CancellationToken cancellationToken)
     {
         var hold = default(Hold);
-        PendingWrite? write = null;
+        PendingWrite write;
         LatticeWriteResult result = default;
         Exception? failure = null;
         var large = false;
@@ -472,72 +504,44 @@ internal sealed class WriteCoordinator
 
         lock (_writes)
         {
-            // After a fault a write is refused here, so that none enters the lists after the fault has
-            // ended those in them.
-            if (_faulted)
+            write = _spare ?? new PendingWrite(this);
+            _spare = null;
+            write.Begin(submission.Table!, submission.Kind, submission.Key, submission.Values, forwarded,
+                submission.ExpectedRevision, session, cancellationToken, ++_admitted);
+
+            if (submission.Members is { } members)
             {
-                failure = ReadEpochs.FaultedRefusal();
+                write.BeginBatch(members, submission.Keys!);
+            }
+            else if (submission.Update is { } update)
+            {
+                write.Update = update;
+            }
+
+            _queued++;
+            hold.Own = write;
+            Start(write, ref hold);
+            StartReadyAndCommit(ref hold);
+
+            if (!hold.OwnEnded)
+            {
+                write.HoldScope(ref scope);
+                AddWaiter(write);
             }
             else
             {
-                write = _spare ?? new PendingWrite(this);
-                _spare = null;
-                write.Begin(submission.Table!, submission.Kind, submission.Key, submission.Values, forwarded,
-                    submission.ExpectedRevision, session, cancellationToken, ++_admitted);
+                result = write.Outcome;
+                failure = write.Failure;
+                large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
-                if (submission.Members is { } members)
-                {
-                    write.BeginBatch(members, submission.Keys!);
-                }
-                else if (submission.Update is { } update)
-                {
-                    write.Update = update;
-                }
-
-                _queued++;
-                hold.Own = write;
-                Start(write, ref hold);
-                StartReadyAndCommit(ref hold);
-
-                if (!hold.OwnEnded)
-                {
-                    AddWaiter(write);
-                }
-                else
-                {
-                    result = write.Outcome;
-                    failure = write.Failure;
-                    large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
-
-                    // Nothing refers to the record any more: no other thread saw it, and it was never
-                    // registered (docs/design/write-path.md, "What a write allocates").
-                    write.ResetAfterItsCall();
-                    _spare = write;
-                }
+                // Nothing refers to the record any more: no other thread saw it, and it was never
+                // registered (docs/design/write-path.md, "What a write allocates").
+                write.ResetAfterItsCall();
+                _spare = write;
             }
         }
 
         CarryOutDecisions(ref hold);
-
-        if (write is null)
-        {
-            return ReturnOwnOutcome(session, forwarded, result, failure);
-        }
-
-        // A write refused twice with nothing to wait for is resolved on the thread of its call.
-        if (hold.WaitsForReadsHere is not null)
-        {
-            var resolved = Resolve(write, own: true);
-
-            CarryOutDecisions(ref resolved);
-
-            if (resolved.OwnEnded)
-            {
-                result = write.Outcome;
-                failure = write.Failure;
-                hold.OwnEnded = true;
-            }
-        }
 
         if (hold.OwnEnded)
         {
@@ -549,7 +553,29 @@ internal sealed class WriteCoordinator
                 Thread.Yield();
             }
 
-            return ReturnOwnOutcome(session, forwarded, result, failure);
+            var own = ReturnOwnOutcome(session, forwarded, result, failure);
+
+            scope.Dispose();
+
+            return own;
+        }
+
+        // A write refused twice with nothing to wait for is resolved on the thread of its call, which
+        // alone can end it while it waits for the reads here.
+        if (hold.WaitsForReadsHere is not null)
+        {
+            var resolved = Resolve(write, own: true);
+
+            CarryOutDecisions(ref resolved);
+
+            if (resolved.OwnEnded)
+            {
+                var own = ReturnOwnOutcome(session, forwarded, write.Outcome, write.Failure);
+
+                write.LeaveBarrier();
+
+                return own;
+            }
         }
 
         if (cancellationToken.CanBeCanceled)
@@ -561,11 +587,12 @@ internal sealed class WriteCoordinator
     }
 
     // The outcome of a write its call gives itself: its session moves to its position, which cannot fail
-    // for a session bound at admission (TryEnter), the write leaves the barrier of the close, and the
-    // call returns. A forwarded write has its refusal recorded as its reply before it leaves, and its
-    // success was recorded by the hold that published it; its task carries nothing, since no one looks
-    // at it (Forward).
-    private ValueTask<LatticeWriteResult> ReturnOwnOutcome(LatticeSession? session, ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
+    // for a session bound at admission (TryEnter), and the call returns; the caller then leaves the
+    // barrier of the close (Admit). A forwarded write has its refusal recorded as its reply before it
+    // leaves, and its success was recorded by the hold that published it; its task carries nothing, since
+    // no one looks at it (Forward).
+    private static ValueTask<LatticeWriteResult> ReturnOwnOutcome(LatticeSession? session, ForwardedOrigin? forwarded, LatticeWriteResult result,
+        Exception? failure)
     {
         if (forwarded is not null)
         {
@@ -574,8 +601,6 @@ internal sealed class WriteCoordinator
                 forwarded.Refuse(failure);
             }
 
-            _barrier.Exit();
-
             return default;
         }
 
@@ -583,8 +608,6 @@ internal sealed class WriteCoordinator
         {
             session?.Advance(result.Position);
         }
-
-        _barrier.Exit();
 
         return failure is null ? new ValueTask<LatticeWriteResult>(result) : ValueTask.FromException<LatticeWriteResult>(failure);
     }
@@ -614,19 +637,24 @@ internal sealed class WriteCoordinator
     }
 
     // Under the lock: the way of a write that may go on now — at its admission, at the end of the write
-    // before it in its chain, or at the end of a resolution that deferred it.
+    // before it in its chain, or at the end of a resolution that deferred it. The decision of a write
+    // inside the barrier before its dispatch (docs/design/milestone-1-engine-contract.md, "The lifecycle of
+    // an instance"): the token is read, then the word, and a fault outranks the token. So after a fault a
+    // write ends here, before it enters a list the fault has ended. A write whose token was cancelled
+    // while it waited ends here, before anything is prepared for it, whether or not the thread of the pool
+    // its cancellation went to has run.
     private void Start(PendingWrite write, ref Hold hold)
     {
-        if (_faulted)
+        var cancelled = write.Token.IsCancellationRequested;
+
+        if (_lifecycle.Read().IsFaulted)
         {
-            DecideFailure(write, ReadEpochs.FaultedRefusal(), ref hold);
+            DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
 
             return;
         }
 
-        // A write whose token was cancelled while it waited ends here, before anything is prepared for
-        // it, whether or not the thread of the pool its cancellation went to has run.
-        if (write.Token.IsCancellationRequested)
+        if (cancelled)
         {
             DecideFailure(write, new OperationCanceledException(write.Token), ref hold);
 
@@ -1238,9 +1266,9 @@ internal sealed class WriteCoordinator
 
             _resolving = null;
 
-            if (_faulted)
+            if (_lifecycle.Read().IsFaulted)
             {
-                DecideFailure(write, ReadEpochs.FaultedRefusal(), ref hold);
+                DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
             }
             else if (cancelled is not null)
             {
@@ -1359,7 +1387,7 @@ internal sealed class WriteCoordinator
                 continue;
             }
 
-            if (_groupPending || _faulted)
+            if (_groupPending || _lifecycle.Read().IsFaulted)
             {
                 break;
             }
@@ -1547,7 +1575,7 @@ internal sealed class WriteCoordinator
     // what it held.
     private void FaultGroup(ulong firstSequence, int published, Exception failure, ref Hold hold)
     {
-        _faulted = true;
+        _lifecycle.TryFault();
         _groupPending = false;
         hold.Faulted = true;
 
@@ -1566,13 +1594,13 @@ internal sealed class WriteCoordinator
         while (_prepared.TakeFirst() is { } prepared)
         {
             _changes.Release(prepared.Prepared!.Changes);
-            DecideFailure(prepared, ReadEpochs.FaultedRefusal(), ref hold);
+            DecideFailure(prepared, InstanceLifecycle.FaultedRefusal(), ref hold);
         }
 
         if (_resolving is { State: PendingWriteStateEnum.Resolving } resolving)
         {
             _resolving = null;
-            DecideFailure(resolving, ReadEpochs.FaultedRefusal(), ref hold);
+            DecideFailure(resolving, InstanceLifecycle.FaultedRefusal(), ref hold);
         }
 
         for (var waiter = _oldestWaiter; waiter is not null;)
@@ -1581,7 +1609,7 @@ internal sealed class WriteCoordinator
 
             if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
             {
-                DecideFailure(waiter, ReadEpochs.FaultedRefusal(), ref hold);
+                DecideFailure(waiter, InstanceLifecycle.FaultedRefusal(), ref hold);
             }
 
             waiter = newer;
@@ -1641,7 +1669,7 @@ internal sealed class WriteCoordinator
 
         // The end of the oldest write that waited makes the next one the oldest: when it waits in step 1
         // of its resolution, it is resolved now (docs/design/write-path.md, "The refusal").
-        if (RemoveWaiter(write) is { State: PendingWriteStateEnum.WaitingForEarlier } oldest && !_faulted)
+        if (RemoveWaiter(write) is { State: PendingWriteStateEnum.WaitingForEarlier } oldest && !_lifecycle.Read().IsFaulted)
         {
             BecomeResolved(oldest, ref hold);
         }
@@ -1663,8 +1691,9 @@ internal sealed class WriteCoordinator
         AdvanceChain(write, ref hold);
     }
 
-    // After the lock: what the hold decided. The database faults first, so that the reads give up; the
-    // waits for a position are woken after a publication; every other write that ended gets its
+    // After the lock: what the hold decided. The rest of a fault runs first, whose mark the hold set (the
+    // switch of the tests and the wake of the waits for a position, EngineDatabase.Fault); the waits for a
+    // position are woken after a publication; every other write that ended gets its
     // outcome; a resolution that goes on to step 3 goes to the thread pool; the switch of the tests runs
     // for a write that begins to wait in its resolution.
     private void CarryOutDecisions(ref Hold hold)
@@ -1733,7 +1762,7 @@ internal sealed class WriteCoordinator
             write.Succeed(write.Outcome);
         }
 
-        _barrier.Exit();
+        write.LeaveBarrier();
     }
 
     // The switch of the tests, at the first wait of the resolution of a write, outside every lock

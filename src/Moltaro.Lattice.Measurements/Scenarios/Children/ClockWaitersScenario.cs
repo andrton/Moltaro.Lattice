@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
@@ -100,7 +101,9 @@ internal static class ClockWaitersScenario
     // Part 1 (see the class).
     private static string ClockAlone(int waiters, bool spread)
     {
-        var clock = new PositionClock(history: 1, owner: new object());
+        var lifecycle = new InstanceLifecycle(new object());
+        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
+        var clock = new PositionClock(history: 1, lifecycle);
         var waits = new Task[waiters];
 
         for (var index = 0; index < waiters; index++)
@@ -161,7 +164,8 @@ internal static class ClockWaitersScenario
         processor = Process.GetCurrentProcess().TotalProcessorTime - processor;
         allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
 
-        clock.Close();
+        lifecycle.TryClose();
+        clock.WakeAll();
 
         foreach (var wait in waits)
         {

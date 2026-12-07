@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
@@ -18,8 +19,10 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // by the sender, whichever comes first (a compare-and-exchange decides); from Taken to Sent by the sender,
 // once the socket has accepted the last frame; from Queued or Taken to Ended when the connection ends
 // before that. The outcome is set once: by the reply, which the receiver of the follower hands over, or by
-// the end of the connection or the cancellation, whichever comes first; the others find it set. Its
-// continuations run on the thread pool, never on a thread of the engine.
+// the end of the connection or the cancellation, whichever comes first; the others find it set. A call
+// still queued is decided by whichever reaches it first, its withdrawal or the end of its queue, and that
+// one reads the token and the state of the child and ranks them (EndQueued). Its continuations run on the
+// thread pool, never on a thread of the engine.
 internal sealed class ForwardedCall
 {
     private readonly TaskCompletionSource<ForwardedReply> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -30,24 +33,29 @@ internal sealed class ForwardedCall
 
     private CancellationTokenRegistration _registration;
 
+    // The lifecycle of the child, which a call still queued is decided by (EndQueued).
+    private readonly InstanceLifecycle _lifecycle;
+
     // The entity type of one write; null for a batch.
     private readonly LatticeEntityType? _entityType;
 
     // The entity types of the members of a batch, in their order; null for one write.
     private readonly LatticeEntityType[]? _memberTypes;
 
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType entityType, UpdateReplies? updates = null)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType entityType, InstanceLifecycle lifecycle, UpdateReplies? updates = null)
     {
         Request = request;
         _entityType = entityType;
+        _lifecycle = lifecycle;
         Updates = updates;
     }
 
     // The call of a write batch, with the entity types of its members, in their order.
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType[] memberTypes, UpdateReplies? updates = null)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType[] memberTypes, InstanceLifecycle lifecycle, UpdateReplies? updates = null)
     {
         Request = request;
         _memberTypes = memberTypes;
+        _lifecycle = lifecycle;
         Updates = updates;
     }
 
@@ -93,6 +101,20 @@ internal sealed class ForwardedCall
 
     // For the sender: the socket has accepted the last frame of the request.
     public void MarkSent() => Volatile.Write(ref _state, (int)ForwardedCallStateEnum.Sent);
+
+    // For the sender, once the connection has ended: a call still queued, unless its token withdrew it
+    // first, ends as EndQueued decides.
+    public void EndIfQueued()
+    {
+        if (Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Ended, (int)ForwardedCallStateEnum.Queued) != (int)ForwardedCallStateEnum.Queued)
+        {
+            return;
+        }
+
+        // Unregister does not wait for a callback in progress, which finds the call ended and does nothing.
+        _registration.Unregister();
+        EndQueued();
+    }
 
     // The connection ended before the request was sent whole: the master did not execute it. False when
     // the call was withdrawn, sent whole or ended before.
@@ -160,7 +182,38 @@ internal sealed class ForwardedCall
     {
         if (Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Withdrawn, (int)ForwardedCallStateEnum.Queued) == (int)ForwardedCallStateEnum.Queued)
         {
-            _outcome.TrySetCanceled(_token);
+            EndQueued();
         }
     }
+
+    // The decision of a call still queued, by whichever reached it first (docs/design/milestone-1-engine-contract.md,
+    // "The lifecycle of an instance"): the token, then the state of the child, read in that order and
+    // ranked Closed, then Faulted, each Unavailable, not executed, over cancelled over the end of the
+    // connection, the loss of the master among its causes, Unavailable, not executed.
+    private void EndQueued()
+    {
+        var cancelled = _token.IsCancellationRequested;
+        var state = _lifecycle.Read();
+
+        if (state.IsClosed)
+        {
+            Fail(new LatticeException(LatticeErrorEnum.Unavailable, "This child was closed before it had sent the write to its master: the write was not executed."));
+        }
+        else if (state.IsFaulted)
+        {
+            Fail(new LatticeException(LatticeErrorEnum.Unavailable, "This child is Faulted: it did not send the write to its master, and the write was not executed."));
+        }
+        else if (cancelled)
+        {
+            _outcome.TrySetCanceled(_token);
+        }
+        else
+        {
+            Fail(NotExecuted());
+        }
+    }
+
+    // The end of the connection before the child had sent the whole write.
+    public static LatticeException NotExecuted() =>
+        new(LatticeErrorEnum.Unavailable, "The connection of this child to its master ended before the child had sent the whole write: the write was not executed.");
 }

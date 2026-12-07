@@ -1,32 +1,42 @@
-using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Lifecycle;
 
 namespace Moltaro.Lattice.Engine.Positions;
 
-// Tracks the history and coherently published position of one open database. The sequence is on
-// its own cache lines and anyone can read it. A wait that finds its position already published
-// checks its history and lifecycle without registering, taking a lock or sampling the time.
+// Tracks the history and coherently published position of one open database, and decides every wait
+// for a position. The sequence is on its own cache lines and anyone can read it. A wait that finds its
+// position already published decides at once, without registering, taking a lock or sampling the time.
 //
-// Pending waiters of one sequence share a target and its signal. Publish and registration take the
-// same gate. A registration either finds the sequence already published or is visible to the
-// publication that first reaches it. Publish moves reached targets out of the ordered pending set
-// and records when it reached them. A lagging notification does not change that time, and each
-// waiter compares it against its own budget (docs/decisions/session-consistency.md).
-//
+// The publication. Pending waiters of one sequence share a target and its signal.
+// - A registration writes its target and _lowest under the gate, makes a full fence and reads the
+//   sequence. If the sequence covers its target, the wait is reached at the time it read the sequence,
+//   and it leaves its target under the gate, wherever the publication has put it.
+// - Publish stores the sequence by an interlocked exchange, a full fence, and then reads _lowest. It
+//   takes the gate only when _lowest is at or below the sequence, so it takes no lock when no wait is
+//   registered; it then moves the reached targets out of the ordered pending set and records when it
+//   reached them. A lagging notification does not change that time, and each waiter compares it against
+//   its own budget (docs/decisions/session-consistency.md).
+// - A registration and a publication each write one place and then read the other's, behind a full
+//   fence, so at least one sees the other: the registration finds its sequence, or the publication
+//   finds its target.
 // The gate protects the targets, waiter counts and the list still waiting for notification. The
-// publishing thread takes it inside the lock of the writes. Nothing inside the gate takes the lock
-// of the writes. Wake detaches the list; no signal is completed by a thread holding either lock.
+// publishing thread takes it inside the lock of the writes; nothing inside the gate takes the lock of
+// the writes. Wake detaches the list; no signal is completed by a thread holding either lock.
 //
-// Close, fault and loss of the master also notify waiters. A wait reads loss before looking up
-// its position or reach time because the follower publishes what it applied before it marks the
-// loss. A timely publication wins over loss. The close and fault marks are read after the publication
-// evidence. The database already refuses new reads when Closed becomes visible, so a pending
-// wait can refuse at that state even when close has yet to notify waiters.
+// The outcome. The lifecycle of the instance decides, by the precedence of
+// docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance". The database calls WakeAll
+// after it sets a mark, outside every lock; a waiter registers under the gate and reads the word after
+// that, so a mark set before a wake reaches every waiter, through the wake or through its read. Each
+// decision reads its evidence first (the sequence, or the time of reach and the budget spent), then the
+// token, then the word. Lost ranks below reach: the follower publishes what it applied before it marks
+// the loss, so a decision that finds Lost and no reach looks at its evidence once more, and that look
+// is final.
 internal sealed class PositionClock
 {
     // On lines of its own (SequenceLine).
     private SequenceLine _sequence;
 
-    // The lowest pending target; ulong.MaxValue when none is pending.
+    // The lowest pending target; ulong.MaxValue when none is pending. Written under the gate, and read
+    // by Publish without it (see the class).
     private ulong _lowest = ulong.MaxValue;
 
     private readonly Lock _lock = new();
@@ -38,34 +48,16 @@ internal sealed class PositionClock
 
     private Target? _ready;
 
-    // The database's public close state decides pending waits. The clock's own mark is set when
-    // close notifies the waiters and also serves a standalone clock.
-    private readonly Func<bool>? _isDatabaseClosed;
-
-    private volatile bool _closed;
-
-    // Set when a child lost its master: a wait in progress, and every later one that is not complete at
-    // once, ends in SynchronizationTimeout.
-    private volatile bool _lost;
-
-    // The published fault mark of an instance; a standalone clock owns its own mark.
-    private readonly ReadEpochs? _epochs;
-
-    private volatile bool _faulted;
-
-    // The database, which a wait after the close names as disposed.
-    private readonly object _owner;
+    // The lifecycle of the instance, which every decision of a wait reads.
+    private readonly InstanceLifecycle _lifecycle;
 
     private readonly TimeProvider _time;
 
-    public PositionClock(ulong history, object owner, TimeProvider? time = null, ReadEpochs? epochs = null,
-        Func<bool>? isDatabaseClosed = null)
+    public PositionClock(ulong history, InstanceLifecycle lifecycle, TimeProvider? time = null)
     {
         History = history;
-        _owner = owner;
+        _lifecycle = lifecycle;
         _time = time ?? TimeProvider.System;
-        _epochs = epochs;
-        _isDatabaseClosed = isDatabaseClosed;
     }
 
     public ulong History { get; }
@@ -79,31 +71,38 @@ internal sealed class PositionClock
     // The position of a sequence of this history.
     public LatticePosition At(ulong sequence) => new(History, sequence);
 
-    // Also used for a confirmed forwarded write: only once new reads are refused may it
-    // return its result without this child having applied the write.
-    public bool IsClosed => _isDatabaseClosed?.Invoke() ?? _closed;
-
     // HistoryMismatch for a position of another history than this database's, which no wait can reach.
     public void CheckHistory(LatticePosition position)
     {
         if (position.History != History)
         {
-            throw new LatticeException(
-                LatticeErrorEnum.HistoryMismatch,
-                "The required position belongs to another database history than this database. Start a new session.");
+            throw OtherHistory();
         }
     }
 
+    // The refusal of a position of another history (CheckHistory), for a decision that ranks it against
+    // other conditions before it throws.
+    public static LatticeException OtherHistory() =>
+        new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database. Start a new session.");
+
     // Under the lock of the writes: publishes the coherent sequence and records first reach for the
-    // targets it covers. Wake notifies their waiters after the publishing thread leaves the lock.
+    // targets it covers, taking the gate only when a target may be covered (see the class). Wake notifies
+    // their waiters after the publishing thread leaves the lock.
     public void Publish(ulong sequence)
     {
+        // The exchange is a full fence: the read of _lowest after it sees every registration that read
+        // the sequence before this store (see the class).
+        Interlocked.Exchange(ref _sequence.Value, sequence);
+
+        if (Volatile.Read(ref _lowest) > sequence)
+        {
+            return;
+        }
+
         lock (_lock)
         {
-            var reachesTarget = _targets.Count > 0 && _lowest <= sequence;
-            Volatile.Write(ref _sequence.Value, sequence);
-
-            if (!reachesTarget)
+            // The waiters of the target that made _lowest may have left since it was read.
+            if (_targets.Count == 0 || _targets.Min > sequence)
             {
                 return;
             }
@@ -148,60 +147,61 @@ internal sealed class PositionClock
         Complete(reached);
     }
 
-    // After the database publishes Closed, refuse new clock waits and notify pending ones
-    // outside the state and write locks. A standalone clock publishes its close here.
-    public void Close()
+    // After the database set a mark of the lifecycle, outside every lock: completes every target, so
+    // that each waiter decides again with the mark (see the class). Only a mark wakes them all: a target
+    // taken here is no longer reached by a publication.
+    public void WakeAll()
     {
-        _closed = true;
-        WakeAll();
-    }
+        Target? taken;
 
-    // Ends every wait of a child that lost its master: no later position will arrive, so a wait in
-    // progress ends in SynchronizationTimeout at once, as does a later one that is not complete at once.
-    public void Lose()
-    {
-        _lost = true;
-        WakeAll();
-    }
-
-    // After the fault mark: notifies the waiters after a failed publication. They refuse the wait
-    // with Unavailable even if their target was reached before the fault.
-    public void Fault()
-    {
-        if (_epochs is null)
+        lock (_lock)
         {
-            _faulted = true;
+            taken = DetachReady();
+
+            while (_targets.Count > 0)
+            {
+                var target = Take(_targets.Min);
+                target.Next = taken;
+                taken = target;
+            }
+
+            UpdateLowest();
         }
 
-        WakeAll();
+        Complete(taken);
     }
 
     // Completes when the position is published: at once for a position up to the last published one.
-    // Refuses a position of another history with HistoryMismatch. Fails with SynchronizationTimeout
-    // when the position is not reached within the timeout, or at once on a child that lost its master,
-    // and is cancelled by the token; each ends only the wait.
+    // The decision at the call (see the class): cancelled, then Closed (ObjectDisposedException), then
+    // Faulted or not Ready (Unavailable), then a position of another history (HistoryMismatch), then
+    // reached, then the loss of the master (SynchronizationTimeout); otherwise the wait registers
+    // (WaitForLaterAsync). Each ends only the wait. Every outcome but the token's is thrown at the call.
     public ValueTask WaitAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        var sequence = Sequence;
+        var state = _lifecycle.Read();
+
         if (cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        ObjectDisposedException.ThrowIf(_closed, _owner);
+        state.ThrowIfNotReady();
         CheckHistory(position);
-
-        // Before the sequence: a reached position wins over the loss (see the class).
-        var lost = _lost;
-        var sequence = Sequence;
-        ThrowIfFaulted();
 
         if (position.Sequence <= sequence)
         {
             return ValueTask.CompletedTask;
         }
 
-        if (lost)
+        if (state.IsLost)
         {
+            // The follower publishes what it applied before it marks the loss: this look is final.
+            if (position.Sequence <= Sequence)
+            {
+                return ValueTask.CompletedTask;
+            }
+
             throw Lost(position);
         }
 
@@ -228,7 +228,8 @@ internal sealed class PositionClock
     }
 
     // Completes when the position the session depends on is published, with the session's timeout or
-    // the given one; at once for a session without a position, unless the token is cancelled.
+    // the given one. A session without a position needs no wait: cancelled, then the state of the
+    // instance, as at the call of a wait, and otherwise at once.
     public ValueTask WaitAsync(LatticeSession session, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (session.MinPosition is { } minPosition)
@@ -236,7 +237,16 @@ internal sealed class PositionClock
             return WaitAsync(minPosition, session.SynchronizationTimeout ?? timeout, cancellationToken);
         }
 
-        return cancellationToken.IsCancellationRequested ? ValueTask.FromCanceled(cancellationToken) : ValueTask.CompletedTask;
+        var state = _lifecycle.Read();
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+
+        state.ThrowIfNotReady();
+
+        return ValueTask.CompletedTask;
     }
 
     private static LatticeException Lost(LatticePosition position) =>
@@ -245,37 +255,66 @@ internal sealed class PositionClock
     private static LatticeException TimedOut(LatticePosition position, TimeSpan timeout) =>
         new(LatticeErrorEnum.SynchronizationTimeout, $"This node did not reach position {position} within {timeout}.");
 
-    private void ThrowIfFaulted()
-    {
-        if (_epochs?.IsFaulted ?? _faulted)
-        {
-            throw ReadEpochs.FaultedRefusal();
-        }
-    }
+    private static LatticeException ClosedWhileWaiting() =>
+        new(LatticeErrorEnum.Unavailable, "The database was closed while the operation was waiting for a position.");
 
-    private void ThrowIfWaitUnavailable()
-    {
-        if (IsClosed)
-        {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "The database was closed while the operation was waiting for a position.");
-        }
-
-        ThrowIfFaulted();
-    }
-
-    // A signal or timer can resume the wait before the token callback runs. Sample the token
-    // before checking the lifecycle so that cancellation requested after close cannot decide
-    // the outcome of a wait that was still pending at close.
-    private void ThrowIfWaitEnded(CancellationToken cancellationToken)
+    // The decision of a registered wait (see the class), from the evidence its caller read: the time of
+    // reach, null when the target was not reached, and the budget left. Then the token, then the word:
+    // Closed, then Faulted (Unavailable), then cancelled, then reached within the budget, then the loss of
+    // the master, then the budget spent (SynchronizationTimeout). True when the wait succeeded, false when
+    // it waits on; it throws every other outcome. A signal or a timer can resume the wait before the
+    // callback of the token runs, so the token is read here and not taken from how the wait resumed.
+    private bool Decide(LatticePosition position, TimeSpan timeout, long started, Target? target, long? reachedAt, TimeSpan remaining,
+        CancellationToken cancellationToken)
     {
         var cancelled = cancellationToken.IsCancellationRequested;
+        var state = _lifecycle.Read();
 
-        ThrowIfWaitUnavailable();
+        if (state.IsClosed)
+        {
+            throw ClosedWhileWaiting();
+        }
+
+        if (state.IsFaulted)
+        {
+            throw InstanceLifecycle.FaultedRefusal();
+        }
 
         if (cancelled)
         {
             throw new OperationCanceledException(cancellationToken);
         }
+
+        if (reachedAt is null && state.IsLost && target is not null)
+        {
+            // The follower publishes what it applied before it marks the loss: this look is final.
+            lock (_lock)
+            {
+                reachedAt = target.ReachedAt;
+            }
+        }
+
+        if (reachedAt is { } stamp)
+        {
+            if (ReachedInTime(started, stamp, timeout))
+            {
+                return true;
+            }
+
+            throw TimedOut(position, timeout);
+        }
+
+        if (state.IsLost)
+        {
+            throw Lost(position);
+        }
+
+        if (remaining <= TimeSpan.Zero)
+        {
+            throw TimedOut(position, timeout);
+        }
+
+        return false;
     }
 
     // Completes the signals of the targets taken, outside the lock.
@@ -294,14 +333,9 @@ internal sealed class PositionClock
 
         if (target is null)
         {
-            ThrowIfWaitEnded(cancellationToken);
-
-            // No target was registered when the publication passed this waiter. Only the time it
-            // observed the already published position can prove that its own budget was met.
-            if (!ReachedInTime(started, observedAt, timeout))
-            {
-                throw TimedOut(position, timeout);
-            }
+            // The sequence covered the target at its registration. Only the time it observed the
+            // published position can prove that its own budget was met.
+            Decide(position, timeout, started, target: null, observedAt, TimeSpan.Zero, cancellationToken);
 
             return;
         }
@@ -310,7 +344,6 @@ internal sealed class PositionClock
         {
             while (true)
             {
-                var lost = _lost;
                 long? reachedAt;
                 TimeSpan remaining;
 
@@ -321,45 +354,28 @@ internal sealed class PositionClock
                     remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
                 }
 
-                ThrowIfWaitEnded(cancellationToken);
-
-                if (reachedAt is { } stamp)
+                if (Decide(position, timeout, started, target, reachedAt, remaining, cancellationToken))
                 {
-                    if (ReachedInTime(started, stamp, timeout))
-                    {
-                        return;
-                    }
-
-                    throw TimedOut(position, timeout);
-                }
-
-                if (lost)
-                {
-                    throw Lost(position);
-                }
-
-                if (remaining <= TimeSpan.Zero)
-                {
-                    throw TimedOut(position, timeout);
+                    return;
                 }
 
                 // Task.WaitAsync truncates the delay to milliseconds. Round up for delivery only;
                 // the monotonic budget still decides which publications satisfy the wait.
                 var timerDelay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+
                 try
                 {
                     await target.Signal.Task.WaitAsync(timerDelay, _time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
-                    // The signal can still be pending after a coherent publication. Recheck its
-                    // reach time, the lifecycle and the token even when timer delivery won.
+                    // The signal can still be pending after a coherent publication: the next round
+                    // decides even when timer delivery won.
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    // A close or fault mark can already be visible while its notification is pending.
-                    ThrowIfWaitUnavailable();
-                    throw;
+                    // A mark can be in the lifecycle while its wake is still pending, and it outranks the
+                    // token: the next round decides.
                 }
             }
         }
@@ -374,31 +390,43 @@ internal sealed class PositionClock
     private bool ReachedInTime(long started, long stamp, TimeSpan timeout) =>
         (Int128)(stamp - started) * TimeSpan.TicksPerSecond <= (Int128)timeout.Ticks * _time.TimestampFrequency;
 
-    // Returns the registered target, or samples time after finding that the position is published.
+    // The registration (see the class): returns the registered target, or null with the time it observed
+    // the sequence when the sequence covers the target, which it then leaves.
     private Target? Enter(ulong sequence, out long observedAt)
     {
+        Target? target;
+
         lock (_lock)
         {
-            if (sequence <= Sequence)
-            {
-                observedAt = _time.GetTimestamp();
-                return null;
-            }
-
-            observedAt = default;
-
-            if (!_byTarget.TryGetValue(sequence, out var target))
+            if (!_byTarget.TryGetValue(sequence, out target))
             {
                 target = new Target(sequence);
                 _byTarget.Add(sequence, target);
                 _targets.Add(sequence);
-                _lowest = Math.Min(_lowest, sequence);
+
+                if (sequence < _lowest)
+                {
+                    Volatile.Write(ref _lowest, sequence);
+                }
             }
 
             target.Waiters++;
-
-            return target;
         }
+
+        // The write of _lowest before the read of the sequence (see the class).
+        Interlocked.MemoryBarrier();
+
+        if (sequence <= Sequence)
+        {
+            observedAt = _time.GetTimestamp();
+            Leave(target);
+
+            return null;
+        }
+
+        observedAt = default;
+
+        return target;
     }
 
     // The last waiter removes its target from the pending set or from the ready list. A detached
@@ -477,30 +505,9 @@ internal sealed class PositionClock
         target.Previous = null;
     }
 
-    // Under the gate: a publication can test for reached targets without traversing the set.
-    private void UpdateLowest() => _lowest = _targets.Count > 0 ? _targets.Min : ulong.MaxValue;
-
-    // Completes every target, for a close, a fault and the loss of the master.
-    private void WakeAll()
-    {
-        Target? taken;
-
-        lock (_lock)
-        {
-            taken = DetachReady();
-
-            while (_targets.Count > 0)
-            {
-                var target = Take(_targets.Min);
-                target.Next = taken;
-                taken = target;
-            }
-
-            UpdateLowest();
-        }
-
-        Complete(taken);
-    }
+    // Under the gate: a publication can test for reached targets without the gate and without traversing
+    // the set (Publish).
+    private void UpdateLowest() => Volatile.Write(ref _lowest, _targets.Count > 0 ? _targets.Min : ulong.MaxValue);
 
     // One target and the signal its waiters share. The gate protects its mutable fields while linked
     // to the clock. After detach, the thread notifying the chain owns Next.

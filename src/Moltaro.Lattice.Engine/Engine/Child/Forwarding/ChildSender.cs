@@ -25,8 +25,9 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 //
 // The end. The sender ends when the connection ends, whatever ended it: a send that failed, which ends the
 // following as well, or the end of the following, which cancels its waits and ends the connection under
-// a send that waits. Then the request it was sending, unless the socket accepted its last frame, and every
-// request still queued end in Unavailable: not executed; and nothing more is queued.
+// a send that waits. Then the request it was sending, unless the socket accepted its last frame, ends in
+// Unavailable: not executed, whatever its token; every request still queued ends as its call decides
+// (ForwardedCall.EndIfQueued), not executed or with its token; and nothing more is queued.
 //
 // The waits, and how each ends: for something to send, until a call or the follower wakes it, or the
 // connection ends; a send, until the master has taken the bytes, which it does as long as it serves the
@@ -132,7 +133,7 @@ internal sealed class ChildSender
             if (sending is not null && sending.TryEnd())
             {
                 _pending.TryRemove(sending);
-                sending.Fail(NotExecuted());
+                sending.Fail(ForwardedCall.NotExecuted());
             }
 
             ForwardedCall[] queued;
@@ -146,16 +147,10 @@ internal sealed class ChildSender
 
             foreach (var call in queued)
             {
-                if (call.TryEnd())
-                {
-                    call.Fail(NotExecuted());
-                }
+                call.EndIfQueued();
             }
         }
     }
-
-    private static LatticeException NotExecuted() =>
-        new(LatticeErrorEnum.Unavailable, "The connection of this child to its master ended before the child had sent the whole write: the write was not executed.");
 
     // Sends the request of the call a frame at a time, each after the newest applied sequence (see the
     // class).

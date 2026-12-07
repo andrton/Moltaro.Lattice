@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
@@ -114,20 +113,20 @@ public sealed class ChildWritePrecedenceTests
     }
 
     [Theory]
-    [InlineData(true, Skip = InstanceLifecycle.NotBuilt)]
+    [InlineData(true)]
     [InlineData(false)]
     public Task A_queued_write_ends_in_Unavailable_when_the_child_closes_whether_its_token_or_the_close_reaches_it_first(bool withdrawnFirst) =>
         ExpectQueuedWriteAsync(EndEnum.Closed, withdrawnFirst, expectsItsToken: false);
 
     [Theory]
-    [InlineData(true, Skip = InstanceLifecycle.NotBuilt)]
+    [InlineData(true)]
     [InlineData(false)]
     public Task A_queued_write_ends_in_Unavailable_when_the_child_faults_whether_its_token_or_the_fault_reaches_it_first(bool withdrawnFirst) =>
         ExpectQueuedWriteAsync(EndEnum.Faulted, withdrawnFirst, expectsItsToken: false);
 
     [Theory]
     [InlineData(true)]
-    [InlineData(false, Skip = InstanceLifecycle.NotBuilt)]
+    [InlineData(false)]
     public Task A_queued_write_ends_with_its_token_when_the_child_loses_its_master_whether_its_token_or_the_loss_reaches_it_first(bool withdrawnFirst) =>
         ExpectQueuedWriteAsync(EndEnum.Lost, withdrawnFirst, expectsItsToken: true);
 
@@ -206,7 +205,7 @@ public sealed class ChildWritePrecedenceTests
         }
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task An_answered_write_the_child_applies_after_Closed_ends_in_SynchronizationTimeout_with_its_committed_position()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

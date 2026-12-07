@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -47,7 +48,7 @@ internal sealed class FullEpochTable : IDisposable
     // the number of the state it found, or null for absence.
     public static async Task<FullEpochTable> StartAsync(EngineDatabase database, Func<int, long?> read)
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
         var table = new FullEpochTable(database, read);
 
         try

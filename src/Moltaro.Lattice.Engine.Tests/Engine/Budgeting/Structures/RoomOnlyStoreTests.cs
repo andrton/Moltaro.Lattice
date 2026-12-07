@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
@@ -71,7 +72,7 @@ public sealed class RoomOnlyStoreTests
 
     // The retirement of the arena, which frees into its budget; no read is ever inside.
     private static RetiredMemory RetiredOf(Arena arena) =>
-        new(new ReadEpochs(new object()), arena, new RootTable(new MemoryBudget(), pageLimit: null));
+        new(new ReadEpochs(ReadyLifecycle.Of(new object())), arena, new RootTable(new MemoryBudget(), pageLimit: null));
 
     // Reserves all of the budget but the bytes of the smallest store.
     private static void LeaveRoomForTheStoreAlone(MemoryBudget budget) =>

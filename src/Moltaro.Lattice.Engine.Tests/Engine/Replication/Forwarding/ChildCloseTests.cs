@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -30,7 +29,7 @@ public sealed class ChildCloseTests
 {
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task Write_whose_reply_has_arrived_ends_in_SynchronizationTimeout_with_its_committed_position_when_the_child_closes_before_applying_it()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);

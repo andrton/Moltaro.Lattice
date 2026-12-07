@@ -3,6 +3,7 @@ using System.Threading.Tasks.Sources;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Protection;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -23,7 +24,10 @@ namespace Moltaro.Lattice.Engine.Writes;
 //
 // Who touches what. The inputs are set by Begin and not changed until the write has its outcome; then
 // the thread that gives the outcome lets go of them and of the prepared state, after the lock, when
-// nothing reads them any more (LetGoOfInputs).
+// nothing reads them any more (LetGoOfInputs). The scope of the write in the barrier of the close is
+// taken over under the lock once another thread may give the outcome (HoldScope), and the thread that
+// gives it leaves the barrier with it, last (LeaveBarrier); a write that ends in the hold of its call
+// never holds it, since its call keeps it and its record serves the next write at once.
 // Every other field is written and read under the lock of the writes, except Outcome and Failure,
 // which the thread that decides the outcome writes under the lock and reads after it, and the
 // completion, which is set once for each write, outside every lock; its continuations run on the
@@ -48,6 +52,10 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     private uint _hash;
 
     private bool _hashed;
+
+    // The scope of the write in the barrier of the close, once it waits (HoldScope); default before that
+    // and once it has left the barrier (LeaveBarrier).
+    private CloseBarrier.Scope _scope;
 
     public PendingWrite(WriteCoordinator coordinator)
     {
@@ -274,6 +282,25 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         State = default;
         Failure = null;
         _hashed = false;
+    }
+
+    // Under the lock of the writes, before another thread can give the write its outcome: takes over the
+    // scope its call entered the barrier of the close with, and clears it there, so that only this record
+    // leaves the barrier for the write (LeaveBarrier).
+    public void HoldScope(ref CloseBarrier.Scope scope)
+    {
+        _scope = scope;
+        scope = default;
+    }
+
+    // After the outcome is given, on the thread that gave it: the write leaves the barrier of the close,
+    // and the scope is cleared, so that it is left once.
+    public void LeaveBarrier()
+    {
+        var scope = _scope;
+
+        _scope = default;
+        scope.Dispose();
     }
 
     public void Succeed(LatticeWriteResult result) => _completion.SetResult(result);

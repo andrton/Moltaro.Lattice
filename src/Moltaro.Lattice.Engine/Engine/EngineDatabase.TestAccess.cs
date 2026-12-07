@@ -339,9 +339,8 @@ internal sealed partial class EngineDatabase
     {
         ThrowIfNotReady();
         checkDeclaration?.Invoke();
-        _barrier.Enter();
 
-        try
+        using (_barrier.Enter())
         {
             var parts = Part(_parts);
 
@@ -349,10 +348,6 @@ internal sealed partial class EngineDatabase
             {
                 return action(parts);
             }
-        }
-        finally
-        {
-            _barrier.Exit();
         }
     }
 

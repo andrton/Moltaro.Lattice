@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -23,7 +24,7 @@ public sealed class FullEpochTableTests
     [Fact]
     public async Task Reads_beyond_the_slots_of_the_epoch_table_wait_for_a_slot_and_every_read_is_served()
     {
-        var slots = new ReadEpochs(new object()).SlotCount;
+        var slots = new ReadEpochs(ReadyLifecycle.Of(new object())).SlotCount;
         var database = await StampSchema.OpenAsync();
 
         try

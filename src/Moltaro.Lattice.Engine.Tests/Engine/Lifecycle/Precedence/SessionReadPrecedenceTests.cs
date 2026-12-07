@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -28,7 +27,7 @@ public sealed class SessionReadPrecedenceTests
         Assert.Equal(cancellation.Token, cancelled.CancellationToken);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task A_read_with_a_session_of_another_history_reports_Unavailable_on_a_faulted_instance()
     {
         await using var master = await PieceSchema.OpenAsync();

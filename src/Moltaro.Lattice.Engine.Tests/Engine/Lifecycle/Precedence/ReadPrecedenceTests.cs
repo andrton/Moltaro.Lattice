@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.TestSupport.Positions;
@@ -63,7 +62,7 @@ public sealed class ReadPrecedenceTests
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => commit.WaitAsync(Bound))).Error);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public async Task A_read_waiting_for_a_publication_reports_Unavailable_when_the_publication_fails_and_the_instance_then_closes()
     {
         await using var nodes = await BatchNodes.OpenAsync("master");

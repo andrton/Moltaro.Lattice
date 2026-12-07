@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 
@@ -20,7 +21,7 @@ public sealed class PositionClockTests
     [Fact]
     public void Wait_for_a_published_position_completes_at_once()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         clock.Publish(3);
 
         for (var sequence = 0UL; sequence <= 3; sequence++)
@@ -32,7 +33,7 @@ public sealed class PositionClockTests
     [Fact]
     public async Task Wait_for_a_later_position_completes_when_a_write_publishes_it()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         var wait = clock.WaitAsync(clock.At(2), Long, CancellationToken.None).AsTask();
 
         // The first publication does not reach the position; the wait goes on until the second.
@@ -47,7 +48,7 @@ public sealed class PositionClockTests
     [Fact]
     public async Task Wait_for_a_position_that_no_write_publishes_in_time_fails_with_SynchronizationTimeout()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         clock.Publish(1);
 
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await clock.WaitAsync(clock.At(2), TimeSpan.FromMilliseconds(20), CancellationToken.None));
@@ -58,7 +59,7 @@ public sealed class PositionClockTests
     [Fact]
     public async Task Cancellation_ends_the_wait_and_nothing_else()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         using var cancellation = new CancellationTokenSource();
         var wait = clock.WaitAsync(clock.At(1), Long, cancellation.Token).AsTask();
 
@@ -71,10 +72,12 @@ public sealed class PositionClockTests
     [Fact]
     public async Task Close_ends_a_wait_with_Unavailable_and_a_later_wait_is_ObjectDisposedException()
     {
-        var clock = new PositionClock(History, this);
+        var lifecycle = ReadyLifecycle.Of(this);
+        var clock = new PositionClock(History, lifecycle);
         var wait = clock.WaitAsync(clock.At(1), Long, CancellationToken.None).AsTask();
 
-        clock.Close();
+        lifecycle.TryClose();
+        clock.WakeAll();
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => wait);
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
@@ -84,8 +87,8 @@ public sealed class PositionClockTests
     [Fact]
     public async Task Position_of_another_history_is_HistoryMismatch()
     {
-        var clock = new PositionClock(History, this);
-        var other = new PositionClock(History + 1, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
+        var other = new PositionClock(History + 1, ReadyLifecycle.Of(this));
 
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await clock.WaitAsync(other.At(0), Long, CancellationToken.None));
 
@@ -101,8 +104,8 @@ public sealed class PositionClockTests
     [Fact]
     public void Binding_refuses_a_session_another_history_bound_binds_an_empty_one_and_leaves_one_of_its_history_as_it_is()
     {
-        var clock = new PositionClock(History, this);
-        var other = new PositionClock(History + 1, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
+        var other = new PositionClock(History + 1, ReadyLifecycle.Of(this));
         clock.Publish(3);
         other.Publish(5);
 

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 // the master is no public state and refuses no read.
 public sealed class InstanceLifecycleTests
 {
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void A_new_lifecycle_is_Created_and_its_state_follows_the_phases_it_enters()
     {
         var lifecycle = new InstanceLifecycle(this);
@@ -30,7 +30,7 @@ public sealed class InstanceLifecycleTests
         }
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void Only_the_first_close_and_the_first_fault_report_that_they_set_their_mark()
     {
         var lifecycle = new InstanceLifecycle(this);
@@ -47,7 +47,7 @@ public sealed class InstanceLifecycleTests
         Assert.True(state.IsClosed);
     }
 
-    [Theory(Skip = InstanceLifecycle.NotBuilt)]
+    [Theory]
     [InlineData(LatticeDatabaseStateEnum.Loading, true, false, LatticeDatabaseStateEnum.Faulted)]
     [InlineData(LatticeDatabaseStateEnum.Ready, true, false, LatticeDatabaseStateEnum.Faulted)]
     [InlineData(LatticeDatabaseStateEnum.Ready, true, true, LatticeDatabaseStateEnum.Closed)]
@@ -72,7 +72,7 @@ public sealed class InstanceLifecycleTests
         Assert.Equal(phase, lifecycle.Read().Phase);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void A_phase_entered_after_the_end_marks_keeps_them()
     {
         var lifecycle = new InstanceLifecycle(this);
@@ -90,7 +90,7 @@ public sealed class InstanceLifecycleTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, state.State);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void The_loss_of_the_master_is_no_public_state_and_refuses_no_read()
     {
         var lifecycle = new InstanceLifecycle(this);
@@ -106,7 +106,7 @@ public sealed class InstanceLifecycleTests
         state.ThrowForRead();
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void A_read_is_refused_with_Unavailable_after_a_fault_and_with_ObjectDisposedException_once_closed()
     {
         var lifecycle = new InstanceLifecycle(this);
@@ -123,7 +123,7 @@ public sealed class InstanceLifecycleTests
         Assert.Throws<ObjectDisposedException>(closed.ThrowForRead);
     }
 
-    [Fact(Skip = InstanceLifecycle.NotBuilt)]
+    [Fact]
     public void A_state_read_once_keeps_what_it_read_when_a_mark_is_set_after_it()
     {
         var lifecycle = new InstanceLifecycle(this);
