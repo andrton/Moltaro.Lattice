@@ -1290,7 +1290,7 @@ generated on create/explicit restore and preserved on ordinary reopen. Revision,
 position, schema version and operation token remain different types.
 
 Migration is explicit and eager. Pause all writes, also those to unaffected types,
-drain the writer/applier to a fixed base position and make affected types unavailable;
+drain the publishing thread to a fixed base position and make affected types unavailable;
 on the master, reads of unaffected types may continue. The owner confirmed this scope on
 14 November 2026: it fills what Q03 left open, and a migration is planned as a stop of
 writes for the whole database. Migration exists for a Durable master only, by the same

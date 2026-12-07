@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Moltaro.Lattice.Storage.Ordered;
 
 // Writes one node of an ordered index into the payload of a prepared block that no reader can reach
-// yet, as IndexLayout lays it out: for the writer, under the lock of the writes, which takes the block
+// yet, as IndexLayout lays it out. Under the lock of the writes: the publishing thread takes the block
 // from the nodes it reserved before the commit (Engine.Indexes.OrderedTree) and publishes it once it is
 // written. The writer knows the count when it starts: a node is always the copy of a node with one
 // entry more or less, or one part of a split or a merge, so the offsets and the entries are written in
