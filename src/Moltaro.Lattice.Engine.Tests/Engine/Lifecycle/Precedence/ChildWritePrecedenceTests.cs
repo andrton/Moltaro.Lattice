@@ -3,6 +3,8 @@ using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -15,11 +17,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
 //   end Unavailable, not executed. Whichever reaches the write first, its withdrawal by the token or the end
 //   of its queue, reads the state of the child and the token, so the order of the two does not decide.
-// - Taken by the sender: the token is no condition; the end of the connection decides.
-// - Answered by the master: success only if the child has applied the write within its budget and still
-//   serves at the decision, otherwise SynchronizationTimeout with the committed position.
+// - Taken by the sender: the token is no condition; the end of the connection decides. Not sent whole,
+//   Unavailable; sent whole and not answered, IndeterminateOutcome; after the frame Closed of the master,
+//   Unavailable, not executed.
+// - Answered by the master: a refusal stays as it is. A committed write succeeds only if the child has
+//   applied it within its budget and still serves at the decision, otherwise SynchronizationTimeout with
+//   the committed position.
 // A link holds what the child sends once a write of 32 MiB has begun (HeldChildLink), so that the sender is
-// in the middle of it and a second write stays queued. The close, the fault and the loss of the master are
+// in the middle of it and a second write stays queued; or once a small write is sent whole, so that the
+// master never has it. The persistence step of the master holds a write it has received whole
+// (HeldPersistence), so that it has no reply, or so that a second insert of the same key waits behind it
+// and is refused once the storage lets the first go. The close, the fault and the loss of the master are
 // each held where the child has marked them and has not yet ended its queue (EngineTestInputs:
 // AfterCloseStatePublication, BeforeFaultNotification, AfterMasterLost). The token's own callback waits
 // behind one of the test (HeldCancellation) when the end has to reach the write first.
@@ -140,6 +148,63 @@ public sealed class ChildWritePrecedenceTests
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
     }
 
+    [Fact]
+    public async Task A_write_sent_whole_and_not_answered_whose_token_is_cancelled_reports_IndeterminateOutcome_when_the_child_closes()
+    {
+        var storage = new HeldPersistence(holding: false);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Persistence = storage });
+
+        try
+        {
+            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+            using var cancellation = new CancellationTokenSource();
+
+            storage.Hold();
+            var sent = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), cancellation.Token).AsTask();
+            await storage.NextAsync();
+            await cancellation.CancelAsync();
+            Assert.False(sent.IsCompleted);
+
+            await child.CloseAsync().AsTask().WaitAsync(Bound);
+
+            var unknown = await Assert.ThrowsAsync<LatticeException>(() => sent.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+    }
+
+    [Fact]
+    public async Task A_write_sent_whole_whose_token_is_cancelled_reports_Unavailable_when_the_frame_Closed_of_its_master_arrives()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        using var cancellation = new CancellationTokenSource();
+        await link.HoldOnceAcknowledgedAsync();
+
+        var sent = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), cancellation.Token).AsTask();
+        await Eventually.HoldsAsync(
+            () => link.FromChild.Any(frame => frame.Kind == FrameKindEnum.WriteRequest && frame.EndsABody),
+            "The child did not send the whole write.");
+        await cancellation.CancelAsync();
+        Assert.False(sent.IsCompleted);
+        var closing = OwnThread.Run(() => master.CloseAsync().AsTask()).Unwrap();
+
+        try
+        {
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => sent.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        }
+        finally
+        {
+            link.Release();
+            await closing.WaitAsync(Bound);
+        }
+    }
+
     [Fact(Skip = LifecycleNotBuilt.Reason)]
     public async Task An_answered_write_the_child_applies_after_Closed_ends_in_SynchronizationTimeout_with_its_committed_position()
     {
@@ -180,6 +245,57 @@ public sealed class ChildWritePrecedenceTests
             publication.Release();
             notification.Release();
             await closing.WaitAsync(Bound);
+        }
+    }
+
+    // Only Closed is stated against a refusal. The follower, the one task that receives the replies of a
+    // child, is also the one that marks its fault and its loss of the master, and it stops following when
+    // it does; a master sends its replies before its frame Closed.
+    [Fact]
+    public async Task A_refusal_of_the_master_that_arrives_after_the_child_closed_reaches_its_caller_as_it_is()
+    {
+        var storage = new HeldPersistence(holding: false);
+        using var notification = new HeldEngineCallback();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Persistence = storage });
+
+        try
+        {
+            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+            {
+                AfterCloseStatePublication = notification.Hold,
+            });
+            var pieces = child.Set<PieceSchema.Piece>();
+
+            storage.Hold();
+            var first = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+            await storage.NextAsync();
+            var second = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+            await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == 2, "The master did not admit the second insert behind the first.");
+            var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+
+            try
+            {
+                await notification.ReachedAsync(closing);
+                Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+                Assert.False(second.IsCompleted);
+
+                storage.ReleaseAll();
+
+                var refused = await Assert.ThrowsAsync<LatticeException>(() => second.WaitAsync(Bound));
+                Assert.Equal(LatticeErrorEnum.DuplicateKey, refused.Error);
+                Assert.False(notification.HasContinued);
+            }
+            finally
+            {
+                storage.ReleaseAll();
+                notification.Release();
+                await closing.WaitAsync(Bound);
+                await Record.ExceptionAsync(() => first.WaitAsync(Bound));
+            }
+        }
+        finally
+        {
+            storage.ReleaseAll();
         }
     }
 
