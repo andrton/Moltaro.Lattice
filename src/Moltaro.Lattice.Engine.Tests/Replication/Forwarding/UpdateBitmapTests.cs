@@ -11,6 +11,13 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 // submitted. It is checked before it permits success (decisions/mutation-commands.md).
 public sealed class UpdateBitmapTests
 {
+    // The large bitmap needs Protocol.MaxDataPayload * 8 + 1 commands, about 524,000, the fewest that take
+    // more than one reply frame, and the master decodes and executes them all before it replies. Its
+    // commit takes 0.65 s at rest; in a suite run beside three others, the process paused by the garbage
+    // collector most of the time, it took 45 s, and once more than the minute of TestWait.Bound. A commit
+    // that hangs still fails the test.
+    private static readonly TimeSpan LargeCommitBound = TimeSpan.FromMinutes(3);
+
     [Fact]
     public async Task A_large_bitmap_uses_multiple_reply_frames_and_keeps_every_bit_in_request_order()
     {
@@ -28,7 +35,7 @@ public sealed class UpdateBitmapTests
         }
 
         commands[^1] = update.SetAdd("Tags", "last");
-        var result = await update.CommitAsync().AsTask().WaitAsync(Bound);
+        var result = await update.CommitAsync().AsTask().WaitAsync(LargeCommitBound);
         Assert.True(result.Changed);
         Assert.True(commands[0].Changed);
         Assert.True(commands[^1].Changed);
