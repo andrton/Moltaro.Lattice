@@ -1289,14 +1289,14 @@ database identity separately and bind it in connection/open context. History is
 generated on create/explicit restore and preserved on ordinary reopen. Revision,
 position, schema version and operation token remain different types.
 
-Migration is explicit and eager. Pause all writes, also those to unaffected types,
-drain the publishing thread to a fixed base position and make affected types unavailable;
-on the master, reads of unaffected types may continue. The owner confirmed this scope on
-14 November 2026: it fills what Q03 left open, and a migration is planned as a stop of
-writes for the whole database. Migration exists for a Durable master only, by the same
-decision: a MemoryOnly master has no saved roots to convert and loses its data whenever
-it closes, so its schema is changed by opening it with the new one, and a migration call
-on it is refused.
+Migration is explicit and eager. Pause all writes, also those to unaffected types, let the
+publishing thread drain the writes to a fixed base position and make affected types
+unavailable; on the master, reads of unaffected types may continue. The owner confirmed
+this scope on 14 November 2026: it fills what Q03 left open, and a migration is planned as
+a stop of writes for the whole database. Migration exists for a Durable master only, by
+the same decision: a MemoryOnly master has no saved roots to convert and loses its data
+whenever it closes, so its schema is changed by opening it with the new one, and a
+migration call on it is refused.
 Persist a migration manifest with source/target catalog, affected types and progress.
 Convert affected saved roots in bounded batches into a shadow **disk** generation;
 do not maintain a second native arena. Source data is untouched until activation.

@@ -132,10 +132,10 @@ publication. Large strings and collections use bounded chunks, with small payloa
 contiguous. The default arena keeps one completely empty segment for reuse. Excess
 segments with no retained users or reservations return to the native allocator.
 Availability metadata avoids a scan of all segments on ordinary allocation.
-Automatic collection shrink returns lookup spares that only the publishing thread uses,
-outside the active probe range while preserving values, List order and revisions. Foreground memory
-admission, additional sparse-segment triggers and persistent storage retain their
-separate design decisions.
+Automatic collection shrink returns the lookup spares outside the active probe range,
+which only the publishing thread uses, while preserving values, List order and
+revisions. Foreground memory admission, additional sparse-segment triggers and
+persistent storage retain their separate design decisions.
 
 The following questions recorded the original allocation study. Implementation
 bounds and mechanisms are in the arena protocol:
