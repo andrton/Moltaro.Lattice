@@ -58,8 +58,8 @@ internal sealed class EngineTestInputs
     // after the close has joined operations and reads. It can stand in for allocation failure.
     public Action? BeforeCloseRetiredTrim { get; init; }
 
-    // Under Writes, observes the count, reservation and capacity just before the empty
-    // retirement queue's trim at the end of a publication. A test may fail that allocation.
+    // Under Writes, observes the count, reservation and capacity of the empty retirement
+    // queue just before the look after a publication trims it.
     public Action<int, int, int>? BeforePublishedRetiredTrim { get; init; }
 
     // Invoked with a maintenance attempt counted by the close barrier, after observing Ready
