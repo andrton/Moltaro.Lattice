@@ -8,11 +8,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 
 // The precedence of the outcomes of a write of a master, by its stage.
-// - At the call, and a batch whose parts the close let go of: cancelled (OperationCanceledException) over
-//   Closed (ObjectDisposedException).
-// - Inside the barrier of the close, before it is dispatched: Faulted (Unavailable) over cancelled over a
-//   session of another history (HistoryMismatch); the wait for the position of its session ranks as a wait
-//   for a position does (PositionWaitPrecedenceTests).
+// - At the call, and a batch whose parts the close let go of: a token cancelled at the call
+//   (OperationCanceledException) over Closed (ObjectDisposedException) and over Faulted.
+// - Inside the barrier of the close, before it is dispatched: Faulted (Unavailable) over a token cancelled
+//   after the write entered the barrier over a session of another history (HistoryMismatch); the wait for
+//   the position of its session ranks as a wait for a position does (PositionWaitPrecedenceTests).
 // An admitted write is held before its dispatch behind a write of its entity whose commit the persistence
 // step holds (HeldPersistence); a write waits for the position of its session when the session names the
 // next position of the master, which the wait registers with its timer (PositionWaitTime). The token's own
@@ -51,8 +51,8 @@ public sealed class MasterWritePrecedenceTests
         Assert.Equal(cancellation.Token, cancelled.CancellationToken);
     }
 
-    [Fact(Skip = LifecycleNotBuilt.Reason)]
-    public async Task A_write_with_a_cancelled_token_reports_Unavailable_on_a_faulted_master()
+    [Fact]
+    public async Task A_write_with_a_cancelled_token_reports_its_token_on_a_faulted_master()
     {
         await using var master = await PieceSchema.OpenAsync();
         var pieces = master.Set<PieceSchema.Piece>();
@@ -62,8 +62,8 @@ public sealed class MasterWritePrecedenceTests
 
         var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
 
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
     }
 
     [Fact(Skip = LifecycleNotBuilt.Reason)]
