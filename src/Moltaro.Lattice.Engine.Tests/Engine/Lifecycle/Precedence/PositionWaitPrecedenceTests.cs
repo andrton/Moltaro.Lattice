@@ -63,6 +63,26 @@ public sealed class PositionWaitPrecedenceTests
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
     }
 
+    // A read with a session waits for its position through the same wait of the position clock, so this
+    // pair holds for it as well (SessionReadPrecedenceTests).
+    [Fact]
+    public async Task A_wait_for_a_position_of_another_history_reports_HistoryMismatch_on_a_child_that_lost_its_master()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var foreign = PositionOf(HistoryOf(child.Position) == 1 ? 2UL : 1UL, 1);
+
+        // The close of a master waits for its child to end the connection, which the child does only
+        // once it has marked itself without a master.
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
+
+        var waiting = child.WaitForPositionAsync(foreign, Deadline).AsTask();
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.HistoryMismatch, refused.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
+    }
+
     [Fact]
     public async Task A_registered_wait_whose_token_is_cancelled_reports_its_token_when_the_child_then_loses_its_master()
     {

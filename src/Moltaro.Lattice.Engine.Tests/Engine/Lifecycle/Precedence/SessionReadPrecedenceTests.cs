@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // session ranks its conditions as a wait for a position does (PositionWaitPrecedenceTests): at the call,
 // cancelled over Closed over Faulted over a session of another history over a position reached over the
 // loss of the master. The registered wait of such a read is the wait of the position clock that those
-// tests state.
+// tests state, and so is the pair of a session of another history and the loss of the master at the call.
 public sealed class SessionReadPrecedenceTests
 {
     [Fact]
@@ -54,8 +53,6 @@ public sealed class SessionReadPrecedenceTests
         // The close of a master waits for its child to end the connection, which the child does only
         // once it has marked itself without a master.
         await master.CloseAsync().AsTask().WaitAsync(Bound);
-        var lost = child.WaitForPositionAsync(PositionOf(HistoryOf(inserted.Position), PositionSequence.Of(inserted.Position) + 1), Bound).AsTask();
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, (await Assert.ThrowsAsync<LatticeException>(() => lost.WaitAsync(Bound))).Error);
 
         var read = await child.Set<PieceSchema.Piece>().GetAsync(1L, new LatticeSession(inserted.Position)).AsTask().WaitAsync(Bound);
 
