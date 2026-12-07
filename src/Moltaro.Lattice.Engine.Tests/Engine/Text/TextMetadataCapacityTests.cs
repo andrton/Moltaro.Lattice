@@ -195,6 +195,10 @@ public sealed class TextMetadataCapacityTests
         return retained;
     }
 
+    // Runs the turns on the test's thread. The bound is on the wait for the admission of each turn, not on
+    // all of them: 40,000 turns, of which at most 41 do any work, take 0.25-0.36 s at rest, 1.8 s on a
+    // loaded machine, and once more than a minute in a loaded suite, whose process the garbage collector
+    // paused for most of the time. A turn the engine never admits still fails the test, after the bound.
     private static void DriveTurns(EngineDatabase node, int turns)
     {
         var deadline = Stopwatch.StartNew();
@@ -206,6 +210,7 @@ public sealed class TextMetadataCapacityTests
             if (node.TryRunMaintenanceTurn())
             {
                 admitted++;
+                deadline.Restart();
                 wait.Reset();
             }
             else
