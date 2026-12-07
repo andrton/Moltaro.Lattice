@@ -34,7 +34,8 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // position, and no part of it is acknowledged. A write reserves the estimate of a write unit before its
 // request is encoded and the encoded length of the request before it is queued, released at the reply, as
 // docs/design/storage-and-maintenance.md, "The memory budget", says; a write the budget cannot hold is
-// WriteRejected with Memory, and nothing is sent.
+// WriteRejected with Memory unless a condition that outranks it holds (RefusalForMemory), and nothing is
+// sent.
 //
 // The waits, and how each ends. The wait for the reply has no timeout and no token, once the sender has
 // taken the call, as a write of a master after its dispatch: it ends with the reply, with the end of the
@@ -96,11 +97,11 @@ internal sealed class Forwarder
         try
         {
             sender = Begin(session, cancellationToken);
-            estimate = Reserve(table, update);
+            estimate = Reserve(table, update, session, cancellationToken);
             var request = Request(table, kind, key, values, update, expectedRevision, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
             {
-                throw RootWriter.RefusalForMemory(table.Layout);
+                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
             }
 
             estimate += request.BodyLength;
@@ -133,7 +134,7 @@ internal sealed class Forwarder
             var request = BatchRequest(members, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
             {
-                throw WriteRejection.Of(LatticeLimitEnum.Memory);
+                throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), session, cancellationToken);
             }
 
             estimate = request.BodyLength;
@@ -149,20 +150,28 @@ internal sealed class Forwarder
     }
 
     // Reserves the estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write
-    // through a child") and returns it; WriteRejected with Memory, with nothing reserved, when the budget
-    // cannot hold it.
-    private long Reserve(EntityTable table, UpdateInput? update)
+    // through a child") and returns it; with nothing reserved when the budget cannot hold it, refused as
+    // RefusalForMemory decides.
+    private long Reserve(EntityTable table, UpdateInput? update, LatticeSession? session, CancellationToken cancellationToken)
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
         var estimate = BatchInputCharge.WriteBytes(commands);
 
         if (!_budget.TryReserve(estimate))
         {
-            throw RootWriter.RefusalForMemory(table.Layout);
+            throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
         }
 
         return estimate;
     }
+
+    // The refusal of a write the memory of the child cannot hold, which is the lowest condition at the call
+    // (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"). It is read after the
+    // decision at the call, so the call is decided again with it as the evidence read first: a close, a
+    // fault, a loss of the master or a token that came meanwhile outranks it, and the closed charge of the
+    // budget never decides the outcome alone. WriteRejected with Memory otherwise.
+    private Exception RefusalForMemory(LatticeException memory, LatticeSession? session, CancellationToken cancellationToken) =>
+        RefusalAtCall(_sender, session, cancellationToken) ?? memory;
 
     private void Release(long estimate)
     {
@@ -206,7 +215,7 @@ internal sealed class Forwarder
     // and the token last: cancelled (OperationCanceledException), then Closed (ObjectDisposedException),
     // then Faulted or not Ready (Unavailable), then a session of another history (HistoryMismatch), then no
     // master (Unavailable, not executed). Null when the call goes on; the memory of the child is looked at
-    // after it.
+    // after it (RefusalForMemory).
     private Exception? RefusalAtCall(ChildSender? sender, LatticeSession? session, CancellationToken cancellationToken)
     {
         var otherHistory = session?.MinPosition is { } position && position.History != _clock.History;

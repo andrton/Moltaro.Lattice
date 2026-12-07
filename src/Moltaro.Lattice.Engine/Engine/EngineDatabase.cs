@@ -751,7 +751,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 // told it in the handshake.
                 var hello = HelloCheck.Of(Guid.NewGuid(), parts.Clock.History, schema.Fingerprint, LatticeRoleEnum.Master);
                 var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
-                var forwarded = new ForwardedWrites(parts.Coordinator, parts.Tables, parts.Arena);
+                var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena);
                 var listener = Listen(listenUri, capture, forwarded);
 
                 lock (_stateLock)

@@ -942,7 +942,8 @@ Replication.Load.BlockImport). A whole request reserves its estimate when its ha
 starts, before its roots are checked: PerUnitBytes, the base of a write unit,
 PerMemberBytes for each member and the encoded length of the commands of each update. A
 request the budget cannot hold, its estimate or anything its check takes, is refused with
-WriteRejected and Memory as its reply, and the connection goes on. The charge of its
+WriteRejected and Memory as its reply, or as the write path would refuse it when the master
+is Closed or Faulted (RequestReceiver.Refuse), and the connection goes on. The charge of its
 pieces and its estimate pass to its record (Writes.ForwardedOrigin), which releases them
 when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
@@ -1308,8 +1309,12 @@ atomic step. Neither decides an outcome alone.
   release that races the close either lands before it or changes nothing. The last step of
   the close sets it, after the arena is freed, because admitted writes still reserve while
   the close waits for them; and the budget, below the engine, reads no state of the engine.
-  An operation the budget refuses reports `Closed` when the word is Closed, and the refusal
-  of the budget otherwise.
+  The refusal of the budget is the lowest condition of the decision it enters: it is read
+  first and the word after it, so an operation the budget refuses reports `Closed` when the
+  word is Closed (a member added to a write batch, `WriteBatch.Reserve`), and a write of a
+  child (`Forwarder.RefusalForMemory`) or a request of a child on the master
+  (`RequestReceiver.Refuse`) reports the refusal of the budget only when nothing that
+  outranks it holds.
 
 The read mark of the close (`ReadEpochs.Close`) is taken after `Closed` is visible, so every
 read that did not see `Closed` entered before the mark, and the close waits for it.
