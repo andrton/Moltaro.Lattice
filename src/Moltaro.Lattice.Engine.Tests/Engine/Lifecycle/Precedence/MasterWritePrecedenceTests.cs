@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Writes;
@@ -35,7 +36,7 @@ public sealed class MasterWritePrecedenceTests
         Assert.Equal(cancellation.Token, cancelled.CancellationToken);
     }
 
-    [Fact(Skip = LifecycleNotBuilt.Reason)]
+    [Fact(Skip = InstanceLifecycle.NotBuilt)]
     public async Task A_batch_committed_with_a_cancelled_token_after_the_close_reports_its_token()
     {
         await using var master = await PieceSchema.OpenAsync();
@@ -66,7 +67,7 @@ public sealed class MasterWritePrecedenceTests
         Assert.Equal(cancellation.Token, cancelled.CancellationToken);
     }
 
-    [Fact(Skip = LifecycleNotBuilt.Reason)]
+    [Fact(Skip = InstanceLifecycle.NotBuilt)]
     public async Task A_write_with_a_session_of_another_history_reports_Unavailable_on_a_faulted_master()
     {
         await using var master = await PieceSchema.OpenAsync();

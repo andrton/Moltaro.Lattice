@@ -18,7 +18,8 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // is in docs/design/milestone-1-engine-contract.md.
 internal sealed class InstanceLifecycle
 {
-    // The refusal of every member until the lifecycle is built.
+    // The refusal of every member until the lifecycle is built, and the one reason for which a test of
+    // the lifecycle or of the precedence of outcomes is skipped until then.
     internal const string NotBuilt = "The one lifecycle of the instance is not implemented yet.";
 
     // Makes the lifecycle of an instance in Created. The owner is the object a read refused after the

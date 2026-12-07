@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
@@ -20,7 +21,7 @@ public sealed class PositionWaitPrecedenceTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
 
-    [Theory(Skip = LifecycleNotBuilt.Reason)]
+    [Theory(Skip = InstanceLifecycle.NotBuilt)]
     [InlineData(LatticeDatabaseStateEnum.Created)]
     [InlineData(LatticeDatabaseStateEnum.Faulted)]
     [InlineData(LatticeDatabaseStateEnum.Closed)]

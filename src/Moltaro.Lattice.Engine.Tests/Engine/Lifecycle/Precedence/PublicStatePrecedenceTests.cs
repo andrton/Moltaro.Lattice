@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -13,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // BeforeFaultNotification).
 public sealed class PublicStatePrecedenceTests
 {
-    [Fact(Skip = LifecycleNotBuilt.Reason)]
+    [Fact(Skip = InstanceLifecycle.NotBuilt)]
     public async Task A_child_that_faults_while_it_loads_is_Faulted_from_the_moment_it_marks_the_fault()
     {
         using var notification = new HeldEngineCallback();
