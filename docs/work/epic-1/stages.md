@@ -148,6 +148,7 @@ at xhigh, no breaker.
 - [S25 · Reference fixture, managed reference, the memory gate](sprints/s25.md)
 - [S25R · Refactoring after S25](sprints/s25r.md)
 - [S25F · Full index leaves](sprints/s25f.md)
+- [S25FR · Refactoring after S25F](sprints/s25fr.md)
 - [S25L · One lifecycle of the instance](sprints/s25l.md)
 - [S25K · Composite primary keys and open enums](sprints/s25k.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)

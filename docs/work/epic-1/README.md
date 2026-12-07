@@ -114,7 +114,7 @@ S01 ground
                              └─ S19 maps, sets ── S20 partial updates
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
-                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25L one lifecycle ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
+                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
                                              └─ S27 provider ── S28 durable commit
                                                  └─ S29 storage failures ── S30 saved base
                                                      └─ S31 journal limits ── S31S SQL Server provider ── S32 recovery
@@ -211,6 +211,7 @@ Why this order:
 | [S25](sprints/s25.md) | Reference fixture, managed reference, the memory gate | Full | Done on 4 December 2026. G1 is closed under the rule the owner set that day: the engine's bytes per entity are reported by component, and the ratio to the managed reference is reported without a threshold |
 | [S25R](sprints/s25r.md) | Refactoring after S25 | Refactoring | Done on 5 December 2026. [Record](sprints/s25r.md#record) |
 | [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Done on 5 December 2026. [Record](sprints/s25f.md#record) |
+| [S25FR](sprints/s25fr.md) | Refactoring after S25F | Refactoring | Not started. The owner resumed the work with it on 7 December 2026 |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Not started |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
