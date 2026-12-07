@@ -1,13 +1,9 @@
 using System.Globalization;
 using System.Text;
 using Moltaro.Lattice.Engine.Indexes;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
-using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation.LevelBoundParts;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
@@ -40,14 +36,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // tree at the start.
 //
 // What a publication takes and retires is read from the arena of the index, not from the pool
-// (LevelBoundParts.TakenSince). The test works the parts themselves, as TreeShapeTests does: the arena, the
-// retired list and one index, of a fixed part of 16 bytes, of one text part or of two, whose credits are 29,
-// 5 and 2 at a leaf, or of three, whose leaf has none, with texts of one width or of several. Each case
-// builds a tree of the size it gives, change by change, and from there publishes its changes one at a time,
-// checking both bounds after each: random keys; ascending keys, which append leaves; keys spread among the
-// full leaves of ascending ones, which split leaves the most at first; the widest entries put each into the
-// fullest leaf, which keep splitting leaves; and removes that merge leaves and empty the tree; through splits
-// of the root and the growth of the height by several levels.
+// (LevelBoundParts.TakenSince). The test works the parts themselves (StandaloneIndex), as TreeShapeTests
+// does: the arena, the retired list and one index, of a fixed part of 16 bytes, of one text part or of two,
+// whose credits are 29, 5 and 2 at a leaf, or of three, whose leaf has none, with texts of one width or of
+// several. Each case builds a tree of the size it gives, change by change, and from there publishes its
+// changes one at a time, checking both bounds after each: random keys; ascending keys, which append leaves;
+// keys spread among the full leaves of ascending ones, which split leaves the most at first; the widest
+// entries put each into the fullest leaf, which keep splitting leaves; and removes that merge leaves and
+// empty the tree; through splits of the root and the growth of the height by several levels.
 //
 // The splits at the insert point have cases of their own, published one at a time from a tree with nothing
 // waiting as well: runs at the end of a leaf and in front of the entries of a leaf, in an index whose leaf
@@ -87,11 +83,8 @@ public sealed class LevelBoundTests
     public void Publications_from_a_tree_with_nothing_waiting_take_and_retire_no_more_nodes_than_the_bounds_by_levels(string entityType, string indexName, string pattern, int seed, int baseEntries, int inserts, int removes, string baseWidth, string insertWidth, string shape)
     {
         var schema = entityType == "Paired" ? Paired : IndexSchema.Utf8;
-        using var item = new RootArena(schema, entityType);
-        using var roots = new RootArena(schema, entityType);
-        var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(item.EntityType.TryGetIndex(indexName, out var definition));
-        var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
+        using var parts = new StandaloneIndex(schema, entityType, indexName);
+        var index = parts.Index;
         var random = new Random(seed);
         var held = new List<(byte[] Entry, long Number)>();
         var identity = 1u;
@@ -99,12 +92,12 @@ public sealed class LevelBoundTests
         for (var built = 0; built < baseEntries; built++)
         {
             var number = pattern == "random" ? random.Next(100_000) : built * 10L;
-            var entry = EntryOf(roots, index, new RootHandle(1, identity++), KeyOf(number, WidthOf(baseWidth, random)), random);
+            var entry = EntryOf(parts.Roots, index, new RootHandle(1, identity++), KeyOf(number, WidthOf(baseWidth, random)), random);
 
             Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
             index.Tree.Insert(entry);
             held.Add((entry, number));
-            retired.Drain();
+            parts.Retired.Drain();
         }
 
         var start = ReservationNeed.NodesOf(index);
@@ -118,7 +111,7 @@ public sealed class LevelBoundTests
             held.Sort((first, second) => first.Number.CompareTo(second.Number));
         }
 
-        var before = item.Arena.Counters;
+        var before = parts.Item.Arena.Counters;
         var (inserted, removed) = (0, 0);
         var (lowest, highest) = (height, height);
 
@@ -135,7 +128,7 @@ public sealed class LevelBoundTests
                     "fullest" => AfterTheFirstOfTheFullestLeaf(index),
                     _ => KeyOf(largest + ((inserted + 1) * 10L), WidthOf(insertWidth, random)),
                 };
-                var entry = EntryOf(roots, index, new RootHandle(1, identity++), key, random);
+                var entry = EntryOf(parts.Roots, index, new RootHandle(1, identity++), key, random);
 
                 Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
                 index.Tree.Insert(entry);
@@ -155,7 +148,7 @@ public sealed class LevelBoundTests
             lowest = Math.Min(lowest, index.Tree.Height);
             highest = Math.Max(highest, index.Tree.Height);
 
-            var (taken, retiredNodes) = TakenSince(item.Arena, index.Layout, before);
+            var (taken, retiredNodes) = TakenSince(parts.Item.Arena, index.Layout, before);
             var nodesBound = ReservationNeed.NodesBound(index.Layout, start, inserted, removed);
             var placesBound = ReservationNeed.PlacesBound(index.Layout, start, inserted, removed);
 
@@ -191,11 +184,8 @@ public sealed class LevelBoundTests
     public void Bounds_of_the_pool_are_the_bounds_by_levels_of_the_tree_it_keeps_through_inserts_and_removes(string entityType, string indexName, int leafCredit, int innerCredit)
     {
         var schema = entityType == "Paired" ? Paired : IndexSchema.Utf8;
-        using var item = new RootArena(schema, entityType);
-        using var roots = new RootArena(schema, entityType);
-        var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(item.EntityType.TryGetIndex(indexName, out var definition));
-        var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
+        using var parts = new StandaloneIndex(schema, entityType, indexName);
+        var index = parts.Index;
         var random = new Random(17);
         var held = new List<byte[]>();
         var identity = 1u;
@@ -211,7 +201,7 @@ public sealed class LevelBoundTests
             {
                 if (held.Count == 0 || random.Next(4) >= removesOf4)
                 {
-                    var entry = EntryOf(roots, index, new RootHandle(1, identity++), KeyOf(random.Next(100_000), WidthOf("mixed", random)), random);
+                    var entry = EntryOf(parts.Roots, index, new RootHandle(1, identity++), KeyOf(random.Next(100_000), WidthOf("mixed", random)), random);
 
                     Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
                     index.Tree.Insert(entry);
@@ -226,7 +216,7 @@ public sealed class LevelBoundTests
                     held.RemoveAt(place);
                 }
 
-                retired.Drain();
+                parts.Retired.Drain();
 
                 if (change % 61 == 0 || held.Count < 3)
                 {
@@ -246,24 +236,22 @@ public sealed class LevelBoundTests
     [Fact]
     public void Reservation_withdrawn_gives_back_exactly_what_it_took()
     {
-        using var item = new RootArena(IndexSchema.Utf8, "Counted");
-        var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(item.EntityType.TryGetIndex("ByNumber", out var definition));
-        var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
+        using var parts = new StandaloneIndex(IndexSchema.Utf8, "Counted", "ByNumber");
+        var index = parts.Index;
 
         for (var number = 0L; number < 500; number++)
         {
             Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
-            index.Tree.Insert(IndexEntries.EntryOf(item, index, new RootHandle(1, (uint)number + 1), number));
+            index.Tree.Insert(IndexEntries.EntryOf(parts.Item, index, new RootHandle(1, (uint)number + 1), number));
             index.Tree.TopUp();
-            retired.Drain();
+            parts.Retired.Drain();
         }
 
         foreach (var (inserts, removes) in new[] { (1, 0), (0, 1), (1, 1), (2_000, 300) })
         {
             index.Tree.TopUp();
 
-            var before = item.Arena.Counters;
+            var before = parts.Item.Arena.Counters;
             var least = index.Layout.LeastSeparators;
             var room = Math.Max(0, least - index.Tree.Nodes()[0].Items.Count);
             var reserve = ReservationNeed.OfOneChangeOfKey(index.Tree.Height, room, least) * index.Layout.NodeBytes;
@@ -273,7 +261,7 @@ public sealed class LevelBoundTests
             Assert.True(index.Tree.TryReserve(inserts, removes));
             index.Tree.Release(inserts, removes);
 
-            var after = item.Arena.Counters;
+            var after = parts.Item.Arena.Counters;
 
             Assert.Equal((before.LiveBytes, 0L, before.RetiredBytes), (after.LiveBytes, after.PreparedBytes, after.RetiredBytes));
         }
@@ -661,12 +649,13 @@ public sealed class LevelBoundTests
         }
     }
 
-    // An index of a test schema over an arena of its own, its roots in a second, and its changes. Before Start
-    // each change is reserved alone, published, and what it retired drained; from Start on, each is reserved
-    // alone with nothing else waiting and published, nothing drained, and after each what the publications
-    // took and retired since Start is held against the bounds by levels of what they published, counted from
-    // the nodes at Start; what each insert did to its leaf is kept (SplitWatch), and the removes that merged
-    // leaves and the rewrites that split one are counted. A rewrite is reserved and counted as an insert.
+    // An index of a test schema opened by its parts (StandaloneIndex), its roots in the second arena of those
+    // parts, and its changes. Before Start each change is reserved alone, published, and what it retired
+    // drained; from Start on, each is reserved alone with nothing else waiting and published, nothing
+    // drained, and after each what the publications took and retired since Start is held against the bounds
+    // by levels of what they published, counted from the nodes at Start; what each insert did to its leaf is
+    // kept (SplitWatch), and the removes that merged leaves and the rewrites that split one are counted. A
+    // rewrite is reserved and counted as an insert.
     // After every change the bounds the pool counts at the tree are held against those the test counts
     // (LevelBoundParts.CompareBounds), and each that differs is kept.
     private sealed class Publications : IDisposable
@@ -675,11 +664,7 @@ public sealed class LevelBoundTests
         // between two of them.
         public const long Spacing = 10_000;
 
-        private readonly RootArena _item;
-
-        private readonly RootArena _roots;
-
-        private readonly RetiredMemory _retired;
+        private readonly StandaloneIndex _parts;
 
         // The texts of an entry beside its key (LevelBoundParts.EntryOf).
         private readonly Random _random = new(1);
@@ -698,14 +683,10 @@ public sealed class LevelBoundTests
         {
             var schema = entityType is "Paired" or "Cased" ? Paired : IndexSchema.Utf8;
 
-            _item = new RootArena(schema, entityType);
-            _roots = new RootArena(schema, entityType);
-            _retired = new RetiredMemory(new ReadEpochs(new object()), _item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-            Assert.True(_item.EntityType.TryGetIndex(indexName, out var definition));
-            Index = SecondaryIndex.Open(definition, _item.Layout, _item.Arena, _retired);
+            _parts = new StandaloneIndex(schema, entityType, indexName);
         }
 
-        public SecondaryIndex Index { get; }
+        public SecondaryIndex Index => _parts.Index;
 
         // What each insert from Start on did to its leaf.
         public List<SplitKindEnum> Kinds { get; } = [];
@@ -735,7 +716,7 @@ public sealed class LevelBoundTests
         // Inserts an entry of the key given, and texts as wide as it, and returns it.
         public byte[] Insert(string key)
         {
-            var entry = EntryOf(_roots, Index, new RootHandle(1, _identity++), key, _random);
+            var entry = EntryOf(_parts.Roots, Index, new RootHandle(1, _identity++), key, _random);
             var watch = SplitWatch.Before(Index, entry);
 
             Assert.True(Index.Tree.TryReserve(inserts: 1, removes: 0));
@@ -769,7 +750,7 @@ public sealed class LevelBoundTests
         // Rewrites the entry with the key given, the same by the order, and returns the entry that replaced it.
         public byte[] Rewrite(byte[] entry, string key)
         {
-            var rewritten = EntryOf(_roots, Index, IndexLayout.IdentityOf(entry), key, _random);
+            var rewritten = EntryOf(_parts.Roots, Index, IndexLayout.IdentityOf(entry), key, _random);
             var leaves = Leaves;
 
             Assert.True(Index.Tree.TryReserve(inserts: 1, removes: 0));
@@ -783,17 +764,13 @@ public sealed class LevelBoundTests
 
         public void Start()
         {
-            _retired.Drain();
+            _parts.Retired.Drain();
             _start = ReservationNeed.NodesOf(Index);
-            _before = _item.Arena.Counters;
+            _before = _parts.Item.Arena.Counters;
             _started = true;
         }
 
-        public void Dispose()
-        {
-            _item.Dispose();
-            _roots.Dispose();
-        }
+        public void Dispose() => _parts.Dispose();
 
         private void AfterChange()
         {
@@ -801,12 +778,12 @@ public sealed class LevelBoundTests
 
             if (!_started)
             {
-                _retired.Drain();
+                _parts.Retired.Drain();
 
                 return;
             }
 
-            var (taken, retired) = TakenSince(_item.Arena, Index.Layout, _before);
+            var (taken, retired) = TakenSince(_parts.Item.Arena, Index.Layout, _before);
             var nodes = ReservationNeed.NodesBound(Index.Layout, _start, _published.Inserts, _published.Removes);
             var places = ReservationNeed.PlacesBound(Index.Layout, _start, _published.Inserts, _published.Removes);
             var changes = $"{Index.Layout.Index.Name}: {_published.Inserts} inserts and {_published.Removes} removes";

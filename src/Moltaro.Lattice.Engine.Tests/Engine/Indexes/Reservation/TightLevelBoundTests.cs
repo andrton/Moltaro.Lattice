@@ -1,10 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
-using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation.LevelBoundParts;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
@@ -475,10 +471,11 @@ public sealed class TightLevelBoundTests
         public List<long> Numbers { get; init; } = [];
     }
 
-    // An index of a test schema over an arena of its own, built change by change, and one batch of changes on
-    // it. Before Begin each insert or remove is reserved and published alone and what it retires is drained;
-    // from Begin on, the changes are those of the batch, reserved together by Begin, published one at a time
-    // and checked after each, nothing drained.
+    // An index of a test schema opened by its parts (StandaloneIndex), its roots in the second arena of those
+    // parts, built change by change, and one batch of changes on it. Before Begin each insert or remove is
+    // reserved and published alone and what it retires is drained; from Begin on, the changes are those of
+    // the batch, reserved together by Begin, published one at a time and checked after each, nothing
+    // drained.
     private sealed class Batch : IDisposable
     {
         // The distance between the numbers of the keys of entries in the order of their keys, which leaves
@@ -490,11 +487,7 @@ public sealed class TightLevelBoundTests
         // again and again.
         private const long Apart = Spacing << 5;
 
-        private readonly RootArena _item;
-
-        private readonly RootArena _roots;
-
-        private readonly RetiredMemory _retired;
+        private readonly StandaloneIndex _parts;
 
         // The texts of an entry beside its key (LevelBoundParts.EntryOf).
         private readonly Random _random = new(1);
@@ -524,14 +517,10 @@ public sealed class TightLevelBoundTests
         {
             var schema = entityType == "Paired" ? Paired : IndexSchema.Utf8;
 
-            _item = new RootArena(schema, entityType);
-            _roots = new RootArena(schema, entityType);
-            _retired = new RetiredMemory(new ReadEpochs(new object()), _item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-            Assert.True(_item.EntityType.TryGetIndex(indexName, out var definition));
-            Index = SecondaryIndex.Open(definition, _item.Layout, _item.Arena, _retired);
+            _parts = new StandaloneIndex(schema, entityType, indexName);
         }
 
-        public SecondaryIndex Index { get; }
+        public SecondaryIndex Index => _parts.Index;
 
         private IndexLayout Layout => Index.Layout;
 
@@ -539,12 +528,12 @@ public sealed class TightLevelBoundTests
         public List<SplitKindEnum> Kinds { get; } = [];
 
         // The counters of the arena of the index.
-        public ArenaCounters Counters => _item.Arena.Counters;
+        public ArenaCounters Counters => _parts.Item.Arena.Counters;
 
         // Inserts an entry whose key orders by the number given, of texts as wide as given, and returns it.
         public byte[] Insert(long number, int width)
         {
-            var entry = EntryOf(_roots, Index, new RootHandle(1, _identity++), KeyOf(number, width), _random);
+            var entry = EntryOf(_parts.Roots, Index, new RootHandle(1, _identity++), KeyOf(number, width), _random);
             var watch = SplitWatch.Before(Index, entry);
 
             _numbers[Convert.ToHexString(entry)] = number;
@@ -668,9 +657,9 @@ public sealed class TightLevelBoundTests
         // Reserves the batch of the inserts and the removes given, in one reservation, from the tree as it is.
         public void Begin(int inserts, int removes)
         {
-            _retired.Drain();
+            _parts.Retired.Drain();
             _start = ReservationNeed.NodesOf(Index);
-            _before = _item.Arena.Counters;
+            _before = _parts.Item.Arena.Counters;
             _reserved = (inserts, removes);
             _began = true;
 
@@ -716,11 +705,7 @@ public sealed class TightLevelBoundTests
         // The nodes of each level, the leaves first.
         public List<int> Levels() => [.. Index.Tree.Nodes().GroupBy(node => node.Level).OrderBy(level => level.Key).Select(level => level.Count())];
 
-        public void Dispose()
-        {
-            _item.Dispose();
-            _roots.Dispose();
-        }
+        public void Dispose() => _parts.Dispose();
 
         // After a change before the batch, its retired nodes are drained; after one of the batch, what the
         // batch took and retired is held against the bounds of what it published.
@@ -728,12 +713,12 @@ public sealed class TightLevelBoundTests
         {
             if (!_began)
             {
-                _retired.Drain();
+                _parts.Retired.Drain();
 
                 return;
             }
 
-            var (taken, retired) = TakenSince(_item.Arena, Layout, _before);
+            var (taken, retired) = TakenSince(_parts.Item.Arena, Layout, _before);
             var nodes = ReservationNeed.NodesBound(Layout, _start, _published.Inserts, _published.Removes);
             var places = ReservationNeed.PlacesBound(Layout, _start, _published.Inserts, _published.Removes);
             var changes = $"{Layout.Index.Name}: {_published.Inserts} inserts and {_published.Removes} removes";

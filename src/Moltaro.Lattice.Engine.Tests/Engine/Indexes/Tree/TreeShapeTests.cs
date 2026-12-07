@@ -1,10 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
-using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.IndexEntries;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Tree;
@@ -16,10 +12,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Tree;
 // added and not taken away, and its bytes are those of its live nodes. A tree left without entries
 // holds no node, and once every publication is made nothing is left reserved beyond the standing reserve
 // of the index, the need of one change of key at the tree it has (ReservationNeed). The test works the
-// parts themselves, as ContradictionTests does: an arena with a root layout, the retired list, and the
-// index of Counted, whose writer it is, through inserts and removes of random keys, many of them equal,
-// until the tree has three levels, and checks the shape after every change while it is small and after
-// every sixteenth later, and at the end.
+// parts themselves (StandaloneIndex), as ContradictionTests does: an arena with a root layout, which holds
+// the roots of the entries as well, the retired list, and the index of Counted, whose writer it is, through
+// inserts and removes of random keys, many of them equal, until the tree has three levels, and checks the
+// shape after every change while it is small and after every sixteenth later, and at the end.
 public sealed class TreeShapeTests
 {
     [Theory]
@@ -27,11 +23,9 @@ public sealed class TreeShapeTests
     [InlineData(7, 6_000)]
     public void Tree_keeps_its_shape_and_its_entries_through_random_inserts_and_removes(int seed, int changes)
     {
-        using var item = new RootArena(IndexSchema.Utf8, "Counted");
-        var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(item.EntityType.TryGetIndex("ByNumber", out var definition));
-        var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
-        var order = new IndexOrder(index.Layout, item.Arena);
+        using var parts = new StandaloneIndex(IndexSchema.Utf8, "Counted", "ByNumber");
+        var index = parts.Index;
+        var order = new IndexOrder(index.Layout, parts.Item.Arena);
         var random = new Random(seed);
         var held = new List<byte[]>();
 
@@ -39,7 +33,7 @@ public sealed class TreeShapeTests
         {
             if (held.Count == 0 || random.Next(4) > 0)
             {
-                var entry = EntryOf(item, index, new RootHandle(1, (uint)change), random.Next(50));
+                var entry = EntryOf(parts.Item, index, new RootHandle(1, (uint)change), random.Next(50));
 
                 Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
                 index.Tree.Insert(entry);
@@ -54,7 +48,7 @@ public sealed class TreeShapeTests
                 held.RemoveAt(place);
             }
 
-            retired.Drain();
+            parts.Retired.Drain();
 
             if (held.Count < 200 || change % 16 == 0)
             {
@@ -72,11 +66,11 @@ public sealed class TreeShapeTests
             index.Tree.Remove(entry);
         }
 
-        retired.Drain();
+        parts.Retired.Drain();
 
         Assert.Equal((0, 0L, 0L), (index.Tree.Height, TreeWalk.CountOf(index), TreeWalk.BytesOf(index)));
-        Assert.True(item.Arena.Counters.PreparedBytes <= ReservationNeed.OfOneChangeOfKey(height: 0, room: 0, index.Layout.LeastSeparators) * index.Layout.NodeBytes, "The arena holds prepared bytes beyond the reserve of the empty tree.");
-        Assert.Equal(0, item.Arena.Counters.RetiredBytes);
+        Assert.True(parts.Item.Arena.Counters.PreparedBytes <= ReservationNeed.OfOneChangeOfKey(height: 0, room: 0, index.Layout.LeastSeparators) * index.Layout.NodeBytes, "The arena holds prepared bytes beyond the reserve of the empty tree.");
+        Assert.Equal(0, parts.Item.Arena.Counters.RetiredBytes);
     }
 
     // The tree holds exactly the entries given, in the order of the index, in the shape of a B+tree.

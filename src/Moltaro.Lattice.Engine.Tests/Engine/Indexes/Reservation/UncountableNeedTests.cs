@@ -1,9 +1,6 @@
 using Moltaro.Lattice.Engine.Indexes;
-using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
-using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.IndexEntries;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
@@ -18,38 +15,37 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
 // refused because those nodes do not fit the memory limit of two segments beside the slots in use (NodePool.Fits), before
 // the pool takes any: the arena's counters, the prepared nodes of the pool among them, are as before, and no
 // write is left waiting on the tree. Only the one more is reserved: the largest is a reservation the test
-// does not need to make. The test works the parts as the writer does (ContradictionTests): an arena with a
-// root layout, the retired list and the index ByNumber of Counted.
+// does not need to make. The test works the parts as the writer does (ContradictionTests, StandaloneIndex): an
+// arena with a root layout, which holds the root of the entry as well, the retired list and the index
+// ByNumber of Counted.
 public sealed class UncountableNeedTests
 {
     [Fact]
     public void Reservation_of_inserts_whose_need_passes_what_the_pool_counts_is_refused_and_takes_nothing()
     {
-        using var item = new RootArena(IndexSchema.Utf8, "Counted", memoryLimit: 2L * RootArena.SegmentSize);
-        var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(item.EntityType.TryGetIndex("ByNumber", out var definition));
-        var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
+        using var parts = new StandaloneIndex(IndexSchema.Utf8, "Counted", "ByNumber", memoryLimit: 2L * RootArena.SegmentSize);
+        var index = parts.Index;
         var least = index.Layout.LeastSeparators;
         var counted = LargestCountedInserts(least);
 
         Assert.True(NodePool.Need(height: 0, room: 0, least, counted, removes: 0) <= int.MaxValue, $"The need of {counted} inserts passes what the pool counts.");
         Assert.True(NodePool.Need(height: 0, room: 0, least, counted + 1, removes: 0) > int.MaxValue, $"The need of {counted + 1} inserts is one the pool counts.");
 
-        var before = item.Arena.Counters;
+        var before = parts.Item.Arena.Counters;
 
         Assert.False(index.Tree.TryReserve(inserts: counted + 1, removes: 0), $"A reservation of {counted + 1} inserts, whose need passes what the pool counts, was made.");
-        Assert.Equal(before, item.Arena.Counters);
+        Assert.Equal(before, parts.Item.Arena.Counters);
         Assert.Equal((0, 0L, 0L), (index.Tree.Height, TreeWalk.CountOf(index), TreeWalk.BytesOf(index)));
 
         // No write was left waiting: one insert reserves, publishes, and once the pool gives back what is
         // above the lesser bound of the writes still waiting, the arena holds no prepared node.
         Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
-        index.Tree.Insert(EntryOf(item, index, new RootHandle(1, 1), number: 7));
-        retired.Drain();
+        index.Tree.Insert(EntryOf(parts.Item, index, new RootHandle(1, 1), number: 7));
+        parts.Retired.Drain();
         index.Tree.GiveBackReserve();
 
         Assert.Equal(1L, TreeWalk.CountOf(index));
-        Assert.Equal(0L, item.Arena.Counters.PreparedBytes);
+        Assert.Equal(0L, parts.Item.Arena.Counters.PreparedBytes);
     }
 
     // The largest count of inserts into an empty tree whose need fits an Int32, found by bisection over the
