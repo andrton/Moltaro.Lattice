@@ -31,11 +31,11 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // waiting can take.
 //
 // What it holds: the address of its root, a leaf or an inner node, null for an empty tree, which the
-// writer stores with release semantics and a reader loads with acquire semantics; its height; the pool
-// of reserved nodes; the path of the writer's last descent. Seek runs from reads, inside
-// the protection; everything else from the writer, under the lock of the writes, which is safe because
-// only the holder of that lock changes, retires or frees what the tree holds, and all but the root is its
-// alone.
+// publishing thread stores with release semantics and a reader loads with acquire semantics; its height;
+// the pool of reserved nodes; the path of the last descent of the publishing thread. Seek runs from reads,
+// inside the protection; everything else from the publishing thread, under the lock of the writes, which is
+// safe because only the holder of that lock changes, retires or frees what the tree holds, and all but the
+// root is its alone.
 internal sealed class OrderedTree
 {
     private readonly IndexLayout _layout;
@@ -60,14 +60,16 @@ internal sealed class OrderedTree
 
     private int _height;
 
-    // The path of the writer's descent: the node of each level, from the root at 0, and the child it took
-    // in each inner node. Grown before a publication, when a reservation lets the tree grow beyond it.
+    // The path of the descent of the publishing thread: the node of each level, from the root at 0, and the
+    // child it took in each inner node. Grown before a publication, when a reservation lets the tree grow
+    // beyond it.
     private ArenaAddress[] _path = [];
 
     private int[] _slots = [];
 
-    // Whether the writer's last descent took the last child of every inner node, so that its leaf is the
-    // last of its level: recorded by the descent, which reads those nodes anyway, for every insert.
+    // Whether the last descent of the publishing thread took the last child of every inner node, so that its
+    // leaf is the last of its level: recorded by the descent, which reads those nodes anyway, for every
+    // insert.
     private bool _rightmost;
 
     // The separator a split at the insert point writes when it is not the first entry of the right part as
@@ -199,13 +201,13 @@ internal sealed class OrderedTree
         return new TreePlace(node, place, fence, hasFence);
     }
 
-    // For the writer, in the hold that prepares changes: reserves the nodes and the places in the retired
-    // list that the inserts and the removes given can take, beside those prepared before and not published
-    // (NodePool.TryReserve); the standing reserve is TopUp's. True when the reservation is made; false when
-    // the arena cannot hold the nodes, or the pool cannot count them, with nothing taken. The path of the
-    // writer is grown for the levels the changes waiting can add only once the arena has given the nodes, so
-    // that a reservation the arena refuses leaves no managed room behind. An OutOfMemoryException of the
-    // native allocator or of the managed heap leaves nothing taken either.
+    // Under the lock of the writes, in the hold that prepares changes: reserves the nodes and the places in
+    // the retired list that the inserts and the removes given can take, beside those prepared before and not
+    // published (NodePool.TryReserve); the standing reserve is TopUp's. True when the reservation is made;
+    // false when the arena cannot hold the nodes, or the pool cannot count them, with nothing taken. The path
+    // of the descent is grown for the levels the changes waiting can add only once the arena has given the
+    // nodes, so that a reservation the arena refuses leaves no managed room behind. An OutOfMemoryException
+    // of the native allocator or of the managed heap leaves nothing taken either.
     public bool TryReserve(int inserts, int removes)
     {
         if (!_pool.TryReserve(inserts, removes))
@@ -231,24 +233,25 @@ internal sealed class OrderedTree
         return true;
     }
 
-    // For the writer, in the hold that prepares changes, once every index of them has what they need
-    // (TryReserve): tops the pool up to the standing reserve, as far as the arena gives (NodePool.TopUp).
+    // Under the lock of the writes, in the hold that prepares changes, once every index of them has what they
+    // need (TryReserve): tops the pool up to the standing reserve, as far as the arena gives
+    // (NodePool.TopUp).
     public void TopUp() => _pool.TopUp();
 
-    // For the writer: gives back what TryReserve took for changes withdrawn before their publication, the
-    // standing reserve with it (NodePool.Release).
+    // Under the lock of the writes: gives back what TryReserve took for changes withdrawn before their
+    // publication, the standing reserve with it (NodePool.Release).
     public void Release(int inserts, int removes) => _pool.Release(inserts, removes);
 
-    // For the writer, before a write is refused for memory: gives back to the arena every node of the pool
-    // above the bound of the changes prepared and not published, the standing reserve with them
+    // Under the lock of the writes, before a write is refused for memory: gives back to the arena every node
+    // of the pool above the bound of the changes prepared and not published, the standing reserve with them
     // (NodePool.GiveBackReserve).
     public void GiveBackReserve() => _pool.GiveBackReserve();
 
-    // For the writer, in a publication: adds the entry, which the tree does not hold, by copies of the
-    // nodes it changes from the reservation, each published by one store, and retires what they replace;
-    // the text entries its shared keys reference are published before the first store. Allocates nothing.
-    // An entry the tree holds already, by its key and identity, is InvalidOperationException before any
-    // store: on a master a defect, on a child the stream contradicting its index, which faults it.
+    // Under the lock of the writes, in a publication: adds the entry, which the tree does not hold, by copies
+    // of the nodes it changes from the reservation, each published by one store, and retires what they
+    // replace; the text entries its shared keys reference are published before the first store. Allocates
+    // nothing. An entry the tree holds already, by its key and identity, is InvalidOperationException before
+    // any store: on a master a defect, on a child the stream contradicting its index, which faults it.
     public void Insert(ReadOnlySpan<byte> entry)
     {
         if (_root == 0)
@@ -302,8 +305,8 @@ internal sealed class OrderedTree
         AfterPublication();
     }
 
-    // For the writer, in a publication: takes the entry away, as Insert adds one. An entry the tree does
-    // not hold is InvalidOperationException before any store, as for Insert.
+    // Under the lock of the writes, in a publication: takes the entry away, as Insert adds one. An entry the
+    // tree does not hold is InvalidOperationException before any store, as for Insert.
     public void Remove(ReadOnlySpan<byte> entry)
     {
         var level = FindHeld(entry, out var place);
@@ -341,10 +344,10 @@ internal sealed class OrderedTree
         AfterPublication();
     }
 
-    // For the writer, in a publication: replaces the entry the tree holds at the place of this one, the
-    // same key by the order and the same identity in other bytes, by a copy of its leaf, or a split in the
-    // middle when the new bytes do not fit, never at the insert point; reserved as an insert. An entry with
-    // no equal is InvalidOperationException before any store, as for Remove.
+    // Under the lock of the writes, in a publication: replaces the entry the tree holds at the place of this
+    // one, the same key by the order and the same identity in other bytes, by a copy of its leaf, or a split
+    // in the middle when the new bytes do not fit, never at the insert point; reserved as an insert. An entry
+    // with no equal is InvalidOperationException before any store, as for Remove.
     public void Rewrite(ReadOnlySpan<byte> entry)
     {
         var level = FindHeld(entry, out var place);
@@ -459,8 +462,8 @@ internal sealed class OrderedTree
         }
     }
 
-    // Room in the writer's path for the most levels the tree can have while the writes reserved wait, and
-    // for the nodes one publication replaces, at most one more than the levels: a remove that merges two
+    // Room in the path of the descent for the most levels the tree can have while the writes reserved wait,
+    // and for the nodes one publication replaces, at most one more than the levels: a remove that merges two
     // leaves replaces both and their parent. Every array is allocated before any is assigned, so that an
     // OutOfMemoryException leaves them as they were, of one length, and a later reservation grows them all.
     // Called only when the path is shorter than the levels given (TryReserve).
@@ -513,9 +516,9 @@ internal sealed class OrderedTree
         throw new InvalidOperationException($"The index {_layout.Index.Name} does not hold the entry it is to change: the entity of the identity {IndexLayout.IdentityOf(entry)} has no entry under this key.");
     }
 
-    // The writer's descent to the leaf of the entry, which records the path and whether the leaf is the
-    // last of its level: returns the level of the leaf, the height less one. Only the writer changes the
-    // tree, so it reads it without the protection.
+    // The descent of the publishing thread to the leaf of the entry, which records the path and whether the
+    // leaf is the last of its level: returns the level of the leaf, the height less one. Only the publishing
+    // thread changes the tree, so it reads it without the protection.
     private int Descend(ReadOnlySpan<byte> entry)
     {
         var address = LoadRoot();
@@ -960,11 +963,11 @@ internal sealed class OrderedTree
     private IndexNode NodeAt(ArenaAddress node) => new(_layout, _arena.Payload(node));
 
     // The child of an inner node whose range holds the entry: the number of separators at or below it. For
-    // the writer.
+    // the publishing thread.
     private int ChildOf(scoped in IndexNode node, ReadOnlySpan<byte> entry) => EntriesBelow(node, entry, equalBelow: true);
 
     // The place of the first entry of a leaf at or after the entry: the number of entries below it. For the
-    // writer.
+    // publishing thread.
     private int FirstAtOrAfter(scoped in IndexNode leaf, ReadOnlySpan<byte> entry) => EntriesBelow(leaf, entry, equalBelow: false);
 
     // The binary search over the entries or the separators of a node by a search key: how many lie below

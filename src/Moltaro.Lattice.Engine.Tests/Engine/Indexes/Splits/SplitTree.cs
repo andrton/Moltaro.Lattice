@@ -1,17 +1,13 @@
 using Moltaro.Lattice.Engine.Indexes;
-using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Reservation;
-using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Ordered;
-using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Splits;
 
-// One index of a test schema worked by its parts, as TreeShapeTests works one: its own arena, the roots of
-// its entries in a second arena, and a retired list. Each change is reserved alone, published, and what it
+// One index of a test schema worked by its parts (StandaloneIndex), its roots in the second arena of those
+// parts, as TreeShapeTests works one. Each change is reserved alone, published, and what it
 // retired is drained, so that the next change meets the tree it left. An entry is made from the values of
 // the fields of its root after Id, in their order, each under an identity of its own; the tree keeps every
 // entry it holds, for ExpectHeld. The record of a leaf is read by a descent to the entry, the run lengths
@@ -22,11 +18,7 @@ internal sealed class SplitTree : IDisposable
     // for a run between two of them.
     public const long Spacing = 1_000;
 
-    private readonly RootArena _item;
-
-    private readonly RootArena _roots;
-
-    private readonly RetiredMemory _retired;
+    private readonly StandaloneIndex _parts;
 
     private readonly List<byte[]> _held = [];
 
@@ -34,14 +26,10 @@ internal sealed class SplitTree : IDisposable
 
     public SplitTree(LatticeSchema schema, string entityType, string indexName)
     {
-        _item = new RootArena(schema, entityType);
-        _roots = new RootArena(schema, entityType);
-        _retired = new RetiredMemory(new ReadEpochs(new object()), _item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-        Assert.True(_item.EntityType.TryGetIndex(indexName, out var definition));
-        Index = SecondaryIndex.Open(definition, _item.Layout, _item.Arena, _retired);
+        _parts = new StandaloneIndex(schema, entityType, indexName);
     }
 
-    public SecondaryIndex Index { get; }
+    public SecondaryIndex Index => _parts.Index;
 
     // The threshold of a run of the index (RunSplit.ThresholdOf).
     public int Threshold => RunSplit.ThresholdOf(Index.Layout);
@@ -141,7 +129,7 @@ internal sealed class SplitTree : IDisposable
 
         Assert.True(Index.Tree.TryReserve(inserts: 1, removes: 0));
         Index.Tree.Insert(entry);
-        _retired.Drain();
+        _parts.Retired.Drain();
         _held.Add(entry);
 
         return watch.After(Index, entry);
@@ -151,7 +139,7 @@ internal sealed class SplitTree : IDisposable
     {
         Assert.True(Index.Tree.TryReserve(inserts: 0, removes: 1));
         Index.Tree.Remove(entry);
-        _retired.Drain();
+        _parts.Retired.Drain();
         Assert.Equal(1, _held.RemoveAll(held => held.AsSpan().SequenceEqual(entry)));
     }
 
@@ -160,7 +148,7 @@ internal sealed class SplitTree : IDisposable
     {
         Assert.True(Index.Tree.TryReserve(inserts: 1, removes: 0));
         Index.Tree.Rewrite(entry);
-        _retired.Drain();
+        _parts.Retired.Drain();
         Assert.Equal(1, _held.RemoveAll(held => Index.Order.Compare(held, entry) == 0));
         _held.Add(entry);
     }
@@ -195,11 +183,7 @@ internal sealed class SplitTree : IDisposable
         Assert.Equal(expected, leaves.SelectMany(leaf => leaf.Entries).Select(Convert.ToHexString));
     }
 
-    public void Dispose()
-    {
-        _item.Dispose();
-        _roots.Dispose();
-    }
+    public void Dispose() => _parts.Dispose();
 
     // Entries of texts of 64 bytes, the values given for each number, after every entry the tree holds, fill
     // its one leaf until one starts a leaf of its own, and the others go again: the first leaf holds what it
@@ -221,11 +205,11 @@ internal sealed class SplitTree : IDisposable
 
     private byte[] EntryOf(RootHandle identity, object?[] values)
     {
-        var writer = _roots.Writer();
-        var fields = _roots.EntityType.Fields.Where(field => field.Name != "Id").ToList();
+        var writer = _parts.Roots.Writer();
+        var fields = _parts.Roots.EntityType.Fields.Where(field => field.Name != "Id").ToList();
 
         Assert.Equal(fields.Count, values.Length);
-        writer.SetInteger(_roots.Field("Id"), identity.Slot);
+        writer.SetInteger(_parts.Roots.Field("Id"), identity.Slot);
 
         for (var place = 0; place < fields.Count; place++)
         {
@@ -248,7 +232,7 @@ internal sealed class SplitTree : IDisposable
             }
         }
 
-        return IndexEntries.EntryOf(_roots, Index.Layout, _roots.Publish(writer.Complete()), identity);
+        return IndexEntries.EntryOf(_parts.Roots, Index.Layout, _parts.Roots.Publish(writer.Complete()), identity);
     }
 
     // The leaf that holds an entry, as LeafOf reads it.

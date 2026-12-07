@@ -45,13 +45,13 @@ internal sealed class PrimaryIndex
 
     private IndexTable _table;
 
-    // The bytes of the table being built while the index grows, 0 otherwise. Written by the writer
-    // and read by the counters, both under the lock of the writes.
+    // The bytes of the table being built while the index grows, 0 otherwise. Written by the publishing
+    // thread and read by the counters, both under the lock of the writes.
     private long _replacementBytes;
 
     // The inserts that have room reserved and are not published or withdrawn yet: while a group is in
     // the persistence step, later writes are prepared and published after it, in their order
-    // (Writes.WriteCoordinator). The writer's alone, under the lock of the writes.
+    // (Writes.WriteCoordinator). The publishing thread's alone, under the lock of the writes.
     private int _reserved;
 
     // What the next growth runs for the tests of the engine (EngineDatabase.ArmGrowthSwitch); null when
@@ -67,11 +67,10 @@ internal sealed class PrimaryIndex
         _table = new IndexTable(FirstBucketBits, version: 0, _budget);
     }
 
-    // The bytes of the current table. For the writer and the counters.
+    // The bytes of the current table. For the publishing thread and the counters.
     public long Bytes => _table.Bytes;
 
-    // The entries of the current table: the live roots of the entity type. For the writer, under the
-    // lock of the writes.
+    // The entries of the current table: the live roots of the entity type. Under the lock of the writes.
     public int Count => _table.Count;
 
     // The bytes of the table being built while the index grows, 0 otherwise. The counters are taken

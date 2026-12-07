@@ -17,12 +17,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
 // another. Each publisher's callback captures the scratch arrays before the position is stamped, without
 // holding publication across the forwarded write's wait for its position. After the batch and a single
 // write, a full collection leaves none of the four arrays alive. The arrays have no public surface.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class PublisherScratchTests
 {
     private const int Members = 5_000;
 
     // Below the size the scratch is kept for, so that the items inserted before grow nothing to watch.
     private const int Part = 500;
+
+    // Until the child publishes the batch of the moves, and so until the batch ends on the child, the master
+    // executes the 5,000 replaces, ships a transaction of 449 KB and the child applies it. That takes 0.9 s at
+    // rest and 15.8 s in the suite of the engine alone; in a loaded suite, whose process the garbage collector
+    // paused for most of the time, it took more than the minute of TestWait.Bound. A publication or a batch
+    // that never ends still fails the test, after this bound.
+    private static readonly TimeSpan BatchBound = TimeSpan.FromMinutes(3);
 
     [Fact]
     public async Task Publisher_keeps_no_scratch_of_a_large_batch_on_a_master_and_on_a_child_once_a_single_write_has_followed()
@@ -44,7 +52,7 @@ public sealed class PublisherScratchTests
         master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => masterScratch = WatchScratch(master));
         child.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => childScratch = WatchScratch(child));
 
-        var result = await CommitMovesAsync(child, session).WaitAsync(Bound);
+        var result = await CommitMovesAsync(child, session).WaitAsync(BatchBound);
         Assert.True(result.Changed);
         Assert.NotNull(masterScratch);
         Assert.NotNull(childScratch);
@@ -75,7 +83,7 @@ public sealed class PublisherScratchTests
         using var childBefore = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
         var commit = CommitMovesAsync(child, session);
 
-        await childBefore.ReachedAsync();
+        await childBefore.ReachedAsync(BatchBound);
         var childScratch = WatchScratch(child);
 
         await timerArmed.Task.WaitAsync(Bound);

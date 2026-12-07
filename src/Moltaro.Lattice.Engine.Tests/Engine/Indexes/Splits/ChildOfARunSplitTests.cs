@@ -14,6 +14,14 @@ public sealed class ChildOfARunSplitTests
 
     private const int Teams = 3_000;
 
+    // The open of the child loads the 19,000 roots into a primary index and three ordered indexes. It takes
+    // 0.75 s at rest and up to 11 s in a suite run beside another suite; in a loaded suite, whose process the
+    // garbage collector paused for most of the time, the inserts before it took 160 s against 0.9 s at rest,
+    // and the open, which by the same slowdown needed 110 to 270 s, failed at the minute of TestWait.Bound. A
+    // load whose frames stop arriving still fails by the open timeout of the child, and an open that hangs
+    // fails after this bound.
+    private static readonly TimeSpan LoadBound = TimeSpan.FromMinutes(5);
+
     [Fact]
     public async Task A_child_has_full_leaves_after_its_load_and_keeps_them_while_it_follows_the_renames_of_its_master()
     {
@@ -22,7 +30,8 @@ public sealed class ChildOfARunSplitTests
         await RunFixture.InsertMembersAsync(master, Members);
         await RunFixture.InsertTeamsAsync(master, Teams);
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!), new EngineTestInputs(), LoadBound);
 
         await child.WaitForPositionAsync(master.Position, Bound);
 

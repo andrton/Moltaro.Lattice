@@ -14,6 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 // collection, the pool included, so it depends on no detail of the pool: a reference that a read
 // leaves anywhere keeps its value alive and fails the test. Only a pool that dropped the array under
 // memory pressure before the collection could hide one.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class ReadScratchTests
 {
     public static TheoryData<string> Reads => ["Get", "TryGet with its revision", "GetAsync", "Enumerate", "EnumerateAsync"];

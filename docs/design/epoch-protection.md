@@ -11,8 +11,8 @@ machine with 20 logical processors.
 ## The problem in one picture
 
 A read by key copies an entity out of the database. A write replaces that entity. The
-database has to make sure a reader never copies memory that a writer has just given
-back.
+database has to make sure a reader never copies memory that the publishing thread has
+just given back.
 
 The plain way is a lock: readers share it, the writer takes it alone. It is correct and
 it does not scale. Every reader writes to the same lock, so the processors spend their
@@ -37,9 +37,9 @@ second beside 20 readers, against 0.02 M under the shared locks.
 
 ## The idea
 
-> A writer never frees memory a reader might still be looking at. It puts that memory
-> aside, and it is freed a moment later, once every reader that could have seen it has
-> left.
+> The publishing thread never frees memory a reader might still be looking at. It puts
+> that memory aside, and it is freed a moment later, once every reader that could have
+> seen it has left.
 
 A write publishes while reads are in progress. A reader that already took an entity
 can keep reading that state. Retired memory stays until those readers leave.
@@ -61,8 +61,8 @@ hands.
   epoch there; on leaving it marks the slot empty.
   This is the only thing a read writes, and no other reader writes to it. That is why
   reads scale with processors.
-- **The retired list.** Memory the writer has replaced, each piece marked with the epoch
-  at which it was put aside.
+- **The retired list.** Memory the publishing thread has replaced, each piece marked
+  with the epoch at which it was put aside.
 
 ## A read
 
@@ -85,11 +85,11 @@ advance while the viewer keeps reading that root.
 2. Publish it: switch the one pointer that leads to the entity. From this instant every
    new reader finds the new state.
 3. Retire the old state: put it on the retired list, marked with the current epoch.
-4. Return. The writer has not waited for anyone.
+4. Return. The publishing thread has not waited for anyone.
 
-The writer does not move the epoch at every write. It moves it, and looks at the
-readers' slots, when enough has been retired to be worth freeing; several writes then
-share one look.
+The publishing thread does not move the epoch at every write. It moves it, and looks at
+the readers' slots, when enough has been retired to be worth freeing; several writes
+then share one look.
 
 A reader that had already entered may still be copying the old state. That is fine: the
 old state is whole and is still there. It gets one written state, never a mixture.
@@ -109,13 +109,13 @@ after the reader leaves even when the application issues no further writes.
 ## The index works the same way
 
 The primary index is the table that leads from a key to its entity. A reader looks a
-key up while the writer inserts, deletes or enlarges the table:
+key up while the publishing thread inserts, deletes or enlarges the table:
 
 - An entry of the index is one machine word, so a reader sees it either before or after
   a change, never half written.
-- When the table has to grow, the writer builds a larger one while readers go on using
-  the old one, switches one pointer, and retires the old table exactly as it retires an
-  old entity.
+- When the table has to grow, the publishing thread builds a larger one while readers go
+  on using the old one, switches one pointer, and retires the old table exactly as it
+  retires an old entity.
 - The entry of a deleted entity is reused only after the readers that could have seen
   it have left, so a reader never follows an old entry to a different entity that was
   created under the same key.
@@ -127,8 +127,8 @@ key up while the writer inserts, deletes or enlarges the table:
 - **A read is coherent for one entity.** It returns one written state. Several reads are
   still not a snapshot of the database.
 - **Publication proceeds alongside active readers.** Any number of threads may write.
-  Their changes are published one after another. The writer on this page is the thread
-  publishing at that moment.
+  Their changes are published one after another, by the publishing thread: the thread
+  that holds the lock of the writes at that moment.
 - **A close is complete.** Closing the database waits for the reads in progress and
   frees everything.
 
@@ -149,9 +149,8 @@ key up while the writer inserts, deletes or enlarges the table:
 - Not a snapshot and not versioning: old states are not kept for readers to choose
   from. An old state lives until the readers that could reach it finish and the next
   drain reclaims it.
-- Not a garbage collector: nothing of the data is scanned. The writer looks only at the
-  readers' slots, and knows exactly what it
-  retired and when it may free it.
+- Not a garbage collector: nothing of the data is scanned. The publishing thread looks
+  only at the readers' slots, and knows exactly what it retired and when it may free it.
 
 ## A known technique
 

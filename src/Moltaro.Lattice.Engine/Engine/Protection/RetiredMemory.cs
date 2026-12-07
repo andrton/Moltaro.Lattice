@@ -305,7 +305,7 @@ internal sealed class RetiredMemory
 
             if (spent < workLimit && CanTrimEmptyQueue())
             {
-                TryTrimEmptyQueue();
+                TrimEmptyQueue();
                 spent++;
             }
         }
@@ -374,12 +374,12 @@ internal sealed class RetiredMemory
     }
 
     // Frees every retired thing that no read in progress can reach without waiting.
-    // Refusal to shrink the empty queue leaves its backing available for future retirements.
     public void Drain(Action<int, int, int>? inspectPublishedTrim = null)
     {
         if (DrainAndCanTrim())
         {
-            TryTrimEmptyQueue(inspectPublishedTrim);
+            inspectPublishedTrim?.Invoke(_items.Count, _reserved, _items.Capacity);
+            TrimEmptyQueue();
         }
 
         ReturnLentGrowth();
@@ -457,19 +457,6 @@ internal sealed class RetiredMemory
 
     private bool CanTrimEmptyQueue() =>
         _items.Count == 0 && _reserved == 0 && _items.Capacity > 64 * _itemsPerLook;
-
-    private void TryTrimEmptyQueue(Action<int, int, int>? inspectPublishedTrim = null)
-    {
-        try
-        {
-            inspectPublishedTrim?.Invoke(_items.Count, _reserved, _items.Capacity);
-            TrimEmptyQueue();
-        }
-        catch (OutOfMemoryException)
-        {
-            // An allocation failure the trim met leaves the ring for reuse or a later trim.
-        }
-    }
 
     private void TrimEmptyQueue() => _items.TrimWhenEmpty(_arena.Budget);
 

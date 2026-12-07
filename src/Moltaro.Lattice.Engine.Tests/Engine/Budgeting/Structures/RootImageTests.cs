@@ -10,6 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 // The root image of ordinary writes is one workspace of the arena, charged once at its size: a
 // write whose image fits takes the same one, and a wider image replaces it, released as the new one
 // is charged and no longer held by the arena.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class RootImageTests
 {
     [Fact]

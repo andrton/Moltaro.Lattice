@@ -9,6 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 
 // The table a primary index replaces when it grows stays reachable through its retirement for the
 // reads that may still hold it, and nothing keeps it once that retirement is freed.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class RetiredTableTests
 {
     [Fact]

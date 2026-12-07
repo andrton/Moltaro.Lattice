@@ -9,8 +9,8 @@ namespace Moltaro.Lattice.Storage.Ordered;
 
 // How the entries and the nodes of one secondary index lie in arena memory (docs/design/ordered-index.md,
 // "Nodes in the arena"). Compiled once, when the database opens, from the declaration of the index and
-// the root layout of its entity type, and never changed afterwards, so one layout serves the writer and
-// every reader at once, as RootLayout does. It knows bytes only; the order of entries is
+// the root layout of its entity type, and never changed afterwards, so one layout serves the publishing
+// thread and every reader at once, as RootLayout does. It knows bytes only; the order of entries is
 // Engine.Indexes.IndexOrder's.
 //
 // An entry, in this order:
@@ -352,8 +352,8 @@ internal sealed class IndexLayout
     // the root as its bytes lie, not written again from its value: the stored form of a value is written
     // in one place, Values.StoredScalars, which the root writer uses. A String part of TextCopyLimit bytes
     // or less is copied from wherever its value lies, the root or the text entry of a Dictionary field,
-    // and a longer one references the text entry the root's descriptor names. Allocates nothing. For the
-    // writer, under the lock of the writes.
+    // and a longer one references the text entry the root's descriptor names. Allocates nothing. Under the
+    // lock of the writes.
     public int WriteEntry(in RootReader root, RootHandle identity, Span<byte> destination)
     {
         MemoryMarshal.Write(destination, in identity);
@@ -397,7 +397,7 @@ internal sealed class IndexLayout
     // DateTimeOffset stores its UTC ticks, so an offset changed alone does not. A String part of
     // TextCopyLimit bytes or less is the same when its text is the same bytes, wherever they lie, never by
     // its descriptor, whose offset depends on the root; a longer one when it references the same text
-    // entry, as the entry holds the length and the address. For the writer, under the lock of the writes.
+    // entry, as the entry holds the length and the address. Under the lock of the writes.
     // Allocates nothing.
     public bool SameEntry(in RootReader left, in RootReader right)
     {
@@ -431,8 +431,8 @@ internal sealed class IndexLayout
     }
 
     // Whether any part of the entry the root contributes is null, read from its stored fields: a key that
-    // is not complete, which a unique index does not compare (decision on unique indexes). For the writer,
-    // under the lock of the writes.
+    // is not complete, which a unique index does not compare (decision on unique indexes). Under the lock
+    // of the writes.
     public bool HasNull(in RootReader root)
     {
         foreach (ref readonly var part in Parts)

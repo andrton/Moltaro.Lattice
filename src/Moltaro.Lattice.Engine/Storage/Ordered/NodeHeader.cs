@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 namespace Moltaro.Lattice.Storage.Ordered;
 
 // The first 8 bytes of the payload of a node of an ordered index, after the 32-byte BlockHeader of its
-// block (docs/design/ordered-index.md, "Nodes in the arena"). The writer writes it once, when it writes
-// the node, before the store that publishes the node; it is never written again, so a reader reads it
+// block (docs/design/ordered-index.md, "Nodes in the arena"). The publishing thread writes it once, when it
+// writes the node, before the store that publishes the node; it is never written again, so a reader reads it
 // with plain loads. A test asserts the size.
 //
 // Sequential layout, because the declared order is the order of the bytes in native memory. In this
@@ -23,14 +23,14 @@ internal struct NodeHeader
     // tree less one.
     public byte Level;
 
-    // The record of a leaf, by which the writer tells a run from other inserts (docs/design/ordered-index.md,
-    // "Writes"): the consecutive inserts each placed right after the one before, capped at the threshold of a
-    // run of its index (Engine.Indexes.NodePool.RunThreshold), at most 64, so a byte holds it. 0 for an
-    // inner node and for a cleared record. A reader never reads it.
+    // The record of a leaf, by which the publishing thread tells a run from other inserts
+    // (docs/design/ordered-index.md, "Writes"): the consecutive inserts each placed right after the one
+    // before, capped at the threshold of a run of its index (Engine.Indexes.NodePool.RunThreshold), at most
+    // 64, so a byte holds it. 0 for an inner node and for a cleared record. A reader never reads it.
     public byte RunLength;
 
     // The bytes the entries or the separators take, after the header, the children and the offsets:
-    // what the writer needs to know the room a node has left without walking its entries.
+    // what the publishing thread needs to know the room a node has left without walking its entries.
     public ushort Bytes;
 
     // The other half of the record of a leaf: 1 plus the place of the entry its last insert placed, 0 for

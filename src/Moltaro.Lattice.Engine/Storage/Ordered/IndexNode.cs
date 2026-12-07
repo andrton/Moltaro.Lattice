@@ -8,16 +8,16 @@ namespace Moltaro.Lattice.Storage.Ordered;
 //
 // What is written after a node is published, and how it is read (docs/design/ordered-index.md, "How a
 // reader descends"). Nothing of a published node is written again but the child addresses of an inner
-// node, each of which the writer replaces by one store of 8 bytes with release semantics (PublishChild),
-// on its 8-byte boundary, so that a reader sees the old address or the new one whole. A reader loads a
-// child address with acquire semantics (ChildAt), which pairs with the release of the store that
-// published the address or the node above it: everything the writer wrote into the node behind it, its
-// header, its entries and its children, was written before that store, so the plain loads the reader
-// makes of it after the acquire see them, on x64 and on ARM64 alike. The header, the offsets and the
+// node, each of which the publishing thread replaces by one store of 8 bytes with release semantics
+// (PublishChild), on its 8-byte boundary, so that a reader sees the old address or the new one whole. A
+// reader loads a child address with acquire semantics (ChildAt), which pairs with the release of the store
+// that published the address or the node above it: everything the publishing thread wrote into the node
+// behind it, its header, its entries and its children, was written before that store, so the plain loads the
+// reader makes of it after the acquire see them, on x64 and on ARM64 alike. The header, the offsets and the
 // entries are read with plain loads, since nothing writes them after the node is published.
 //
-// Made inside the protection of reads, or by the writer under the lock of the writes, over a block that
-// is live or retired; the span does not outlive that hold, and the node is never freed while a reader
+// Made inside the protection of reads, or by the publishing thread under the lock of the writes, over a block
+// that is live or retired; the span does not outlive that hold, and the node is never freed while a reader
 // that reached it is inside (Engine.Protection.RetiredMemory). A readonly ref struct, so it lives on the
 // stack of the step that reads it and can be kept nowhere else.
 internal readonly ref struct IndexNode
@@ -46,9 +46,9 @@ internal readonly ref struct IndexNode
 
     public bool IsLeaf => Level == 0;
 
-    // The record of a leaf, which only the writer reads (NodeHeader.LastInsert, NodeHeader.RunLength): 1 plus
-    // the place of the entry its last insert placed, 0 for none, and the consecutive inserts each placed right
-    // after the one before. 0 for an inner node.
+    // The record of a leaf, which only the publishing thread reads (NodeHeader.LastInsert,
+    // NodeHeader.RunLength): 1 plus the place of the entry its last insert placed, 0 for none, and the
+    // consecutive inserts each placed right after the one before. 0 for an inner node.
     public int LastInsert => _header.LastInsert;
 
     public int RunLength => _header.RunLength;
@@ -105,7 +105,7 @@ internal readonly ref struct IndexNode
         return Unsafe.As<ulong, ArenaAddress>(ref value);
     }
 
-    // For the writer, under the lock of the writes: replaces the child at the place by a node it wrote
+    // Under the lock of the writes: replaces the child at the place by a node it wrote
     // and that holds the same range of entries, by one store with release semantics: the publication of
     // a copy into its live parent (see the struct). The node replaced is retired after the store.
     public void PublishChild(int place, ArenaAddress child) => Volatile.Write(ref Child(place), child.Value);

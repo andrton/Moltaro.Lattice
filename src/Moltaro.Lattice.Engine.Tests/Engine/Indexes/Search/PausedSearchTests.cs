@@ -12,6 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 //   that have the key.
 // - A search abandoned between two steps is held by nothing of the database: once the test lets go of its
 //   enumerator, the enumerator is collected, while the database stays open.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class PausedSearchTests
 {
     private const int Entities = 50;

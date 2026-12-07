@@ -12,11 +12,11 @@ namespace Moltaro.Lattice.Storage.Roots;
 // Sequential layout keeps the declared order. In it every field sits on its natural boundary, so
 // natural alignment adds no padding and the entry keeps its 48 bytes.
 //
-// Reads inside the protection of reads read Root, LastMutationSequence, State and Member while the writer
-// changes them, through the members Acquire… and Release…, which read with acquire and write with
+// Reads inside the protection of reads read Root, LastMutationSequence, State and Member while the publishing
+// thread changes them, through the members Acquire… and Release…, which read with acquire and write with
 // release semantics, each field as one aligned word; Engine.Entities.ChangePublisher says in which order
-// the writer writes them and Engine.Entities.EntityTable how a read takes them as one state. The other
-// fields do not change while a read can reach the lifetime of the entry; the capture of a load, which
+// the publishing thread writes them and Engine.Entities.EntityTable how a read takes them as one state. The
+// other fields do not change while a read can reach the lifetime of the entry; the capture of a load, which
 // reaches every slot by its number, reads them only once it has taken the state Live of a lifetime
 // (EntityTable.TryTakeLive).
 [StructLayout(LayoutKind.Sequential)]

@@ -13,6 +13,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Batches;
 
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class BatchAdditionBudgetTests
 {
     private const long Limit = 16L * Segment;

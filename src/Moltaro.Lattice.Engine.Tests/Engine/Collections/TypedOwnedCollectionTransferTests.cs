@@ -80,7 +80,11 @@ public sealed class TypedOwnedCollectionTransferTests(ITestOutputHelper output)
             Assert.True(written.Changed);
         }
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { IndexSeed = 71 });
+        // The child waits beyond the bound for the application of a write it forwarded, so that the bound of
+        // the tests decides how long the write may take: its application after the reply takes 50 ms at rest
+        // and up to 2.2 s in a loaded suite, and once more than the default synchronization deadline of 10 s.
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildWaitingBeyondTheBound(master.ListenUri!), new EngineTestInputs { IndexSeed = 71 });
         var follower = child.Set<OwnedCollectionItem<TKey, TCollection>>();
         Assert.Equal(master.Position, child.Position);
 
@@ -109,7 +113,7 @@ public sealed class TypedOwnedCollectionTransferTests(ITestOutputHelper output)
             var next = counts[(ordinal + 1) % counts.Length];
             var replace = Item(key, ordinal, next, 2);
             var beforeFull = master.Position;
-            var written = await follower.ReplaceAsync(replace);
+            var written = await follower.ReplaceAsync(replace).AsTask().WaitAsync(Bound);
             ExpectPosition(beforeFull, written.Position);
             var full = Model(profile.Values(next, 2));
             var (fullRevision, oldMaster, oldChild) = ExpectBoth(key, ordinal, next, 2, full);

@@ -17,12 +17,14 @@ namespace Moltaro.Lattice.Engine.Tests.Gate.Sides;
 // trace, after the whole churn trace, and after a few cycles of the write trace. At every point every side
 // answers the same reads, and the model says how many entities each finds. The engine is opened with an
 // independent counting allocator, and at the two points the gate compares it is settled and its footprint
-// read, and each variant of the reference is asked for the instances of its shared text. Loading 121,000 roots and churning them takes seconds, so it is done once, and in a fixed order,
-// whatever order the tests run in: the first test that asks for the states starts the work, and every test
-// reads what was recorded. Nothing is done before a test asks, so a class whose tests are all skipped
-// costs nothing. Each step that waits on the engine, the load, a write of a side or a settle, has
-// TestWait.Bound of its own (Step): one that hangs fails the tests, and the whole work has no bound, since
-// a loaded machine only makes it slower.
+// read, and each variant of the reference is asked for the instances of its shared text. Loading 121,000
+// roots and churning them takes seconds, so it is done once, and in a fixed order, whatever order the tests
+// run in: the first test that asks for the states starts the work, and every test reads what was recorded.
+// Nothing is done before a test asks, so a class whose tests are all skipped costs nothing. Each wait on
+// the engine has TestWait.Bound of its own: each write of a side and each settle from its start to its end
+// (StepAsync), and in the load the open and each insert, the bound armed again as the load takes each
+// record, until it takes the next (BoundEach). One that hangs fails the tests; the work between the steps,
+// and the whole work, have no bound, since a loaded machine only makes them slower.
 public sealed class LoadedSides : IAsyncDisposable
 {
     // How many cycles of the write trace every side makes after the churn trace.
@@ -35,9 +37,6 @@ public sealed class LoadedSides : IAsyncDisposable
     private readonly List<ManagedReference> _references = [];
 
     private readonly CountingAllocator _allocator = new();
-
-    // Armed again for TestWait.Bound before every step that waits on the engine (Step).
-    private readonly CancellationTokenSource _bound = new();
 
     public LoadedSides() => _states = new(RunAsync);
 
@@ -52,8 +51,6 @@ public sealed class LoadedSides : IAsyncDisposable
                 await disposable.DisposeAsync();
             }
         }
-
-        _bound.Dispose();
     }
 
     private async Task<SideStates> RunAsync()
@@ -61,7 +58,13 @@ public sealed class LoadedSides : IAsyncDisposable
         var (schema, records) = GeneratedRecords.Of(FixtureForms.Full);
         var model = new RecordModel();
 
-        var engine = await EngineSide.LoadAsync(schema, records, new EngineTestInputs { Allocator = _allocator }, Step());
+        EngineSide engine;
+
+        using (var load = new CancellationTokenSource(Bound))
+        {
+            engine = await EngineSide.LoadAsync(schema, BoundEach(records, load), new EngineTestInputs { Allocator = _allocator }, load.Token);
+        }
+
         _sides.Add(engine);
         _references.Add(ManagedReference.Load(TextVariantEnum.String, schema, records));
         _references.Add(ManagedReference.Load(TextVariantEnum.Utf8, schema, records));
@@ -97,7 +100,7 @@ public sealed class LoadedSides : IAsyncDisposable
             {
                 foreach (var side in _sides)
                 {
-                    await side.WriteAsync(call.Changes, Step());
+                    await StepAsync(bound => side.WriteAsync(call.Changes, bound).AsTask());
                 }
 
                 foreach (var change in call.Changes)
@@ -120,18 +123,33 @@ public sealed class LoadedSides : IAsyncDisposable
         {
             foreach (var side in _sides)
             {
-                await side.WriteAsync([change], Step());
+                await StepAsync(bound => side.WriteAsync([change], bound).AsTask());
             }
 
             model.Apply(change);
         }
     }
 
-    // The token of one step that waits on the engine: TestWait.Bound from now.
-    private CancellationToken Step()
+    // The records of the load, the bound of the load armed again for TestWait.Bound as the load takes each,
+    // until it takes the next. That bounds each insert on its own only because EngineSide.LoadAsync takes one
+    // record, awaits its insert and only then takes the next; if it took every record first, the whole load
+    // would fall back under one bound.
+    private static IEnumerable<LatticeRecord> BoundEach(IEnumerable<LatticeRecord> records, CancellationTokenSource bound)
     {
-        _bound.CancelAfter(Bound);
-        return _bound.Token;
+        foreach (var record in records)
+        {
+            bound.CancelAfter(Bound);
+
+            yield return record;
+        }
+    }
+
+    // One wait on the engine, with TestWait.Bound of its own from its start to its end.
+    private static async Task StepAsync(Func<CancellationToken, Task> step)
+    {
+        using var bound = new CancellationTokenSource(Bound);
+
+        await step(bound.Token);
     }
 
     // Every side's digest and answers at one point, and what the model finds for each read; at a point the
@@ -144,7 +162,7 @@ public sealed class LoadedSides : IAsyncDisposable
 
         if (phase is { } footprintPhase)
         {
-            await engine.SettleAsync(Step());
+            await StepAsync(engine.SettleAsync);
             rest = Rest(engine, footprintPhase);
             sharing.AddRange(Sharing());
         }

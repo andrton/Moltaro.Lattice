@@ -8,18 +8,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
 // Reclaiming retired roots is part of the storage protocol. Shrinking the empty
 // managed queue is optional upkeep (arena-protocol.md, "Deferred reclamation").
-// A refusal of that allocation after a coherent publication cannot fault a master
-// or stop a child from applying and forwarding subsequent writes.
+// The trim in the look after a coherent publication leaves a master able to write
+// and a child able to apply and forward subsequent writes.
 public sealed class PublishedRetirementTrimTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task A_failed_optional_trim_after_publication_leaves_the_node_able_to_write(
-        bool useChild,
-        bool failAtTrim)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_optional_trim_after_publication_leaves_the_node_able_to_write(bool useChild)
     {
         var allocator = new CountingNativeAllocator();
         var trim = new TaskCompletionSource<(int Count, int Reserved, int Capacity)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,10 +27,7 @@ public sealed class PublishedRetirementTrimTests
             BeforePublishedRetiredTrim = (count, reserved, capacity) =>
             {
                 Interlocked.Increment(ref trims);
-                if (trim.TrySetResult((count, reserved, capacity)) && failAtTrim)
-                {
-                    throw new OutOfMemoryException("The test refused the empty retirement queue's replacement backing.");
-                }
+                trim.TrySetResult((count, reserved, capacity));
             },
         };
 

@@ -140,8 +140,8 @@ class. A lookup uses at most 4,094 slot chunks. This gives a bound of 23,465,170
 entries. The entry layout can impose a smaller bound. A slot chunk's backlink
 names its address position at offset 48 plus eight times its chunk ordinal.
 The lookup owns its entries through the descriptor at offset 32. A compatible
-unreferenced spare slot can remain available to the writer after the retirement
-epoch. It lies outside every active probe range. Growth can reuse such a slot.
+unreferenced spare slot can remain available to the publishing thread after the
+retirement epoch. It lies outside every active probe range. Growth can reuse such a slot.
 If retained capacity stays strictly above four times the required slot count for
 five seconds, bounded maintenance returns spares until retained capacity reaches at
 most twice the requirement. A required foreground allocation may recover a ready
@@ -326,7 +326,7 @@ could still reach when a write replaces or removes it — an old root with its b
 replaced table of an index, the entry of a deleted root — is retired, not freed: it is
 detached from its owner, counted as retired, and freed once every read that had entered
 before it was retired has left. A write being published never waits for readers, and a reader
-never waits for the writer on its ordinary path.
+never waits for the publishing thread on its ordinary path.
 
 Each read sees one written state of an entity. A retired entry becomes reusable once the
 reads that could see it have left. A read cannot follow an old entry to a recreated key.
@@ -480,8 +480,8 @@ acquire semantics, then the position of the database, and backs off while it fin
 a stamp above that position, which is a publication whose position is not published yet; it
 loads the state and the root with acquire semantics, and loads the stamp again: the same stamp
 both times is one state, another one means that a write came between, and the read takes the
-entry again. The reader's half is in `Engine/Entities/EntityTable.cs`, the writer's in
-`Engine/Entities/ChangePublisher.cs`.
+entry again. The reader's half is in `Engine/Entities/EntityTable.cs`, the publishing
+thread's in `Engine/Entities/ChangePublisher.cs`.
 
 The number of the member of a write batch is part of the revision of a state. It shares one
 aligned word with the state, and a read loads the two by one load, between its two loads of
@@ -510,8 +510,8 @@ of the optimistic read of its `AtomicCell` (`atomic_cell.rs`), at commit
 - The source loads the data with volatile loads, which order nothing, and puts an acquire
   fence before a relaxed second load of the stamp. Here each load of the data is itself an
   acquire, which keeps the second load of the stamp after it, as the fence does; and each
-  store of the writer is a release, so the store of the data keeps the store of the mark
-  before it, as the release fence after the source's swap does.
+  store of the publishing thread is a release, so the store of the data keeps the store of
+  the mark before it, as the release fence after the source's swap does.
 - The source's writers take the lock by a swap with acquire semantics, because several
   contend for it; here one thread publishes, under the lock of the writes, and stores the
   mark.
@@ -714,13 +714,13 @@ until they publish or abort, so slot reuse cannot change their target.
 
 ## Reclamation and relocation
 
-Shared text introduced by a preparation can grow the writer's bucket table before
-publication. Lookup continues to find existing mappings as the writer relinks entries.
-Preparation pays for any table, pages and rollback state it keeps. If a competing
-prepared write retains a reference when a write is withdrawn, that mapping keeps its
-identifier and the needed page. The writer can return exclusive growth without
-allocating during withdrawal. Readers continue to resolve the stable text identifier
-through the locator.
+Shared text introduced by a preparation can grow the bucket table of the publishing thread
+before publication. Lookup continues to find existing mappings as the publishing thread
+relinks entries. Preparation pays for any table, pages and rollback state it keeps. If a
+competing prepared write retains a reference when a write is withdrawn, that mapping keeps
+its identifier and the needed page. The publishing thread can return exclusive growth
+without allocating during withdrawal. Readers continue to resolve the stable text
+identifier through the locator.
 
 On a Ready master or child, a periodic worker offers a turn every 16 ms. Ticks
 can coalesce while work is in progress. A turn enters the counted operation barrier,
@@ -753,12 +753,10 @@ for one delete paid for is given back once the queue is empty again
 
 An empty retirement queue can drop its backing array when no reservation
 remains and its capacity exceeds 64 times the number of reader slots. The trim costs one work unit and copies no entries.
-If allocating the empty backing or the first root cursor is refused, the
-worker charges one unit and leaves that work for a later turn. Cursor
-allocation precedes any change to the FIFO head or its storage. A synchronous
-drain during ordinary publication or memory recovery also tries to trim an
-eligible empty queue. If the allocation is refused, reclaimed blocks stay
-free and the queue keeps its backing for reuse or a later trim.
+If allocating the first root cursor is refused, the worker charges one unit
+and leaves that work for a later turn. Cursor allocation precedes any change
+to the FIFO head or its storage. A synchronous drain during ordinary
+publication or memory recovery also trims an eligible empty queue.
 
 After admitted operations and protected readers have left, close takes the
 writes lock, attempts the final drain, clears retired state and disposes the

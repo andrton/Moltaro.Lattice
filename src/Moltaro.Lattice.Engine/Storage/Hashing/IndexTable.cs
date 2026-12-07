@@ -31,10 +31,10 @@ namespace Moltaro.Lattice.Storage.Hashing;
 // reads (Engine.Protection.ReadEpochs) reads the table at the same time, and every way it can reach a
 // word goes through a load with acquire semantics of a store with release semantics that comes after
 // what it makes reachable (the .NET memory model, not that of x64). The count of entries (Count,
-// IsFull) is the writer's alone; no read loads it. The text table is never read by a read, so for it
-// those stores order nothing anyone needs, and it replaces a full table by a grown one without
-// retiring the old one. The arrays of a table are charged as docs/design/storage-and-maintenance.md,
-// "The memory budget", says (ReleaseBacking).
+// IsFull) is the publishing thread's alone; no read loads it. The text table is never read by a read, so for
+// it those stores order nothing anyone needs, and it replaces a full table by a grown one without retiring
+// the old one. The arrays of a table are charged as docs/design/storage-and-maintenance.md, "The memory
+// budget", says (ReleaseBacking).
 internal sealed class IndexTable
 {
     // On average at most this many entries per main bucket (see the class, "The capacity policy"). With
@@ -141,12 +141,12 @@ internal sealed class IndexTable
     // version (Engine.Entities.EntityPass).
     public int Version { get; }
 
-    // The entries the table holds. For the writer.
+    // The entries the table holds. For the publishing thread.
     public int Count => _counts.Entries;
 
     // Whether the main table holds as many entries as its policy allows, counting the entries of the
     // inserts reserved and not published yet, so that the next insert makes a table of twice the main
-    // buckets, unless this one is the largest. For the writer.
+    // buckets, unless this one is the largest. For the publishing thread.
     public bool IsFull(int reserved) => Count + reserved >= MostEntriesPerBucket * _mainBuckets;
 
     // The bytes of the table: its main array, with the words that align it, and its overflow.
@@ -179,7 +179,8 @@ internal sealed class IndexTable
     // Makes room for an entry of the hash before the insert is published, while the given number of
     // other inserts have room reserved and are not published yet: an empty word in the chain of the
     // hash, or an overflow bucket to take, adding pages to the overflow when it has too few left. For
-    // the writer; an OutOfMemoryException leaves the table as it was, with any page added before it.
+    // the publishing thread; an OutOfMemoryException leaves the table as it was, with any page added
+    // before it.
     //
     // Why the room holds for every insert reserved, in whatever order they are published. An insert
     // takes at most one overflow bucket: its entry goes into an empty word of its chain, or into a new
@@ -267,7 +268,7 @@ internal sealed class IndexTable
         return false;
     }
 
-    // Copies every entry into a larger table that no reader reaches yet. For the writer.
+    // Copies every entry into a larger table that no reader reaches yet. For the publishing thread.
     public void CopyInto(IndexTable grown)
     {
         for (var bucket = 0; bucket < _mainBuckets; bucket++)
@@ -355,8 +356,8 @@ internal sealed class IndexTable
         _counts.Entries++;
     }
 
-    // The words of a bucket, for the writer: a place of 0 or below is the main bucket of that number
-    // negated, a place above 0 the address of an overflow bucket.
+    // The words of a bucket, for the publishing thread: a place of 0 or below is the main bucket of that
+    // number negated, a place above 0 the address of an overflow bucket.
     private Span<long> BucketAt(long place) =>
         place <= 0 ? _words.AsSpan(_first + ((int)-place * WordsPerBucket), WordsPerBucket) : _overflow.BucketAt(place);
 

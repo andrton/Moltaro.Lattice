@@ -78,8 +78,9 @@
     The animation follows two owned reads.</p>
 
   <h2>The idea</h2>
-  <blockquote>A writer never frees memory a reader might still be looking at. It puts that memory
-    aside, and it is freed a moment later, once every reader that could have seen it has left.</blockquote>
+  <blockquote>The publishing thread never frees memory a reader might still be looking at. It puts
+    that memory aside, and it is freed a moment later, once every reader that could have seen it
+    has left.</blockquote>
   <p>A write publishes while readers are in progress. Step through one replace
     of an entity while two readers are at work.</p>
 
@@ -105,10 +106,10 @@
       <text class="lb" x="44" y="222">Reader B</text>
       <text id="slotB" x="216" y="222" text-anchor="end">outside</text>
       <rect class="box" x="30" y="290" width="200" height="46" rx="8"/>
-      <text class="lw" x="44" y="318">Writer</text>
-      <text id="slotW" x="216" y="318" text-anchor="end">idle</text>
-      <text class="small" x="30" y="356">The writer has no slot: it never</text>
-      <text class="small" x="30" y="371">waits for readers.</text>
+      <text class="lw" x="44" y="309">Publishing thread</text>
+      <text id="slotW" x="216" y="327" text-anchor="end">idle</text>
+      <text class="small" x="30" y="356">The publishing thread has no slot:</text>
+      <text class="small" x="30" y="371">it never waits for readers.</text>
 
       <!-- index entry -->
       <text class="head" x="300" y="128">Index</text>
@@ -138,7 +139,7 @@
       <!-- tokens -->
       <g id="tokA" class="tok moving"><circle cx="262" cy="161" r="13"/><text x="262" y="165">A</text></g>
       <g id="tokB" class="tok moving"><circle cx="262" cy="217" r="13"/><text x="262" y="221">B</text></g>
-      <g id="tokW" class="tok moving"><circle cx="262" cy="313" r="13"/><text x="262" y="317">W</text></g>
+      <g id="tokW" class="tok moving"><circle cx="262" cy="313" r="13"/><text x="262" y="317">P</text></g>
     </svg>
     <div class="controls">
       <button id="prev" type="button">← Back</button>
@@ -153,7 +154,7 @@
   <ul>
     <li>The only thing a read writes is its own slot. No other reader writes there, so processors
       do not pass one piece of memory around, as they do with a shared lock.</li>
-    <li>The writer can publish while readers still hold the state they took.</li>
+    <li>The publishing thread can publish while readers still hold the state they took.</li>
     <li>The index is read the same way: an entry is one machine word, and a table that has to grow
       is built beside the old one, switched in, and the old table retired like an old state.</li>
   </ul>
@@ -195,10 +196,10 @@
     { title: "Reader A enters.", text: "It writes the current epoch, 5, into its own slot. That is the only thing a read writes, and no other reader writes there. It takes no lock. Then it follows the index to state 1 and starts copying it.",
       epoch: 5, a: "inside, epoch 5", b: "outside", w: "idle", ptr: 1, v1: "shelf", v1note: "live", v2: 0, v2note: "prepared",
       tokA: [258, -22], tokB: HOME, tokW: HOME, tray: "empty" },
-    { title: "The writer prepares state 2.", text: "The new state is built beside the old one. The index does not lead to it yet, so no reader can see it. Reader A goes on copying state 1.",
+    { title: "The publishing thread prepares state 2.", text: "The new state is built beside the old one. The index does not lead to it yet, so no reader can see it. Reader A goes on copying state 1.",
       epoch: 5, a: "inside, epoch 5", b: "outside", w: "preparing", ptr: 1, v1: "shelf", v1note: "live", v2: 1, v2note: "prepared",
       tokA: [258, -22], tokB: HOME, tokW: [258, -52], tray: "empty" },
-    { title: "The writer publishes and does not wait.", text: "One pointer is switched: from this instant every new reader finds state 2. State 1 is retired — set aside, marked with epoch 5, not freed. The writer returns at once. Here the epoch also moves to 6; the writer moves it once enough has been retired, not at every write. Reader A is still copying state 1, and it is still whole.",
+    { title: "The publishing thread publishes and does not wait.", text: "One pointer is switched: from this instant every new reader finds state 2. State 1 is retired — set aside, marked with epoch 5, not freed. The publishing thread returns at once. Here the epoch also moves to 6; the publishing thread moves it once enough has been retired, not at every write. Reader A is still copying state 1, and it is still whole.",
       epoch: 6, a: "inside, epoch 5", b: "outside", w: "done", ptr: 2, v1: "tray", v1note: "retired at 5", v2: 1, v2note: "live",
       tokA: [458, -99], tokB: HOME, tokW: HOME, tray: "" },
     { title: "Reader B enters.", text: "It writes epoch 6 into its slot and follows the index to state 2. It cannot find state 1: the pointer already leads elsewhere. Two readers, two states, each one whole.",
@@ -207,7 +208,7 @@
     { title: "Reader A leaves.", text: "It has its copy of state 1 and marks its slot empty. Now no slot holds epoch 5 or an older one: everyone who could have been inside when state 1 was retired has left.",
       epoch: 6, a: "outside", b: "inside, epoch 6", w: "idle", ptr: 2, v1: "tray", v1note: "retired at 5", v2: 1, v2note: "live",
       tokA: HOME, tokB: [258, 44], tokW: HOME, tray: "" },
-    { title: "State 1 is freed.", text: "At its next write the writer sees that no reader can reach it any more, and its memory goes back to the database. Reader B is not asked: it entered after the switch. Nobody waited for anybody at any step.",
+    { title: "State 1 is freed.", text: "At its next write the publishing thread sees that no reader can reach it any more, and its memory goes back to the database. Reader B is not asked: it entered after the switch. Nobody waited for anybody at any step.",
       epoch: 6, a: "outside", b: "inside, epoch 6", w: "idle", ptr: 2, v1: "gone", v1note: "retired at 5", v2: 1, v2note: "live",
       tokA: HOME, tokB: [258, 44], tokW: HOME, tray: "empty" }
   ];

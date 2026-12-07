@@ -24,6 +24,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Memory;
 // for its indexes (EngineDatabase, "The close": an instance kept alive after its close holds none of its
 // parts): neither the index objects of its sets, through a class and by name, nor a search through one
 // that took a step and was not disposed, which weak references show.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class IndexCloseTests
 {
     private static readonly ArenaOptions Arena = new() { MemoryLimit = 64L * new ArenaOptions().SegmentSize };

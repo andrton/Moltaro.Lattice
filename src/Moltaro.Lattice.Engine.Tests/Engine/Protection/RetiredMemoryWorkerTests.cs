@@ -27,6 +27,8 @@ public sealed class RetiredMemoryWorkerTests
         var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var watching = false;
         var protectedTurns = 0;
+        var reclaimingTurns = 0;
+        ProgressWait? reclamation = null;
         EngineDatabase? observed = null;
         var inputs = new EngineTestInputs
         {
@@ -43,9 +45,13 @@ public sealed class RetiredMemoryWorkerTests
                     protectedTurn.TrySetResult(sample);
                 }
 
-                if (sample.ReclamationWork > 0 && observed!.Counters.RootEntries == 0)
+                if (sample.ReclamationWork > 0)
                 {
-                    drained.TrySetResult();
+                    Volatile.Read(ref reclamation)?.Report(++reclaimingTurns);
+                    if (observed!.Counters.RootEntries == 0)
+                    {
+                        drained.TrySetResult();
+                    }
                 }
             },
         };
@@ -72,9 +78,17 @@ public sealed class RetiredMemoryWorkerTests
         Assert.True(node.Counters.Arena.RetiredBytes > 0);
         Assert.False(set.TryGet(1L, out _, out _));
 
+        // The drain is bounded by its progress, not as a whole: a turn comes every 16 ms and does at most 64
+        // units of work (docs/design/arena-protocol.md), so the 8,193 roots of the large backlog take about
+        // 643 turns: 10.4 s at rest, 23 s on a loaded machine, and once more than a minute in a loaded suite,
+        // whose process the garbage collector paused for most of the time while the ticks that fell in a
+        // pause merged into one. Two turns that reclaim are 16 ms apart at rest and 36 ms on average on a
+        // loaded machine. A worker that stops reclaiming still fails the test, after the bound.
+        var reclaiming = new ProgressWait(TimeProvider.System, "The drain of the backlog", "turns that reclaimed");
+        Volatile.Write(ref reclamation, reclaiming);
         view.Release();
         await reader.WaitAsync(Bound);
-        await drained.Task.WaitAsync(Bound);
+        await reclaiming.ForAsync(drained.Task);
 
         var emptied = await QueueStateAsync(node);
         Assert.Equal((0, largeBacklog ? 0 : held.Capacity), emptied);

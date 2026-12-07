@@ -20,6 +20,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
 // continuation of the caller can run. One member is small and one is held in pieces. The arrays are found
 // through the operations of the batch of the core, which has no public surface for them, before the
 // commit. Account of UniqueSchema; every wait is bounded.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class KeptBatchTests
 {
     [Theory]

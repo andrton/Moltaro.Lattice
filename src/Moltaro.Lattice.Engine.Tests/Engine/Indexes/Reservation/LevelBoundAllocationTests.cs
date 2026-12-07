@@ -44,15 +44,14 @@ public sealed class LevelBoundAllocationTests
             Assert.Equal(ReservationNeed.NodesBound(index.Layout, [], 1_500, 0) * index.Layout.NodeBytes, arena.Counters.PreparedBytes);
         }
 
-        using (var item = new RootArena(IndexSchema.Utf8, "Counted", 2L * RootArena.SegmentSize))
+        using (var parts = new StandaloneIndex(IndexSchema.Utf8, "Counted", "ByNumber", 2L * RootArena.SegmentSize))
         {
-            var retired = new RetiredMemory(new ReadEpochs(new object()), item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
-            var index = SecondaryIndex.Open(definition, item.Layout, item.Arena, retired);
+            var index = parts.Index;
 
             Assert.True(index.Tree.TryReserve(inserts: 1, removes: 0));
             index.Tree.Release(inserts: 1, removes: 0);
 
-            var counters = item.Arena.Counters;
+            var counters = parts.Item.Arena.Counters;
             var before = GC.GetAllocatedBytesForCurrentThread();
             var made = index.Tree.TryReserve(inserts: 10_000, removes: 0);
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -60,7 +59,7 @@ public sealed class LevelBoundAllocationTests
             Assert.True(ReservationNeed.NodesBound(index.Layout, [], 10_000, 0) * index.Layout.NodeBytes > 2L * RootArena.SegmentSize);
             Assert.False(made, "A reservation of 10,000 inserts was made in an arena of two segments.");
             Assert.Equal(0, allocated);
-            Assert.Equal(counters, item.Arena.Counters);
+            Assert.Equal(counters, parts.Item.Arena.Counters);
         }
     }
 }

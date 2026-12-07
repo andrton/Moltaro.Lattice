@@ -116,8 +116,8 @@ internal sealed class EntityTable
     // declared.
     private readonly SecondaryIndex[] _indexes;
 
-    // What the primary index holds, in bytes, and what it is building while it grows. For the writer
-    // and the counters.
+    // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
+    // thread and the counters.
     public long IndexBytes => _index.Bytes;
 
     public long ReplacementIndexBytes => _index.ReplacementBytes;
@@ -144,8 +144,8 @@ internal sealed class EntityTable
         throw new UnreachableException($"Index {definition.Name} does not belong to {EntityType.Name}.");
     }
 
-    // The live entities of the type: the entries of its primary index. For the writer, under the lock
-    // of the writes, which a master takes to register a child (Children.Capture).
+    // The live entities of the type: the entries of its primary index. Under the lock of the writes,
+    // which a master takes to register a child (Children.Capture).
     public int Count => _index.Count;
 
     // For the loader of a child, before the first root of the type is placed: sizes the primary index
@@ -274,8 +274,8 @@ internal sealed class EntityTable
             // A key it finds needs the sequence of the database once, in TryCopy. An absent key needs
             // the sequence before a lookup that ends with the sequence unchanged (arena-protocol.md,
             // "The position of an answer"), so the read looks up again between two loads of the
-            // sequence; the writer writes the sequence at every write, and a read that loads it only
-            // when it needs it misses its line less often.
+            // sequence; the publishing thread writes the sequence at every write, and a read that loads it
+            // only when it needs it misses its line less often.
             while (!found)
             {
                 var before = _clock.Sequence;
@@ -904,9 +904,9 @@ internal sealed class EntityTable
 
     // Whether the root of the entry in the slot stores the key, under the comparison of its field for a
     // String. The root is read once; any root the entry names while the caller is inside the protection,
-    // or that the writer reads, holds the key of the lifetime (arena-protocol.md, "A read by key"). The
-    // comparison is written here, in the read, with what the keys give, so that the JIT inlines it into
-    // a read by key at every tier: as a member of the keys of its own, tiered compilation leaves it out
+    // or that the publishing thread reads, holds the key of the lifetime (arena-protocol.md, "A read by
+    // key"). The comparison is written here, in the read, with what the keys give, so that the JIT inlines it
+    // into a read by key at every tier: as a member of the keys of its own, tiered compilation leaves it out
     // of line, behind the read of the root it inlines first.
     private bool KeyEquals(uint slot, in EntityKey key)
     {
@@ -927,8 +927,8 @@ internal sealed class EntityTable
     // root.
     //
     // Why the triple, and the member read with the state, is never torn. Every load here has acquire
-    // semantics and every store of the writer release semantics (ChangePublisher), so a load that reads
-    // what a store wrote sees everything stored before that store, by the writes before it as well,
+    // semantics and every store of the publishing thread release semantics (ChangePublisher), so a load that
+    // reads what a store wrote sees everything stored before that store, by the writes before it as well,
     // which the lock of the writes orders. Suppose both loads of the stamp give S.
     // - A state, a member or a root older than those S was stored with: they were stored before S, and
     //   the first load read S, so the loads after it read S's or later ones.

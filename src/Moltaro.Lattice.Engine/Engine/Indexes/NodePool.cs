@@ -127,7 +127,7 @@ internal sealed class NodePool
         _reserve = StandingReserve(height: 0, room: 0);
     }
 
-    // The inserts reserved and not published or withdrawn, from which the tree sizes the path of its writer.
+    // The inserts reserved and not published or withdrawn, from which the tree sizes the path of its descent.
     public int Inserts => _inserts;
 
     // How many nodes the pool holds reserved, for the audit of the ownership of blocks by the tests of the

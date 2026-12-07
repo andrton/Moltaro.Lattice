@@ -19,6 +19,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // fault point of the engine fails (EngineDatabase.ArmFault, BeforePublication). ReadTime is spent inside a
 // step held at a root it takes, through the switch of the engine (EngineDatabase.ArmReadSwitch), for longer
 // than the limit of ReadTimes; that step still returns its entity, and the next one fails.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class LazySearchLetGoTests
 {
     private const int Rows = 50;

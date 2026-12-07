@@ -690,10 +690,10 @@ can change.
 
 ## A known design
 
-Nothing here is invented for this database. One writer at a time under one lock is how
-established embedded stores execute writes, and gathering the writes that arrive during
-a commit into the next commit is the group commit that database servers have used for
-decades.
+Nothing here is invented for this database. Publishing one write at a time under one lock
+is how established embedded stores execute writes, and gathering the writes that arrive
+during a commit into the next commit is the group commit that database servers have used
+for decades.
 
 The coordinator follows published designs, taken as ideas and not as code: the single
 writer of LMDB, which runs every write under one writer mutex and checks its conditions

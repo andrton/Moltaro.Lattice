@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Storage.Ordered;
 //
 // A node holds one reference for each key among its entries and separators that shares the text entry
 // of its root, from the moment it is written until it is freed, as every block holds one for each Text
-// descriptor it contains (decision on strings, Q04.4, the settlement of 18 November 2026). The writer
-// takes them when it has written the node (TakeReferences), and the drain releases them when it frees
+// descriptor it contains (decision on strings, Q04.4, the settlement of 18 November 2026). The publishing
+// thread takes them when it has written the node (TakeReferences), and the drain releases them when it frees
 // the node (Free), after the reads that could reach it have left; a node that was reserved and never
 // written holds none and is freed by Arena.Free alone. An index whose parts are all of fixed width
 // holds no reference, and nothing here walks its nodes.
@@ -18,7 +18,7 @@ namespace Moltaro.Lattice.Storage.Ordered;
 // text table does (Text.TextTable), and allocates nothing.
 internal static class NodeStorage
 {
-    // Takes one reference for each shared key of a node the writer has just written, before it is
+    // Takes one reference for each shared key of a node the publishing thread has just written, before it is
     // published. It cannot fail: every key it names shares an entry a root refers to.
     public static void TakeReferences(Arena arena, IndexLayout layout, ArenaAddress node)
     {

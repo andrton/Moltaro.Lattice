@@ -15,6 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 // master appends transactions worth many blocks while the child lags; then the sender reads them all and
 // the child acknowledges the last. A weak reference to every block the sender read from tells, after a
 // collection, how many of them are still reachable: at most two.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class ReleasedTransactionsTests
 {
     private const int Rounds = 2;

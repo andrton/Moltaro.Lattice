@@ -15,6 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Refusals;
 // commits; the held blocks are whole again once the delete has completed and what it retired is freed after
 // the reads, for every size class; a delete that finds them taken waits for the reads and commits after them;
 // and an instance kept alive after its close holds none of it.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class HeldBlocksProbes
 {
     // Mixed: the key Id, Number in ByNumber, whose nodes are 1 KiB, and four Strings in ByAll, whose nodes are

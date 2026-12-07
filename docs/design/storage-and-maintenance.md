@@ -121,7 +121,7 @@ not fragmentation and must not be hidden by a misleading memory ratio.
 The [accepted allocation policy](../decisions/allocation-and-compaction.md#q17-allocation-and-fragmentation-lifecycle)
 uses size-class slots for small/medium blocks and a separate large-allocation path.
 [Automatic incremental compaction](../decisions/allocation-and-compaction.md#automatic-incremental-compaction)
-now uses bounded steps coordinated with each node's local writer/applier, without a
+now uses bounded steps coordinated with the publishing thread of each node, without a
 second full arena. Region/class counters track live, retained-retired, reserved and
 reusable slots; expected useful reclamation, compatible destinations and workspace
 trigger work with separate start/stop conditions. Relocation preserves readers,
@@ -132,10 +132,10 @@ publication. Large strings and collections use bounded chunks, with small payloa
 contiguous. The default arena keeps one completely empty segment for reuse. Excess
 segments with no retained users or reservations return to the native allocator.
 Availability metadata avoids a scan of all segments on ordinary allocation.
-Automatic collection shrink returns writer-only lookup spares outside the active
-probe range while preserving values, List order and revisions. Foreground memory
-admission, additional sparse-segment triggers and persistent storage retain their
-separate design decisions.
+Automatic collection shrink returns the lookup spares outside the active probe range,
+which only the publishing thread uses, while preserving values, List order and
+revisions. Foreground memory admission, additional sparse-segment triggers and
+persistent storage retain their separate design decisions.
 
 The following questions recorded the original allocation study. Implementation
 bounds and mechanisms are in the arena protocol:
