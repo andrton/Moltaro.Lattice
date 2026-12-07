@@ -60,12 +60,15 @@ internal sealed class Follower
     private readonly MemoryBudget _budget;
 
     // The hooks of the tests of the engine (EngineTestInputs): the observation of each attempt at a frame
-    // and of a pause, and the pause between two attempts at memory; null for every other instance.
+    // and of a pause, the pause between two attempts at memory, and the moment after the child is marked
+    // without a master; null for every other instance.
     private readonly Action<ulong, int>? _beforeTransactionFrame;
 
     private readonly Action<ChildPressureSample>? _observePressure;
 
     private readonly TimeSpan? _retryPause;
+
+    private readonly Action? _afterMasterLost;
 
     // Guards the count of the suspensions and the task their end completes.
     private readonly Lock _suspensions = new();
@@ -83,7 +86,7 @@ internal sealed class Follower
     // follower attaches, runs and ends.
     public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
         ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, Action<ulong, int>? beforeTransactionFrame,
-        Action<ChildPressureSample>? observePressure, TimeSpan? retryPause)
+        Action<ChildPressureSample>? observePressure, TimeSpan? retryPause, Action? afterMasterLost)
     {
         _link = link;
         _forwarder = forwarder;
@@ -97,6 +100,7 @@ internal sealed class Follower
         _beforeTransactionFrame = beforeTransactionFrame;
         _observePressure = observePressure;
         _retryPause = retryPause;
+        _afterMasterLost = afterMasterLost;
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: what the
@@ -188,6 +192,7 @@ internal sealed class Follower
             // ends its side of the connection, so that a master, whose close waits for that end, finds it
             // marked.
             _forwarder.LoseMaster();
+            _afterMasterLost?.Invoke();
             await ending.CancelAsync().ConfigureAwait(false);
             _link.Dispose();
 

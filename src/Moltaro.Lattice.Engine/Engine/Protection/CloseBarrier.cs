@@ -30,13 +30,32 @@ internal sealed class CloseBarrier
         _owner = owner;
     }
 
-    // Enters an operation, or refuses it with ObjectDisposedException after the close.
-    public void Enter()
+    // Enters an operation, or refuses it with ObjectDisposedException after the close. The scope leaves
+    // the barrier when its owner disposes it.
+    public Scope Enter()
     {
         if (!TryEnter())
         {
             ObjectDisposedException.ThrowIf(true, _owner);
         }
+
+        return new Scope(this);
+    }
+
+    // Counts the operation if the barrier is open and gives the scope that leaves it. After the close the
+    // scope is empty and its Dispose does nothing.
+    public bool TryEnter(out Scope scope)
+    {
+        if (!TryEnter())
+        {
+            scope = default;
+
+            return false;
+        }
+
+        scope = new Scope(this);
+
+        return true;
     }
 
     // Counts the operation if the barrier is open. A refused operation undoes its increment.
@@ -74,5 +93,20 @@ internal sealed class CloseBarrier
         }
 
         return _drained.Task;
+    }
+
+    // One counted operation. Its owner moves it and never copies it, and only its owner disposes it:
+    // a copy disposed as well would leave the barrier twice. The default scope counts nothing.
+    internal readonly struct Scope : IDisposable
+    {
+        private readonly CloseBarrier? _barrier;
+
+        public Scope(CloseBarrier barrier)
+        {
+            _barrier = barrier;
+        }
+
+        // Leaves the barrier.
+        public void Dispose() => _barrier?.Exit();
     }
 }

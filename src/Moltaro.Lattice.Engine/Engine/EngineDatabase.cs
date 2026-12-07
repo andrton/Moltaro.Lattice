@@ -874,7 +874,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var sender = new ChildSender(master, pending);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
                 _options.OpenTimeout, _testInputs?.BeforeChildTransactionFrame, _testInputs?.ObserveChildPressure,
-                _testInputs?.ChildRetryPause);
+                _testInputs?.ChildRetryPause, _testInputs?.AfterMasterLost);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 
