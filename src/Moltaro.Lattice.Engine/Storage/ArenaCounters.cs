@@ -18,7 +18,8 @@ namespace Moltaro.Lattice.Storage;
 //
 // PreparedBytes: the capacity of the slots of prepared blocks (TryAllocatePrepared), whole, until
 // Publish or Free. No reader can reach these blocks. They include storage taken for
-// an unpublished write, a standing index reserve and epoch-safe lookup spares available to the writer.
+// an unpublished write, a standing index reserve and epoch-safe lookup spares available to the
+// publishing thread.
 //
 // RetiredBytes: the capacity of the slots of retired blocks, detached from their owner but not
 // reusable yet, because a reader or another retainer may still reach them. They are freed once the

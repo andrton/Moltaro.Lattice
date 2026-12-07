@@ -1,9 +1,9 @@
 # The ordered secondary index
 
-How a declared secondary index lies in memory, how a reader walks it while the writer
-changes it, and what a write costs. The structure was chosen by the owner on 19 November
-2026 ([index structures](../decisions/index-structures.md), the notes of that day); the
-milestone contract states its rules under
+How a declared secondary index lies in memory, how a reader walks it while the publishing
+thread changes it, and what a write costs. The structure was chosen by the owner on 19
+November 2026 ([index structures](../decisions/index-structures.md), the notes of that
+day); the milestone contract states its rules under
 [index preparation and traversal](milestone-1-engine-contract.md#index-preparation-and-traversal).
 `src/Moltaro.Lattice.Engine/Storage/Ordered` holds the nodes and entries in arena memory,
 `Engine/Indexes` the tree, its order and the index of an entity type,
@@ -88,8 +88,9 @@ A node is one block of the arena, of kind `IndexNode`, with the block header of 
 block. Its payload begins with an 8-byte header: the count of entries or separators, the
 level (0 for a leaf), the run length of a leaf, the bytes its entries take, and the place
 of the last insert into a leaf. The run length and the place are the record of a leaf
-("A run inside the tree"), which only the writer reads; an inner node holds zeros there.
-Every address in a node is a relative address of the arena; nothing is a pointer.
+("A run inside the tree"), which only the publishing thread reads; an inner node holds
+zeros there. Every address in a node is a relative address of the arena; nothing is a
+pointer.
 
 | Node | After the header |
 | --- | --- |
@@ -174,11 +175,11 @@ A text entry has one count, and a block holds one reference for each Text descri
 contains, from the moment it is written until it is freed
 ([strings](../decisions/strings.md), Q04.4, the settlement of 18 November 2026). A node of
 an index follows the same rule: it holds one reference for each shared key among its
-entries and separators. The writer takes a reference by each shared text ID when it
-writes a node for publication. This allocates nothing and cannot fail. The drain releases
-those references by ID when it frees the node. A separator that is a copy of
-a long key keeps its text entry alive after the entity is gone, as long as the separator
-is in the tree.
+entries and separators. The publishing thread takes a reference by each shared text ID
+when it writes a node for publication. This allocates nothing and cannot fail. The drain
+releases those references by ID when it frees the node. A separator that is a copy of a
+long key keeps its text entry alive after the entity is gone, as long as the separator is
+in the tree.
 
 The cost is one reference taken for each shared key of each node a write copies, and one
 released when that copy is freed. In an index whose keys are all longer than 64 bytes a
@@ -199,30 +200,32 @@ address, until a leaf; in the leaf it finds the first entry at or after the key.
 leaves. It writes nothing but its slot of the protection.
 
 What is written after a node is published: nothing but the child addresses of an inner
-node, each replaced by the writer with one store of 8 bytes on an 8-byte boundary.
+node, each replaced by the publishing thread with one store of 8 bytes on an 8-byte
+boundary.
 
-- **The writer** fills a new node, which no reader can reach, with plain stores: its
-  header, its offsets, its entries or separators, its children. It publishes the node by
-  a store with release semantics (`Volatile.Write`) of its address into a child of the
-  live parent or into the root of the tree. On x64 that store is an ordinary `mov`, and
-  stores are not reordered with earlier stores; on ARM64 it is `stlr`, which orders every
-  earlier load and store before it. A text entry that a new key references was written
-  before, and is published before the node that references it.
+- **The publishing thread** fills a new node, which no reader can reach, with plain
+  stores: its header, its offsets, its entries or separators, its children. It publishes
+  the node by a store with release semantics (`Volatile.Write`) of its address into a
+  child of the live parent or into the root of the tree. On x64 that store is an ordinary
+  `mov`, and stores are not reordered with earlier stores; on ARM64 it is `stlr`, which
+  orders every earlier load and store before it. A text entry that a new key references
+  was written before, and is published before the node that references it.
 - **The reader** loads the root and every child address with acquire semantics
   (`Volatile.Read`): on x64 an ordinary `mov`, since loads are not reordered with later
   loads; on ARM64 `ldar` or `ldapr`, which orders every later load after it. It reads the
-  node behind the address with plain loads, and sees all of it as the writer wrote it.
-  It does not rely on the order of loads that depend on an address: every address it
-  follows is itself an acquire load.
+  node behind the address with plain loads, and sees all of it as the publishing thread
+  wrote it. It does not rely on the order of loads that depend on an address: every
+  address it follows is itself an acquire load.
 - **An aligned 8-byte store is atomic** on both, so a reader sees an old address or a new
   one, never a mixture. The children of an inner node lie on 8-byte boundaries: a block
   starts on a 16-byte boundary, and the node header is 8 bytes.
-- **Nothing a reader reaches is freed while it is inside.** The writer unlinks a node by
-  the store that publishes its replacement, then retires it tagged with the current
-  epoch; the drain moves the epoch on by a full fence and reads the slots of the readers.
-  A reader enters by a compare-and-swap, a full fence, before it loads the root. Of the
-  two, either the writer sees the reader's slot and keeps the node, or the reader sees the
-  new address and cannot reach the old node ([epochs](epoch-protection.md)).
+- **Nothing a reader reaches is freed while it is inside.** The publishing thread unlinks
+  a node by the store that publishes its replacement, then retires it tagged with the
+  current epoch; the drain moves the epoch on by a full fence and reads the slots of the
+  readers. A reader enters by a compare-and-swap, a full fence, before it loads the root.
+  Of the two, either the publishing thread sees the reader's slot and keeps the node, or
+  the reader sees the new address and cannot reach the old node
+  ([epochs](epoch-protection.md)).
 - **A descent through nodes of different moments is right.** A node's separators never
   change. A child is replaced in its live parent only by a copy that holds the same range
   of entries; a split or a merge changes the separators, so it copies the parent too and
@@ -236,8 +239,8 @@ the root entry, as a read by key does.
 
 ## Writes
 
-The writer is the holder of the lock of the writes. An index write is an insert of an
-entry, a remove, or a rewrite of an entry at its place.
+The publishing thread is the holder of the lock of the writes. An index write is an insert
+of an entry, a remove, or a rewrite of an entry at its place.
 
 - **Insert.** The leaf of the entry is copied with the entry in it. A full leaf splits
   into two new leaves, in the middle of its bytes, or at the insert point when the insert
@@ -348,10 +351,11 @@ What the record tells apart:
   leaves split in the middle, so no chain of leaves of one entry forms, the failure MySQL
   Bug #67718 reports of a full page left as it is when a split falls at its end.
 
-The writer reads the record in the 8 bytes of the header it reads anyway, and its descent
-records whether a leaf is the last as it takes the last child of each node on the way. A split at
-the insert point copies as many bytes as one in the middle; a run inside the tree splits
-about once a leaf instead of once a half leaf. A reader reads nothing new.
+The publishing thread reads the record in the 8 bytes of the header it reads anyway, and
+its descent records whether a leaf is the last as it takes the last child of each node on
+the way. A split at the insert point copies as many bytes as one in the middle; a run
+inside the tree splits about once a leaf instead of once a half leaf. A reader reads
+nothing new.
 
 On the reference fixture the six secondary indexes are 90% to 100% full after load, by the
 bytes their leaves hold in entries and offsets, and Group.ByName keeps 242 or 243 nodes
@@ -562,7 +566,7 @@ and the pool adds or takes away the progress of the node in the hold that publis
 node with space for its full credit has no progress by its bytes, which the pool can tell
 without dividing. A read pays nothing. The pool keeps
 room for every level the tree can reach while the changes reserved wait, and the
-path of the writer as many: one more than the levels that can split, since only a split of
+path of the descent as many: one more than the levels that can split, since only a split of
 the root adds a level, which are at most the levels of the tree, the leaves of an empty
 tree among them, and ⌊log₂ *p*⌋ above them, where each level splits at most half as often
 as the one below.

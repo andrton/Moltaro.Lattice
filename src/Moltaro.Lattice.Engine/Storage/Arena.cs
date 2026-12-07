@@ -192,8 +192,8 @@ internal sealed unsafe class Arena : IDisposable
     public MemoryBudget Budget { get; }
 
     // Under the writes lock: the arena's one root image, at least length bytes long, grown when it
-    // is shorter. A write whose image fits allocates none. The image is a workspace of the writer
-    // that holds the lock; no two writers of an arena place a root at the same time.
+    // is shorter. A write whose image fits allocates none. The image is a workspace of the publishing
+    // thread; no two threads place a root in an arena at the same time.
     public byte[] RootImage(int length)
     {
         if (_rootImage.Length < length)
@@ -1277,8 +1277,8 @@ internal sealed unsafe class Arena : IDisposable
     // hold more slots than the table has. The three new arrays are charged before they are made. A
     // reader that still has the old table finds the same segments in it, so the old table keeps its
     // charge until the reads that could hold it have left (MemoryBudget.ReleaseAfterReads); room for it
-    // there is made first. Only the writer reads the two arrays of slots, so the old ones are released
-    // once the new ones are in place.
+    // there is made first. Only the publishing thread reads the two arrays of slots, so the old ones are
+    // released once the new ones are in place.
     private bool TryGrowSegmentTable()
     {
         var length = _segments.Length * 2;

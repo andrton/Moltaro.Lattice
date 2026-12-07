@@ -51,9 +51,9 @@ namespace Moltaro.Lattice.Engine.Indexes;
 //
 // Memory. The nodes are blocks of the arena, counted in its live, prepared and retired bytes and so in
 // the budget of the instance. The close frees them with the arena. An entry of a write is made in
-// scratch of the writer that the index holds, of the widest entry, charged to the budget and allocated
-// when the database opens, as the separator of a split is in the tree (ReportHeld).
-// Readers take no lock; only the holder of the lock of the writes calls the members of a write.
+// scratch of the publishing thread that the index holds, of the widest entry, charged to the budget and
+// allocated when the database opens, as the separator of a split is in the tree (ReportHeld). Readers take no
+// lock; only the holder of the lock of the writes calls the members of a write.
 internal sealed class SecondaryIndex
 {
     private readonly RootLayout _roots;
@@ -62,7 +62,7 @@ internal sealed class SecondaryIndex
 
     private readonly IndexOrder _order;
 
-    // The entry a step of a write inserts, removes or rewrites: the writer's alone.
+    // The entry a step of a write inserts, removes or rewrites: the publishing thread's alone.
     private readonly byte[] _entry;
 
     private SecondaryIndex(LatticeIndex definition, RootLayout roots, Arena arena, IndexLayout layout, IndexOrder order, OrderedTree tree)
@@ -141,12 +141,12 @@ internal sealed class SecondaryIndex
         IndexLayout.WriteIdentity(room, identity);
     }
 
-    // For the writer, in the hold that prepares a replace, once its new root is written: what the replace
-    // does to the index, from the root the entity has and the root the write publishes, both the write's
-    // own until it is published or withdrawn (see the class). None when they contribute entries of the same
-    // bytes (IndexLayout.SameEntry); otherwise Rewrite when their keys are equal by the order, a text under
-    // another case or a Decimal of another scale, and Move when they are not (IndexOrder.SameKey). An
-    // insert of an entity is an Insert into every index and a delete a Remove. Builds no entry and
+    // Under the lock of the writes, in the hold that prepares a replace, once its new root is written: what
+    // the replace does to the index, from the root the entity has and the root the write publishes, both the
+    // write's own until it is published or withdrawn (see the class). None when they contribute entries of
+    // the same bytes (IndexLayout.SameEntry); otherwise Rewrite when their keys are equal by the order, a
+    // text under another case or a Decimal of another scale, and Move when they are not (IndexOrder.SameKey).
+    // An insert of an entity is an Insert into every index and a delete a Remove. Builds no entry and
     // allocates nothing.
     public IndexChangeEnum ChangeOf(in RootReader replaced, in RootReader root)
     {
@@ -158,18 +158,19 @@ internal sealed class SecondaryIndex
         return _order.SameKey(replaced, root) ? IndexChangeEnum.Rewrite : IndexChangeEnum.Move;
     }
 
-    // For the writer, in the hold that prepares a write that sets or moves a value of this unique index, once
-    // its new root is written: the root entry of the published root that holds the value the root given
-    // contributes, true; false when no root holds it, and for a key with a null in any part, which is not
-    // checked. Between two publications the tree holds one entry for each live root, under the identity of
-    // its root entry, and nothing else, so an entry of the value names its owner. One descent, to the first
-    // entry at or after the entry of the value under the lowest identity, compared by the order of the
-    // index, which is the comparison of every part; where that place is past the end of a leaf, one more
+    // Under the lock of the writes, in the hold that prepares a write that sets or moves a value of this
+    // unique index, once its new root is written: the root entry of the published root that holds the value
+    // the root given contributes, true; false when no root holds it, and for a key with a null in any part,
+    // which is not checked. Between two publications the tree holds one entry for each live root, under the
+    // identity of its root entry, and nothing else, so an entry of the value names its owner. One descent, to
+    // the first entry at or after the entry of the value under the lowest identity, compared by the order of
+    // the index, which is the comparison of every part; where that place is past the end of a leaf, one more
     // descent at the fence, to the first entry of the leaf beside, as a walk goes on (IndexWalk). The fence
     // is a separator, which is not read as an owner: a separator is a copy of an entry, made when its leaf
     // split, that stays in its inner node when that entry leaves its leaf (OrderedTree.Remove changes only
-    // the leaf; only the removal of a whole leaf or a merge takes a separator away), so it may be the copy
-    // of a removed entry, or of an entry rewritten since. Writes the entry into the scratch of the writer.
+    // the leaf; only the removal of a whole leaf or a merge takes a separator away), so it may be the copy of
+    // a removed entry, or of an entry rewritten since. Writes the entry into the scratch of the publishing
+    // thread.
     public bool TryFindOwner(in RootReader root, out RootHandle owner)
     {
         owner = default;
@@ -197,7 +198,7 @@ internal sealed class SecondaryIndex
         return true;
     }
 
-    // For the writer, under the lock of the writes: whether two roots, prepared or published, contribute
+    // Under the lock of the writes: whether two roots, prepared or published, contribute
     // one value of this unique index: keys with no null part, equal by the order of the index.
     public bool IsValueOf(in RootReader root, in RootReader other) =>
         !Layout.HasNull(root) && _order.SameKey(root, other);
@@ -206,25 +207,29 @@ internal sealed class SecondaryIndex
     // one value of this unique index twice (OrderedTree.HoldsAKeyTwice).
     public bool HoldsAValueTwice() => Tree.HoldsAKeyTwice();
 
-    // For the writer, in the hold that prepares changes: reserves what the inserts and the removes the
-    // changes of one publication make to the index need, summed over them (OrderedTree.TryReserve, CountsOf).
-    // False when the arena cannot hold it, with nothing taken (see the class).
+    // Under the lock of the writes, in the hold that prepares changes: reserves what the inserts and the
+    // removes the changes of one publication make to the index need, summed over them
+    // (OrderedTree.TryReserve, CountsOf). False when the arena cannot hold it, with nothing taken (see the
+    // class).
     public bool TryReserve(int inserts, int removes) => Tree.TryReserve(inserts, removes);
 
-    // For the writer: gives back what TryReserve took for changes withdrawn before their publication.
+    // Under the lock of the writes: gives back what TryReserve took for changes withdrawn before their
+    // publication.
     public void Release(int inserts, int removes) => Tree.Release(inserts, removes);
 
-    // For the writer, in the hold that prepares a write, once every index of the write has what the write
-    // needs: tops the standing reserve of the tree up, as far as the arena gives (OrderedTree.TopUp).
+    // Under the lock of the writes, in the hold that prepares a write, once every index of the write has what
+    // the write needs: tops the standing reserve of the tree up, as far as the arena gives
+    // (OrderedTree.TopUp).
     public void TopUp() => Tree.TopUp();
 
-    // For the writer, before a write is refused for memory: gives back what the pool of the tree holds
-    // above the lesser bound of the writes prepared and not published (OrderedTree.GiveBackReserve).
+    // Under the lock of the writes, before a write is refused for memory: gives back what the pool of the
+    // tree holds above the lesser bound of the writes prepared and not published
+    // (OrderedTree.GiveBackReserve).
     public void GiveBackReserve() => Tree.GiveBackReserve();
 
-    // For the writer, in the publication of the write, before the stores of its root: adds the entry the
-    // root the write publishes contributes, under the handle of the root entry, for an Insert or a Move,
-    // from what was reserved. Allocates nothing; does nothing for another change.
+    // Under the lock of the writes, in the publication of the write, before the stores of its root: adds the
+    // entry the root the write publishes contributes, under the handle of the root entry, for an Insert or a
+    // Move, from what was reserved. Allocates nothing; does nothing for another change.
     public void InstallNew(IndexChangeEnum change, RootHandle handle, ArenaAddress root)
     {
         if (change is IndexChangeEnum.Insert or IndexChangeEnum.Move)
@@ -233,10 +238,10 @@ internal sealed class SecondaryIndex
         }
     }
 
-    // For the writer, in the publication of the write, after its position and before what it replaced
-    // or deleted is retired: takes away the entry the replaced root contributes for a Remove or a Move,
-    // and for a Rewrite replaces it at its place by the entry of the root the write publishes. Allocates
-    // nothing; does nothing for another change.
+    // Under the lock of the writes, in the publication of the write, after its position and before what it
+    // replaced or deleted is retired: takes away the entry the replaced root contributes for a Remove or a
+    // Move, and for a Rewrite replaces it at its place by the entry of the root the write publishes.
+    // Allocates nothing; does nothing for another change.
     public void RemoveOld(IndexChangeEnum change, RootHandle handle, ArenaAddress replaced, ArenaAddress root)
     {
         switch (change)
@@ -263,7 +268,7 @@ internal sealed class SecondaryIndex
         _ => (0, 0),
     };
 
-    // The entry the root contributes under the handle, in the scratch of the writer.
+    // The entry the root contributes under the handle, in the scratch of the publishing thread.
     private ReadOnlySpan<byte> EntryOf(RootHandle handle, ArenaAddress root) =>
         _entry.AsSpan(0, Layout.WriteEntry(new RootReader(_arena, _roots, root), handle, _entry));
 }

@@ -503,7 +503,8 @@ Cover these dimensions with small, named scenarios rather than one unbounded run
 
 ## Bounded batching is a candidate, not early acknowledgment
 
-A single ordered writer does not require one storage commit per logical mutation.
+Publishing writes one at a time, in order, does not require one storage commit per
+logical mutation.
 Investigate compact change batches with bounds on mutation count, encoded bytes
 and maximum collection delay. A strict durable experiment must acknowledge each
 mutation only after the storage commit covering it succeeds. Grouping persistence
@@ -636,14 +637,14 @@ zero allocation: the driver/network and installation can still buffer or copy.
 Retrieve an ordered set of chunks in a bounded number of commands instead of one
 round trip per document. Stream a coherent base, not arbitrary changing bytes.
 Compatible schema/dictionary state, retained base generations and the ordered
-change tail remain necessary while the writer runs.
+change tail remain necessary while writes are published.
 
 One application owning the storage tables can simplify layout and avoid competing
 business access. It does not eliminate SQL logging, background maintenance, network
-costs or consistency obligations. One logical writer also does not require using
-one SQL connection for every operation. Compare a dedicated load-reader connection
-with the write/commit connection so a long stream does not serialize commits behind
-its reader lifetime. Do not hold an arena lock for the duration of that stream.
+costs or consistency obligations. Publishing one write at a time also does not
+require using one SQL connection for every operation. Compare a dedicated load-reader
+connection with the write/commit connection so a long stream does not serialize commits
+behind its reader lifetime. Do not hold an arena lock for the duration of that stream.
 
 Measure storage/server read work, network throughput, client buffering/copy cost,
 native installation, index construction and catch-up separately and end-to-end.

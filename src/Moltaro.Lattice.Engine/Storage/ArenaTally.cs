@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.Storage;
 // lines of their own (Arena). The thread that publishes changes them at every write, while reads
 // load the segment table, the segment size and the mark of the dispose of the arena for every block
 // they reach; a store to a line other processors hold makes each of them load the line again, so the
-// values the writer changes do not share a line with those. The values lie 128 bytes into the struct
-// and the struct ends 128 bytes after them, so that they do not share the pair of lines a processor
+// values the publishing thread changes do not share a line with those. The values lie 128 bytes into the
+// struct and the struct ends 128 bytes after them, so that they do not share the pair of lines a processor
 // fetches together either. 320 bytes.
 [StructLayout(LayoutKind.Explicit, Size = 320)]
 internal struct ArenaTally

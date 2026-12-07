@@ -12,8 +12,8 @@ namespace Moltaro.Lattice.Engine.Delivery;
 //
 // Who calls what. Every member but Wake and WaitForMoreAsync is called under the lock of the writes,
 // which protects the state of the tail; the senders of the children read the blocks without it
-// (DeliveryReader), and wait for more outside every lock (WaitForMoreAsync), woken by the writer after it
-// has released the lock (Wake).
+// (DeliveryReader), and wait for more outside every lock (WaitForMoreAsync), woken by the publishing thread
+// after it has released the lock (Wake).
 //
 // What it guarantees. The tail has the order of the positions, and a capture registered in a hold of the
 // lock of the writes (Subscribe) has every transaction after its start in the tail, none before. Nothing of

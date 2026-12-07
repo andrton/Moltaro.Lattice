@@ -181,9 +181,9 @@ protected by epochs and retired memory is freed later, as
 the [arena protocol](arena-protocol.md#deferred-reclamation-16-november-2026) says (the
 owner's decision of 16 November 2026): a read by key writes to no memory another reader
 writes to on its ordinary path, a write being published does not wait for readers, and a lookup
-runs while the writer changes the index. The local writes lock protects publication
-and changes to the allocator and text table, including maintenance. The reader's epoch
-protects the storage it can reach through a root.
+runs while the publishing thread changes the index. The local writes lock protects
+publication and changes to the allocator and text table, including maintenance. The
+reader's epoch protects the storage it can reach through a root.
 
 An owned read enters the epoch, looks up, copies and leaves. A deleted entry becomes
 reusable only after the reads that could see it have left, so a read that took the
@@ -266,12 +266,12 @@ against final state in the ordered commit stage; any-null keys are exempt. Proje
 earlier operations in an internal commit group without copying the full index.
 WriteBatch swaps/delete-and-reclaim are valid when every final unique key has one owner.
 
-Reserve primary insertion capacity before commit. When the table is full the writer
-builds the larger table from the current one while readers go on with it, publishes the
-new table by one store and retires the old one by the epoch of the reads. Charge both
-tables and their references to the memory budget. Initial load sizes from captured
-counts; later growth doubles capacity when needed. If the peak cannot be reserved,
-fail before commit. Nothing grows inside publication.
+Reserve primary insertion capacity before commit. When the table is full the publishing
+thread builds the larger table from the current one while readers go on with it, publishes
+the new table by one store and retires the old one by the epoch of the reads. Charge both
+tables and their references to the memory budget. Initial load sizes from captured counts;
+later growth doubles capacity when needed. If the peak cannot be reserved, fail before
+commit. Nothing grows inside publication.
 
 A secondary index is kept by copy on write. Its entry is (key, identity of the root
 entry), unique, so the entries of one key form a run ordered by identity. A write copies
@@ -397,16 +397,16 @@ changes, and for the root entries of this engine:
   Tsavorite splits bucket i into i and i plus the old size.
 
 **Growth.** The main table grows by the count of entries alone, the chains by overflow
-alone (`IndexTable`, "The capacity policy"). When the table is full, the writer builds a
-table with twice the main buckets from the words of the current one, while readers go on
-with the current one, which nobody changes meanwhile because only the writer changes a
-table; it publishes the new table by one store and retires the old one by the epoch of the
-reads, which lets go of it once the readers that could hold it have left. Tsavorite grows in
-phases (`SplitAllBuckets` in `SplitIndex.cs`), with chunks of the table split by the threads
-that meet them, because many threads change its index; here the publishing thread builds the
-whole table within the write that needs the room, as the decision on index structures
-selected ("serialize index mutations during the copy; readers may continue using the old
-map").
+alone (`IndexTable`, "The capacity policy"). When the table is full, the publishing thread
+builds a table with twice the main buckets from the words of the current one, while
+readers go on with the current one, which nobody changes meanwhile because only the
+publishing thread changes a table; it publishes the new table by one store and retires the
+old one by the epoch of the reads, which lets go of it once the readers that could hold it
+have left. Tsavorite grows in phases (`SplitAllBuckets` in `SplitIndex.cs`), with chunks
+of the table split by the threads that meet them, because many threads change its index;
+here the publishing thread builds the whole table within the write that needs the room, as
+the decision on index structures selected ("serialize index mutations during the copy;
+readers may continue using the old map").
 
 **The version of a table.** Each table holds its version, which it is made with and which
 never changes: the first table has 0, and a growth makes the next table with the version
@@ -426,11 +426,11 @@ array whose first record starts on a line; an address of a bucket that is its pa
 place in the page; the address 0 kept for none; a counter of the buckets given out, from
 which the next one is taken, and a new page added when the pages are used up. What differs:
 
-- Pages are added by the writer before it publishes the writes that need them (`Reserve`,
-  for as many buckets as the inserts prepared and not published yet may take), never on the
-  path of a read, and `Take` refuses when `Reserve` has not made room. Tsavorite allocates
-  the next page ahead and takes addresses with an interlocked add, because many threads take
-  them.
+- Pages are added by the publishing thread before it publishes the writes that need them
+  (`Reserve`, for as many buckets as the inserts prepared and not published yet may take),
+  never on the path of a read, and `Take` refuses when `Reserve` has not made room.
+  Tsavorite allocates the next page ahead and takes addresses with an interlocked add,
+  because many threads take them.
 - The number of buckets in a page is a sixteenth of the main buckets of the table, at least
   one, so that the overflow of a small table is small and that of a large one grows by large
   steps. Tsavorite's pages hold 2^16 records.

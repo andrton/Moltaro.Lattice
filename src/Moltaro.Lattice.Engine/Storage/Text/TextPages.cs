@@ -4,8 +4,9 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Storage.Text;
 
 // Page zero can be held directly. A larger index adds only the radix
-// height it needs, published as part of the branch reference. Writers
-// change branches under Writes. Readers acquire each published child.
+// height it needs, published as part of the branch reference. The
+// publishing thread changes branches under Writes. Readers acquire each
+// published child.
 // The array of each branch is charged as docs/design/storage-and-maintenance.md,
 // "The memory budget", says: _branches times BranchBytes. A branch a change
 // drops gives its charge back at once when only the thread that holds the lock
@@ -162,7 +163,7 @@ internal sealed class TextPages<T>(MemoryBudget budget, bool walkedByReads) wher
     }
 
     // Releases every branch, when the whole structure is let go of: a bucket set after a migration, whose
-    // pages only the writer walks.
+    // pages only the publishing thread walks.
     public void ReleaseAll()
     {
         _budget.Release(_branches * BranchBytes);

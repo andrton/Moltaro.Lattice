@@ -20,7 +20,7 @@ namespace Moltaro.Lattice.Engine.Protection;
 //
 // What is taken from LightEpoch: the table of padded slots of one instance, sized as LightEpoch sizes
 // it and rounded up to a power of two (below); entering by a compare-and-swap of the current epoch
-// into a free slot (TryClaimEntry); one epoch for the instance that only the writer moves on
+// into a free slot (TryClaimEntry); one epoch for the instance that only the publishing thread moves on
 // (BumpCurrentEpoch); and the safe epoch, one below the oldest epoch a slot holds
 // (ComputeNewSafeToReclaimEpoch). What differs, and why:
 // - No static or thread-static state, and no limit on the number of instances (AGENTS.md,
@@ -40,17 +40,17 @@ namespace Moltaro.Lattice.Engine.Protection;
 // - The close marks the instance closed and waits for the reads that entered before the mark
 //   (Close, WaitForReadsBefore); LightEpoch's Dispose does not wait for protected threads.
 //
-// Why a read and the writer never miss each other (the .NET memory model, not that of x64). The
-// writer first unlinks what it retires, by a store with release semantics (the index, the root
+// Why a read and the publishing thread never miss each other (the .NET memory model, not that of x64).
+// The publishing thread first unlinks what it retires, by a store with release semantics (the index, the root
 // entry: Entities.ChangePublisher), then moves the epoch on by Interlocked.Increment, a full fence, and
 // only then reads the slots (Advance). A read reads the epoch, writes it into a slot by
 // Interlocked.CompareExchange, a full fence, and only then reads the index and the roots. Of two
 // threads that each write one place and then read the other's, behind full fences, at least one
-// sees the other's write: either the writer sees the slot held, with an epoch that keeps what it
+// sees the other's write: either the publishing thread sees the slot held, with an epoch that keeps what it
 // retired from being freed, or the read sees the unlinked state and cannot reach what was retired.
 // A read that announced an epoch above the tag of a retired thing read the epoch after the
 // increment that followed the unlink, so it sees the unlink as well. A read leaves by Volatile.Write,
-// a release: everything it read is read before a writer that reads the slot free, by Volatile.Read,
+// a release: everything it read is read before the publishing thread reads the slot free, by Volatile.Read,
 // frees anything.
 //
 // The number of slots: the larger of 128 and twice the logical processors, as LightEpoch takes it,
@@ -76,7 +76,7 @@ internal sealed class ReadEpochs
 
     private const int Faulted = 2;
 
-    // The current epoch; 1 when the database opens. Only the writer and the close move it on.
+    // The current epoch; 1 when the database opens. Only the publishing thread and the close move it on.
     private long _current = 1;
 
     // Closed once the database is closed, and Faulted once a publication failed (Close, Fault): a read
@@ -103,8 +103,8 @@ internal sealed class ReadEpochs
     // power of two. The headroom holds what the slots take and what a read on each can hold (Headroom).
     public static int HostSlotCount() => (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, 2 * Environment.ProcessorCount));
 
-    // The current epoch: the tag of what the writer retires now. Read by the writer, which is the
-    // only one that moves it on besides the close.
+    // The current epoch: the tag of what the publishing thread retires now. Read by the publishing thread,
+    // which is the only one that moves it on besides the close.
     public long Current => Volatile.Read(ref _current);
 
     // Enters a read and returns the slot it holds, which the read gives to Exit. A read takes no lock
@@ -195,13 +195,13 @@ internal sealed class ReadEpochs
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Exit(int slot) => Volatile.Write(ref _slots[slot].Epoch, Free);
 
-    // For the writer: moves the epoch on and returns the safe epoch, the latest epoch whose retired
-    // things no read in progress can reach: one below the oldest epoch a slot holds, or the epoch
+    // Under the lock of the writes: moves the epoch on and returns the safe epoch, the latest epoch whose
+    // retired things no read in progress can reach: one below the oldest epoch a slot holds, or the epoch
     // before the new one when no slot is held.
     public long Advance()
     {
-        // The full fence of the increment: what the writer unlinked before is seen by every read that
-        // reads the new epoch, and the slots are read after it.
+        // The full fence of the increment: what the publishing thread unlinked before is seen by every read
+        // that reads the new epoch, and the slots are read after it.
         var current = Interlocked.Increment(ref _current);
 
         return OldestHeld(current) - 1;

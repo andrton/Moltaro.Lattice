@@ -65,11 +65,11 @@ namespace Moltaro.Lattice.Engine;
 // has a lock of its own for its connections; the follower of a child has one for its suspensions, its
 // sender one for its queue and the table of its pending requests one; each is taken alone as well. No
 // lock is held while bytes are sent or received.
-// A read takes none: it enters the protection of reads, which is no lock and never waits for the writer, and
-// nothing is taken inside it. What a read can reach lives at least as long as the read: a write unlinks it
-// and retires it, and the writer frees it only once the reads that entered before have left (RetiredMemory);
-// the close frees the arena only after the reads and the operations counted by CloseBarrier have
-// ended. No code of the application runs, and nothing waits, while a read is inside.
+// A read takes none: it enters the protection of reads, which is no lock and never waits for the publishing
+// thread, and nothing is taken inside it. What a read can reach lives at least as long as the read: a write
+// unlinks it and retires it, and the publishing thread frees it only once the reads that entered before have
+// left (RetiredMemory); the close frees the arena only after the reads and the operations counted by
+// CloseBarrier have ended. No code of the application runs, and nothing waits, while a read is inside.
 //
 internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExecutor
 {

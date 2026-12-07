@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Storage.Hashing;
 // docs/design/milestone-1-engine-contract.md, "The hash table of the primary index", says why, and what
 // is taken from MallocFixedPageSize and what differs.
 //
-// What it guarantees. Pages are added by the writer before it publishes the writes that need them
+// What it guarantees. Pages are added by the publishing thread before it publishes the writes that need them
 // (Reserve), never on the path of a read, and Take refuses when Reserve has not made room: no path
 // writes outside the pages. A bucket is not freed alone: an emptied overflow bucket stays linked to its
 // chain and is let go of with its table. Each page and the directory are charged as
@@ -115,7 +115,7 @@ internal sealed class OverflowBuckets
         }
     }
 
-    // Takes the next bucket, whose words are all 0, and returns its address. For the writer, after
+    // Takes the next bucket, whose words are all 0, and returns its address. For the publishing thread, after
     // Reserve; InvalidOperationException when Reserve made no room, before anything is written.
     public long Take()
     {
@@ -136,7 +136,7 @@ internal sealed class OverflowBuckets
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public long Read(long address, int word) => Volatile.Read(ref BucketAt(Volatile.Read(ref _pages), address)[word]);
 
-    // The words of the bucket at the address, for the writer.
+    // The words of the bucket at the address, for the publishing thread.
     public Span<long> BucketAt(long address) => BucketAt(_pages, address);
 
     private Span<long> BucketAt(OverflowPage[] pages, long address)
