@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Concurrency;
+
 namespace Moltaro.Lattice.DependencyInjection.Tests;
 
 internal sealed class User
@@ -42,11 +44,15 @@ internal static class TestApp
         ListenUri = listenUri,
     };
 
+    // A child of the master at the address. The wait of a write it forwards for its application has the
+    // patience of a test (TestWait): a test expects it to end, and a busy machine can hold a child behind
+    // for longer than the default of the options.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,
+        SynchronizationTimeout = TestWait.Bound,
     };
 
     // An application with one Lattice database, the way an application sets it up.

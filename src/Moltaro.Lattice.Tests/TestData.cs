@@ -72,6 +72,10 @@ internal static class TestData
         return master;
     }
 
+    // A child of the master at the address. Its waits for a position, the wait of a write it forwards for
+    // its application among them, have the patience of a test (TestWait): a test expects them to end, and a
+    // busy machine can hold a child behind for longer than the default of the options. A test that states
+    // what such a timeout does gives its own value.
     public static ValueTask<ILatticeDatabase> OpenChildAsync(Uri masterUri, CancellationToken cancellationToken = default) =>
         LatticeDatabase.OpenAsync(
             new LatticeDatabaseOptions
@@ -79,6 +83,7 @@ internal static class TestData
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = masterUri,
+                SynchronizationTimeout = TestWait.Bound,
             },
             cancellationToken);
 

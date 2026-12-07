@@ -193,7 +193,7 @@ public sealed class ConsistencyTests
         }
 
         // Once the child has caught up, the same session finds the write there.
-        var patient = new LatticeSession(session.MinPosition) { SynchronizationTimeout = TimeSpan.FromSeconds(10) };
+        var patient = new LatticeSession(session.MinPosition) { SynchronizationTimeout = Bound };
         Assert.True((await child.Set<User>().GetAsync(1, patient)).Found);
     }
 

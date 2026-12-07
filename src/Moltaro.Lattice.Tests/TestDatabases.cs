@@ -41,12 +41,13 @@ internal static class TestDatabases
     }
 
     // A child of the master, at the address the master reports. Its open completes when it has loaded
-    // the database.
+    // the database. Its waits for a position have the patience of a test, as those of a child of TestData.
     public static ValueTask<ILatticeDatabase> OpenChildAsync(ILatticeDatabase master) =>
         OpenAsync(new LatticeDatabaseOptions
         {
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
+            SynchronizationTimeout = TestWait.Bound,
         });
 }
