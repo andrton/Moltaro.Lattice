@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Delivery;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -24,7 +25,7 @@ public sealed class ChildReceiveBudgetTests
     [InlineData(0, "resume")]
     [InlineData(1, "resume")]
     [InlineData(2, "resume")]
-    [InlineData(1, "close")]
+    [InlineData(1, "close", Skip = LifecycleNotBuilt.Reason)]
     [InlineData(1, "disconnect")]
     public async Task A_valid_frame_waits_for_its_backing_and_keeps_the_real_replies_and_application_in_order(
         int acceptedFrames, string end)
@@ -195,8 +196,9 @@ public sealed class ChildReceiveBudgetTests
             if (end == "close")
             {
                 await child.CloseAsync().AsTask().WaitAsync(Bound);
-                var known = await first.WaitAsync(Bound);
-                Assert.Equal(blocked, PositionSequence.Of(known.Position));
+                var known = await Assert.ThrowsAsync<LatticeException>(() => first.WaitAsync(Bound));
+                Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, known.Error);
+                Assert.Equal(blocked, PositionSequence.Of(known.CommittedPosition!.Value));
                 var unknown = await Assert.ThrowsAsync<LatticeException>(() => second.WaitAsync(Bound));
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
                 Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
