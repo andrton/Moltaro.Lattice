@@ -796,9 +796,8 @@ A successful reply for a request with updates includes a low-bit-first bitmap in
 original command order, including no-ops. The receiver checks its count, size and
 padding against the correlated request. Replies without updates keep their short form.
 An open child completes a forwarded write and exposes its command outcomes after the
-child applies the position. If the child closes after receiving success, the committed
-result and its command outcomes remain available. A timeout, fault or indeterminate
-outcome does not expose the bits.
+child applies the position. A close of the child before it has confirmed the write as
+applied, a timeout, a fault or an indeterminate outcome does not expose the bits.
 
 Related requests carry an opaque minimum history/position. Waits have a fixed target
 and finite timeout. Explicit WaitForPosition is available; subsequent requests
@@ -1056,10 +1055,9 @@ its one position (Loading.ReceivedChanges), so once its clock has that position 
 member is visible, and it acknowledges no part of it.
 
 The wait for the application ends otherwise: at the timeout, or at once when the child
-lost its master or faulted, in SynchronizationTimeout with the committed position, since
-the write is committed and must not be repeated, and an application retries on
-Unavailable; at the close of the child, with the result, since a closed child serves no
-read. The session moves to the committed position in each of these.
+lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
+since the write is committed and must not be repeated, and an application retries on
+Unavailable. The session moves to the committed position in each of these.
 
 What the end of the connection does to a call is the sender's and the table's
 (ChildSender, PendingRequests): not sent whole, Unavailable; sent whole and not answered,

@@ -32,9 +32,10 @@ namespace Moltaro.Lattice.Access;
 /// completes successfully only after the master has published the change and, in Durable
 /// mode, the storage has acknowledged it. A write submitted through a child additionally
 /// waits until that child has applied it, so the child's next read sees it; it does not
-/// wait for other children. When the child is closed during that wait, the call returns the
-/// result of the write at once, since a closed child serves no read. A failed write changes
-/// nothing.
+/// wait for other children. When the child closes, faults or loses its master during that
+/// wait, or the wait reaches its timeout, the call reports
+/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position: the
+/// write is committed and is not to be submitted again. A failed write changes nothing.
 /// </para>
 /// <para>
 /// An uncancelled write with valid arguments called after the database reaches

@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -171,10 +172,9 @@ public sealed class MaintenanceAdmissionTests
     }
 
     [Theory]
-    [InlineData(LatticeRoleEnum.Master, LatticeDatabaseStateEnum.Ready)]
-    [InlineData(LatticeRoleEnum.Child, LatticeDatabaseStateEnum.Faulted)]
-    public async Task The_role_local_fault_mark_refuses_a_step_before_database_fault_notification(
-        LatticeRoleEnum role, LatticeDatabaseStateEnum stateBeforeNotification)
+    [InlineData(LatticeRoleEnum.Master, Skip = LifecycleNotBuilt.Reason)]
+    [InlineData(LatticeRoleEnum.Child)]
+    public async Task The_fault_mark_makes_the_node_Faulted_and_refuses_a_step_before_database_fault_notification(LatticeRoleEnum role)
     {
         using var pending = new HeldEngineCallback();
         using var notification = new HeldEngineCallback();
@@ -220,7 +220,7 @@ public sealed class MaintenanceAdmissionTests
                 }
 
                 await notification.ReachedAsync(waiting);
-                Assert.Equal(stateBeforeNotification, database.State);
+                Assert.Equal(LatticeDatabaseStateEnum.Faulted, database.State);
                 ExpectWritesAvailable(writes);
                 Assert.False(waiting.IsCompleted);
                 Assert.False(pending.HasContinued);

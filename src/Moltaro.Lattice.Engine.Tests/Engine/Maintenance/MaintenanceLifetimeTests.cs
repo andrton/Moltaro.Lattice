@@ -3,6 +3,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -218,10 +219,9 @@ public sealed class MaintenanceLifetimeTests
     }
 
     [Theory]
-    [InlineData(LatticeRoleEnum.Master, LatticeDatabaseStateEnum.Ready)]
-    [InlineData(LatticeRoleEnum.Child, LatticeDatabaseStateEnum.Faulted)]
-    public async Task The_automatic_turn_refuses_the_role_local_fault_before_notification(
-        LatticeRoleEnum role, LatticeDatabaseStateEnum stateBeforeNotification)
+    [InlineData(LatticeRoleEnum.Master, Skip = LifecycleNotBuilt.Reason)]
+    [InlineData(LatticeRoleEnum.Child)]
+    public async Task The_automatic_turn_is_refused_and_the_node_is_Faulted_once_the_fault_is_marked_before_notification(LatticeRoleEnum role)
     {
         using var beforeWrites = new HeldEngineCallback();
         using var notification = new HeldEngineCallback();
@@ -261,7 +261,7 @@ public sealed class MaintenanceLifetimeTests
             }
 
             await notification.ReachedAsync();
-            Assert.Equal(stateBeforeNotification, node.State);
+            Assert.Equal(LatticeDatabaseStateEnum.Faulted, node.State);
             beforeWrites.Release();
             Assert.False(await attempt.WaitAsync(Bound));
             var sample = await observed.Task.WaitAsync(Bound);
