@@ -74,7 +74,11 @@ internal sealed class CollectionShrinkPair(
                 await masterItems.InsertAsync(Record(masterItems.EntityType, 2, Small, set, flattened)).AsTask().WaitAsync(Bound);
             }
 
-            var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, Inputs(right, 97, time));
+            // The child waits beyond the bound for the application of a write it forwarded, so that the
+            // bound of the tests decides how long the write may take: its application after the reply
+            // takes 50 ms at rest and up to 2.2 s in a loaded suite, and once more than the default
+            // synchronization deadline of 10 s.
+            var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(master.ListenUri!), Inputs(right, 97, time));
             return new(master, child, left, right, time, set, flattened);
         }
         catch
