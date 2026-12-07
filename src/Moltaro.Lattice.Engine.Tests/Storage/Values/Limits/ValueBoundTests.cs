@@ -13,8 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Limits;
 // Set… member. An entity itself has no size limit; only the memory of the arena bounds it, and only
 // Complete reports that.
 //
-// The values are large: an array of 268 MB, whose bytes nothing reads, and the text of ValueBound,
-// 179 MB. A value of the bound is not stored here, which would take as much again in the arena: the
+// The values are large: an array of 268 MB, whose bytes nothing reads and which each test that needs it
+// makes for itself, so that nothing holds it after the test, and the text of ValueBound, 179 MB. A value of the bound is not stored here, which would take as much again in the arena: the
 // tests of what a Set… member accepts write into an arena of one segment, where Complete then refuses
 // the entity for its memory.
 public sealed class ValueBoundTests
@@ -24,9 +24,6 @@ public sealed class ValueBoundTests
         { 'Id': 3, 'Name': 'Note', 'Type': 'String', 'Nullable': true }
         """;
 
-    // One byte more than the bound. Nothing reads its bytes, so they are not initialized.
-    private static readonly Lazy<byte[]> OneByteAbove = new(() => GC.AllocateUninitializedArray<byte>(ValueBound.Bytes + 1));
-
     [Fact]
     public void Binary_value_above_the_bound_is_ValidationFailed_by_SetBinary_with_the_field_named_and_the_writer_stays_usable()
     {
@@ -35,7 +32,9 @@ public sealed class ValueBoundTests
         writer.SetInteger(item.Field("Id"), 1);
         var before = item.Arena.Counters;
 
-        var exception = WriterAssert.Refused(ref writer, LatticeErrorEnum.ValidationFailed, (ref RootWriter w) => w.SetBinary(item.Field("Payload"), OneByteAbove.Value));
+        // One byte more than the bound. Nothing reads its bytes, so they are not initialized.
+        var oneByteAbove = GC.AllocateUninitializedArray<byte>(ValueBound.Bytes + 1);
+        var exception = WriterAssert.Refused(ref writer, LatticeErrorEnum.ValidationFailed, (ref RootWriter w) => w.SetBinary(item.Field("Payload"), oneByteAbove));
 
         Assert.Contains("Payload", exception.Message, StringComparison.Ordinal);
         Assert.Equal(before, item.Arena.Counters);
@@ -75,7 +74,8 @@ public sealed class ValueBoundTests
         var writer = item.Writer();
         writer.SetInteger(item.Field("Id"), 1);
 
-        writer.SetBinary(item.Field("Payload"), OneByteAbove.Value.AsSpan(0, ValueBound.Bytes));
+        // Nothing reads its bytes, so they are not initialized.
+        writer.SetBinary(item.Field("Payload"), GC.AllocateUninitializedArray<byte>(ValueBound.Bytes));
 
         // Only the memory of the arena of one segment stands in the way, at Complete.
         WriterAssert.CompleteRefused(ref writer, LatticeErrorEnum.WriteRejected);
