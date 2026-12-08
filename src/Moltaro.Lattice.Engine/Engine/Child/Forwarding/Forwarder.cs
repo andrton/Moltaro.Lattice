@@ -51,16 +51,22 @@ internal sealed class Forwarder
     // How long a write waits for its application when its session does not say.
     private readonly TimeSpan _synchronizationTimeout;
 
+    // What a test of the engine runs when the memory of the child refuses a write, before the call is
+    // decided again (EngineTestInputs.BeforeChildMemoryRefusalDecision); null otherwise.
+    private readonly Action? _beforeMemoryRefusalDecision;
+
     // The sender of the connection while the child follows its master; null before and once it has lost
     // it (Following.Follower).
     private volatile ChildSender? _sender;
 
-    public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget)
+    public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget,
+        Action? beforeMemoryRefusalDecision = null)
     {
         _clock = clock;
         _lifecycle = lifecycle;
         _synchronizationTimeout = synchronizationTimeout;
         _budget = budget;
+        _beforeMemoryRefusalDecision = beforeMemoryRefusalDecision;
     }
 
     // The child follows its master, and its writes go through the sender of the connection.
@@ -170,8 +176,12 @@ internal sealed class Forwarder
     // decision at the call, so the call is decided again with it as the evidence read first: a close, a
     // fault, a loss of the master or a token that came meanwhile outranks it, and the closed charge of the
     // budget never decides the outcome alone. WriteRejected with Memory otherwise.
-    private Exception RefusalForMemory(LatticeException memory, LatticeSession? session, CancellationToken cancellationToken) =>
-        RefusalAtCall(_sender, session, cancellationToken) ?? memory;
+    private Exception RefusalForMemory(LatticeException memory, LatticeSession? session, CancellationToken cancellationToken)
+    {
+        _beforeMemoryRefusalDecision?.Invoke();
+
+        return RefusalAtCall(_sender, session, cancellationToken) ?? memory;
+    }
 
     private void Release(long estimate)
     {

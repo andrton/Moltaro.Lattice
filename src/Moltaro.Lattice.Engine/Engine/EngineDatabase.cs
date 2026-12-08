@@ -1003,7 +1003,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 clock,
                 _options.SynchronizationTimeout,
                 Fault);
-            var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget) : null;
+            var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget, _testInputs?.BeforeChildMemoryRefusalDecision) : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
             var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();

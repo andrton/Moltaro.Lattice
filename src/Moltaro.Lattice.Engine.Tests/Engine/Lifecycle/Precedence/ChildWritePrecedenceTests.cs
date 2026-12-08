@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // The precedence of the outcomes of a write through a child, by its stage.
 // - At the call: cancelled (OperationCanceledException) over Closed (ObjectDisposedException) over Faulted
 //   (Unavailable) over a session of another history (HistoryMismatch) over no master (Unavailable) over the
-//   memory of the child (WriteRejected), which the call reads after the rest and then decides again.
+//   memory of the child (WriteRejected), which the call reads after the rest and then decides again: a
+//   child that closes in between reports Closed.
 // - On the master: a request the master cannot hold once it is Closed is answered as its close refuses a
 //   write, Unavailable, not as a refusal of memory.
 // - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
@@ -33,9 +34,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // and is refused once the storage lets the first go. The close, the fault and the loss of the master are
 // each held where the child has marked them and has not yet ended its queue (EngineTestInputs:
 // AfterCloseStatePublication, BeforeFaultNotification, AfterMasterLost). The token's own callback waits
-// behind one of the test (HeldCancellation) when the end has to reach the write first. The master observes
-// the frame of a request before it handles it (ObserveMasterRequestFrame), where the test leaves it no room
-// and closes it, held once it is Closed.
+// behind one of the test (HeldCancellation) when the end has to reach the write first. A child whose memory
+// refuses a write closes before the call is decided again (BeforeChildMemoryRefusalDecision). The master
+// observes the frame of a request before it handles it (ObserveMasterRequestFrame), where the test leaves it
+// no room and closes it, held once it is Closed.
 public sealed class ChildWritePrecedenceTests
 {
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
@@ -115,6 +117,26 @@ public sealed class ChildWritePrecedenceTests
 
         var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+    }
+
+    // The memory of the child refuses the estimate of the write after its decision at the call, and the child
+    // closes before the call is decided again. A write through a child is not counted by the barrier of its
+    // close, so the close completes there.
+    [Fact]
+    public async Task A_write_the_child_cannot_hold_reports_ObjectDisposedException_when_the_child_closes_before_the_refusal_is_decided()
+    {
+        EngineDatabase? closing = null;
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, SmallMemoryLimit),
+            new EngineTestInputs { BeforeChildMemoryRefusalDecision = () => closing!.CloseAsync().AsTask().Wait(Bound) });
+        closing = child;
+        using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
+
+        var writing = OwnThread.Run(() => child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask()).Unwrap();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
     // The master has the request whole and has not handled it: the test leaves the master no room and
