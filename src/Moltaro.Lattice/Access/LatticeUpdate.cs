@@ -170,8 +170,10 @@ public sealed class LatticeUpdate
     /// update. Invalid copied content fails the returned task with
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> before checking cancellation, the
     /// database state or write conditions. A child normally returns the result after applying
-    /// the position. If it closes after receiving the master's reply, the call still returns
-    /// the master's result and the command outcomes become available.
+    /// the position. If it closes after receiving the master's reply and before it has
+    /// confirmed the write as applied, the call reports
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position, and
+    /// the command outcomes are not available.
     /// </remarks>
     /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
     /// <returns>

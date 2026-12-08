@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
 
@@ -134,13 +135,14 @@ internal struct IndexSearch
     }
 
     // The refusal of a step of the search when the database refuses every read, after the close or a fault
-    // (Protection.ReadEpochs.ThrowForState): the search is over for good and lets go of what it remembers,
+    // (Lifecycle.LifecycleState.ReadRefusal): the search is over for good and lets go of what it remembers,
     // as when a read limit fails it.
     [DoesNotReturn]
-    public void RefuseForState(ReadEpochs epochs)
+    public void RefuseForState(LifecycleState state)
     {
         Progress = null;
-        epochs.ThrowForState();
+
+        throw state.ReadRefusal();
     }
 
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more

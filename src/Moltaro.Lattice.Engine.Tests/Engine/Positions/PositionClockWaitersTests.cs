@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
@@ -23,7 +25,7 @@ public sealed class PositionClockWaitersTests
     [Fact]
     public async Task One_publication_completes_every_waiter_of_its_target()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         var waits = Enumerable.Range(0, 3).Select(_ => clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask()).ToList();
 
         clock.Publish(2);
@@ -35,7 +37,7 @@ public sealed class PositionClockWaitersTests
     [Fact]
     public async Task Waiter_that_times_out_or_is_cancelled_leaves_and_another_waiter_of_its_target_stays_until_a_publication_reaches_it()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         using var cancellation = new CancellationTokenSource();
         var staying = clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask();
         var timingOut = clock.WaitAsync(clock.At(2), TimeSpan.FromMilliseconds(20), CancellationToken.None).AsTask();
@@ -57,7 +59,7 @@ public sealed class PositionClockWaitersTests
     [Fact]
     public async Task Publication_completes_the_targets_it_reached_and_not_a_higher_one()
     {
-        var clock = new PositionClock(History, this);
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this));
         var lower = clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask();
         var higher = clock.WaitAsync(clock.At(4), Hour, CancellationToken.None).AsTask();
 
@@ -76,11 +78,13 @@ public sealed class PositionClockWaitersTests
     [Fact]
     public async Task Loss_of_the_master_ends_every_wait_at_once_and_a_later_wait_for_a_position_not_reached_at_once()
     {
-        var clock = new PositionClock(History, this);
+        var lifecycle = ReadyLifecycle.Of(this);
+        var clock = new PositionClock(History, lifecycle);
         clock.Publish(1);
         var waits = new[] { clock.At(2), clock.At(2), clock.At(5) }.Select(position => clock.WaitAsync(position, Hour, CancellationToken.None).AsTask()).ToList();
 
-        clock.Lose();
+        lifecycle.Lose();
+        clock.WakeAll();
 
         foreach (var wait in waits)
         {
@@ -95,12 +99,14 @@ public sealed class PositionClockWaitersTests
     [Fact]
     public async Task Position_reached_before_the_loss_of_the_master_is_reached_after_it()
     {
-        var clock = new PositionClock(History, this);
+        var lifecycle = ReadyLifecycle.Of(this);
+        var clock = new PositionClock(History, lifecycle);
         var registered = clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask();
 
         // The publication reaches the waiter, and the master is lost before the waiter is woken.
         clock.Publish(2);
-        clock.Lose();
+        lifecycle.Lose();
+        clock.WakeAll();
 
         await registered.WaitAsync(Bound);
         Assert.True(clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).IsCompletedSuccessfully);
@@ -129,6 +135,7 @@ public sealed class PositionClockWaitersTests
         var rounds = 0;
         var lost = 0;
         var ended = false;
+        InstanceLifecycle? lifecycle = null;
         PositionClock? clock = null;
         Exception? failure = null;
 
@@ -138,7 +145,8 @@ public sealed class PositionClockWaitersTests
 
             if (!ended)
             {
-                clock = new PositionClock(History, this);
+                lifecycle = ReadyLifecycle.Of(this);
+                clock = new PositionClock(History, lifecycle);
                 rounds++;
             }
         });
@@ -146,7 +154,8 @@ public sealed class PositionClockWaitersTests
         var losing = OwnThread.Run(() => Race(() =>
         {
             clock!.Publish(1);
-            clock.Lose();
+            lifecycle!.Lose();
+            clock.WakeAll();
         }));
         var waiter = OwnThread.Run(() => Race(() =>
         {

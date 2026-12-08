@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Schema;
@@ -30,9 +31,10 @@ internal sealed class ReceivedScratchFixture
     {
         _arena = arena;
         var owner = new object();
-        var epochs = new ReadEpochs(owner);
+        var lifecycle = ReadyLifecycle.Of(owner);
+        var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, _roots);
-        _clock = new PositionClock(1, owner);
+        _clock = new PositionClock(1, lifecycle);
         var schema = PieceSchema.Schema;
         var type = schema.EntityTypes.Single(entity => entity.Name == "Piece");
         _layout = RootLayout.Compile(type, schema);

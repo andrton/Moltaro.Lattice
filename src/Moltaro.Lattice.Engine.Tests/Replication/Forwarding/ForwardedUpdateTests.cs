@@ -201,7 +201,7 @@ public sealed class ForwardedUpdateTests
     }
 
     [Fact]
-    public async Task Close_after_receiving_the_reply_keeps_the_real_command_bits()
+    public async Task Close_after_receiving_the_reply_and_before_applying_the_write_reports_SynchronizationTimeout_without_command_bits()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema);
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
@@ -223,12 +223,13 @@ public sealed class ForwardedUpdateTests
         try
         {
             Assert.False(closing.IsCompleted);
-            var result = await commit.WaitAsync(Bound);
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => commit.WaitAsync(Bound));
 
             Assert.Equal(before, clock.Position);
-            Assert.Equal(sequence, PositionSequence.Of(result.Position));
-            Assert.True(result.Changed && changed.Changed);
-            Assert.False(unchanged.Changed);
+            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+            Assert.Equal(sequence, PositionSequence.Of(failure.CommittedPosition!.Value));
+            Assert.Throws<InvalidOperationException>(() => changed.Changed);
+            Assert.Throws<InvalidOperationException>(() => unchanged.Changed);
         }
         finally
         {

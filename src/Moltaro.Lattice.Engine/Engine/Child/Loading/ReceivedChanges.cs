@@ -39,7 +39,8 @@ namespace Moltaro.Lattice.Engine.Child.Loading;
 // published with the sequence of the master as its stamp, so the revision of every entity on the child is
 // its revision on the master, and in the three steps of every publication, so a read never returns a
 // state at a position at which the master did not have it. Once the first step has begun nothing can fail
-// but a defect, which marks the reads faulted at once, under the lock (ReadEpochs.Fault). A transaction
+// but a defect, which marks the instance faulted at once, under the lock (Lifecycle.InstanceLifecycle.TryFault),
+// so that reads, writes and State see it together. A transaction
 // that would give a value of a unique index a second owner stops the child before anything of it is
 // published, and nothing is repaired. Each attempt reserves the estimate of a write unit, and the list of
 // the prepared changes and the set of the keys are charged as docs/design/storage-and-maintenance.md, "The
@@ -67,7 +68,8 @@ internal sealed class ReceivedChanges
 
     private readonly BlockImport _import;
 
-    // Faults the instance after the lock when a live transaction diverges or publication fails.
+    // The rest of the fault of the instance (EngineDatabase.Fault), after the lock under which the mark was
+    // set, when a live transaction diverges or a publication fails.
     private readonly Action _fault;
 
     private readonly Action<int, uint, Arena, RootTable>? _beforeRootListGrowth;
@@ -100,8 +102,8 @@ internal sealed class ReceivedChanges
 
     public long SkippedStates { get; private set; }
 
-    // Set after a checked live divergence or a failure during publication. The
-    // instance faults once the holder leaves the writing lock.
+    // Set, with the mark of the fault in the lifecycle, after a checked live divergence or a failure during
+    // publication. The rest of the fault runs once the holder leaves the lock of the writes.
     private bool _needsFault;
 
     private MissingUpdateTargets? _missingUpdates;
@@ -162,7 +164,7 @@ internal sealed class ReceivedChanges
     // roots received before it are counted for the reason of a root that cannot be held.
     public void Place(EntityTable table, ulong lastMutation, uint member, SequenceReader<byte> rest, ulong received)
     {
-        _barrier.Enter();
+        using var scope = _barrier.Enter();
 
         try
         {
@@ -184,17 +186,13 @@ internal sealed class ReceivedChanges
         }
         catch
         {
-            // After the lock, which TryPlace takes and leaves: the reads were marked faulted under it.
+            // After the lock, which TryPlace takes and leaves: the fault was marked under it.
             if (_needsFault)
             {
                 _fault();
             }
 
             throw;
-        }
-        finally
-        {
-            _barrier.Exit();
         }
     }
 
@@ -205,9 +203,7 @@ internal sealed class ReceivedChanges
     // (docs/design/milestone-1-engine-contract.md, "Applying what a child receives", "Unique indexes").
     public void ValidateUniqueIndexes()
     {
-        _barrier.Enter();
-
-        try
+        using (_barrier.Enter())
         {
             lock (_writes)
             {
@@ -232,10 +228,6 @@ internal sealed class ReceivedChanges
                 _checksUnique = true;
             }
         }
-        finally
-        {
-            _barrier.Exit();
-        }
     }
 
     // An unsuccessful load has no follower left to use the catch-up buffer.
@@ -250,18 +242,12 @@ internal sealed class ReceivedChanges
     // The end of the load: the capture start S becomes the sequence of the child (RootPlacement.End).
     public void EndLoad(ulong captureStart)
     {
-        _barrier.Enter();
-
-        try
+        using (_barrier.Enter())
         {
             lock (_writes)
             {
                 _clock.Publish(captureStart);
             }
-        }
-        finally
-        {
-            _barrier.Exit();
         }
     }
 
@@ -276,7 +262,7 @@ internal sealed class ReceivedChanges
     // frees what is retired and gives back the reserves before it.
     public LatticeLimitEnum? Apply(ulong sequence, ReadOnlySequence<byte> effects, uint effectCount, bool ready, bool retry, CancellationToken cancellationToken)
     {
-        _barrier.Enter();
+        using var scope = _barrier.Enter();
 
         try
         {
@@ -318,17 +304,13 @@ internal sealed class ReceivedChanges
         }
         catch
         {
-            // After the lock, which TryApply takes and leaves: the reads were marked faulted under it.
+            // After the lock, which TryApply takes and leaves: the fault was marked under it.
             if (_needsFault)
             {
                 _fault();
             }
 
             throw;
-        }
-        finally
-        {
-            _barrier.Exit();
         }
     }
 
@@ -473,7 +455,7 @@ internal sealed class ReceivedChanges
                     // The whole body was valid. A malformed suffix would have
                     // left through the protocol path before faulting the node.
                     _needsFault = true;
-                    _epochs.Fault();
+                    _epochs.Lifecycle.TryFault();
                     throw new LatticeException(LatticeErrorEnum.Unavailable, divergence);
                 }
 
@@ -758,7 +740,7 @@ internal sealed class ReceivedChanges
         catch
         {
             _needsFault = true;
-            _epochs.Fault();
+            _epochs.Lifecycle.TryFault();
             _publisher.OfferFaultSwitch();
             throw;
         }

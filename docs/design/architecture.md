@@ -231,8 +231,9 @@ retention limit and reconnect with reload are planned.
 A write through an open child waits until that child has applied the committed
 operation. The next request carries its history and position to any child. That child waits for
 at least the supplied position, with a timeout, then executes the request. If the
-child does not apply a committed write in time, the caller gets a timeout that carries
-the committed position: the write is not rolled back and must not be sent again.
+child does not apply a committed write in time, or closes, faults or loses its master
+before it has, the caller gets a timeout that carries the committed position: the write
+is not rolled back and must not be sent again.
 
 <!-- DIAGRAM:session -->
 

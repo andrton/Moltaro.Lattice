@@ -8,11 +8,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // The close of a child with writes in flight (the remarks of ILatticeDatabase.CloseAsync). The close is one
 // operation and does not wait for the master:
-// - A write whose reply has arrived and that waits for the child to apply it returns its result, the
-//   position the master gave it, since a closed child serves no read. The child holds back its
-//   application (EngineDatabase.SuspendApplying) and forwards an entity of 32 MiB; once a relay
-//   (FrameRelay) has passed the last frame of its transaction, the child has read nearly all of it, far
-//   more than the buffers of a connection hold, and with it the reply, which comes before the transaction
+// - A write whose reply has arrived and that waits for the child to apply it ends in
+//   SynchronizationTimeout with the position the master committed it at: the write is committed, and the
+//   child has not confirmed it as applied (docs/decisions/replication-and-hosting.md, "Completion of a
+//   write forwarded through a child"). The child holds back its application
+//   (EngineDatabase.SuspendApplying) and forwards an entity of 32 MiB; once a relay (FrameRelay) has
+//   passed the last frame of its transaction, the child has read nearly all of it, far more than the
+//   buffers of a connection hold, and with it the reply, which comes before the transaction
 //   (ReplyBeforeTransactionTests). The child waits for the application of a write beyond the bound
 //   (ReplicationNodes.ChildWaitingBeyondTheBound), so that the write cannot end by its time while the
 //   relay passes the transaction, however long that takes.
@@ -28,7 +30,7 @@ public sealed class ChildCloseTests
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
 
     [Fact]
-    public async Task Write_whose_reply_has_arrived_returns_its_result_when_the_child_closes_before_applying_it()
+    public async Task Write_whose_reply_has_arrived_ends_in_SynchronizationTimeout_with_its_committed_position_when_the_child_closes_before_applying_it()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!);
@@ -44,10 +46,10 @@ public sealed class ChildCloseTests
         Assert.False(writing.IsCompleted, "The write completed while its child held back its application.");
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
-        var written = await writing.WaitAsync(Bound);
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
 
-        Assert.True(written.Changed);
-        Assert.Equal(sequence, PositionSequence.Of(written.Position));
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+        Assert.Equal(sequence, PositionSequence.Of(failure.CommittedPosition!.Value));
     }
 
     [Fact]

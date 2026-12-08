@@ -81,8 +81,10 @@ namespace Moltaro.Lattice.Access;
 /// timeout, the commit fails with <see cref="LatticeErrorEnum.SynchronizationTimeout"/>
 /// and <see cref="LatticeException.CommittedPosition"/> set: the batch is committed, is
 /// not rolled back and must not be submitted again. If the child closes after receiving
-/// the master's reply, the call returns the master's result. The result of each update
-/// command is available only after a successful commit, including that result on close.
+/// the master's reply and before it has confirmed the batch as applied, the commit reports
+/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position, and the
+/// command outcomes are not available. The result of each update command is available only
+/// after a successful commit.
 /// </para>
 /// </remarks>
 public interface ILatticeWriteBatch

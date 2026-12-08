@@ -3,6 +3,7 @@ using System.Globalization;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -49,12 +50,13 @@ internal sealed class StandaloneKeys : IDisposable
 
         var owner = new object();
         var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var epochs = new ReadEpochs(owner);
+        var lifecycle = ReadyLifecycle.Of(owner);
+        var epochs = new ReadEpochs(lifecycle);
 
         _keyType = keyType;
         _textLength = textLength;
         _arena = new Arena(new ArenaOptions { MemoryLimit = 64L * new ArenaOptions().SegmentSize }, new MemoryBudget());
-        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, owner), Seed);
+        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle), Seed);
         _layout = _table.Layout!;
         _fixedPart = new byte[RootReader.FixedPartLength(_layout)];
         _offset = _layout.StoredFieldOf(entityType.Key).Offset - BlockHeader.Size;

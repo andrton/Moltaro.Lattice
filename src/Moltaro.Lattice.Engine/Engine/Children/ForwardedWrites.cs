@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
@@ -6,22 +7,27 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Children;
 
-// What a master gives the writes its children forward: its write path, the tables of the entity types it
-// stores by the identity of their entity type, the memory limit of its arena, above which the length a
-// request announces is refused at its first frame, and what the check of a received root needs
-// (RequestReceiver). One for the master, shared by the receivers of all its connections.
+// What a master gives the writes its children forward: its write path, its lifecycle, the tables of the
+// entity types it stores by the identity of their entity type, the memory limit of its arena, above which
+// the length a request announces is refused at its first frame, and what the check of a received root
+// needs (RequestReceiver). One for the master, shared by the receivers of all its connections.
 internal sealed class ForwardedWrites
 {
     private readonly Arena _arena;
 
-    public ForwardedWrites(WriteCoordinator coordinator, EntityTables tables, Arena arena)
+    public ForwardedWrites(WriteCoordinator coordinator, InstanceLifecycle lifecycle, EntityTables tables, Arena arena)
     {
         Coordinator = coordinator;
+        Lifecycle = lifecycle;
         Tables = tables;
         _arena = arena;
     }
 
     public WriteCoordinator Coordinator { get; }
+
+    // The lifecycle of the master, which a refusal of a request by memory is ranked below
+    // (RequestReceiver).
+    public InstanceLifecycle Lifecycle { get; }
 
     public EntityTables Tables { get; }
 

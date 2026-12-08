@@ -34,7 +34,8 @@ namespace Moltaro.Lattice.Engine.Children;
 // request received whole is a submitted write: it runs although the connection ends. Its pieces and its
 // estimate are charged as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge
 // passes to its record (Writes.ForwardedOrigin), which releases it when the write ends; a request the budget
-// cannot hold is refused with WriteRejected and Memory as its reply, and the connection goes on.
+// cannot hold is refused with WriteRejected and Memory as its reply, or as the write path would refuse it
+// when the master is Closed or Faulted (Refuse), and the connection goes on.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -95,13 +96,12 @@ internal sealed class RequestReceiver : IDisposable
         switch (step)
         {
             case MessageStepEnum.Refused:
-                _replies.Refuse(correlationId, new LatticeException(
+                Refuse(correlationId, new LatticeException(
                     LatticeErrorEnum.WriteRejected,
                     $"The forwarded write takes more bytes than the memory budget of the master, {memoryLimit} bytes, can hold.")
                 {
                     Limit = LatticeLimitEnum.Memory,
-                },
-                indexId: null);
+                });
                 break;
 
             case MessageStepEnum.Whole:
@@ -114,7 +114,7 @@ internal sealed class RequestReceiver : IDisposable
                 {
                     // The catch covers the whole of Submit, in which only the checks of a root (RootOf) refuse
                     // by memory: a root of the request that the budget cannot hold.
-                    Refuse(correlationId, exception.Limit);
+                    Refuse(correlationId, WriteRejection.Of(exception.Limit));
                 }
                 finally
                 {
@@ -165,7 +165,7 @@ internal sealed class RequestReceiver : IDisposable
     {
         if (!_writes.Budget.TryReserve(estimate))
         {
-            Refuse(correlationId, LatticeLimitEnum.Memory);
+            Refuse(correlationId, WriteRejection.Of(LatticeLimitEnum.Memory));
             return false;
         }
 
@@ -173,9 +173,17 @@ internal sealed class RequestReceiver : IDisposable
         return true;
     }
 
-    // The reply of a request the budget of the master cannot hold.
-    private void Refuse(ulong correlationId, LatticeLimitEnum limit) =>
-        _replies.Refuse(correlationId, WriteRejection.Of(limit), indexId: null);
+    // The reply of a request the budget of the master cannot hold. That refusal is the lowest condition of
+    // the request (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"), so it is read
+    // first and the word after it: a master that is Closed or Faulted answers as its write path would, the
+    // barrier of the close or the fault (Writes.ForwardedOrigin.RefusalOf), and the closed charge of the
+    // budget never decides the outcome alone.
+    private void Refuse(ulong correlationId, LatticeException memory)
+    {
+        var state = _writes.Lifecycle.Read();
+
+        _replies.Refuse(correlationId, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
+    }
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.

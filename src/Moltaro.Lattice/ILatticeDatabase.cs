@@ -309,7 +309,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// By the time <see cref="State"/> reports <see cref="LatticeDatabaseStateEnum.Closed"/>,
     /// the instance has stopped admitting new reads and writes. New calls that encounter
     /// the closed database report <see cref="ObjectDisposedException"/>. For an uncancelled
-    /// asynchronous read or write with valid arguments, the returned task reports that failure.
+    /// asynchronous read, write or wait for a position with valid arguments, the returned task
+    /// reports that failure.
     /// This includes steps of an asynchronous enumeration, reads through earlier sets or indexes,
     /// writes through earlier sets, and submissions of updates or batches prepared earlier.
     /// </para>
@@ -321,7 +322,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </para>
     /// <para>
     /// A child does not wait for its master when it closes. A write through it whose reply has
-    /// arrived returns its result, also one that still waited for the child to apply it. A write
+    /// arrived and that it has not yet confirmed as applied when it closes ends in
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position. A write
     /// it has sent whole and whose reply has not arrived ends in
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. A write it has not begun to send, or
     /// has sent only in part, is one its master has not taken: it ends in

@@ -100,7 +100,8 @@ internal static class ClockWaitersScenario
     // Part 1 (see the class).
     private static string ClockAlone(int waiters, bool spread)
     {
-        var clock = new PositionClock(history: 1, owner: new object());
+        var lifecycle = ReadyLifecycle.Of(new object());
+        var clock = new PositionClock(history: 1, lifecycle);
         var waits = new Task[waiters];
 
         for (var index = 0; index < waiters; index++)
@@ -161,7 +162,8 @@ internal static class ClockWaitersScenario
         processor = Process.GetCurrentProcess().TotalProcessorTime - processor;
         allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
 
-        clock.Close();
+        lifecycle.TryClose();
+        clock.WakeAll();
 
         foreach (var wait in waits)
         {

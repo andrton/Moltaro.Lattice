@@ -796,9 +796,8 @@ A successful reply for a request with updates includes a low-bit-first bitmap in
 original command order, including no-ops. The receiver checks its count, size and
 padding against the correlated request. Replies without updates keep their short form.
 An open child completes a forwarded write and exposes its command outcomes after the
-child applies the position. If the child closes after receiving success, the committed
-result and its command outcomes remain available. A timeout, fault or indeterminate
-outcome does not expose the bits.
+child applies the position. A close of the child before it has confirmed the write as
+applied, a timeout, a fault or an indeterminate outcome does not expose the bits.
 
 Related requests carry an opaque minimum history/position. Waits have a fixed target
 and finite timeout. Explicit WaitForPosition is available; subsequent requests
@@ -943,7 +942,8 @@ Replication.Load.BlockImport). A whole request reserves its estimate when its ha
 starts, before its roots are checked: PerUnitBytes, the base of a write unit,
 PerMemberBytes for each member and the encoded length of the commands of each update. A
 request the budget cannot hold, its estimate or anything its check takes, is refused with
-WriteRejected and Memory as its reply, and the connection goes on. The charge of its
+WriteRejected and Memory as its reply, or as the write path would refuse it when the master
+is Closed or Faulted (RequestReceiver.Refuse), and the connection goes on. The charge of its
 pieces and its estimate pass to its record (Writes.ForwardedOrigin), which releases them
 when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
@@ -1056,10 +1056,9 @@ its one position (Loading.ReceivedChanges), so once its clock has that position 
 member is visible, and it acknowledges no part of it.
 
 The wait for the application ends otherwise: at the timeout, or at once when the child
-lost its master or faulted, in SynchronizationTimeout with the committed position, since
-the write is committed and must not be repeated, and an application retries on
-Unavailable; at the close of the child, with the result, since a closed child serves no
-read. The session moves to the committed position in each of these.
+lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
+since the write is committed and must not be repeated, and an application retries on
+Unavailable. The session moves to the committed position in each of these.
 
 What the end of the connection does to a call is the sender's and the table's
 (ChildSender, PendingRequests): not sent whole, Unavailable; sent whole and not answered,
@@ -1211,12 +1210,13 @@ state at a position at which the master did not have it ([write
 path](write-path.md#how-a-publication-is-made)). A root of the load is published without a
 position: the end of the load publishes the capture start (EndLoad). Once the first step
 has begun nothing can fail: every store goes to what the preparation took and reserved,
-and nothing allocates. Should one fail anyway, a defect, the reads are marked faulted at
-once, under the lock (ReadEpochs.Fault, which takes no lock), so that a read that backs
-off on a mark gives up with Unavailable instead of waiting for a stamp that will never
-come, as on a master; once it has left the lock it faults the rest of the instance, its
-state and its clock (the action given to the constructor; EngineDatabase, the order of the
-locks).
+and nothing allocates. Should one fail anyway, a defect, the instance is marked faulted
+at once, under the lock, in its lifecycle word (Lifecycle.InstanceLifecycle.TryFault, one
+interlocked operation), so that reads, writes and the state see it together and a read
+that backs off on a mark gives up with Unavailable instead of waiting for a stamp that
+will never come, as on a master; once it has left the lock it runs the rest of the fault,
+the wake of the waits for a position (the action given to the constructor; EngineDatabase,
+the order of the locks, and [the lifecycle of an instance](#the-lifecycle-of-an-instance)).
 
 **Unique indexes.** During the load and the catch-up nothing is checked: copied roots may
 reflect different published positions ([replication and
@@ -1262,6 +1262,131 @@ is the one the header of the transaction states
 it against the effects it reads, and a transaction whose number disagrees is malformed. An
 estimate the budget cannot hold refuses the attempt as the arena does, so a Ready child
 pauses at the transaction with the same wait.
+
+## The lifecycle of an instance
+
+The state of an instance is one word that the database owns
+(`Engine/Lifecycle/InstanceLifecycle`), and every place that decides an outcome reads it: the
+position clock and the protection of reads, the write coordinator, the forwarder of a child
+and a call it has queued, the application of what a child receives, the reads of a table, and
+the members of `EngineDatabase`, maintenance among them. Nothing else keeps a mark of the
+state of the instance.
+
+**The word.** One `int`: the phase in its low bits (`Created`, `Connecting`, `Loading`,
+`CatchingUp`, `Ready`) and three end marks, `Faulted`, `Lost` and `Closed`. Every change is
+one interlocked operation on it, and an end mark is set once and never cleared. Every read
+loads it (`ReadEpochs.TryEnter`), and it lies alone on its cache lines (`LifecycleLine`):
+reads beside a writer measured slower with the word in a small object of its own, for a
+reason not established.
+- The phase moves on under the lock of the state of the database, as the open goes.
+- `Closed` is set by the close, under the lock of the state, before anything else of the
+  close.
+- `Faulted` is set under the lock of the writes, on a master by the write coordinator when
+  the persistence step or a publication fails, on a child by the application of what it
+  receives. Writes, reads and the public state see it at the same moment.
+- `Lost` is set only on a child, by its forwarder when the connection to its master ends.
+  It is not a public state: a child that lost its master stays Ready and serves its reads.
+
+The public state is `Closed` when closed, otherwise `Faulted` when faulted, otherwise the
+phase. A read is refused when the word is Closed (`ObjectDisposedException`) or Faulted
+(`Unavailable`).
+
+**After a mark.** What a mark sets going runs after the lock under which it was set, outside
+every lock. After `Closed`: the hook of the tests, the wake of every wait for a position
+(`PositionClock.WakeAll`), the cancellation of the open of a child, and the rest of the
+close (`EngineDatabase.CloseAsync`). After `Faulted`: the hook of the tests
+(`BeforeFaultNotification`), on a master the switch of the tests, and the wake of the waits
+(`EngineDatabase.Fault`); on a child the switch runs under the lock of the writes. A waiter
+registers under the gate of the clock and reads the word after that, so a mark set before a
+wake reaches every waiter: those registered before it through the wake, those registered
+after it through their read.
+
+**Two words keep a mark of their own,** because a count and its end must change in one
+atomic step. Neither decides an outcome alone.
+- `Protection.CloseBarrier`: the sign bit and the count of the operations in progress are
+  one word, so an operation is either counted before the close or refused after it. The
+  close sets the sign only after `Closed` is in the word: on a master at once, on a child
+  after the wake of the waits and the cancellation of its open, so that the changes of its
+  master are applied until then. A refusal by the barrier is therefore always `Closed`.
+- `Storage.Budgeting.MemoryBudget`: its closed charge ends its counter, so a reservation or a
+  release that races the close either lands before it or changes nothing. The last step of
+  the close sets it, after the arena is freed, because admitted writes still reserve while
+  the close waits for them; and the budget, below the engine, reads no state of the engine.
+  The refusal of the budget is the lowest condition of the decision it enters: it is read
+  first and the word after it, so an operation the budget refuses reports `Closed` when the
+  word is Closed (a member added to a write batch, `WriteBatch.Reserve`), and a write of a
+  child (`Forwarder.RefusalForMemory`) or a request of a child on the master
+  (`RequestReceiver.Refuse`) reports the refusal of the budget only when nothing that
+  outranks it holds.
+
+The read mark of the close (`ReadEpochs.Close`) is taken after `Closed` is visible, so every
+read that did not see `Closed` entered before the mark, and the close waits for it.
+
+**One scope.** Every operation that the close lets finish enters the barrier through one
+scope (`CloseBarrier.Scope`), which its owner moves and never copies, and only its owner
+disposes. An operation that ends in one method holds it in a `using`. A submitted write keeps
+it in its own state from the moment another thread may give its outcome
+(`PendingWrite.HoldScope`), and the one method that gives up that state's scope
+(`PendingWrite.LeaveBarrier`) is called wherever the outcome is given; a write that ends in
+the hold of its own call leaves through its call. The only other exit is the undo of a
+refused entry.
+
+### The rule of precedence
+
+Each operation has one decision, the moment its outcome is fixed. After it nothing changes
+the outcome, and a completed task keeps it. The stage of the operation ranks the conditions
+that hold at the decision.
+- **At the call, before admission,** the caller's token comes first, then the instance.
+- **Admitted, before its boundary of commitment,** the end of the instance comes first, then
+  the token: once admitted, the operation belongs to the instance
+  ([checkpoint and journal](../decisions/checkpoint-and-journal.md), "Instance recovery after
+  committed publication failure").
+- **After its boundary of commitment,** a write ends with its own fate. The token is no
+  condition, the end of the instance ends only what the write still waits for, and a
+  committed write is never reported as not executed ([mutation
+  commands](../decisions/mutation-commands.md), "Cancellation at the commit boundary").
+
+Admitted means a wait registered in the clock, a read inside the protection, a write of a
+master inside the barrier, or a write of a child queued for its sender. The boundary of
+commitment is the dispatch of a write of a master, or the moment the sender takes a write of
+a child; a wait has none.
+
+A decision reads its conditions in the reverse of their rank, the lowest first, so a
+condition that becomes true while it reads is seen whenever it outranks what was read before
+it. At the call it reads the evidence of its own end (the sequence, or a refusal of the
+barrier), then the word, and the token last. Once admitted it reads the evidence first (the
+time of reach and the budget spent), then the token, and the word last. `Lost` ranks below
+reach: when the word shows `Lost` and the evidence showed no reach, the decision looks at the
+evidence once more, and since the follower publishes what it applied before it marks the
+loss, that look is final.
+
+OCE is `OperationCanceledException` with the caller's token; ODE is
+`ObjectDisposedException`; U is `Unavailable`; ST is `SynchronizationTimeout`; ST+C is ST with
+`CommittedPosition`; IO is `IndeterminateOutcome`. Not Ready is Created, Connecting, Loading
+or CatchingUp.
+
+| Kind and stage | Order at the decision, with outcomes |
+| --- | --- |
+| Position wait, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > reached, success > Lost ST |
+| Position wait, registered | Closed U > Faulted U > cancelled OCE > reached within its budget, success > Lost ST > timed out ST |
+| A read, at its entry: a synchronous read, and the read of a session read after its wait | Closed ODE > Faulted U. The token counts only while the read waits for a free slot |
+| A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
+| Session read, its wait | As a position wait, at the call and registered |
+| Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
+| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. With a session, the wait for its position follows the rows of a position wait, and this order follows it. Closed is no condition outside that wait: the close waits for the write. A fault ends every write admitted and not handed to storage with U |
+| Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
+| Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
+| Write of a child, queued | Closed U not executed > Faulted U not executed > cancelled OCE > Lost U not executed. The first to reach the call decides it, the withdrawal by the token or the end of the connection, and ranks the token and the word it reads there by this order |
+| Write of a child, taken by the sender | The token is no condition. When the connection ends: not sent whole, U not executed; sent whole and not answered, IO; after the master's frame Closed, U not executed |
+| Write of a child, answered | A refusal by the master stays as it is. A committed write succeeds when its wait for the application ends in success, that is when this child applied it within its budget and still serves at that decision; any other end of that wait, Closed, Faulted, Lost or timed out, gives ST+C, without the bits of the commands of an update |
+| The public state, during a fault | Faulted from the moment the mark is set, on both roles, also before Ready; Closed over it |
+
+A step of maintenance enters the barrier and runs only while the state is Ready, which it
+reads again under the lock of the writes, under which a fault is set; otherwise it is
+skipped. The open of a child is outside the table and keeps its own outcomes: the caller's
+token, then the close, then its timeout; the close ends it with OCE. The pairs of conditions
+that end in the same type and code are not told apart by their code; the message names the
+cause.
 
 ## Schema identity, migration and facade integration
 

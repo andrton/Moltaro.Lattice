@@ -2,14 +2,18 @@ namespace Moltaro.Lattice.Engine.Protection;
 
 // Counts operations that close must let finish before freeing the arena, including writes from
 // admission to outcome, received changes, drains, counters, and maintenance. Each operation enters
-// before touching the database parts and exits when it finishes. On a child the barrier closes
-// after the database publishes Closed, notifies position waiters, and requests cancellation. A
-// maintenance attempt can enter during that interval and is refused because State is no longer
-// Ready. Once the barrier closes, it refuses every new entry and its task completes when the last
-// counted operation exits. Reads use ReadEpochs so that they do not all change a shared count.
+// before touching the database parts, through one scope (Scope), and leaves when its owner disposes
+// the scope. Once the barrier closes, it refuses every new entry and its task completes when the last
+// counted operation leaves. Reads use ReadEpochs so that they do not all change a shared count.
 //
 // The count and the mark of the close are one word that every change makes atomically, so an
-// operation is either counted before the close or refused after it.
+// operation is either counted before the close or refused after it. The close sets the mark only after
+// Closed is in the lifecycle of the instance (Lifecycle.InstanceLifecycle): on a master at once, and
+// on a child after the wake of the position waiters and the cancellation of the open, so that the
+// changes of its master are applied until then; a maintenance attempt that enters meanwhile is refused
+// by the lifecycle. So a refusal by the barrier is always Closed. The mark decides no outcome alone:
+// an operation refused here ranks Closed against its own conditions (docs/design/milestone-1-engine-contract.md,
+// "The lifecycle of an instance").
 internal sealed class CloseBarrier
 {
     // The sign bit marks the close; the bits below it count the operations in progress.
@@ -30,17 +34,37 @@ internal sealed class CloseBarrier
         _owner = owner;
     }
 
-    // Enters an operation, or refuses it with ObjectDisposedException after the close.
-    public void Enter()
+    // Enters an operation, or refuses it with ObjectDisposedException after the close. The scope leaves
+    // the barrier when its owner disposes it.
+    public Scope Enter()
     {
         if (!TryEnter())
         {
             ObjectDisposedException.ThrowIf(true, _owner);
         }
+
+        return new Scope(this);
     }
 
-    // Counts the operation if the barrier is open. A refused operation undoes its increment.
-    public bool TryEnter()
+    // Counts the operation if the barrier is open and gives the scope that leaves it. After the close the
+    // scope is empty and its Dispose does nothing.
+    public bool TryEnter(out Scope scope)
+    {
+        if (!TryEnter())
+        {
+            scope = default;
+
+            return false;
+        }
+
+        scope = new Scope(this);
+
+        return true;
+    }
+
+    // Counts the operation if the barrier is open. A refused operation undoes its increment, the only
+    // exit that is not a scope's.
+    private bool TryEnter()
     {
         if (Interlocked.Increment(ref _word) >= 0)
         {
@@ -52,8 +76,9 @@ internal sealed class CloseBarrier
         return false;
     }
 
-    // Exits an operation that entered.
-    public void Exit()
+    // Leaves the barrier for an operation that entered: only through its scope (Scope.Dispose) and the
+    // undo of a refused entry.
+    private void Exit()
     {
         if (Interlocked.Decrement(ref _word) == ClosedMark)
         {
@@ -74,5 +99,20 @@ internal sealed class CloseBarrier
         }
 
         return _drained.Task;
+    }
+
+    // One counted operation. Its owner moves it and never copies it, and only its owner disposes it:
+    // a copy disposed as well would leave the barrier twice. The default scope counts nothing.
+    internal readonly struct Scope : IDisposable
+    {
+        private readonly CloseBarrier? _barrier;
+
+        public Scope(CloseBarrier barrier)
+        {
+            _barrier = barrier;
+        }
+
+        // Leaves the barrier.
+        public void Dispose() => _barrier?.Exit();
     }
 }

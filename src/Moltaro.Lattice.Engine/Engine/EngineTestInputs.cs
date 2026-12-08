@@ -101,6 +101,18 @@ internal sealed class EngineTestInputs
     // of the paced pauses of the transport, so that a test can tell a wake by a free from a retry.
     public TimeSpan? ChildRetryPause { get; init; }
 
+    // For a child, on the task of its follower: invoked at every end of the connection to the master,
+    // after the child is marked without a master and before the follower ends its side of the
+    // connection, so that its sender still holds the writes queued. A test holds it to make the loss
+    // of the master meet another condition at one decision.
+    public Action? AfterMasterLost { get; init; }
+
+    // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a
+    // reservation of the write, before the call is decided again with that refusal
+    // (Child.Forwarding.Forwarder.RefusalForMemory). A test brings about another condition there, such as
+    // the close of the child, to make it meet the refusal of the memory at one decision.
+    public Action? BeforeChildMemoryRefusalDecision { get; init; }
+
     // Outside Writes, before each admission attempt for a valid transaction frame, including
     // retries. Tests can hold budgeted backing this connection did not need until that frame.
     public Action<ulong, int>? BeforeChildTransactionFrame { get; init; }

@@ -218,10 +218,9 @@ public sealed class MaintenanceLifetimeTests
     }
 
     [Theory]
-    [InlineData(LatticeRoleEnum.Master, LatticeDatabaseStateEnum.Ready)]
-    [InlineData(LatticeRoleEnum.Child, LatticeDatabaseStateEnum.Faulted)]
-    public async Task The_automatic_turn_refuses_the_role_local_fault_before_notification(
-        LatticeRoleEnum role, LatticeDatabaseStateEnum stateBeforeNotification)
+    [InlineData(LatticeRoleEnum.Master)]
+    [InlineData(LatticeRoleEnum.Child)]
+    public async Task The_automatic_turn_is_refused_and_the_node_is_Faulted_once_the_fault_is_marked_before_notification(LatticeRoleEnum role)
     {
         using var beforeWrites = new HeldEngineCallback();
         using var notification = new HeldEngineCallback();
@@ -261,7 +260,7 @@ public sealed class MaintenanceLifetimeTests
             }
 
             await notification.ReachedAsync();
-            Assert.Equal(stateBeforeNotification, node.State);
+            Assert.Equal(LatticeDatabaseStateEnum.Faulted, node.State);
             beforeWrites.Release();
             Assert.False(await attempt.WaitAsync(Bound));
             var sample = await observed.Task.WaitAsync(Bound);

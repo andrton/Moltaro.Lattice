@@ -96,7 +96,8 @@ internal sealed class ForwardedOrigin
         _budget.Release(charged);
     }
 
-    private static LatticeException RefusalOf(Exception exception) => exception switch
+    // The reply that refuses a forwarded write for the exception that refused it (see Refuse).
+    public static LatticeException RefusalOf(Exception exception) => exception switch
     {
         LatticeException refusal => refusal,
         ObjectDisposedException => new LatticeException(LatticeErrorEnum.Unavailable, "The master was closing and did not execute the write."),

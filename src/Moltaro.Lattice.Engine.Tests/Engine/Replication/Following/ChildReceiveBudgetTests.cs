@@ -195,8 +195,9 @@ public sealed class ChildReceiveBudgetTests
             if (end == "close")
             {
                 await child.CloseAsync().AsTask().WaitAsync(Bound);
-                var known = await first.WaitAsync(Bound);
-                Assert.Equal(blocked, PositionSequence.Of(known.Position));
+                var known = await Assert.ThrowsAsync<LatticeException>(() => first.WaitAsync(Bound));
+                Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, known.Error);
+                Assert.Equal(blocked, PositionSequence.Of(known.CommittedPosition!.Value));
                 var unknown = await Assert.ThrowsAsync<LatticeException>(() => second.WaitAsync(Bound));
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
                 Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);

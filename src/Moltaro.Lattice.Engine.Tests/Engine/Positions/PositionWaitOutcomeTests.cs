@@ -110,7 +110,7 @@ public sealed class PositionWaitOutcomeTests
     }
 
     [Fact]
-    public async Task Confirmed_forwarded_write_returns_its_result_when_the_timer_resumes_it_after_Closed()
+    public async Task Confirmed_forwarded_write_reports_SynchronizationTimeout_with_its_committed_position_when_the_timer_resumes_it_after_Closed()
     {
         var deadline = TimeSpan.FromSeconds(1);
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -150,11 +150,11 @@ public sealed class PositionWaitOutcomeTests
             time.Advance(deadline);
             time.DeliverDueTimers();
 
-            var result = await writing.WaitAsync(Bound);
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
             Assert.False(notification.HasContinued);
             Assert.False(publication.HasContinued);
-            Assert.True(result.Changed);
-            Assert.Equal(committed, result.Position);
+            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+            Assert.Equal(committed, failure.CommittedPosition);
             Assert.Equal(committed, session.MinPosition);
             Assert.Throws<ObjectDisposedException>(() => items.Get(2L));
         }

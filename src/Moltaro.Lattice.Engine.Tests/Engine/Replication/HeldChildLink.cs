@@ -11,9 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // at once. Until Hold the link passes everything the child sends; from then on it holds the first bytes
 // it reads from the child, and everything after them, until Release, so that a send of the child that
 // the fixed receive buffer of the link (LoopbackLink.ReceiveBuffer) and the send buffer of the child
-// cannot take waits. It keeps every byte it read from the child, held or passed, so that a test can read
-// the child's frames (WireFrame). Cut ends both connections with a reset, as the network does when the
-// process of a peer is gone.
+// cannot take waits. An end in order of the master's side reaches the child in order, after everything
+// the master sent, and resets no connection: a child whose master closes reads the frame Closed and the
+// end, and its own side, with the sender on it, stays until the child ends it. It keeps every byte it
+// read from the child, held or passed, so that a test can read the child's frames (WireFrame). Cut ends
+// both connections with a reset, as the network does when the process of a peer is gone.
 internal sealed class HeldChildLink : IAsyncDisposable
 {
     // Guards the bytes the link read from the child, which a test reads from its own thread.
@@ -31,7 +33,7 @@ internal sealed class HeldChildLink : IAsyncDisposable
 
     private HeldChildLink(Uri masterUri)
     {
-        _link = new LoopbackLink(masterUri, LoopbackLink.CopyAsync, CopyToMasterAsync);
+        _link = new LoopbackLink(masterUri, CopyToChildAsync, CopyToMasterAsync);
     }
 
     // The address the child is given.
@@ -74,6 +76,16 @@ internal sealed class HeldChildLink : IAsyncDisposable
     public void Cut() => _link.Cut();
 
     public ValueTask DisposeAsync() => _link.DisposeAsync();
+
+    // Once the master has ended its side in order, the link ends its side toward the child in order as
+    // well, and the copy waits until the link ends, so that the end of the master resets no connection.
+    private static async Task CopyToChildAsync(Socket master, Socket child, CancellationToken cancellationToken)
+    {
+        await LoopbackLink.CopyAsync(master, child, cancellationToken);
+
+        child.Shutdown(SocketShutdown.Send);
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+    }
 
     private async Task CopyToMasterAsync(Socket child, Socket master, CancellationToken cancellationToken)
     {

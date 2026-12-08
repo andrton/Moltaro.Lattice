@@ -159,13 +159,10 @@ internal sealed class SetOperations : IUpdateExecutor
     public IndexSearch StartSearch(SecondaryIndex index, in IndexKey key, bool reverse, int offset) =>
         new(_reads, index, key, reverse, offset);
 
-    // A new read observes the database close before it enters the clock. An existing
-    // wait is already in the clock and keeps the outcome the clock decides.
-    public ValueTask WaitAsync(LatticeSession session, CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(_database.IsClosed && !cancellationToken.IsCancellationRequested, _database);
-        return _clock.WaitAsync(session, _synchronizationTimeout, cancellationToken);
-    }
+    // The wait of a session read for the position of its session, which the clock decides as a wait for a
+    // position, at the call and registered (PositionClock.WaitAsync).
+    public ValueTask WaitAsync(LatticeSession session, CancellationToken cancellationToken) =>
+        _clock.WaitAsync(session, _synchronizationTimeout, cancellationToken);
 
     // The position of a sequence of the database.
     public LatticePosition At(ulong sequence) => _clock.At(sequence);
