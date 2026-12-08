@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // field happened to show first.
 //
 // It is one int word: the phase (Created, Connecting, Loading, CatchingUp, Ready) and three end marks,
-// Faulted, Lost and Closed.
+// Faulted, Lost and Closed. Every read loads it, so it lies alone on its cache lines (LifecycleLine).
 // - Every change is one interlocked operation on the word, so a reader sees the phase and the marks of
 //   one moment.
 // - The phase moves on under the lock of the state of the database; an end mark may be set from any
@@ -32,7 +32,7 @@ internal sealed class InstanceLifecycle
     private readonly object _owner;
 
     // Created, with no mark.
-    private int _word;
+    private LifecycleLine _word;
 
     // Makes the lifecycle of an instance in Created. The owner is the object a read refused after the
     // close is disposed of, for its message.
@@ -46,17 +46,17 @@ internal sealed class InstanceLifecycle
         new(LatticeErrorEnum.Unavailable, "The database is Faulted: a publication failed, and it serves nothing until a new instance is opened.");
 
     // The word as one moment: the phase and the marks read together.
-    public LifecycleState Read() => new(Volatile.Read(ref _word), _owner);
+    public LifecycleState Read() => new(Volatile.Read(ref _word.Value), _owner);
 
     // Moves the phase on. The marks it does not change: a mark set meanwhile makes the exchange fail, and
     // the phase is put beside it on the next round.
     public void Enter(LatticeDatabaseStateEnum phase)
     {
-        var word = Volatile.Read(ref _word);
+        var word = Volatile.Read(ref _word.Value);
 
         while (true)
         {
-            var found = Interlocked.CompareExchange(ref _word, (word & ~PhaseBits) | (int)phase, word);
+            var found = Interlocked.CompareExchange(ref _word.Value, (word & ~PhaseBits) | (int)phase, word);
 
             if (found == word)
             {
@@ -76,5 +76,5 @@ internal sealed class InstanceLifecycle
     // For a child: sets Lost, when the connection to its master has ended for good.
     public void Lose() => TrySet(LostMark);
 
-    private bool TrySet(int mark) => (Interlocked.Or(ref _word, mark) & mark) == 0;
+    private bool TrySet(int mark) => (Interlocked.Or(ref _word.Value, mark) & mark) == 0;
 }
