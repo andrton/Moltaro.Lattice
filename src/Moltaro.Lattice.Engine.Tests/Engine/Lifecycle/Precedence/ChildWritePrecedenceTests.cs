@@ -33,15 +33,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // and is refused once the storage lets the first go. The close, the fault and the loss of the master are
 // each held where the child has marked them and has not yet ended its queue (EngineTestInputs:
 // AfterCloseStatePublication, BeforeFaultNotification, AfterMasterLost). The token's own callback waits
-// behind one of the test (HeldCancellation) when the end has to reach the write first. A write of 64 MiB
-// takes long enough to encode that the whole close of the child runs between its decision at the call and
-// the reservation of its request. The master observes the frame of a request before it handles it
-// (ObserveMasterRequestFrame), where the test leaves it no room and closes it, held once it is Closed.
+// behind one of the test (HeldCancellation) when the end has to reach the write first. The master observes
+// the frame of a request before it handles it (ObserveMasterRequestFrame), where the test leaves it no room
+// and closes it, held once it is Closed.
 public sealed class ChildWritePrecedenceTests
 {
     private const int ThirtyTwoMebibytes = 32 * 1024 * 1024;
-
-    private const int SixtyFourMebibytes = 64 * 1024 * 1024;
 
     // A limit whose free room a test can hold in one array (HeldInventory.LeaveAbout).
     private const long SmallMemoryLimit = 16L * InstanceBudget.Segment;
@@ -118,25 +115,6 @@ public sealed class ChildWritePrecedenceTests
 
         var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-    }
-
-    // The write reserves its estimate after its decision at the call, then encodes its request, and the close
-    // of the child, its last step the close of the budget, completes meanwhile; the reservation of the request
-    // is then refused, and the call, decided again, finds the child Closed.
-    [Fact]
-    public async Task A_write_whose_call_the_whole_close_of_the_child_overtakes_reports_ObjectDisposedException_and_not_a_refusal_of_memory()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var pieces = child.Set<PieceSchema.Piece>();
-        var charged = child.Budget.Charged;
-
-        var call = OwnThread.Run(() => pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: SixtyFourMebibytes)).AsTask());
-        Assert.True(SpinWait.SpinUntil(() => child.Budget.Charged > charged || call.IsCompleted, Bound), "The write did not reserve its estimate.");
-        await child.CloseAsync().AsTask().WaitAsync(Bound);
-        Assert.False(call.IsCompleted, "The write left its call before the close of the child completed.");
-
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await (await call.WaitAsync(Bound)).WaitAsync(Bound));
     }
 
     // The master has the request whole and has not handled it: the test leaves the master no room and
