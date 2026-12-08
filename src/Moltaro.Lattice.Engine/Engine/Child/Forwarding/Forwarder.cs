@@ -60,7 +60,7 @@ internal sealed class Forwarder
     private volatile ChildSender? _sender;
 
     public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget,
-        Action? beforeMemoryRefusalDecision = null)
+        Action? beforeMemoryRefusalDecision)
     {
         _clock = clock;
         _lifecycle = lifecycle;

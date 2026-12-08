@@ -126,16 +126,18 @@ public sealed class ChildWritePrecedenceTests
     public async Task A_write_the_child_cannot_hold_reports_ObjectDisposedException_when_the_child_closes_before_the_refusal_is_decided()
     {
         EngineDatabase? closing = null;
+        var closedThere = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, SmallMemoryLimit),
-            new EngineTestInputs { BeforeChildMemoryRefusalDecision = () => closing!.CloseAsync().AsTask().Wait(Bound) });
+            new EngineTestInputs { BeforeChildMemoryRefusalDecision = () => closedThere = closing!.CloseAsync().AsTask().Wait(Bound) });
         closing = child;
         using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
 
         var writing = OwnThread.Run(() => child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask()).Unwrap();
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
+        Assert.True(closedThere);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
