@@ -10,9 +10,9 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 //
 // Measured on a rented ARM64 machine, 16 cores, a million reads by key through the class beside a writer,
 // ten rounds: with the word in a small object of its own, it shared a pair of lines with the current
-// epoch of ReadEpochs, which the publishing thread moves at every write, and the reads took 3.6 % longer
-// than with the mark inside ReadEpochs; alone on its lines, 0.8 % longer, inside the 3.5 % between two
-// builds of the same commit.
+// epoch of ReadEpochs, which the publishing thread moves every few writes (RetiredMemory, at each look),
+// and the reads took 3.6 % longer than with the mark inside ReadEpochs; alone on its lines, 0.8 % longer,
+// inside the 3.5 % between two builds of the same commit.
 [StructLayout(LayoutKind.Explicit, Size = 256)]
 internal struct LifecycleLine
 {

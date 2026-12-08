@@ -1277,7 +1277,7 @@ state of the instance.
 one interlocked operation on it, and an end mark is set once and never cleared. Every read
 loads it (`ReadEpochs.TryEnter`), so it lies alone on its cache lines (`LifecycleLine`): in a
 small object of its own it shared a pair of lines with the current epoch, which the publishing
-thread moves at every write, and reads beside a writer measured slower.
+thread moves every few writes, and reads beside a writer measured slower.
 - The phase moves on under the lock of the state of the database, as the open goes.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
