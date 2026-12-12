@@ -565,6 +565,12 @@ early is worth it, polishing tooling and chasing noise are not.
   5 December 2026. A test that fails, even once and on any check, stops the merge until
   its cause is found and fixed. Any check counts: a check of a pull request, a suite on a
   workstation, a loaded machine.
+  - For a full suite, capture the complete output of both streams outside
+    Git from the start of the command. Associate the log with the exact
+    commit and build configuration. Even when streaming progress, check
+    the exit code and the test totals. Keep the failing test names and
+    diagnostics until the cause is resolved. A truncated display can lose
+    the evidence needed to reproduce a failure.
   - The fix is in the engine, or in the test when its premise is wrong.
   - A test or a case that reproduces the failure comes first.
   - The failure is not recorded as an open question and run again until it passes.
