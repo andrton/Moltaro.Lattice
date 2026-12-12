@@ -8,6 +8,46 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 public sealed class DeliveryWriteTests
 {
+    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delivery_age_starts_when_the_database_position_becomes_visible(bool afterPosition)
+    {
+        var time = new ControlledTime();
+        var timeout = TimeSpan.FromSeconds(4);
+        await using var master = await DeliveryMaster.OpenAsync(timeout: timeout,
+            inputs: new EngineTestInputs { DeliveryTime = time });
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
+            new EngineTestInputs { AfterMasterLost = lost.SetResult });
+        using var pause = child.SuspendApplying();
+        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send from the load.");
+
+        var point = afterPosition ? PublicationPointEnum.AfterPosition : PublicationPointEnum.BeforePosition;
+        master.ArmPublicationSwitch(point, () => time.Advance(timeout));
+        var committed = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
+        Assert.Equal(committed.Position, master.Position);
+        Assert.Equal(timeout.Ticks, time.GetTimestamp());
+
+        // Time spent before publication leaves the full interval for application.
+        // Time spent afterwards counts, even before a timer callback can run.
+        if (!afterPosition)
+        {
+            var tick = TimeSpan.FromTicks(1);
+            time.Advance(timeout - tick);
+            time.DeliverDueTimers();
+            Assert.Equal(DeliveryStreamTests.Small, master.Counters.PendingDeliveryBytes);
+            time.Advance(tick);
+            time.DeliverDueTimers();
+        }
+
+        Assert.Equal(0, master.Counters.PendingDeliveryBytes);
+        Assert.Equal(0, master.InspectHeld().DeliveryCapacityBytes);
+        Assert.Equal(0, master.InspectHeld().DeliveryMetadataCapacityBytes);
+        pause.Dispose();
+        await lost.Task.WaitAsync(Bound);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

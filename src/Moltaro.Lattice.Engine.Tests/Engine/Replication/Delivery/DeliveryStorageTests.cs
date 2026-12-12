@@ -1,14 +1,83 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Delivery;
+using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication.Transactions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryTransactions;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class DeliveryStorageTests
 {
+    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [InlineData(0)]
+    [InlineData(256)]
+    public async Task A_fault_during_publication_discards_only_the_uncommitted_delivery_blocks(int committed)
+    {
+        await using var master = await DeliveryMaster.OpenAsync(memory: 128L * Block,
+            inputs: new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        using var pause = child.SuspendApplying();
+        var pieces = master.Set<PieceSchema.Piece>();
+        for (var id = 1; id <= committed; id++)
+        {
+            await pieces.InsertAsync(PieceSchema.Of(id, 8)).AsTask().WaitAsync(Bound);
+        }
+
+        // Fill a metadata page in one case. A fault after encoding must leave
+        // earlier transactions readable while returning every unpublished block.
+        var position = master.Position;
+        var tail = master.Parts!.Delivery;
+        var abandoned = new List<WeakReference>();
+        master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () =>
+        {
+            for (var block = tail.TakenBlock; block is not null; block = block.Next)
+            {
+                abandoned.Add(new WeakReference(block.Bytes));
+            }
+        });
+        master.ArmFault(EngineFaultPointEnum.DuringPublication);
+        var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+            pieces.InsertAsync(PieceSchema.Of(committed + 1, 8, data: 4 * Block)).AsTask().WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
+        Assert.True(abandoned.Count >= 4);
+        Inspect(committed);
+        ExpectCollected([.. abandoned]);
+
+        pause.Dispose();
+        if (committed > 0)
+        {
+            await child.WaitForPositionAsync(position, Bound);
+            Assert.NotNull(child.Set<PieceSchema.Piece>().Get((long)committed));
+            await Eventually.HoldsAsync(() =>
+            {
+                lock (tail.Writes)
+                {
+                    return tail.PendingBytes == 0;
+                }
+            }, "The committed prefix was not released after application.");
+        }
+
+        Inspect(0);
+        Assert.Null(child.Set<PieceSchema.Piece>().Get((long)committed + 1));
+
+        void Inspect(int remaining)
+        {
+            lock (tail.Writes)
+            {
+                Assert.Equal(1, tail.CursorCount);
+                Assert.Equal(remaining * DeliveryStreamTests.Small, tail.PendingBytes);
+                Assert.Null(tail.TakenBlock);
+                Check(tail);
+                Assert.True(tail.MetadataCapacityBytes <= MetadataBound(tail.ByteLimit, remaining, growing: false));
+            }
+        }
+    }
+
     [Fact]
     public void Short_final_UTF8_input_can_span_blocks_and_completed_history_stays_within_the_physical_bound()
     {
