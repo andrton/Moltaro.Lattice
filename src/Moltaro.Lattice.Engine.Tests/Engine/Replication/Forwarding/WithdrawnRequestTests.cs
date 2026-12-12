@@ -69,8 +69,10 @@ public sealed class WithdrawnRequestTests
 
     // Hold one caller inside completion. Its task could otherwise let go of the
     // request and the callbacks on the same token before we observe their lifetime.
-    [Fact]
-    public async Task A_held_caller_continuation_does_not_keep_cancelled_requests_alive()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_held_caller_continuation_does_not_keep_cancelled_requests_alive(bool keepRegistration)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
@@ -89,6 +91,8 @@ public sealed class WithdrawnRequestTests
             writes.Add(pieces.InsertAsync(PieceSchema.Of(key, name: 8, data: 32 * 1024), cancellation.Token).AsTask());
         }
 
+        // A caller can keep a later registration on the same token after cancellation.
+        using var registration = keepRegistration ? cancellation.Token.Register(static () => { }) : default;
         var held = writes[^1].ContinueWith(_ => hold.Hold(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         try
         {
