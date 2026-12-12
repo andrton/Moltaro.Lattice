@@ -24,6 +24,22 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // is never refused or delayed because of a child.
 internal sealed class DeliveryTail : IBufferWriter<byte>
 {
+    public DeliveryTail()
+    {
+    }
+
+    public DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) =>
+        throw new NotSupportedException();
+
+    // The maximum pending transaction bytes beyond one largest transaction per child.
+    public long ByteLimit => throw new NotSupportedException();
+
+    // Under the writes lock, count the arrays of lengths, publication times and candidate
+    // maxima separately from the blocks. Tests size the same arrays independently.
+    public long MetadataCapacityBytes => throw new NotSupportedException();
+
+    public IEnumerable<Array> MetadataArrays() => throw new NotSupportedException();
+
     // The bytes of a block: above the 85,000 bytes from which an array is in the large object heap, and
     // more than the largest span a transaction asks for at once, the payload of one block of the arena
     // with the envelopes before it. Chosen by measurement against 256 KiB (the scenarios following-children

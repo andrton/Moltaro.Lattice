@@ -10,4 +10,7 @@ namespace Moltaro.Lattice.Engine;
 // not among Arrays.
 internal readonly record struct HeldMemory(
     long Charged, long Peak, long Headroom, int GrantedSegments, int SegmentBytes, IReadOnlyList<HeldArray> Arrays,
-    long DeliveryCapacityBytes);
+    long DeliveryCapacityBytes)
+{
+    public long DeliveryMetadataCapacityBytes => throw new NotSupportedException();
+}

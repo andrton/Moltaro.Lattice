@@ -44,6 +44,13 @@ internal sealed class EngineTestInputs
     // timer delivery, independently of the publishing thread. Null: TimeProvider.System.
     public TimeProvider? PositionWaitTime { get; init; }
 
+    // The clock of pending delivery, master sends and the shared shutdown deadline.
+    public TimeProvider? DeliveryTime { get; init; }
+
+    // Outside all locks, after arming the deadline and before a master sends the given
+    // bytes. A test can stall a send until the connection resets or its deadline expires.
+    public Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? BeforeMasterSend { get; init; }
+
     // The monotonic clock for collection capacity eligibility. Null: TimeProvider.System.
     public TimeProvider? MaintenanceTimeProvider { get; init; }
 
