@@ -212,7 +212,7 @@ Why this order:
 | [S25R](sprints/s25r.md) | Refactoring after S25 | Refactoring | Done on 5 December 2026. [Record](sprints/s25r.md#record) |
 | [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Done on 5 December 2026. [Record](sprints/s25f.md#record) |
 | [S25FR](sprints/s25fr.md) | Refactoring after S25F | Refactoring | Done on 7 December 2026. [Record](sprints/s25fr.md#record) |
-| [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Not started |
+| [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Done on 8 December 2026. [Record](sprints/s25l.md#record) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
