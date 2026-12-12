@@ -22,11 +22,12 @@ namespace Moltaro.Lattice.Engine.Writes;
 // expected revision (docs/decisions/mutation-commands.md). docs/design/write-path.md, "What the executor
 // does", walks through the steps, a forwarded write and the composition of a revision.
 //
-// The arena, the table of root entries, the primary indexes, the position clock and the retired list
+// The arena, the table of root entries, the primary indexes and the retired list
 // take no lock and have one changing thread at a time: the holder of the lock of the writes, which
 // therefore reads an index and the roots of its entries without the protection of reads. Reads take no
 // lock: they are protected by epochs, and what a read could still reach is retired, not freed
-// (Protection).
+// (Protection). Publication takes the position clock's gate or an individual delivery cursor's
+// gate inside the lock of the writes, never in the opposite order.
 //
 // What it guarantees. A preparation checks the condition of a write against the state every earlier
 // write of its entity left, since no write of that entity is prepared and unpublished when a write of it
@@ -35,7 +36,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // A publication only installs what was prepared, in the order of the group, at the sequence of each
 // write; every write committed is published at a position of its own, also a delete of an absent key,
 // which changes no entity. It fails only at a fault point a test armed (ReachFaultPoint), for a defect,
-// or when the managed heap cannot hold a block of the tail of the children; the write that failed and
+// or when the managed heap cannot hold the payload or metadata of the tail; the write that failed and
 // those after it stay unpublished, and the coordinator faults the database. While a child or a capture
 // is registered (Delivery.DeliveryTail.Retains) each write is appended to the tail of the children in
 // the hold that publishes it, in the order of the sequences; with none nothing is encoded.

@@ -30,8 +30,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // and the counters; and the mark of a fault of a master, which the coordinator sets in the lifecycle of
 // the instance under it (FaultGroup), so that writes, reads and State see it at once. It is held for
 // work in memory only: no I/O, no await, no code of the application; the persistence step is called
-// under it and only takes the group (IPersistence). Publication takes the position clock's gate inside
-// the lock of the writes, and the clock never takes the lock of the writes. What a hold decided for
+// under it and only takes the group (IPersistence). Publication may take the position clock's gate or
+// a delivery cursor's gate inside the lock of the writes, never the reverse. What a hold decided for
 // other threads — the fault of the database, the outcomes of their writes, the end of a resolution, the
 // position notification — is carried out after the lock is released (CarryOutDecisions). A read takes no
 // write lock.
