@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
@@ -42,6 +43,31 @@ public sealed class MalformedReplyTests
 
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, exception.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
+    }
+
+    [Fact]
+    public async Task A_reply_announcing_more_bytes_than_a_sequence_can_hold_ends_following_before_its_transaction()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+        {
+            if (frame.Kind != ForwardPayload.WriteReply)
+            {
+                return [frame];
+            }
+
+            var first = ForwardPayload.Frames(frame.Kind, frame.CorrelationId, frame.StreamSequence,
+                ForwardPayload.BodyOf([frame]), announcedLength: (ulong)long.MaxValue + 1, framePayload: sizeof(ulong));
+            return [first[0]];
+        });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        var initial = child.Position;
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+
+        await relay.ChildEndedAsync();
+        var error = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, error.Error);
+        Assert.Equal(initial, child.Position);
     }
 
     [Fact]
