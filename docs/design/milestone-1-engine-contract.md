@@ -638,20 +638,17 @@ connection, before the socket has taken it. A child is therefore believed about 
 transaction as soon as the master has queued its last frame; an Applied of a transaction
 whose last frame is not yet queued ends the connection.
 
-Keep one shared RAM delivery tail. A committed transaction is encoded and appended to it
-in the hold of the lock of the writes that publishes it, in the order of sequences, and
-only while a child or a capture is registered; it is encoded once for all children and
-framed per connection, on that child's sender task, outside every lock. Every
-child has its own cursor, and the master releases the tail up to the lowest position
-among its children and registered captures. The tail is managed memory outside the
-instance budget, currently unbounded. A write of the master is never refused or delayed
-because a child is slow (decided after the study of S11). The tail retains whole blocks
-of 1 MiB: at most the bytes not yet applied, rounded up to blocks, plus the block being
-filled, a block a sender still reads, and one spare; with no child and no capture it
-retains nothing. If a disconnected/slow child holds
-the tail beyond its byte/time budget, remove its retention claim and require reload
-when it returns. It may still serve ordinary local stale reads, but a MinPosition wait
-cannot succeed until it catches up. PostgreSQL is never a child catch-up source.
+One shared RAM history holds changes needed by connected children and
+registered captures. The publishing thread encodes each transaction once
+under the writes lock. A sender takes a frame of bytes into its connection
+buffer under protection against reclamation and releases that protection
+before any network wait. The master never waits for a child's acknowledgement
+to publish a write. A child that exceeds the byte or age limit loses its
+claim and needs a full load. An already open child can serve local reads at
+its last applied position. A dependency on a later position cannot succeed
+there until it catches up. PostgreSQL is never a child catch-up source.
+See [the tail of the children](#the-tail-of-the-children) for ownership
+and the physical memory bound.
 
 Initial transfer uses a fenced capture, registered in one hold of the lock of the
 writes: it takes S, the published sequence, the fence of root slots and its cursor into
@@ -734,8 +731,9 @@ frames. The follower keeps serving local reads at its prior applied position. It
 acknowledges a transaction only after publication and resumes in order when useful
 capacity returns. A previously applied position can still be acknowledged. Close or
 an observed connection end releases that connection's cursor. The current engine can
-remain paused without reading past the held frame. The delivery retention limit and
-reconnect or reload are separate stages.
+remain paused without reading past the held frame. Delivery limits on the
+master still apply during the pause. Automatic reconnection and reload
+remain planned.
 
 **Decided by the owner on 14 November 2026:** children that start together are loaded
 in parallel, not one after another. A deployment of 5–10 children has to come up on
@@ -857,8 +855,9 @@ in order, and every request of the connection not answered before it was not exe
 will not be. Then it ends its sending side in order, which the child reads as the end of
 the stream; the receiver goes on until the child ends its side, and from Closed on it
 reads every frame of a request and drops it, with no reply. A connection before its stream
-ends at once. The listener waits for every connection together, at most a fixed time, and
-then resets those still open (ChildListener).
+ends at once. The listener gives all connections one shared SlowPeerTimeout to finish,
+then resets remaining sockets and joins their tasks. A previously started
+send or history deadline can end the connection sooner.
 
 **Why Closed is true when it is sent.** It is sent after the barrier of the close has drained:
 every write that entered it, forwarded ones included, had its reply recorded before it
@@ -871,16 +870,14 @@ admitted with its reply recorded, IndeterminateOutcome for those the persistence
 and Unavailable for the others, and refuses every write after it before it is executed, so
 it sends Closed as well.
 
-**The waits, and how each ends.** The Hello: within OpenTimeout, or the close of the master. A
-send: until the child has taken the bytes, which a child that does not read never does; it
-has no deadline yet, and the close of the master ends it (exception X6). The next
-transaction of the tail or reply: until a write of the master is published or a forwarded
-one refused, which may never be; the close of the master, the end of the other task of the
-connection end it. The next frame of the child: until the child sends one, closes or
-vanishes, which a child that applies and forwards nothing or is idle may take any time;
-the close of the master and the end of the other task end it. A connection whose child
-stopped reading thus holds the tail for it: a deadline of a send to a slow child is not
-built yet.
+**The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
+master's stalled send, including a refusal, schema, base data or a reply
+when no change is pending. A positive socket send restarts that interval.
+It cannot extend the time to confirm application. Silence while the child
+owes no acknowledgement and there is nothing to send is allowed. Waiting
+for the next change, reply or incoming frame ends on connection loss or
+shutdown. A child waiting for the reply to its own write has no separate
+reply timeout yet (exception X6).
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
 it, and at the close of the master when the child ended its side within the time the
@@ -952,44 +949,73 @@ when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-b
 `Engine/Delivery/DeliveryTail.cs`: one shared tail of the committed transactions, appended
 to in the order of the sequences, with one cursor for each child.
 
-**Blocks.** The bytes of the transactions (Replication.Transactions.TransactionFormat) are
-written one after another into blocks of BlockSize bytes (DeliveryBlock), the form of the
-replication buffer of Valkey: a transaction is written into the current block and
-continued in the next one when it does not fit, except that one a block holds whole begins
-a block of its own when the rest of the current one cannot hold it, so that it travels in
-as few frames as it would alone. A block is in the large object heap, so the bytes waiting
-for an Applied are never copied by a collection of the young generation, and a write
-allocates nothing for the tail while a released block is there to be refilled: the tail
-keeps one spare, under the lock of the writes; any other block it releases is let go of. A
-tail of one array for each transaction allocated two objects a write and had its
-transactions copied by the collector, as measured on a master with children.
+**Publication.** A write that has subscribers encodes its transaction under
+the writes lock before publishing its stores. Begin knows the full length.
+An append fills the current 1 MiB block, moving a transaction that fits a
+fresh block to the next block if the current one lacks room. Large
+transactions span blocks. Commit publishes complete bytes and links
+after the stores, in position order. The sender checks the committed sequence
+with an acquire read after the publisher has made the links, payload
+and retention decision visible. A forwarded success is recorded before that
+append. While a child loads it claims every transaction after
+its start position S. There is no copy per child.
 
-**Appending.** A write that is published while a cursor is registered (Retains) is encoded in
-the hold of the lock of the writes that publishes it, before its stores (Begin, then the
-bytes through the IBufferWriter of the tail), and appended after them (Commit), so the
-tail has the order of the positions with no other mechanism, and a capture registered in a
-hold of that lock (Subscribe) has every transaction after its start in the tail, none
-before. Until Commit nothing of the transaction is visible: the end of the current block
-and the link to a block taken for it are stored at Commit; a write that fails before
-leaves bytes beyond the end, which the next transaction writes over. With no cursor
-registered nothing is encoded or retained.
+**Reclamation.** Before publication the engine reserves room for the
+next record, any growth of the maxima ring and the shared timer.
+DeliveryHistory stores each transaction's encoded length
+and monotonic publication time once in FIFO pages. The oldest entry follows
+the least position acknowledged as applied. The sender reads a header
+or copies a single frame into its existing connection buffer under the
+cursor lock. DeliveryReader keeps the cursor alone.
+The publishing thread may take that lock while holding the writes lock to revoke or
+advance a cursor. The sender never takes the locks in reverse order. No independent block
+reference survives a wait. Once all remaining children confirm a prefix,
+its lengths leave the FIFO. Advance any cursor at an exhausted block's
+end when the next block appears. Unlink the block and keep at most one
+empty spare. Removal clears a cursor's block immediately. The last
+removal gives up all blocks and history metadata.
 
-**Releasing.** Every transaction up to the lowest position the cursors have acknowledged
-(Acknowledge) — where a capture that has not ended counts at its start — is released: its
-bytes leave PendingBytes, which is what was appended less what was released, so it counts
-the bytes of the transactions some child has not applied, 0 once every child has applied
-everything and 0 with no child. The tail finds them by whole blocks, each of which records
-the last transaction that ends in it, and by their headers only inside the block that
-holds the lowest position, so that a release costs a step for each block it passes and at
-most a block's worth of headers, however far a child lagged. A block is let go of once
-every transaction with bytes in it is released and the sender of every cursor has moved
-past it (DeliveryCursor.Block): a sender reads a block only while its cursor names it, and
-moves on only forward, to the block the one it names links. So a block let go of is one no
-sender reads or will read, and it is emptied then, its link to the next block included, so
-that it keeps no later block reachable; that is why the spare can be refilled. A child
-that has gone takes its cursor with it (Unsubscribe). The tail has no bound yet: a child
-that applies nothing makes it grow, and a write of the master is never refused or delayed
-because of it. The tail is managed memory outside the budget of the instance.
+**Limits.** PendingDeliveryBytes counts the unconfirmed encoded suffix,
+including transaction headers and excluding network frames. Removing a
+prefix cannot increase its total less its largest entry. Only the longest
+suffix needs checking. DeliveryMaxima keeps candidates in decreasing order
+of length. A new entry displaces every smaller or equal candidate at the
+back, since the newer entry outlives them. Remove the front candidate
+when its sequence is released. Each entry enters and leaves at most once.
+
+At each publication, including every member of a publication group,
+revoke the cursors tied at the oldest position while their suffix less
+one maximum exceeds PendingDeliveryByteLimit or their oldest change is
+at least SlowPeerTimeout old. Release to the next oldest cursor and check
+again. A single timer watches the oldest publication even when writes
+stop. A delayed callback rechecks the current entry. Check expiry before
+accepting Applied so that late acknowledgement cannot revive a claim.
+The sender cannot prolong retention by sending more bytes. Interrupt
+evicted connections after releasing the writes lock. No write waits for
+a peer. The child must open again to load current data.
+
+**Physical capacity.** Count managed backing outside instance admission.
+For block size B = 1,048,576, P pending bytes and W the full length of
+an in-progress append, allow at most
+`2 × ceil((P + W) / (B − 3)) + 3` block arrays. Allow a partly released
+first block, a final block and one spare. For the others, pair each block
+closed below half full with its successor. Such a block was left to
+start a transaction that could fit a fresh block but not the remaining
+space. The pair holds more than B bytes unless a final UTF-8 character
+requests four bytes with one to three bytes left. Then the successor
+alone holds at least B − 3. Pairs are disjoint. Every unpaired completed
+block is at least half full. A network wait adds no block.
+
+For a byte limit L, each change takes at least 21 bytes. There are at most
+`1 + floor(L / 21)` pending records plus one during publication. Each
+page holds 256 pairs of 64-bit values. Allow a partially occupied page
+at each end, and at most one empty page after drain. A ring of pairs
+of length and sequence starts at four and doubles when full. After
+excluding one largest entry, k distinct positive lengths take at least
+`k × (k + 1) / 2` bytes of L. Allow one new candidate during append and
+both the old and new ring during growth. Count each array with its runtime
+header. The memory budget still covers connection buffers and write
+preparation.
 
 ### A write through a child
 
@@ -1492,8 +1518,8 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Journal trigger / hard limit | 64 MiB or 5 s oldest unapplied; no hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused. Without one the time of a recovery grows with the unapplied tail |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | min(32 MiB, 20% instance budget) plus one largest transaction / 256 KiB. Pending replication is counted but still unbounded until the delivery limit is implemented |
-| Slow-peer retention deadline / concurrent captures | 30 s planned / up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
+| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
+| Slow-peer retention deadline / concurrent captures | `SlowPeerTimeout` defaults to 30 s / up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 
 An internal group or a batch of base application takes a transaction
@@ -1535,8 +1561,8 @@ charged at its size, in the native blocks and in the connection buffers. Reserva
 counter. The budget includes native read scratch when the engine owns it. Managed
 enumeration workspace uses the separate read budget. Application memory and garbage
 awaiting collection are outside instance admission, and the budget is not an exact cap
-of the memory of the process. The retained delivery tail is accounted for separately until
-its own retention policy is implemented. [Storage and maintenance](storage-and-maintenance.md#the-memory-budget)
+of the memory of the process. The retained history has its own byte and age limits.
+[Storage and maintenance](storage-and-maintenance.md#the-memory-budget)
 describes the budget with its constants and the wait of a child.
 
 A transaction that exhausts the byte budget is refused with `WriteRejected` and `Memory`.

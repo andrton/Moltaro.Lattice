@@ -469,7 +469,10 @@ reach that position, the read fails. Dispose the disconnected child and open a
 new one with the same options to load the current data. If a write was in flight,
 check [its outcome](#write-outcomes) before deciding whether to repeat it.
 
-**Optional settings on the listening master.** Start with the defaults.
+<details>
+<summary>When to adjust delivery settings on the master</summary>
+
+Start with the defaults.
 Change them only when a normal burst or a long initial load disconnects a
 child you expect to keep.
 
@@ -495,6 +498,7 @@ transaction and a load under writes takes 45 seconds, these settings allow
 some extra room.
 
 ```csharp
+var address = new Uri("lattice://localhost:7400");
 var masterOptions = new LatticeDatabaseOptions
 {
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -507,6 +511,8 @@ var masterOptions = new LatticeDatabaseOptions
 
 Use a positive byte count and a timeout greater than zero and at most one
 day. Invalid values give `InvalidConfiguration`.
+
+</details>
 
 ### Write outcomes
 
