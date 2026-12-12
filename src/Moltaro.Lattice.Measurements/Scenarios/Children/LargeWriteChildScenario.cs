@@ -43,7 +43,7 @@ internal static class LargeWriteChildScenario
         var lines = new List<string>
         {
             $"Large entities as in large-writes: 1 entity of {Number(LargeWritesScenario.LargeBytes)} bytes and {Number(LargeWritesScenario.SmallEntities)} of {LargeWritesScenario.SmallBytes} bytes, MemoryOnly, accepting children on the loopback interface",
-            "This workload uses a 4 GiB PendingDeliveryByteLimit. At the observed 27.6 to 34.8 ms per 32 MiB replacement, each 2.5 s window writes about 2.25 to 2.85 GiB before encoding overhead. The child acknowledges each window before the next.",
+            "This workload uses a 4 GiB PendingDeliveryByteLimit. At the historical p50 of 27.6 to 34.8 ms per 32 MiB replacement, a 2.5 s run (0.5 s warm-up and 2 s measurement) would write about 2.25 to 2.85 GiB before encoding overhead. The child acknowledges each run before the next.",
         };
 
         using var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
