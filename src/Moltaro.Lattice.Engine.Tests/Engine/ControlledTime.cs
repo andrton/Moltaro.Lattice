@@ -7,16 +7,18 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
 {
     private readonly Lock _gate = new();
     private readonly HashSet<Expiry> _timers = [];
-    private Action? _afterFirstTimestamp = afterFirstTimestamp;
+    private Action? _afterNextTimestamp = afterFirstTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private long _timestamp;
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+    public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
+
     public override long GetTimestamp()
     {
         var timestamp = Volatile.Read(ref _timestamp);
-        Interlocked.Exchange(ref _afterFirstTimestamp, null)?.Invoke();
+        Interlocked.Exchange(ref _afterNextTimestamp, null)?.Invoke();
 
         return timestamp;
     }

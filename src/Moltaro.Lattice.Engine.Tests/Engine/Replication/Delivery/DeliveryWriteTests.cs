@@ -48,6 +48,67 @@ public sealed class DeliveryWriteTests
         await lost.Task.WaitAsync(Bound);
     }
 
+    [Fact]
+    public async Task Delivery_age_includes_the_time_spent_notifying_position_waiters()
+    {
+        var time = new ControlledTime();
+        var waitTime = new ControlledTime();
+        var timeout = TimeSpan.FromSeconds(4);
+        var held = new HeldMasterSend(FrameKindEnum.Transaction, static () => { });
+        await using var master = await DeliveryMaster.OpenAsync(timeout: timeout, inputs: new EngineTestInputs
+        {
+            DeliveryTime = time,
+            PositionWaitTime = waitTime,
+            BeforeMasterSend = held.WaitAsync,
+        });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var parts = master.Parts!;
+
+        // Applied frames are ordered. Once the seed is acknowledged, no delayed
+        // initial Applied can release the next claim in place of publication.
+        var seed = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
+        await child.WaitForPositionAsync(seed.Position, Bound);
+        await Eventually.HoldsAsync(() =>
+        {
+            lock (parts.Writes)
+            {
+                return parts.Delivery.CursorCount == 1 && parts.Delivery.PendingBytes == 0 && time.ArmedTimers == 0;
+            }
+        }, "The master did not receive the seed acknowledgement from its one child.");
+
+        using var pause = child.SuspendApplying();
+        var target = parts.Clock.At(parts.Clock.Sequence + 1);
+        var waiting = master.WaitForPositionAsync(target, Bound).AsTask();
+        Assert.False(waiting.IsCompleted);
+
+        // A registered waiter makes Publish sample the position clock just after
+        // storing the sequence, before it returns to the rest of publication.
+        var visible = false;
+        waitTime.OnNextTimestamp(() =>
+        {
+            visible = parts.Writes.IsHeldByCurrentThread && master.Position == target;
+            time.Advance(timeout);
+        });
+
+        // Neither the sender nor a timer notification may release the claim for us.
+        using (held)
+        {
+            var committed = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
+            Assert.Equal(target, committed.Position);
+            Assert.True(visible);
+            Assert.Equal(timeout.Ticks, time.GetTimestamp());
+            lock (parts.Writes)
+            {
+                Assert.Equal(0, parts.Delivery.CursorCount);
+                Assert.Equal(0, parts.Delivery.PendingBytes);
+                Assert.Equal(0, parts.Delivery.CapacityBytes);
+                Assert.Equal(0, parts.Delivery.MetadataCapacityBytes);
+            }
+
+            await waiting.WaitAsync(Bound);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
