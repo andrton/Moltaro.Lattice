@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 // yet.
 public sealed class ActiveCapturesTests
 {
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task A_master_that_cannot_allocate_the_request_receiver_releases_the_capture_and_keeps_no_later_writes()
     {
         await using var master = await InstanceBudget.OpenAsync(8L * InstanceBudget.Segment, new CountingNativeAllocator(), listen: true);

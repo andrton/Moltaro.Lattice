@@ -128,11 +128,13 @@ internal sealed class ChildConnection
             }
 
             var start = _capture.Register();
+            // The receiver can fail to reserve its scratch. From registration onwards
+            // every exit must return the cursor, including that refusal.
+            cursor = start.Cursor;
 
             // The receiver of forwarded requests, with its charged buffers, exists from before the load,
             // so that the child cannot be Ready before the master holds it.
             _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
-            cursor = start.Cursor;
             _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
             await SchemaTransfer.AddAsync(_connection, _capture.SavedSchema, start.Counts, finishing).ConfigureAwait(false);
 
