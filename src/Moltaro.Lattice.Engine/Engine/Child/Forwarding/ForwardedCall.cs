@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
@@ -21,6 +22,7 @@ internal sealed class ForwardedCall
 
     private CancellationToken _token;
     private CancellationTokenRegistration _registration;
+    private StrongBox<ForwardedCall?>? _withdrawal;
 
     // The entity type of one write; null for a batch.
     private readonly LatticeEntityType? _entityType;
@@ -68,20 +70,27 @@ internal sealed class ForwardedCall
         if (token.CanBeCanceled)
         {
             _token = token;
+            // A caller can keep another registration on this token, and through
+            // it the state of callbacks already run. Give ours a link we can cut.
+            _withdrawal = new StrongBox<ForwardedCall?>(this);
             _registration = token.UnsafeRegister(static value =>
             {
-                var call = (ForwardedCall)value!;
-                call.Sender.Withdraw(call);
-            }, this);
+                var withdrawal = (StrongBox<ForwardedCall?>)value!;
+                var call = Volatile.Read(ref withdrawal.Value);
+                call?.Sender.Withdraw(call);
+            }, _withdrawal);
         }
     }
 
     // Unlike disposal, this never waits for a callback that may itself need the queue lock.
     public void Unregister()
     {
-        _registration.Unregister();
-        // A detached registration can still link the other callbacks on the same token.
-        _registration = default;
+        if (_withdrawal is { } withdrawal)
+        {
+            Volatile.Write(ref withdrawal.Value, null);
+            _registration.Unregister();
+            _registration = default;
+        }
     }
 
     // The reply as the caller is given it (see the class): a refusal that names a unique index, with the name the

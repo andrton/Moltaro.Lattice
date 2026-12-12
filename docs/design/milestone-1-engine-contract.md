@@ -1044,8 +1044,9 @@ A call, in its order:
 
    The same lock orders withdrawal, take and shutdown. Each ForwardedCall holds its two
    links so cancellation can remove it directly, even behind a blocked send. Removal
-   clears both links, unregisters without waiting for a callback and drops the registration
-   so it cannot retain other requests on the same token. Before sending, the
+   clears both links and unregisters without waiting for a callback. The call drops
+   its registration and the callback drops its reference to the call, so even a caller
+   keeping another registration on the same token cannot retain the request. Before sending, the
    sender checks the token itself and then the lifecycle, so delayed notification cannot
    let a cancelled write through. A call that stops here leaves the queue before it
    completes and Forwarder returns the charge. Once taken for sending, the call waits
