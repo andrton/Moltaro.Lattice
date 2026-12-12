@@ -7,34 +7,20 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // One write or write batch a child forwards to its master, from the call that made it to its reply
-// (Forwarder): its request, its correlation id once the sender has taken it, where it stands
-// (ForwardedCallStateEnum), and its outcome, the reply of the master or the failure of the way to it.
+// (Forwarder). The sender owns the two queue links under its lock. An inline cancellation
+// callback before admission and a delayed one after removal both find the call outside the queue.
+// The outcome is set once. Its continuations always run asynchronously.
 //
 // The identity of a unique index a refusal names is that of the index within one entity type
 // (Replication.Forwarding.ForwardEncoding): of the write, or for a batch of the member the refusal names in
 // LatticeException.OperationIndex, which a master always sets for a batch; so the call keeps the entity type of
 // the write or of each member, and checks the member a refusal of a batch names against them (Resolve).
-//
-// Who changes what. The state goes from Queued to Withdrawn by the cancellation of the token, or to Taken
-// by the sender, whichever comes first (a compare-and-exchange decides); from Taken to Sent by the sender,
-// once the socket has accepted the last frame; from Queued or Taken to Ended when the connection ends
-// before that. The outcome is set once: by the reply, which the receiver of the follower hands over, or by
-// the end of the connection or the cancellation, whichever comes first; the others find it set. A call
-// still queued is decided by whichever reaches it first, its withdrawal or the end of its queue, and that
-// one reads the token and the state of the child and ranks them (EndQueued). Its continuations run on the
-// thread pool, never on a thread of the engine.
 internal sealed class ForwardedCall
 {
     private readonly TaskCompletionSource<ForwardedReply> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private int _state = (int)ForwardedCallStateEnum.Queued;
-
     private CancellationToken _token;
-
     private CancellationTokenRegistration _registration;
-
-    // The lifecycle of the child, which a call still queued is decided by (EndQueued).
-    private readonly InstanceLifecycle _lifecycle;
 
     // The entity type of one write; null for a batch.
     private readonly LatticeEntityType? _entityType;
@@ -42,20 +28,20 @@ internal sealed class ForwardedCall
     // The entity types of the members of a batch, in their order; null for one write.
     private readonly LatticeEntityType[]? _memberTypes;
 
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType entityType, InstanceLifecycle lifecycle, UpdateReplies? updates = null)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType entityType, ChildSender sender, UpdateReplies? updates)
     {
         Request = request;
         _entityType = entityType;
-        _lifecycle = lifecycle;
+        Sender = sender;
         Updates = updates;
     }
 
     // The call of a write batch, with the entity types of its members, in their order.
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType[] memberTypes, InstanceLifecycle lifecycle, UpdateReplies? updates = null)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType[] memberTypes, ChildSender sender, UpdateReplies? updates)
     {
         Request = request;
         _memberTypes = memberTypes;
-        _lifecycle = lifecycle;
+        Sender = sender;
         Updates = updates;
     }
 
@@ -67,76 +53,35 @@ internal sealed class ForwardedCall
     // The id of the request on its connection, which the sender gives it when it takes it.
     public ulong CorrelationId { get; set; }
 
-    public ForwardedCallStateEnum State => (ForwardedCallStateEnum)Volatile.Read(ref _state);
+    public ChildSender Sender { get; }
+
+    public ForwardedCall? Previous { get; set; }
+    public ForwardedCall? Next { get; set; }
 
     // The reply of the master, or the failure of the way to it.
     public Task<ForwardedReply> Outcome => _outcome.Task;
 
-    // While the call is queued, a cancellation of the token withdraws it. A token cancelled already
-    // withdraws it at once.
+    // The sender checks the token again before linking the call. A callback that runs
+    // synchronously here cannot decide an outcome for a call that is not yet admitted.
     public void WithdrawOn(CancellationToken token)
     {
-        if (!token.CanBeCanceled)
+        if (token.CanBeCanceled)
         {
-            return;
-        }
-
-        _token = token;
-        _registration = token.UnsafeRegister(static call => ((ForwardedCall)call!).Withdraw(), this);
-    }
-
-    // For the sender: takes the call, unless its token withdrew it first.
-    public bool TryTake()
-    {
-        if (Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Taken, (int)ForwardedCallStateEnum.Queued) != (int)ForwardedCallStateEnum.Queued)
-        {
-            return false;
-        }
-
-        // Unregister does not wait for a callback in progress, which finds the call taken and does nothing.
-        _registration.Unregister();
-
-        return true;
-    }
-
-    // For the sender: the socket has accepted the last frame of the request.
-    public void MarkSent() => Volatile.Write(ref _state, (int)ForwardedCallStateEnum.Sent);
-
-    // For the sender, once the connection has ended: a call still queued, unless its token withdrew it
-    // first, ends as EndQueued decides.
-    public void EndIfQueued()
-    {
-        if (Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Ended, (int)ForwardedCallStateEnum.Queued) != (int)ForwardedCallStateEnum.Queued)
-        {
-            return;
-        }
-
-        // Unregister does not wait for a callback in progress, which finds the call ended and does nothing.
-        _registration.Unregister();
-        EndQueued();
-    }
-
-    // The connection ended before the request was sent whole: the master did not execute it. False when
-    // the call was withdrawn, sent whole or ended before.
-    public bool TryEnd()
-    {
-        var state = Volatile.Read(ref _state);
-
-        while (state is (int)ForwardedCallStateEnum.Queued or (int)ForwardedCallStateEnum.Taken)
-        {
-            var found = Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Ended, state);
-
-            if (found == state)
+            _token = token;
+            _registration = token.UnsafeRegister(static value =>
             {
-                _registration.Unregister();
-
-                return true;
-            }
-
-            state = found;
+                var call = (ForwardedCall)value!;
+                call.Sender.Withdraw(call);
+            }, this);
         }
+    }
 
-        return false;
+    // Unlike disposal, this never waits for a callback that may itself need the queue lock.
+    public void Unregister()
+    {
+        _registration.Unregister();
+        // A detached registration can still link the other callbacks on the same token.
+        _registration = default;
     }
 
     // The reply as the caller is given it (see the class): a refusal that names a unique index, with the name the
@@ -178,22 +123,13 @@ internal sealed class ForwardedCall
 
     public void Fail(Exception failure) => _outcome.TrySetException(failure);
 
-    private void Withdraw()
-    {
-        if (Interlocked.CompareExchange(ref _state, (int)ForwardedCallStateEnum.Withdrawn, (int)ForwardedCallStateEnum.Queued) == (int)ForwardedCallStateEnum.Queued)
-        {
-            EndQueued();
-        }
-    }
-
-    // The decision of a call still queued, by whichever reached it first (docs/design/milestone-1-engine-contract.md,
-    // "The lifecycle of an instance"): the token, then the state of the child, read in that order and
-    // ranked Closed, then Faulted, each Unavailable, not executed, over cancelled over the end of the
-    // connection, the loss of the master among its causes, Unavailable, not executed.
-    private void EndQueued()
+    // Under the sender lock, immediately after removal. Read the token itself even
+    // when the sender arrived before the callback. A close or a fault outranks it,
+    // but losing the connection does not (milestone-1-engine-contract.md).
+    public bool EndIfStopped(InstanceLifecycle lifecycle, bool ended)
     {
         var cancelled = _token.IsCancellationRequested;
-        var state = _lifecycle.Read();
+        var state = lifecycle.Read();
 
         if (state.IsClosed)
         {
@@ -207,10 +143,16 @@ internal sealed class ForwardedCall
         {
             _outcome.TrySetCanceled(_token);
         }
-        else
+        else if (state.IsLost || ended)
         {
             Fail(NotExecuted());
         }
+        else
+        {
+            return false;
+        }
+
+        return true;
     }
 
     // The end of the connection before the child had sent the whole write.

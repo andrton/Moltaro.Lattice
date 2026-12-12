@@ -10,7 +10,7 @@ public sealed class WithdrawnRequestTests
     private readonly List<WeakReference> _watched = [];
     private ChildSender? _sender;
 
-    [Fact(Skip = CancellationTests.PendingWithdrawal)]
+    [Fact]
     public async Task Cancelled_updates_and_batches_release_their_requests_and_operands_while_the_sender_is_blocked()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -39,7 +39,7 @@ public sealed class WithdrawnRequestTests
     }
 
     [Theory]
-    [InlineData(true, Skip = CancellationTests.PendingWithdrawal)]
+    [InlineData(true)]
     [InlineData(false)]
     public async Task A_request_refused_by_an_ended_sender_honours_prior_cancellation_and_leaves_no_registration(bool cancel)
     {
@@ -65,6 +65,51 @@ public sealed class WithdrawnRequestTests
         ExpectReleased();
         Assert.Equal(cancel, cancellation.IsCancellationRequested);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
+    }
+
+    // Hold one caller inside completion. Its task could otherwise let go of the
+    // request and the callbacks on the same token before we observe their lifetime.
+    [Fact]
+    public async Task A_held_caller_continuation_does_not_keep_cancelled_requests_alive()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(link.Address),
+            new EngineTestInputs { BeforeChildWriteAdmission = Watch, DisableBackgroundMaintenance = true });
+        await link.HoldOnceAcknowledgedAsync();
+        var pieces = child.Set<PieceSchema.Piece>();
+        var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: 32 * 1024 * 1024)).AsTask();
+        await link.HeldAsync();
+        _watched.Clear();
+        using var cancellation = new CancellationTokenSource();
+        using var hold = new HeldEngineCallback();
+        var writes = new List<Task>();
+        for (var key = 2; key < 10; key++)
+        {
+            writes.Add(pieces.InsertAsync(PieceSchema.Of(key, name: 8, data: 32 * 1024), cancellation.Token).AsTask());
+        }
+
+        var held = writes[^1].ContinueWith(_ => hold.Hold(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            await cancellation.CancelAsync();
+            await hold.ReachedAsync();
+            foreach (var writing in writes)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
+            }
+
+            Assert.Equal(3 * writes.Count, _watched.Count);
+            ExpectReleased();
+            Assert.False(hold.HasContinued);
+        }
+        finally
+        {
+            hold.Release();
+            await held.WaitAsync(Bound);
+            link.Release();
+            await ApplicationWait.WithCaptureAsync(taken.WaitAsync(Bound), child);
+        }
     }
 
     private static async Task ExpectRefusedAsync(EngineDatabase child, bool cancel, CancellationToken cancellationToken)

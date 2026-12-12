@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -199,19 +198,19 @@ public sealed class ChildWritePrecedenceTests
         }
     }
 
-    [Theory(Skip = CancellationTests.PendingWithdrawal)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public Task A_close_before_admission_refuses_a_reserved_write_as_disposed_unless_cancelled(bool cancel) =>
         ExpectBeforeAdmissionAsync(EndEnum.Closed, cancel);
 
-    [Theory(Skip = CancellationTests.PendingWithdrawal)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public Task A_fault_before_admission_refuses_a_reserved_write_as_unavailable_unless_cancelled(bool cancel) =>
         ExpectBeforeAdmissionAsync(EndEnum.Faulted, cancel);
 
-    [Theory(Skip = CancellationTests.PendingWithdrawal)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public Task Loss_before_admission_refuses_a_reserved_write_as_unavailable_unless_cancelled(bool cancel) =>
@@ -433,12 +432,15 @@ public sealed class ChildWritePrecedenceTests
         using var publication = end == EndEnum.Faulted ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
         var submitting = OwnThread.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask());
         await admission.ReachedAsync(submitting);
+
+        // A master's Closed frame ends pending sends before the loss notification.
+        // Check the effect of the late token while the connection is still live.
+        await late.CancelAsync();
+        Assert.False(taken.IsCompleted);
         var ending = Begin(end, master, child, publication);
         try
         {
             await marked.ReachedAsync();
-            await late.CancelAsync();
-            Assert.False(taken.IsCompleted);
             if (cancel)
             {
                 await cancellation.CancelAsync();

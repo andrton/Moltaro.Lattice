@@ -1036,11 +1036,21 @@ A call, in its order:
    or an upsert the root of the entity in the load format, which the root writer writes
    without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). No
    timeout travels.
-3. The queue of the sender of the connection (ChildSender), unless the child has no
-   connection to its master: then Unavailable, not executed. The sender is looked for
-   before the request is encoded, and a call it refuses to queue leaves no registration on
-   the token, so that a refused write keeps nothing reachable. Until the sender takes it,
-   the token withdraws the call; then the call waits for the real outcome.
+3. Admission to the sender's queue (ChildSender). The child looks up the sender before
+   encoding the request. After reserving the request, it registers for cancellation
+   outside the queue lock. A callback that runs before admission finds no queued call.
+   Under the lock the sender checks the connection, the lifecycle and the token again.
+   A refusal leaves no registration and follows the precedence at the call.
+
+   The same lock orders withdrawal, take and shutdown. Each ForwardedCall holds its two
+   links so cancellation can remove it directly, even behind a blocked send. Removal
+   clears both links, unregisters without waiting for a callback and drops the registration
+   so it cannot retain other requests on the same token. Before sending, the
+   sender checks the token itself and then the lifecycle, so delayed notification cannot
+   let a cancelled write through. A call that stops here leaves the queue before it
+   completes and Forwarder returns the charge. Once taken for sending, the call waits
+   for the real outcome. The asynchronous wait holds the reply task and command outcomes
+   separately so a caller's continuation cannot keep the encoded request alive.
 4. The reply. A refusal of the master is thrown as the master gave it. A result is waited
    for until this child has applied its position, on the clock of the child, bounded by
    the SynchronizationTimeout of the session when it sets one, otherwise by the option;
@@ -1376,7 +1386,7 @@ or CatchingUp.
 | Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. With a session, the wait for its position follows the rows of a position wait, and this order follows it. Closed is no condition outside that wait: the close waits for the write. A fault ends every write admitted and not handed to storage with U |
 | Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
-| Write of a child, queued | Closed U not executed > Faulted U not executed > cancelled OCE > Lost U not executed. The first to reach the call decides it, the withdrawal by the token or the end of the connection, and ranks the token and the word it reads there by this order |
+| Write of a child, queued | Closed U not executed > Faulted U not executed > cancelled OCE > Lost U not executed. Whichever removes the call first, the cancellation callback, the sender taking the next call or shutdown, ranks the token and the word it reads there by this order |
 | Write of a child, taken by the sender | The token is no condition. When the connection ends: not sent whole, U not executed; sent whole and not answered, IO; after the master's frame Closed, U not executed |
 | Write of a child, answered | A refusal by the master stays as it is. A committed write succeeds when its wait for the application ends in success, that is when this child applied it within its budget and still serves at that decision; any other end of that wait, Closed, Faulted, Lost or timed out, gives ST+C, without the bits of the commands of an update |
 | The public state, during a fault | Faulted from the moment the mark is set, on both roles, also before Ready; Closed over it |

@@ -249,7 +249,7 @@ Why this order:
 | [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Done on 5 December 2026. [Record](sprints/s25f.md#record) |
 | [S25FR](sprints/s25fr.md) | Refactoring after S25F | Refactoring | Done on 7 December 2026. [Record](sprints/s25fr.md#record) |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Done on 8 December 2026. [Record](sprints/s25l.md#record) |
-| [S25C](sprints/s25c.md) | Cancellation and ownership of queued child writes | Full, critical | Study |
+| [S25C](sprints/s25c.md) | Cancellation and ownership of queued child writes | Full, critical | In verification. [Record](sprints/s25c.md#record) |
 | [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Not started. Contract pending |
 | [S25H](sprints/s25h.md) | Opening context and error messages | Full | Not started. Contract pending |
 | [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Not started. Contract pending |
