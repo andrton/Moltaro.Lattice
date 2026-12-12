@@ -16,6 +16,18 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25LR
+
+Architect's review at `50068d82`, 12 December 2026. The receiver tests
+keep lock ownership, arena lifetime and failure injection visible. No new
+issue in the lifecycle or the forwarding path.
+
+- **Refused.** Several test setups construct a ReadEpochs only for its
+  slot count. HostSlotCount would give the configured count in the
+  protection and retirement tests. Keep the actual array count as the
+  independent witness of the slots the tests fill. The cost of the
+  temporary tables has not been shown to matter.
+
 ## After S25C
 
 Architect's review at `be29f9f6`, 12 December 2026. Keep the two
