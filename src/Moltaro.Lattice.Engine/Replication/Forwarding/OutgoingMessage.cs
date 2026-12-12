@@ -40,6 +40,9 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // The frames of the message, once it is complete.
     public int FrameCount => _pieces.Count;
 
+    // For tests that observe the lifetime of the encoded payload independently of its owner.
+    internal WeakReference WatchFirstPayload() => new(_pieces[0]);
+
     // The payload of a frame of the message, once it is complete.
     public ReadOnlySpan<byte> Frame(int index) => _pieces[index].AsSpan(0, _lengths[index]);
 

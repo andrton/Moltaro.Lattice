@@ -51,22 +51,21 @@ internal sealed class Forwarder
     // How long a write waits for its application when its session does not say.
     private readonly TimeSpan _synchronizationTimeout;
 
-    // What a test of the engine runs when the memory of the child refuses a write, before the call is
-    // decided again (EngineTestInputs.BeforeChildMemoryRefusalDecision); null otherwise.
-    private readonly Action? _beforeMemoryRefusalDecision;
+    // Tests can hold a write before admission or at a refusal of memory.
+    private readonly EngineTestInputs? _testInputs;
 
     // The sender of the connection while the child follows its master; null before and once it has lost
     // it (Following.Follower).
     private volatile ChildSender? _sender;
 
     public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget,
-        Action? beforeMemoryRefusalDecision)
+        EngineTestInputs? testInputs)
     {
         _clock = clock;
         _lifecycle = lifecycle;
         _synchronizationTimeout = synchronizationTimeout;
         _budget = budget;
-        _beforeMemoryRefusalDecision = beforeMemoryRefusalDecision;
+        _testInputs = testInputs;
     }
 
     // The child follows its master, and its writes go through the sender of the connection.
@@ -96,13 +95,11 @@ internal sealed class Forwarder
         LatticeSession? session,
         CancellationToken cancellationToken)
     {
-        ChildSender sender;
-        ForwardedCall call;
         var estimate = 0L;
 
         try
         {
-            sender = Begin(session, cancellationToken);
+            var sender = Begin(session, cancellationToken);
             estimate = Reserve(table, update, session, cancellationToken);
             var request = Request(table, kind, key, values, update, expectedRevision, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
@@ -111,15 +108,14 @@ internal sealed class Forwarder
             }
 
             estimate += request.BodyLength;
-            call = new ForwardedCall(request, table.EntityType, _lifecycle, UpdateReplies.Of(update));
+            var call = new ForwardedCall(request, table.EntityType, sender, UpdateReplies.Of(update));
+            return QueueAsync(call, session, estimate, charge: null, cancellationToken);
         }
         catch (Exception exception)
         {
             Release(estimate);
             return Refused(exception, cancellationToken);
         }
-
-        return ForwardAsync(sender, call, session, estimate, charge: null, cancellationToken);
     }
 
     // A write batch of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"): its
@@ -130,13 +126,11 @@ internal sealed class Forwarder
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, BatchInputCharge charge, LatticeSession? session,
         CancellationToken cancellationToken)
     {
-        ChildSender sender;
-        ForwardedCall call;
         var estimate = 0L;
 
         try
         {
-            sender = Begin(session, cancellationToken);
+            var sender = Begin(session, cancellationToken);
             var request = BatchRequest(members, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
             {
@@ -144,15 +138,14 @@ internal sealed class Forwarder
             }
 
             estimate = request.BodyLength;
-            call = new ForwardedCall(request, EntityTypesOf(members), _lifecycle, UpdateReplies.Of(members));
+            var call = new ForwardedCall(request, EntityTypesOf(members), sender, UpdateReplies.Of(members));
+            return QueueAsync(call, session, estimate, charge, cancellationToken);
         }
         catch (Exception exception)
         {
             Release(estimate);
             return Refused(exception, cancellationToken);
         }
-
-        return ForwardAsync(sender, call, session, estimate, charge, cancellationToken);
     }
 
     // Reserves the estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write
@@ -178,7 +171,7 @@ internal sealed class Forwarder
     // budget never decides the outcome alone. WriteRejected with Memory otherwise.
     private Exception RefusalForMemory(LatticeException memory, LatticeSession? session, CancellationToken cancellationToken)
     {
-        _beforeMemoryRefusalDecision?.Invoke();
+        _testInputs?.BeforeChildMemoryRefusalDecision?.Invoke();
 
         return RefusalAtCall(_sender, session, cancellationToken) ?? memory;
     }
@@ -246,30 +239,33 @@ internal sealed class Forwarder
             return PositionClock.OtherHistory();
         }
 
-        return sender is null ? NoMaster() : null;
+        return sender is null || state.IsLost ? NoMaster() : null;
     }
 
-    // Steps 3 and 4 of a call (docs/design/milestone-1-engine-contract.md, "A write through a child"): the
-    // queue of the sender, the reply, and the wait until this child has applied the position of a write its
-    // master committed. The estimate of the write, the length of its request included, and the charge of a
-    // batch, are released once its reply has come or its call has ended.
-    private async ValueTask<LatticeWriteResult> ForwardAsync(ChildSender sender, ForwardedCall call, LatticeSession? session, long estimate,
+    // A refused call never entered the queue. Rank its token and the instance
+    // as at entry, even if cancellation ran during registration.
+    private ValueTask<LatticeWriteResult> QueueAsync(ForwardedCall call, LatticeSession? session, long estimate,
         BatchInputCharge? charge, CancellationToken cancellationToken)
+    {
+        _testInputs?.BeforeChildWriteAdmission?.Invoke(call.Sender, call);
+        if (!call.Sender.TryQueue(call, cancellationToken))
+        {
+            throw RefusalAtCall(sender: null, session, cancellationToken)!;
+        }
+
+        return AwaitReplyAsync(call.Outcome, call.Updates, session, estimate, charge);
+    }
+
+    // A continuation of the caller can keep the asynchronous state alive after
+    // completion. Give it only the reply and update outcomes, never the request.
+    private async ValueTask<LatticeWriteResult> AwaitReplyAsync(Task<ForwardedReply> outcome, UpdateReplies? updates,
+        LatticeSession? session, long estimate, BatchInputCharge? charge)
     {
         ForwardedReply reply;
 
         try
         {
-            call.WithdrawOn(cancellationToken);
-
-            // The sender ended since it was read: the call was never queued, and it is decided as at the call,
-            // with no master, unless its token withdrew it first, whose outcome it then has.
-            if (!sender.TryQueue(call) && call.TryEnd())
-            {
-                throw RefusalAtCall(sender: null, session, cancellationToken)!;
-            }
-
-            reply = await call.Outcome.ConfigureAwait(false);
+            reply = await outcome.ConfigureAwait(false);
         }
         finally
         {
@@ -294,7 +290,7 @@ internal sealed class Forwarder
             session?.Advance(result.Position);
         }
 
-        call.Updates?.Apply(reply.Bits);
+        updates?.Apply(reply.Bits);
         return result;
     }
 

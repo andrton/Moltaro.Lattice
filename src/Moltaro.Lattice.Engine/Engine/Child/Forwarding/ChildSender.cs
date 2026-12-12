@@ -1,39 +1,21 @@
+using Moltaro.Lattice.Engine.Lifecycle;
+
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
-// The one task that sends on the connection of a Ready child to its master: the writes the child forwards, in the order of
-// their calls, and what the child has applied. The follower receives on the same connection meanwhile
-// (Following.Follower); the two sides share nothing but the socket (Replication.FrameConnection).
+// Sends the writes of one child to its master in FIFO order. Before each request
+// frame or when idle, it sends the newest Applied the follower has published.
+// A send uses the connection's charged buffer. Forwarder holds each request's
+// charge until the reply or an earlier failure.
 //
-// What it sends, and in which order. It takes the requests from its queue one at a time, in the order they
-// were queued, and gives each the next correlation id of the connection, from 1, when it takes it; then it
-// sends the request a frame at a time, and before each frame the newest sequence the follower has applied,
-// when it has not sent that one yet. Woken with no request to send, it sends that sequence alone. So the
-// frames of one request are never interleaved with those of another, an Applied may pass between them, and
-// a child under a long request still tells its master what it has applied, so that the master can release
-// the history the child no longer needs. The follower publishes its applied sequence only from R on, so no Applied before R
-// is ever sent.
+// The lock protects membership, both links on each queued call and shutdown.
+// Admission, withdrawal and take each decide under it. A call leaves the queue
+// before it can complete and return its charge. No lock spans a send or wait.
 //
-// The two moments of "sent". A request is taken when its first frame begins: its token no longer
-// withdraws it. It is sent whole once the socket has accepted its last frame (ForwardedCall.MarkSent):
-// from then on the master may execute it. A connection that ends before gives Unavailable, not executed;
-// the master never executes a request whose last frame it did not receive.
-//
-// Memory. A send takes nothing from the budget of the child: the request and the estimate of its write
-// are charged in Forwarder before the call is queued, and what one send adds, an Applied and a frame of
-// the request, fits the buffer of the connection, charged when the connection was made
-// (Protocol.AppliedAndMaxFrame). So a full budget never ends the connection of a ready child.
-//
-// The end. The sender ends when the connection ends, whatever ended it: a send that failed, which ends the
-// following as well, or the end of the following, which cancels its waits and ends the connection under
-// a send that waits. Then the request it was sending, unless the socket accepted its last frame, ends in
-// Unavailable: not executed, whatever its token; every request still queued ends as its call decides
-// (ForwardedCall.EndIfQueued), not executed or with its token; and nothing more is queued.
-//
-// The waits, and how each ends: for something to send, until a call or the follower wakes it, or the
-// connection ends; a send, until the master has taken the bytes, which it does as long as it serves the
-// child — a master that vanishes without ending the connection keeps it waiting, since the engine does not
-// reconnect yet (exception X6) —, and the end of the connection ends it. The lock guards the queue and whether the sender has ended;
-// it is taken alone, for a few instructions, and never across a send.
+// Once taken, a write waits for its real outcome. Only the sender owns the
+// current send. If it fails before the last frame is accepted, the master
+// cannot execute it. A successful send leaves the reply to PendingRequests.
+// Either end of the connection stops the other. See "A write through a child"
+// in docs/design/milestone-1-engine-contract.md and exception X6.
 internal sealed class ChildSender
 {
     private readonly MasterLink _link;
@@ -42,7 +24,10 @@ internal sealed class ChildSender
 
     private readonly Lock _lock = new();
 
-    private readonly Queue<ForwardedCall> _queue = new();
+    private readonly InstanceLifecycle _lifecycle;
+
+    private ForwardedCall? _first;
+    private ForwardedCall? _last;
 
     private bool _ended;
 
@@ -58,29 +43,73 @@ internal sealed class ChildSender
     // The correlation id of the last request taken.
     private ulong _lastId;
 
-    public ChildSender(MasterLink link, PendingRequests pending)
+    public ChildSender(MasterLink link, PendingRequests pending, InstanceLifecycle lifecycle)
     {
         _link = link;
         _pending = pending;
+        _lifecycle = lifecycle;
     }
 
-    // Queues the request of a call, after every request queued before it; false once the sender has ended,
-    // and the call is not queued.
-    public bool TryQueue(ForwardedCall call)
+    // Tests inspect actual queue membership while a send is held.
+    internal int QueuedCount
     {
+        get
+        {
+            lock (_lock)
+            {
+                var count = 0;
+                for (var call = _first; call is not null; call = call.Next)
+                {
+                    count++;
+                }
+
+                return count;
+            }
+        }
+    }
+
+    // Register before admission, outside the lock. A cancellation that ran too
+    // early to find a link is visible on the token when we decide whether to admit.
+    public bool TryQueue(ForwardedCall call, CancellationToken cancellationToken)
+    {
+        call.WithdrawOn(cancellationToken);
         lock (_lock)
         {
-            if (_ended)
+            var state = _lifecycle.Read();
+            if (_ended || state.IsLost || state.RefusesReads || cancellationToken.IsCancellationRequested)
             {
+                call.Unregister();
                 return false;
             }
 
-            _queue.Enqueue(call);
+            call.Previous = _last;
+            if (_last is null)
+            {
+                _first = call;
+            }
+            else
+            {
+                _last.Next = call;
+            }
+
+            _last = call;
         }
 
         Wake();
-
         return true;
+    }
+
+    // Only the head can be queued without a predecessor. The callback may run
+    // before admission or after another thread has removed the call.
+    public void Withdraw(ForwardedCall call)
+    {
+        lock (_lock)
+        {
+            if (call.Previous is not null || _first == call)
+            {
+                Remove(call);
+            }
+        }
     }
 
     // For the follower: everything up to the sequence is applied; the sender tells the master.
@@ -103,7 +132,7 @@ internal sealed class ChildSender
             {
                 var signal = Signal();
 
-                if (TryTakeNext(out var call))
+                if (TakeNext() is { } call)
                 {
                     sending = call;
                     await SendAsync(call, cancellationToken).ConfigureAwait(false);
@@ -130,25 +159,19 @@ internal sealed class ChildSender
         {
             await ending.CancelAsync().ConfigureAwait(false);
 
-            if (sending is not null && sending.TryEnd())
+            if (sending is not null)
             {
                 _pending.TryRemove(sending);
                 sending.Fail(ForwardedCall.NotExecuted());
             }
 
-            ForwardedCall[] queued;
-
             lock (_lock)
             {
                 _ended = true;
-                queued = [.. _queue];
-                _queue.Clear();
             }
 
-            foreach (var call in queued)
-            {
-                call.EndIfQueued();
-            }
+            // After shutdown every remaining call ends as it leaves the queue.
+            TakeNext();
         }
     }
 
@@ -171,25 +194,50 @@ internal sealed class ChildSender
             _link.AddRequest(call.CorrelationId, last: index == request.FrameCount - 1, request.Frame(index));
             await _link.SendAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        call.MarkSent();
     }
 
-    // The next call in the queue that its token has not withdrawn, now taken.
-    private bool TryTakeNext(out ForwardedCall call)
+    // Release the lock between calls so a long run of cancellations cannot
+    // exclude another caller or a withdrawal for the entire drain.
+    private ForwardedCall? TakeNext()
     {
-        lock (_lock)
+        while (true)
         {
-            while (_queue.TryDequeue(out call!))
+            lock (_lock)
             {
-                if (call.TryTake())
+                var call = _first;
+                if (call is null || Remove(call))
                 {
-                    return true;
+                    return call;
                 }
             }
         }
+    }
 
-        return false;
+    // Under the lock. Only a live call removed by the sender can proceed to a send.
+    private bool Remove(ForwardedCall call)
+    {
+        if (call.Previous is { } previous)
+        {
+            previous.Next = call.Next;
+        }
+        else
+        {
+            _first = call.Next;
+        }
+
+        if (call.Next is { } next)
+        {
+            next.Previous = call.Previous;
+        }
+        else
+        {
+            _last = call.Previous;
+        }
+
+        call.Previous = null;
+        call.Next = null;
+        call.Unregister();
+        return !call.EndIfStopped(_lifecycle, _ended);
     }
 
     // Adds an Applied of the newest applied sequence when it was not sent yet; false when there is none to

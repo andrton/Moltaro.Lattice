@@ -13,10 +13,9 @@ first production milestone: durable in PostgreSQL, replicated to 5–10 children
 its memory and latency targets. It is for applications that keep a read-dominated working
 set in memory on every node and need writes that are durable, ordered and atomic.
 
-Today the contract (`LatticeDatabase`, `ILatticeDatabase`, sets, records, write batches,
-the compiled schema) is served by a simple managed in-memory implementation. It supports
-MemoryOnly mode, scalar fields and a master with its children inside one process. It is
-not the engine, and nothing in this plan treats its behavior as proof of the engine.
+The [product status](../../../README.md#status) lists what the native MemoryOnly
+engine delivers today. The original managed implementation was the starting point
+of this plan.
 
 ## Scope
 
@@ -100,6 +99,43 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   perform I/O inside publication, run user code inside a gate — is checked by the two
   reviews of the sprint, and by a test where the brief names one.
 
+### Completing S25
+
+**Order approved by the owner on 12 December 2026.** The status table
+lists the work between S25L and S25K. Keep Epic 1 and its acceptance.
+Address the cancellation boundary before the structural work from the
+[architect's review](../refactoring.md#after-s25l). Keep changes of behavior
+out of S25LR. No new public contract is approved by this proposal.
+
+- S25C is the first correction. Its tests must demonstrate the failures on the
+  current parent. S25LR follows separately. S25H limits context and secret
+  retention. S25N and S25T bring the urgent MemoryOnly parts of S33 and S34
+  forward. S25B and S25D add explicit batch cleanup and local status.
+  Before each stage, complete and review its contract and obtain approval.
+  Reconcile the original briefs, X6 and status when the work lands. Keep the
+  original integration tests and acceptance of S33, S34 and S39.
+- S25K precedes the durable format because it changes key encoding. Keep S25Q
+  immediately after it, including Q82. Both require study and separate public
+  contract approval. Then proceed to S26 and PostgreSQL in S27–S31. Safe retry
+  remains a prerequisite for durable writes. Do not insert more query features
+  or a second round of memory optimization before persistence.
+- [Q79](../open-questions.md#q79-loading-large-nested-entities-is-slow)
+  remains a dedicated load sprint after S31S and before S32. Prepare its brief
+  with stage 6. Use a synthetic nested fixture. Time mapping, encoding, arena
+  and collections, indexes and provider I/O separately. Compare the same
+  data on a MemoryOnly master, both durable providers and a child, including
+  peak memory, time to Ready and read p99. The original observation includes
+  application mapping and is not an engine baseline.
+- Before a measured change, pin the parent, candidate and second parent build,
+  workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
+  Compare reads, writes, allocations and retained memory on the paths affected.
+  A refactoring needs no measured regression. Resolve uncertain comparisons
+  before accepting a simplification. Keep the S25L control separate.
+- Close locally after tests-first review, independent review, breaker where
+  applicable and the complete local checks. Require build, windows and arm64
+  green before merge. Reopen on failure and fix the cause. Record status in
+  the table and evidence in the owning brief before merge.
+
 ### Dependency order
 
 ```text
@@ -114,7 +150,7 @@ S01 ground
                              └─ S19 maps, sets ── S20 partial updates
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
-                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
+                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
                                              └─ S27 provider ── S28 durable commit
                                                  └─ S29 storage failures ── S30 saved base
                                                      └─ S31 journal limits ── S31S SQL Server provider ── S32 recovery
@@ -213,6 +249,13 @@ Why this order:
 | [S25F](sprints/s25f.md) | Full index leaves (Q72) | Full, critical | Done on 5 December 2026. [Record](sprints/s25f.md#record) |
 | [S25FR](sprints/s25fr.md) | Refactoring after S25F | Refactoring | Done on 7 December 2026. [Record](sprints/s25fr.md#record) |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Done on 8 December 2026. [Record](sprints/s25l.md#record) |
+| [S25C](sprints/s25c.md) | Cancellation and ownership of queued child writes | Full, critical | Done on 12 December 2026. [Record](sprints/s25c.md#record) |
+| [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Not started. Contract pending |
+| [S25H](sprints/s25h.md) | Opening context and error messages | Full | Not started. Contract pending |
+| [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Not started. Contract pending |
+| [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Not started. Contract pending |
+| [S25B](sprints/s25b.md) | Release an abandoned batch | Full | Not started. Contract pending |
+| [S25D](sprints/s25d.md) | Local status | Full | Not started. Contract pending |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |

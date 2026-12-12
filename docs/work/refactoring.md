@@ -16,6 +16,34 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25L
+
+Architect's review at `f185b0c3`, 12 December 2026. Includes S25FR and
+the probes at `f377f89f`. The [S25 completion proposal](epic-1/README.md#completing-s25)
+puts the cancellation defect ahead of structural work.
+
+- **Taken ([S25LR](epic-1/sprints/s25lr.md)).** Share detached receiver setup
+  across PartialCatchUpTests, ReceivedCollectionTests and ReceivedScratchFixture.
+  Keep ownership of the arena and failure injection visible in each scenario.
+  S25C replaced ForwardedCall.State, Withdrawn and Ended with queue
+  membership and lifecycle checks. No forwarding cleanup remains here.
+- **Taken (S25LR).** EngineTestInputs and FinalNativeCleanupTests should identify
+  the injected failure and actual array release. Use “publishing thread” in
+  RefusedWriteTests, RetiredNodeTests and AutomaticRelocationTests.
+- **Refused.** A common padded type for SequenceLine, LifecycleLine and
+  IndexTableCounts would obscure different widths and ownership. Retain the
+  measured layout. No cause for the read difference was established. Passing a
+  second lifecycle reference where the epochs already supply it duplicates
+  the dependency. Keep the existing scope transfer in WriteCoordinator and
+  its no-reuse rule. Revisit only if S27 needs a new owner.
+- **Refused.** No bulk import of stress probes, change of GC policy, removal
+  of shared fixture data or blanket timeout increase. The S25FR fix already
+  bounds each actual wait. Compare isolation of LoadedSides with the complete
+  assembly only if the delay recurs, judging total suite time.
+- **Verified on 12 December 2026.** The [ARM64 comparison](epic-1/sprints/s25c.md#arm64-comparison)
+  of S25L at `5d1c8b93` against two builds of `62146d6f` covered index
+  writes with 0, 1, 3 and 6 indexes under S25L's criterion.
+
 ## After S24
 
 - **Return unused root pages in one pass** *(joined S24A)*. The failed preparation

@@ -30,30 +30,32 @@ producing. Nobody checks their own work.
 | **Implementer** | Puts the contract of the sprint into code exactly as the brief names it and writes its tests from the brief, in commits that come before any implementation; then makes those tests pass | Design the contract: a name or a signature the brief does not give goes back to the planner. Change what its tests assert once they are committed |
 | **Independent reviewer** | Reviews the result against the brief, with no part in producing it | Fix what it finds |
 | **Breaker** | Writes probe tests of its own against the guarantees the sprint states, with no part in producing it, and reports only what fails | Fix what it finds |
+| **Technical writer** | Checks public documentation from the first example to the outcome a reader sees | Write or edit the change under review |
 
 ## Models and effort by role
 
-The owner set the Claude Code assignments on 19 and 21 November 2026, the Codex
-assignments on 24 November 2026, and on 27 November 2026 gave every role that Fable
-held to Opus 5.5 at xhigh. Use the model and effort for the tool running the
-session or subagent. The highest effort goes to work that requires judgement and whose
-mistakes may survive later checks.
+Use the assignments for the tool running the role. In Codex the default is
+`gpt-6.3-astra` at `high`. Keep the reviewer and breaker independent. Use
+`medium` only for mechanical preparation under an already specified procedure.
+A decision about a guarantee, a measurement or a release stays at `high`.
 
 | Role or work | Claude Code | OpenAI Codex |
 | --- | --- | --- |
-| Planner | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
-| Coordinator | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
-| Architect's review | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
-| Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
-| Independent reviewer of a sprint of the engine core | Opus 5.5, xhigh | `gpt-6.2-sol`, `xhigh` |
-| Independent reviewer of any other sprint, and of tooling such as the measurement program | Opus 5.5, high | `gpt-6.2-sol`, `high` |
-| Implementer of a critical sprint of the engine (concurrency, storage, the lifetime of memory, replication, durability) | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
-| Study before a critical sprint | Opus 5.5, xhigh | `gpt-6.2-sol`, `ultra` |
-| Difficult performance investigation | Opus 5.5, xhigh, for read scaling only, after three or four rounds without a cause | `gpt-6.2-sol`, `ultra` |
-| Implementer of any other sprint of the full track | Opus 5.5, high | `gpt-6.2-sol`, `high` |
-| Refactoring sprint: its implementer and its narrow reviewer | Opus 5.5, high | `gpt-6.2-sol`, `high` |
-| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.2-sol`, `high` |
-| Preparing a measurement, variant patches, a comparison of listings | Opus 5.5, high | `gpt-6.2-sol`, `high` |
+| Planner | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Coordinator | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Architect's review | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Independent reviewer of a sprint of the engine core | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Independent reviewer of any other sprint, and of tooling such as the measurement program | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Implementer of a critical sprint of the engine (concurrency, storage, the lifetime of memory, replication, durability) | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Study before a critical sprint | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Difficult performance investigation | Opus 5.5, xhigh, for read scaling only, after three or four rounds without a cause | `gpt-6.3-astra`, `high` |
+| Implementer of any other sprint of the full track | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Refactoring sprint: its implementer and its narrow reviewer | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Preparing commands from an approved manifest or collecting listings for comparison | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
+| Designing measurements, preparing variants and interpreting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 
 In Codex, set both the model ID and the effort explicitly when starting a role session
 or assigning a subagent. Claude Code sessions and agents run at most at xhigh. The
@@ -64,13 +66,11 @@ durability. Review outside it moved to high, and the breaker to the engine core 
 on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
 usage limit is not retried in a loop. The coordinator tells the owner.
 
-Claude Fable and GPT-6.2 Astra (`gpt-6.2-astra`) hold no role. Either is started only
-on the owner's explicit word, for a serious study or code of exceptional difficulty
-(the owner, 27 November 2026); no planner or coordinator starts one on its own. When
-the agents on the assigned models have reached an impasse and a deeper analysis may
-resolve it, the planner or the coordinator asks the owner, naming the question and the
-obstacle. His word covers that question alone. The table remains the default for all
-roles.
+Escalate one unresolved question to Codex `xhigh` only on the owner's word.
+Give the competing outcomes and the test or evidence that failed to distinguish
+them. Typical cases are a race in a breaker probe, a disputed guarantee or a
+performance cause that controls acceptance. Resume the default after that question.
+Claude Fable still requires the owner's explicit instruction.
 
 ## New sessions at a sprint boundary
 
@@ -300,6 +300,15 @@ lifetime of memory, replication or durability — a second agent works beside th
 as a breaker: it writes probe tests against the guarantees the sprint states and reports
 only what fails. The brief names its targets, in order. Other sprints of the full track,
 a refactoring sprint and the light track have no breaker (the owner, 4 December 2026).
+
+**Technical writer.** When a sprint introduces or rewrites a guide, a sample or a
+public README, a separate reader checks it alongside the reviewer. Give that reader
+the same inputs. Check the first successful run from a clean project, the distinction
+between delivered and planned features, and what the user must do on failure.
+Check the rendered links and examples in the intended format, including the package
+README when shipped. Report findings under the same severity rules. The author fixes
+them. Before release, read the whole public guide. A sentence brought up to date or
+an internal planning document needs no extra role.
 
 **What is checked:**
 

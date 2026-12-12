@@ -4,6 +4,71 @@ A schema-driven in-memory object database for .NET, designed for compact storage
 low-allocation access, master-coordinated writes, PostgreSQL persistence and local
 read replicas.
 
+## Quick start
+
+Lattice keeps hot data in memory on a master and optional local read replicas.
+Today only `MemoryOnly` runs. Closing the master loses its data. A child can lag
+and does not reconnect automatically. Use a session when a read depends on a write.
+
+From the repository root with the .NET 10 SDK, try the [samples](src/Moltaro.Lattice.Samples):
+
+```sh
+cd src
+dotnet run --project Moltaro.Lattice.Samples
+```
+
+The last sample reports that the Identity stores are still pending. To try one
+database in your own .NET 10 console project, reference
+`src/Moltaro.Lattice.Engine/Moltaro.Lattice.Engine.csproj` and use this program.
+It prints `dark` and closes the database when the program ends.
+
+```csharp
+using System;
+using Moltaro.Lattice;
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Schema;
+
+var schema = LatticeSchema.Compile("""
+    {
+      "SchemaVersion": 1,
+      "EntityTypes": [{
+        "Id": 1, "Name": "Setting",
+        "Fields": [
+          { "Id": 1, "Name": "Id", "Type": "String" },
+          { "Id": 2, "Name": "Section", "Type": "String" },
+          { "Id": 3, "Name": "Value", "Type": "String" }
+        ],
+        "PrimaryKey": [1],
+        "Indexes": [{ "Id": 1, "Name": "BySection", "Fields": [2] }]
+      }]
+    }
+    """);
+
+await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = schema,
+});
+
+var settings = database.Set("Setting");
+await settings.InsertAsync(new LatticeRecord(settings.EntityType)
+{
+    ["Id"] = "ui.theme",
+    ["Section"] = "ui",
+    ["Value"] = "dark",
+});
+
+foreach (var setting in settings.Index("BySection").Find(IndexKey.Equal("ui")))
+{
+    Console.WriteLine(setting["Value"]);
+}
+```
+
+For a larger example, start with the [schema](#schema) below. See also
+[index searches](src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs),
+[atomic batches](src/Moltaro.Lattice.Samples/Writes/WriteBatchSample.cs) and
+[write outcomes](#write-outcomes).
+
 ## Status
 
 Early stage. The public contract is being shaped, and the native storage engine stands
@@ -113,7 +178,8 @@ by a read.
         { "Id": 4, "Name": "Value", "Type": "String" },
         { "Id": 5, "Name": "Priority", "Type": "Int32" }
       ],
-      "PrimaryKey": [1]
+      "PrimaryKey": [1],
+      "Indexes": [{ "Id": 1, "Name": "BySectionAndName", "Fields": [2, 3] }]
     }
   ]
 }
@@ -244,17 +310,8 @@ property, supplies nullability for a borrowed field, or omits a CLR-only propert
 with `Ignore = true`. Nullable owned, List, Map and Set fields use
 `LatticeOptionalView<TView>`. Check `HasValue` before using `Value`.
 
-**Finding by index.** An entity type
-declares its secondary indexes in the schema, each with a name and the ids of the fields it
-covers, in order; here `ByEmail` covers the field `Email`, id 5, of a user, and
-`BySectionAndName` the fields `Section` and `Name`, ids 2 and 3, of a setting:
-
-```json
-"Indexes": [
-  { "Id": 1, "Name": "ByEmail", "Fields": [5] },
-  { "Id": 2, "Name": "BySectionAndName", "Fields": [2, 3] }
-]
-```
+**Finding by index.** Each index belongs to one entity type. In the schema above,
+`Setting.BySectionAndName` orders settings by `Section` (field 2), then `Name` (field 3).
 
 The application names the index it searches; there is no query language, and nothing
 falls back to reading every entity. An index answers equality on all of its fields, or on
@@ -268,19 +325,16 @@ floating-point or `Decimal` value for an integer field, 42.0 included, and a `De
 for a floating-point field or the reverse:
 
 ```csharp
-var byEmail = users.Index("ByEmail");                             // keep and reuse
-foreach (var user in byEmail.Find(IndexKey.Equal(email))) { }
-
 var bySectionAndName = settings.Index("BySectionAndName");
-bySectionAndName.Find(IndexKey.Equal("mail", "sender"));          // both fields
-bySectionAndName.Find(IndexKey.Equal("mail"));                    // one section, ordered by name
-bySectionAndName.Find(IndexKey.Equal("mail")                      // names "a" up to, not including, "n"
-    .Range(IndexBound.Inclusive("a"), IndexBound.Exclusive("n")));
+foreach (var row in bySectionAndName.Find(IndexKey.Equal("ui", "theme")))
+{
+    Console.WriteLine(row["Value"]);
+}
 
-// With options: consistency, direction and paging.
-var page = await bySectionAndName.FindAsync(
-    IndexKey.Equal("mail"),
-    new LatticeFindOptions { Session = session, Reverse = true, Limit = 20 });
+// All names in the section from "a" up to, but excluding, "z".
+var range = IndexKey.Equal("ui").Range(IndexBound.Inclusive("a"), IndexBound.Exclusive("z"));
+var page = await bySectionAndName.FindAsync(range,
+    new LatticeFindOptions { Session = settingsSession, Reverse = true, Limit = 20 });
 ```
 
 **Unique indexes.** Several entities can have the same indexed values unless the index says
@@ -308,12 +362,14 @@ delete an entity and give its value to another.
 write batch, which may address different entity types:
 
 ```csharp
-var batch = database.CreateWriteBatch();
-batch.Insert(new User { Id = 7, Name = "Ada" });
-batch.Replace(setting, settingRevision);       // only if nobody changed it since it was read
-batch.Delete<User>(3);
-
-LatticeWriteResult result = await batch.CommitAsync();
+if (settings.TryGet("ui.theme", out var setting, out var settingRevision))
+{
+    setting!["Value"] = "light";
+    var batch = database.CreateWriteBatch();
+    batch.Insert(new User { Id = 7, Name = "Ada" });
+    batch.Replace(setting, settingRevision);
+    LatticeWriteResult result = await batch.CommitAsync();
+}
 ```
 
 The master executes the whole batch at one position or refuses it as a whole; a batch
@@ -326,14 +382,14 @@ published is no snapshot and may return some of its entities as they were before
 others as after. A batch takes one operation per entity. Building the batch takes local
 memory for its owned snapshots and the structures that hold them. If the local instance
 cannot hold an addition, the adding method throws `WriteRejected` with `Limit` set to
-`Memory`. It stops at the first reservation it cannot fund, before reading later values.
+`Memory`. For a whole entity, validation and encoding can precede this refusal.
 The previous operations stay in the batch and the addition can be tried again.
 `CommitAsync` checks capacity for execution separately. A batch cannot read and takes
 no place in the write queue while it is being built.
 
 **Editing part of an entity.** Create an update for an existing key, give it commands in
 execution order and commit it once. Both the class set and the set by name take schema
-field names. For example, with the User schema above:
+field names. For example, with the User schema above and an existing user with Id 1:
 
 ```csharp
 var edit = database.Set<User>().CreateUpdate(1L);
@@ -354,6 +410,15 @@ the update has no other changes. A successful no-op still has a position.
 **Master and children.** A master and its read replicas can run in one process or in
 several. Application code uses both through the same interface: a write through a master
 is executed in place, a write through a child is sent to its master and executed there.
+
+**The replication port must be reachable only from the nodes of the database.** This is a
+precondition of every deployment with children. The engine authenticates nobody at that
+port: its handshake checks that a peer is compatible — the same database, history, schema
+and format — not who it is, and the engine adds no shared secret and no TLS of its own.
+Whoever reaches the port can load the whole database, and write to it as a child does. Keep
+it on a network, or behind rules, that only the master and its children reach.
+The decision and its reasons are in
+[Q15](docs/decisions/replication-and-hosting.md#q15-configured-master-and-child-connection).
 
 ```csharp
 var address = new Uri("lattice://localhost:7400");
@@ -388,14 +453,19 @@ reads at its applied position and resumes in order when capacity returns on the 
 connection. The master keeps publishing. A stalled child can retain a growing delivery
 history on the master until the connection ends or the child catches up.
 
-**The replication port must be reachable only from the nodes of the database.** This is a
-precondition of every deployment with children. The engine authenticates nobody at that
-port: its handshake checks that a peer is compatible — the same database, history, schema
-and format — not who it is, and the engine adds no shared secret and no TLS of its own.
-Whoever reaches the port can load the whole database, and write to it as a child does. Keep
-it on a network, or behind rules, that only the master and its children reach.
-The decision and its reasons are in
-[Q15](docs/decisions/replication-and-hosting.md#q15-configured-master-and-child-connection).
+### Write outcomes
+
+| Outcome | What the application can do |
+| --- | --- |
+| Success | Use the returned position. `Changed` can be false even on success. |
+| `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
+| `Unavailable` on a forwarded write | The master did not execute it. Reconsider the write when a connection is available. |
+| `IndeterminateOutcome` | The master may have executed the write. Reconcile the outcome before attempting it again. |
+| `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
+
+An open TCP connection can go silent. Once the sender takes a write, cancellation
+cannot withdraw it. The wait for the master's reply currently has no deadline.
+`SynchronizationTimeout` bounds the subsequent wait for local application.
 
 **Reading your own writes.** A child follows its master as it applies each change. Two rules make
 that safe to build on:
@@ -412,11 +482,13 @@ that safe to build on:
 ```csharp
 var session = new LatticeSession();
 
+var forwardedUser = new User { Id = 1, Name = "Ada" };
+
 // Written on one node ...
-await master.Set<User>().InsertAsync(user, session);
+await master.Set<User>().InsertAsync(forwardedUser, session);
 
 // ... and read on another: the read waits until that node has the write.
-var result = await child.Set<User>().GetAsync(user.Id, session);
+var readResult = await child.Set<User>().GetAsync(forwardedUser.Id, session);
 
 // Between requests the session travels as text, for example in a header.
 string text = session.MinPosition!.Value.ToString();
@@ -424,17 +496,15 @@ var nextRequest = new LatticeSession(LatticePosition.Parse(text));
 ```
 
 The synchronous reads, `Get`, `TryGet`, `Enumerate` and an index's `Find`, take no session
-and answer at once from what the node has. The asynchronous ones, `GetAsync`,
-`EnumerateAsync` and `FindAsync`, take a session. Every result carries its position,
-including "not found".
+and answer from what the node has. `GetAsync` and `EnumerateAsync` require a session.
+`FindAsync` accepts one in its options. A result from `GetAsync` carries a position
+even when the key is absent.
 
-A request can also wait once and then read as often as it needs, for example through
-several indexes:
+A request can also wait once and then read as often as it needs.
 
 ```csharp
-await child.WaitForPositionAsync(position);        // or WaitForPositionAsync(session)
-
-var user = child.Set<User>().Index("ByEmail").Find(IndexKey.Equal(email)).FirstOrDefault();
+await child.WaitForPositionAsync(session);
+var copy = child.Set<User>().Get(forwardedUser.Id);
 ```
 
 **Instance memory.** `LatticeDatabaseOptions.MemoryLimit` covers the capacity the engine
@@ -533,7 +603,7 @@ path, from simple to complex.
 | | `LatticeDatabaseOptions` | Role, persistence mode, schema and addresses of one instance, its timeouts, its memory budget and the limits of a read |
 | | `ILatticeDatabase` | An open database: `Set<TEntity>()`, `Set(name)`, `CreateWriteBatch()`, state, the address a master listens at, close |
 | | `LatticeRevision` | Opaque token of one entity state, used for conditional writes |
-| | `LatticePosition` | How far a database history has been applied; returned with every result |
+| | `LatticePosition` | How far a database history has been applied. Returned by writes, GetAsync, ViewAsync and FindAsync |
 | | `LatticeSession` | Consistency context of related operations: the position they depend on |
 | | `LatticeException` | Failures, told apart by `LatticeErrorEnum` |
 | `Moltaro.Lattice.Schema` | `LatticeSchema` | Compiled schema: `Compile`, `Save`, `Load` |
@@ -609,35 +679,8 @@ A release publishes four packages to [nuget.org](https://www.nuget.org).
 supports container registration. `Moltaro.Lattice.Generators` provides typed
 protected views at build time. The first release is pending.
 
-**Releasing a version.** Tag a commit of `main` and push the tag; the version is the tag
-without the leading `v`. The [Publish](.github/workflows/publish.yml) workflow builds,
-tests and publishes it. [Branches and releases](docs/work/branches.md) describes how
-work reaches `main` and what a release requires.
-
-```bash
-git tag v0.1.0-alpha.1
-```
-
-```bash
-git push origin v0.1.0-alpha.1
-```
-
-**Using the package.** Reference the engine; an application that registers the database
-in a container references the dependency injection support as well.
-
-```bash
-dotnet add package Moltaro.Lattice.Engine --prerelease
-```
-
-```bash
-dotnet add package Moltaro.Lattice.DependencyInjection --prerelease
-```
-
-An application that declares generated views adds the analyzer package.
-
-```bash
-dotnet add package Moltaro.Lattice.Generators --prerelease
-```
+Until the first release, use a project reference as in the [quick start](#quick-start).
+See [branches and releases](docs/work/branches.md) for the release procedure.
 
 ## License
 
