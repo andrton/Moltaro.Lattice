@@ -88,5 +88,28 @@ internal static class MasterAndChildSample
         }
 
         Console.WriteLine();
+        ShowDeliveryOptions(schema);
+    }
+
+    private static void ShowDeliveryOptions(LatticeSchema schema)
+    {
+        Console.WriteLine("== Optional settings for a burst of writes ==");
+
+        // Start with the defaults used above. Suppose the child regularly needs 45 seconds
+        // to apply a large import, and another 40 MiB of changes arrive in that time.
+        // Allow this burst on the master. It can hold more history and take longer to close.
+        var options = new LatticeDatabaseOptions
+        {
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = schema,
+            ListenUri = new Uri("lattice://127.0.0.1:0"),
+            PendingDeliveryByteLimit = 48L * 1024 * 1024,
+            SlowPeerTimeout = TimeSpan.FromMinutes(1),
+        };
+
+        options.Validate();
+        Console.WriteLine("The master allows 48 MiB beyond the largest pending write and one minute to confirm it.");
+        Console.WriteLine("If the child falls behind and disconnects, reopen it to resume replication.");
+        Console.WriteLine();
     }
 }
