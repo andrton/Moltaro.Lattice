@@ -158,6 +158,7 @@ public sealed class SegmentEvacuationWorkspaceTests
         await InsertAsync(master, anchorStart, 6, HalfChunkPayload);
         await InsertAsync(master, firstSource, 2, HalfChunkPayload);
         await InsertAsync(master, firstFill, RegionsPerSegment - 1);
+        await WaitForSeedAcknowledgementAsync(master, child);
         await InsertAsync(master, secondSource, 2, HalfChunkPayload);
         await InsertAsync(master, secondFill, RegionsPerSegment - 1);
         await InsertAsync(master, reserveKey, 1);

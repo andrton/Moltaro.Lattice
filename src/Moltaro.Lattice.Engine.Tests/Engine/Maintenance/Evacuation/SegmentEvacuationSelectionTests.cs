@@ -116,6 +116,7 @@ public sealed class SegmentEvacuationSelectionTests
         var node = role == LatticeRoleEnum.Master ? master : child;
         await InsertAsync(master, 1, AnchorChunks);
         await InsertAsync(master, lowerKey, RegionsPerSegment);
+        await WaitForSeedAcknowledgementAsync(master, child);
         await InsertAsync(master, higherKey, RegionsPerSegment);
         await InsertAsync(master, reserveKey, 1);
         await child.WaitForPositionAsync(master.Position, Bound);
@@ -172,6 +173,7 @@ public sealed class SegmentEvacuationSelectionTests
         var items = node.Set("Item");
         await InsertAsync(master, 1, AnchorChunks);
         await InsertAsync(master, lowerKey, RegionsPerSegment);
+        await WaitForSeedAcknowledgementAsync(master, child);
         await InsertAsync(master, higherKey, RegionsPerSegment);
         await InsertAsync(master, reserveKey, 1);
         await child.WaitForPositionAsync(master.Position, Bound);

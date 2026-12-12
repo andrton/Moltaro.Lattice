@@ -89,6 +89,7 @@ public sealed class SegmentEvacuationTests
         await InsertAsync(master, TargetKey + 1, RegionsPerSegment - 1);
         if (later)
         {
+            await WaitForSeedAcknowledgementAsync(master, child);
             await InsertAsync(master, FirstExtraAnchorKey, RegionsPerSegment);
         }
 
@@ -333,6 +334,21 @@ public sealed class SegmentEvacuationTests
             DisableBackgroundMaintenance = true,
             ObserveMaintenanceTurn = observe,
         };
+
+    // Several segment-sized batches can exceed the small arena's delivery limit.
+    // The child's position advances before the master receives its acknowledgement.
+    internal static async Task WaitForSeedAcknowledgementAsync(EngineDatabase master, EngineDatabase child)
+    {
+        await child.WaitForPositionAsync(master.Position, Bound);
+        var delivery = master.Parts!.Delivery;
+        await Eventually.HoldsAsync(() =>
+        {
+            lock (delivery.Writes)
+            {
+                return delivery.CursorCount == 1 && delivery.PendingBytes == 0;
+            }
+        }, "The master did not receive the seed acknowledgement from its child.");
+    }
 
     internal static async Task InsertAsync(EngineDatabase master, int first, int count,
         int length = ValueBlocks.ChunkPayload)
