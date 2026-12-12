@@ -10,9 +10,10 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // transaction, and the oldest deadline. As long as that suffix exceeds either
 // limit, remove every cursor tied there and trim to the next oldest position.
 //
-// Writes protects the data, the cursor of each sender and the history timer.
-// Copying into a frame holds Writes, sending that frame does not. Removal drops
-// the block reference immediately. Wake and ResetRevoked run after the lock.
+// Writes protects the chain, claims and history timer. It takes the cursor's
+// gate only to detach it or advance past a released block. Senders take only
+// their own gate, as taking Writes per frame can starve a healthy sender during
+// sustained publication. Wake and ResetRevoked run outside both locks.
 // With no cursors there are no blocks, metadata arrays or live timers.
 // See docs/design/milestone-1-engine-contract.md, "The tail of the children".
 internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) : IBufferWriter<byte>
@@ -75,6 +76,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // into and where, the end of its bytes in the current block once it continued in a block taken for it,
     // and the first such block.
     private ulong _sequence;
+
+    private ulong _committed;
 
     private long _length;
 
@@ -166,6 +169,10 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         var now = Time.GetTimestamp();
         _history!.Append(_sequence, _length, now);
         Enforce(now);
+
+        // Only now can any surviving sender see the next transaction. Its
+        // reply, all of its blocks and its history claim are already complete.
+        Volatile.Write(ref _committed, _sequence);
     }
 
     public DeliveryCursor Subscribe(ulong startPosition, Action? reset = null)
@@ -218,10 +225,18 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     {
         if (_cursors.Remove(cursor))
         {
-            EndCapture(cursor);
-            cursor.Block = null;
+            Detach(cursor);
             Release();
             Schedule(Time.GetTimestamp());
+        }
+    }
+
+    private void Detach(DeliveryCursor cursor)
+    {
+        EndCapture(cursor);
+        lock (cursor.Gate)
+        {
+            cursor.Block = null;
         }
     }
 
@@ -255,29 +270,39 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         ResetRevoked();
     }
 
-    // Register the signal before looking for work. A concurrent reply either
-    // completes it or is already visible. The asynchronous wait holds no block.
-    public Task WaitForMoreAsync(DeliveryReader reader, RecordedReplies replies, CancellationToken cancellationToken)
+    // Under the cursor gate. A sender at the end of one complete transaction
+    // must not read the next until it has seen the publication in Commit.
+    public bool HasTransaction(DeliveryCursor cursor)
     {
-        Task waiting;
-        lock (Writes)
+        if (cursor.Block is null)
         {
-            var signal = Volatile.Read(ref _signal);
-            if (signal is null)
-            {
-                signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                Interlocked.Exchange(ref _signal, signal);
-            }
+            throw new IOException("The delivery cursor was removed.");
+        }
 
-            if (reader.HasBytes() || replies.HasReplies)
+        return cursor.Sent < Volatile.Read(ref _committed);
+    }
+
+    // Register the signal before looking for work. A concurrent publication
+    // or reply either completes it or is already visible. The asynchronous
+    // wait holds no block.
+    public Task WaitForMoreAsync(DeliveryCursor cursor, RecordedReplies replies, CancellationToken cancellationToken)
+    {
+        var signal = Volatile.Read(ref _signal);
+        if (signal is null)
+        {
+            var made = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            signal = Interlocked.CompareExchange(ref _signal, made, null) ?? made;
+        }
+
+        lock (cursor.Gate)
+        {
+            if (HasTransaction(cursor) || replies.HasReplies)
             {
                 return Task.CompletedTask;
             }
-
-            waiting = signal.Task;
         }
 
-        return waiting.WaitAsync(cancellationToken);
+        return signal.Task.WaitAsync(cancellationToken);
     }
 
     private void Enforce(long now)
@@ -291,8 +316,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
                 if (cursor.Acknowledged < pending.FirstSequence)
                 {
                     _cursors.RemoveAt(index);
-                    EndCapture(cursor);
-                    cursor.Block = null;
+                    Detach(cursor);
                     if (cursor.Reset is not null)
                     {
                         cursor.NextReset = _resets;
@@ -432,10 +456,13 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             var passed = _first;
             foreach (var cursor in _cursors)
             {
-                if (ReferenceEquals(cursor.Block, passed))
+                lock (cursor.Gate)
                 {
-                    cursor.Block = next;
-                    cursor.Offset = 0;
+                    if (ReferenceEquals(cursor.Block, passed))
+                    {
+                        cursor.Block = next;
+                        cursor.Offset = 0;
+                    }
                 }
             }
 

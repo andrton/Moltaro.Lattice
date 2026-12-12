@@ -85,7 +85,7 @@ internal sealed class Capture
     // The schema in its compiled form (Replication.Load.SchemaTransfer).
     public byte[] SavedSchema { get; }
 
-    // Senders read under the lock of the writes and wait for more outside it.
+    // Senders copy under each cursor's own lock and wait for more outside it.
     public DeliveryTail Tail { get; }
 
     // Under the lock of the writes, registers the capture of a child and returns what it starts

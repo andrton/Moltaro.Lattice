@@ -3,7 +3,7 @@ using Moltaro.Lattice.Replication.Transactions;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// Reads one child's cursor under the lock of the writes. A span from Take lives
+// Reads one child's cursor under its own lock. A span from Take lives
 // only until the connection copies it into its own frame in the same hold.
 // Revocation clears the cursor even while the sender is suspended.
 internal sealed class DeliveryReader(DeliveryCursor cursor)
@@ -13,7 +13,10 @@ internal sealed class DeliveryReader(DeliveryCursor cursor)
     public bool HasBytes()
     {
         var block = Block;
-        if (cursor.Offset == block.Used && block.Next is { } next)
+        // A sender can only enter after the transaction was published. Read
+        // the link first so that following it also sees the final end.
+        var next = block.Next;
+        if (next is not null && cursor.Offset == block.Used)
         {
             cursor.Block = next;
             cursor.Offset = 0;
@@ -26,6 +29,11 @@ internal sealed class DeliveryReader(DeliveryCursor cursor)
     // The encoder always puts the entire header in one block.
     public (ulong Sequence, long Length) Transaction()
     {
+        if (!HasBytes())
+        {
+            throw new InvalidOperationException("The committed transaction has no header.");
+        }
+
         var header = Block.Bytes.AsSpan(cursor.Offset);
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(header);
         var effects = (long)BinaryPrimitives.ReadUInt64LittleEndian(header[sizeof(ulong)..]);

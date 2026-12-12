@@ -297,9 +297,9 @@ internal sealed class ChildConnection
             var finishing = _finishing.IsCancellationRequested;
 
             (ulong Sequence, long Length)? transaction;
-            lock (_capture.Tail.Writes)
+            lock (cursor.Gate)
             {
-                transaction = reader.HasBytes() ? reader.Transaction() : null;
+                transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
             if (transaction is { } next)
@@ -337,7 +337,7 @@ internal sealed class ChildConnection
                 return;
             }
 
-            await WaitForMoreAsync(reader, waitEnds, cancellationToken).ConfigureAwait(false);
+            await WaitForMoreAsync(cursor, waitEnds, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -368,7 +368,7 @@ internal sealed class ChildConnection
             // Room for the largest frame the rest can give; the block may give less.
             await MakeRoomAsync((int)Math.Min(remaining, Protocol.MaxDataPayload), cancellationToken).ConfigureAwait(false);
 
-            lock (_capture.Tail.Writes)
+            lock (cursor.Gate)
             {
                 if (!reader.HasBytes())
                 {
@@ -475,13 +475,13 @@ internal sealed class ChildConnection
     // Every wait of delivery goes through here, and delivery sends otherwise only when the next frame does
     // not fit, so this send is what keeps a last Transaction frame or a reply from being held while the
     // sender waits; Closed is sent by the flush that follows it.
-    private async ValueTask WaitForMoreAsync(DeliveryReader reader, CancellationToken waitEnds, CancellationToken cancellationToken)
+    private async ValueTask WaitForMoreAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
         await FlushAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await _capture.Tail.WaitForMoreAsync(reader, _replies, waitEnds).ConfigureAwait(false);
+            await _capture.Tail.WaitForMoreAsync(cursor, _replies, waitEnds).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
