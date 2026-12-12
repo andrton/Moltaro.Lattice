@@ -260,15 +260,6 @@ internal sealed class Follower
 
             var frame = await _link.ReceiveAsync(timeout, cancellationToken).ConfigureAwait(false);
 
-            // A reply may come anywhere, also between the frames of a transaction; before Ready no request
-            // has been sent, and the table refuses it.
-            if (frame.Kind == FrameKindEnum.WriteReply)
-            {
-                _pending.Receive(frame, _applied);
-
-                continue;
-            }
-
             if (frame.Kind == FrameKindEnum.Closed)
             {
                 if (frame.CorrelationId != 0)
@@ -284,13 +275,13 @@ internal sealed class Follower
                 return false;
             }
 
-            if (frame.Kind != FrameKindEnum.Transaction)
+            // Before Ready the child has sent no requests, so even a first reply fragment is invalid.
+            if (frame.Kind != FrameKindEnum.Transaction && !(acknowledges && frame.Kind == FrameKindEnum.WriteReply))
             {
                 throw Protocol.Invalid($"The master sent a {frame.Kind} frame where the stream of its transactions comes.");
             }
 
-            var refused = _assembler.Accept(frame, out var complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
-                received, _applied + 1);
+            var refused = AcceptFrame(frame, received, out var complete, out sequence, out effectCount, out effects);
             if (refused is { } beforeReady && !acknowledges)
             {
                 // Before Ready a frame the child cannot hold ends the open Unavailable (ChildLoad.OpenFailure).
@@ -308,8 +299,7 @@ internal sealed class Follower
                 {
                     try
                     {
-                        refused = _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
-                            received, _applied + 1);
+                        refused = AcceptFrame(frame, received, out complete, out sequence, out effectCount, out effects);
                     }
                     finally
                     {
@@ -319,14 +309,18 @@ internal sealed class Follower
                     if (refused is not null)
                     {
                         await WaitForFreeAsync(ticket, ref framePause, cancellationToken).ConfigureAwait(false);
-                        refused = _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
-                            received, _applied + 1);
+                        refused = AcceptFrame(frame, received, out complete, out sequence, out effectCount, out effects);
                     }
                 }
                 finally
                 {
                     _budget.EndWait();
                 }
+            }
+
+            if (frame.Kind == FrameKindEnum.WriteReply)
+            {
+                continue;
             }
 
             received++;
@@ -381,6 +375,24 @@ internal sealed class Follower
         _clock.Wake();
 
         return true;
+    }
+
+    // A reply may come between two frames of a transaction. It uses the same wait for a refused
+    // frame, without advancing the transaction assembler or its count of received frames.
+    private LatticeLimitEnum? AcceptFrame(in ReceivedFrame frame, int received, out bool complete, out ulong sequence,
+        out uint effectCount, out ReadOnlySequence<byte> effects)
+    {
+        if (frame.Kind == FrameKindEnum.WriteReply)
+        {
+            complete = false;
+            sequence = 0;
+            effectCount = 0;
+            effects = default;
+            return _pending.Receive(frame, _applied);
+        }
+
+        return _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
+            received, _applied + 1);
     }
 
     // Waits until memory is freed after the ticket, or the close, or at most the retry pause: the test

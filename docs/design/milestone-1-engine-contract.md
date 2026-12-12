@@ -1138,8 +1138,13 @@ application. Retired memory is freed by the applying thread (ReceivedChanges.Pub
 **Replies.** The master answers a write the child forwarded with a WriteReply, which may come
 anywhere in its stream, also between the frames of a transaction; the follower hands each
 frame of one to the table of the pending requests (Forwarding.PendingRequests), which
-completes the call once the reply is whole, and goes on. A reply that is not valid is a
-frame of the master that is not valid.
+completes the call once the reply is whole, and goes on. It reads a reply of one frame
+in the charged receive buffer before the next receive. For a reply of several frames it
+charges each piece to the child. If a piece does not fit, the follower keeps the earlier
+pieces and pauses at that frame under the capacity rule below. The pieces are released
+after decoding or when the connection ends. A reply before Ready or an announced length
+beyond what a `ReadOnlySequence<byte>` can represent is invalid. The follower treats an
+invalid reply as an invalid frame of the master.
 
 **What a transaction has to be.** Its sequence follows the one before; it is checked by its
 frames and its announced length (TransactionAssembler). A Write carries a root stamped
