@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
@@ -71,7 +70,7 @@ public sealed class PublisherScratchTests
     {
         var deadline = TimeSpan.FromSeconds(10);
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var session = new LatticeSession { SynchronizationTimeout = deadline };

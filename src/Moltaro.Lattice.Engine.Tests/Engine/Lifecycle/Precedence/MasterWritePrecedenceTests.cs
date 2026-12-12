@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 //   the position of its session ranks as a wait for a position does (PositionWaitPrecedenceTests).
 // An admitted write is held before its dispatch behind a write of its entity whose commit the persistence
 // step holds (HeldPersistence); a write waits for the position of its session when the session names the
-// next position of the master, which the wait registers with its timer (PositionWaitTime). The token's own
+// next position of the master, which the wait registers with its timer (ControlledTime). The token's own
 // callback waits behind one of the test (HeldCancellation), so that the token is cancelled while the write
 // has not been told, and the fault or the close then ends the write.
 public sealed class MasterWritePrecedenceTests
@@ -142,7 +142,7 @@ public sealed class MasterWritePrecedenceTests
     public async Task A_write_waiting_for_its_session_whose_token_is_cancelled_reports_Unavailable_when_the_master_closes()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs { PositionWaitTime = time });
         var unreached = PositionOf(HistoryOf(master.Position), PositionSequence.Of(master.Position) + 1);
         using var cancellation = new CancellationTokenSource();

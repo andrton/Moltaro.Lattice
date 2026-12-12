@@ -15,7 +15,7 @@ public sealed class PositionClockDeadlineTests
     [InlineData(true)]
     public async Task A_position_first_published_after_the_deadline_does_not_satisfy_a_pending_wait(bool wakeFirst)
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var waiting = clock.WaitAsync(position, Second, CancellationToken.None).AsTask();
@@ -43,7 +43,7 @@ public sealed class PositionClockDeadlineTests
     [Fact]
     public async Task Waiters_of_one_target_use_the_first_publication_and_each_own_deadline_even_after_a_later_publication()
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var shortWait = clock.WaitAsync(position, Second, CancellationToken.None).AsTask();
@@ -67,7 +67,7 @@ public sealed class PositionClockDeadlineTests
     [Fact]
     public async Task Cancellation_ends_a_wait_when_the_position_has_been_published_and_Wake_is_held()
     {
-        var clock = new PositionClock(1, ReadyLifecycle.Of(this), new PositionWaitTime());
+        var clock = new PositionClock(1, ReadyLifecycle.Of(this), new ControlledTime());
         using var cancellation = new CancellationTokenSource();
         var waiting = clock.WaitAsync(clock.At(1), Second, cancellation.Token).AsTask();
 
@@ -83,7 +83,7 @@ public sealed class PositionClockDeadlineTests
     public async Task Closing_ends_a_wait_with_Unavailable_when_the_position_has_been_published_and_Wake_is_held()
     {
         var lifecycle = ReadyLifecycle.Of(this);
-        var clock = new PositionClock(1, lifecycle, new PositionWaitTime());
+        var clock = new PositionClock(1, lifecycle, new ControlledTime());
         var waiting = clock.WaitAsync(clock.At(1), Second, CancellationToken.None).AsTask();
 
         clock.Publish(1);
@@ -127,7 +127,7 @@ public sealed class PositionClockDeadlineTests
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(() =>
+        var time = new ControlledTime(() =>
         {
             started.SetResult();
             resume.Task.WaitAsync(Bound).GetAwaiter().GetResult();
