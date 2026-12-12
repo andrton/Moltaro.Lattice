@@ -20,7 +20,10 @@ public sealed class DelayedSendTests
         var held = new HeldMasterSend(FrameKindEnum.HelloReply);
         await using var master = await DeliveryMaster.OpenAsync(timeout: Interval,
             inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound));
+        // A child retries a disconnect before HelloReply. The relay accepts exactly
+        // one connection so a subsequent attempt cannot hide the expired first one.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.ShortOpenTimeout));
         var opening = child.OpenAsync().AsTask();
 
         using (held)
@@ -32,6 +35,7 @@ public sealed class DelayedSendTests
 
         var error = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
+        Assert.DoesNotContain(relay.FromMaster, frame => frame.Kind == FrameKindEnum.HelloReply);
     }
 
     [Theory(Skip = Pending)]
