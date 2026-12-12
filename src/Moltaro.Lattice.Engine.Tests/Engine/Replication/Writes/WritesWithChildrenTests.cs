@@ -121,7 +121,13 @@ public sealed class WritesWithChildrenTests
 
             // Registration precedes the hello reply. Even if the burst finished before
             // registration, each writer now publishes into the tail before the child is ready.
-            await held.EnteredAsync();
+            var completed = await Task.WhenAny(opening, held.EnteredAsync());
+            await completed;
+            if (completed == opening)
+            {
+                Assert.Fail("The child became ready before the master sent its hello reply.");
+            }
+
             await Task.WhenAll(StartWriters(burst, 1)).WaitAsync(Bound);
         }
 
