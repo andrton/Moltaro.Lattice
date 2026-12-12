@@ -19,7 +19,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // recorded, then what the tail holds for it, then the frame Closed, and ends its sending side in order;
 // the child that reads marks itself without a master, ends every write it has no reply for in
 // Unavailable, and ends its own side. The connections are waited for together, at most
-// ConnectionEndBound; those still open then are reset. Its task completes only when the task that accepts
+// one SlowPeerTimeout; those still open then are reset. Its task completes only when the task that accepts
 // and every task of a connection have ended. Then no task of the listener runs and its port is free.
 //
 // The accepting ends only by the close while the master is open, so that a master stays reachable for as
@@ -36,11 +36,6 @@ namespace Moltaro.Lattice.Engine.Children;
 // after the lock is released.
 internal sealed class ChildListener
 {
-    // How long the close of a master waits for its connections to end in order before it resets those
-    // still open: an internal constant, not an option, because a send to a child that does not read has no
-    // deadline yet, and the option that will bound it bounds this wait as well (exception X6).
-    private static readonly TimeSpan ConnectionEndBound = TimeSpan.FromSeconds(5);
-
     private readonly Socket _socket;
 
     private readonly Capture _capture;
@@ -48,11 +43,8 @@ internal sealed class ChildListener
     private readonly ForwardedWrites _writes;
 
     private readonly TimeSpan _helloTimeout;
-    // The hooks of the tests of the engine that each connection takes (ChildConnection); null for every other
-    // instance.
-    private readonly Action<RequestReceiver>? _observeRequestFrame;
 
-    private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
+    private readonly EngineTestInputs? _testInputs;
 
     private readonly CancellationTokenSource _closing = new();
 
@@ -66,14 +58,13 @@ internal sealed class ChildListener
     private Task _accepting = Task.CompletedTask;
 
     private ChildListener(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout, Uri address,
-        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
+        EngineTestInputs? testInputs)
     {
         _socket = socket;
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _observeRequestFrame = observeRequestFrame;
-        _beforeReplyDrain = beforeReplyDrain;
+        _testInputs = testInputs;
         Address = address;
     }
 
@@ -85,7 +76,7 @@ internal sealed class ChildListener
     // use for one or a name that resolves to no address, is the SocketException the system reports, and
     // nothing is left open.
     public static ChildListener Start(Uri listenUri, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
+        EngineTestInputs? testInputs)
     {
         var host = listenUri.DnsSafeHost;
         var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(host);
@@ -100,7 +91,7 @@ internal sealed class ChildListener
             var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
 
             listener = new ChildListener(socket, capture, writes, helloTimeout,
-                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, observeRequestFrame, beforeReplyDrain);
+                new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, testInputs);
 
             // Even a connection already waiting in the backlog must start outside the opening context.
             listener._accepting = InstanceWorker.Start(listener.AcceptAsync);
@@ -133,6 +124,19 @@ internal sealed class ChildListener
             connections = [.. _connections.Keys];
         }
 
+        using var grace = new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, () =>
+        {
+            foreach (var connection in connections)
+            {
+                connection.Reset();
+            }
+        });
+
+        if (connections.Length > 0)
+        {
+            grace.Start();
+        }
+
         _closing.Cancel();
         _socket.Dispose();
 
@@ -141,24 +145,7 @@ internal sealed class ChildListener
             connection.Finish();
         }
 
-        var ended = Task.WhenAll(running);
-
-        // All together: one bound for every connection, not one after another. The bound ends with them,
-        // so that no timer of the instance is left once its close has completed.
-        using (var bound = new CancellationTokenSource())
-        {
-            if (await Task.WhenAny(ended, Task.Delay(ConnectionEndBound, bound.Token)).ConfigureAwait(false) != ended)
-            {
-                foreach (var connection in connections)
-                {
-                    connection.Reset();
-                }
-            }
-
-            await bound.CancelAsync().ConfigureAwait(false);
-        }
-
-        await ended.ConfigureAwait(false);
+        await Task.WhenAll(running).ConfigureAwait(false);
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld): the arrays each connection holds. It
@@ -229,7 +216,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _observeRequestFrame, _beforeReplyDrain);
+            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _testInputs);
         }
         catch (Exception)
         {

@@ -88,21 +88,18 @@ internal sealed class Capture
     // Senders read under the lock of the writes and wait for more outside it.
     public DeliveryTail Tail { get; }
 
-    // Registers the capture of a child, in one hold of the lock of the writes, and returns what it starts
+    // Under the lock of the writes, registers the capture of a child and returns what it starts
     // from (see the class). Unavailable once the database faulted.
     public CaptureStart Register(Action reset)
     {
-        lock (_writes)
+        if (_epochs.Lifecycle.Read().IsFaulted)
         {
-            if (_epochs.Lifecycle.Read().IsFaulted)
-            {
-                throw InstanceLifecycle.FaultedRefusal();
-            }
-
-            var captureStart = _clock.Sequence;
-
-            return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart, reset));
+            throw InstanceLifecycle.FaultedRefusal();
         }
+
+        var captureStart = _clock.Sequence;
+
+        return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart, reset));
     }
 
     // Copies the root of the slot into the buffer when the slot holds a live root (see the class): its
@@ -167,14 +164,5 @@ internal sealed class Capture
 
         Tail.ResetRevoked();
         return accepted;
-    }
-
-    // The connection of the cursor has ended, whatever the step: nothing is held for it any more.
-    public void Unregister(DeliveryCursor cursor)
-    {
-        lock (_writes)
-        {
-            Tail.Unsubscribe(cursor);
-        }
     }
 }

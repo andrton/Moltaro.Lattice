@@ -55,7 +55,7 @@ public sealed class DeliverySendTests
         return new WeakReference(value);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task An_idle_peer_outlives_the_default_timeout_but_an_unconfirmed_write_expires_after_thirty_seconds()
     {
         var time = new ControlledTime();
@@ -82,7 +82,7 @@ public sealed class DeliverySendTests
         Assert.Equal(0, time.LiveTimers);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task A_child_waiting_for_memory_keeps_its_reads_but_cannot_hold_history_beyond_the_deadline()
     {
         var time = new ControlledTime();
@@ -113,7 +113,7 @@ public sealed class DeliverySendTests
         Inspect(master, 0);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task A_stalled_refusal_reply_has_a_deadline_even_without_a_transaction_to_deliver()
     {
         var time = new ControlledTime();
@@ -137,7 +137,7 @@ public sealed class DeliverySendTests
         Assert.Equal(8, master.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
     }
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(false, 0)]
     [InlineData(false, 1)]
     [InlineData(true, 0)]
@@ -191,7 +191,7 @@ public sealed class DeliverySendTests
         Assert.Equal(0, time.LiveTimers);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task Progress_during_a_load_gives_the_next_pending_send_a_full_interval()
     {
         var time = new ControlledTime();
@@ -231,7 +231,7 @@ public sealed class DeliverySendTests
         Inspect(master, 0);
     }
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Sending_a_first_frame_and_starting_shutdown_cannot_renew_the_publication_deadline(bool close)
@@ -275,7 +275,7 @@ public sealed class DeliverySendTests
         Assert.Equal(0, time.LiveTimers);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task A_blocked_sender_cannot_pin_the_chain_or_stop_a_healthy_child_under_pressure()
     {
         const int half = Block / 2 + 1;

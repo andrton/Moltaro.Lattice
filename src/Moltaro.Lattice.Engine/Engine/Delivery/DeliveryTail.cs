@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -122,16 +123,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         _sequence = sequence;
         _length = TransactionFormat.HeaderSize + effectsLength;
         _history!.Reserve(_length);
-        if (_expiry is null)
-        {
-            // Reserve the shared timer before publication. A request's execution
-            // context must not live as long as the subscription.
-            using (ExecutionContext.SuppressFlow())
-            {
-                _expiry = Time.CreateTimer(static state => ((DeliveryTail)state!).Expire(), this,
-                    Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            }
-        }
+        _expiry ??= PeerDeadline.CreateTimer(Time, static state => ((DeliveryTail)state!).Expire(), this);
 
         _writing = current;
         _writingAt = current.Used;

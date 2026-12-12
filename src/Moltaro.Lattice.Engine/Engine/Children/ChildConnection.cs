@@ -44,6 +44,15 @@ internal sealed class ChildConnection
     // the stream finishes its work.
     private readonly CancellationTokenSource _finishing = new();
 
+    // A reset interrupts even a pending send in a draining stream.
+    private readonly CancellationTokenSource _ending = new();
+
+    // Registration and reset share the lock of the writes. A peer can time out
+    // before the Hello has arrived or while it is still copying the load.
+    private DeliveryCursor? _cursor;
+
+    private bool _ended;
+
     // Set by the sender when it adds the frame Closed; the receiver drops every request from then on.
     private volatile bool _closed;
 
@@ -54,14 +63,15 @@ internal sealed class ChildConnection
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
+        EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _observeRequestFrame = observeRequestFrame;
-        _beforeReplyDrain = beforeReplyDrain;
-        _connection = new FrameConnection(socket, writes.Budget);
+        _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
+        _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
+        var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset);
+        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend);
         _replies = new RecordedReplies(capture.Tail);
     }
 
@@ -75,10 +85,34 @@ internal sealed class ChildConnection
     private RequestReceiver? _requests;
 
     // A revoked claim or an expired deadline ends the connection by reset.
-    public void Reset()
+    public void Reset() => End(inOrder: false);
+
+    private void End(bool inOrder)
     {
-        _connection.Reset();
-        _finishing.Cancel();
+        lock (_capture.Tail.Writes)
+        {
+            if (_ended)
+            {
+                return;
+            }
+
+            _ended = true;
+            if (_cursor is not null)
+            {
+                _capture.Tail.Unsubscribe(_cursor);
+            }
+        }
+
+        if (inOrder)
+        {
+            _connection.Dispose();
+        }
+        else
+        {
+            _connection.Reset();
+            _ending.Cancel();
+            _finishing.Cancel();
+        }
     }
 
     // Releases the buffers of the connection, once its loops are done with them.
@@ -104,7 +138,6 @@ internal sealed class ChildConnection
     // failure does to it.
     public async Task RunAsync()
     {
-        DeliveryCursor? cursor = null;
         var inOrder = false;
         var finishing = _finishing.Token;
 
@@ -130,10 +163,18 @@ internal sealed class ChildConnection
                 return;
             }
 
-            var start = _capture.Register(Reset);
-            // The receiver can fail to reserve its scratch. From registration onwards
-            // every exit must return the cursor, including that refusal.
-            cursor = start.Cursor;
+            CaptureStart start;
+            lock (_capture.Tail.Writes)
+            {
+                if (_ended)
+                {
+                    return;
+                }
+
+                start = _capture.Register(Reset);
+                // Even a failure reserving receiver scratch must return the cursor.
+                _cursor = start.Cursor;
+            }
 
             // The receiver of forwarded requests, with its charged buffers, exists from before the load,
             // so that the child cannot be Ready before the master holds it.
@@ -143,7 +184,7 @@ internal sealed class ChildConnection
 
             var readiness = await LoadAsync(start, finishing).ConfigureAwait(false);
 
-            inOrder = await StreamAsync(cursor, readiness).ConfigureAwait(false);
+            inOrder = await StreamAsync(start.Cursor, readiness).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -153,21 +194,9 @@ internal sealed class ChildConnection
         }
         finally
         {
-            if (inOrder)
-            {
-                _connection.Dispose();
-            }
-            else
-            {
-                _connection.Reset();
-            }
-
+            End(inOrder);
             _requests?.Dispose();
             ReleaseBacking();
-            if (cursor is not null)
-            {
-                _capture.Unregister(cursor);
-            }
         }
     }
 
@@ -218,10 +247,9 @@ internal sealed class ChildConnection
     {
         // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
         // master (_finishing), which does not stop the sender: it then finishes what it owes the child.
-        using var ending = new CancellationTokenSource();
-        using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(ending.Token, _finishing.Token);
-        var sending = DeliverAsync(cursor, waitEnds.Token, ending.Token);
-        var receiving = ReceiveAsync(cursor, readiness, ending.Token);
+        using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(_ending.Token, _finishing.Token);
+        var sending = DeliverAsync(cursor, waitEnds.Token, _ending.Token);
+        var receiving = ReceiveAsync(cursor, readiness, _ending.Token);
         var first = await Task.WhenAny(sending, receiving).ConfigureAwait(false);
 
         // The sender of a closing master sends Closed, ends its side in order and leaves the receiver to
@@ -230,7 +258,7 @@ internal sealed class ChildConnection
 
         if (!senderFinished)
         {
-            await ending.CancelAsync().ConfigureAwait(false);
+            await _ending.CancelAsync().ConfigureAwait(false);
         }
 
         try

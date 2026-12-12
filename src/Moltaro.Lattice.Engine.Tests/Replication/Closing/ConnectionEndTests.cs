@@ -21,7 +21,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Closing;
 // begins to close, and reads to the end.
 public sealed class ConnectionEndTests
 {
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task Close_ends_both_sides_in_order_and_resets_the_remaining_connections_at_one_shared_deadline()
     {
         var time = new ControlledTime();

@@ -31,11 +31,10 @@ namespace Moltaro.Lattice.Replication;
 // uses each side, and the two sides may be used by two tasks at once, as a master sends a child its
 // stream while it receives what the child has applied (Engine.Children.ChildConnection). Dispose and
 // Reset may come from another thread to end it, and the calls in progress then fail. No lock is held
-// across any of these calls: the connection takes none.
+// across I/O. Only a master's send deadline uses a lock, for its timer state.
 //
-// The waits. A send waits until the peer has taken the bytes, which it may never do; the token of the
-// call ends the wait, and the close of the node cancels it; a send has no deadline of its own yet
-// (exception X6). A receive waits for
+// The waits. The master bounds each pending send by SlowPeerTimeout. A child
+// relies on cancellation to end a blocked send (exception X6). A receive waits for
 // the next whole frame at most for the time given, and fails with TimeoutException when it passes; null
 // waits until the peer sends, ends the connection, or the token ends the wait.
 //
@@ -47,6 +46,10 @@ internal sealed class FrameConnection : IDisposable
     private readonly Socket _socket;
 
     private readonly MemoryBudget _budget;
+
+    private readonly PeerDeadline? _sendDeadline;
+
+    private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
 
     // Received bytes: the unread ones lie from _start to _end.
     private byte[] _received;
@@ -69,8 +72,11 @@ internal sealed class FrameConnection : IDisposable
     // Takes the socket, which is connected. The frames of the transport are written whole and the
     // handshake waits for the reply to a small frame, so the socket sends at once, without the delay
     // that holds back a small segment.
-    public FrameConnection(Socket socket, MemoryBudget budget)
+    public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline = null,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend = null)
     {
+        _sendDeadline = sendDeadline;
+        _beforeMasterSend = beforeMasterSend;
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
@@ -144,11 +150,26 @@ internal sealed class FrameConnection : IDisposable
     {
         var unsent = _outgoing.WrittenMemory;
 
+        if (!unsent.IsEmpty)
+        {
+            _sendDeadline?.Start();
+        }
+
         while (!unsent.IsEmpty)
         {
+            if (_beforeMasterSend is { } beforeSend)
+            {
+                await beforeSend(unsent, cancellationToken).ConfigureAwait(false);
+            }
+
             var sent = await _socket.SendAsync(unsent, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            if (sent == 0 && _sendDeadline is not null)
+            {
+                throw new IOException("The child stopped receiving frames.");
+            }
 
             unsent = unsent[sent..];
+            _sendDeadline?.Progress(!unsent.IsEmpty);
         }
 
         _outgoing.ResetWrittenCount();
@@ -252,6 +273,7 @@ internal sealed class FrameConnection : IDisposable
         var received = Interlocked.Exchange(ref _received, []);
         if (received.Length != 0)
         {
+            _sendDeadline?.Dispose();
             _outgoing.Dispose();
             _budget.Release(received);
         }
