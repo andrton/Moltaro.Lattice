@@ -25,8 +25,8 @@ puts the cancellation defect ahead of structural work.
 - **Taken ([S25LR](epic-1/sprints/s25lr.md)).** Share detached receiver setup
   across PartialCatchUpTests, ReceivedCollectionTests and ReceivedScratchFixture.
   Keep ownership of the arena and failure injection visible in each scenario.
-  Remove the unused ForwardedCall.State if still unused after S25C. Merge
-  Withdrawn and Ended only if their observable transitions remain identical.
+  S25C replaced ForwardedCall.State, Withdrawn and Ended with queue
+  membership and lifecycle checks. No forwarding cleanup remains here.
 - **Taken (S25LR).** EngineTestInputs and FinalNativeCleanupTests should identify
   the injected failure and actual array release. Use “publishing thread” in
   RefusedWriteTests, RetiredNodeTests and AutomaticRelocationTests.
@@ -40,10 +40,9 @@ puts the cancellation defect ahead of structural work.
   of shared fixture data or blanket timeout increase. The S25FR fix already
   bounds each actual wait. Compare isolation of LoadedSides with the complete
   assembly only if the delay recurs, judging total suite time.
-- **Verification.** With the next ARM64 run compare S25L at `5d1c8b93` against
-  `62146d6f` and a second parent build for index writes with 0, 1, 3 and 6
-  indexes, under S25L's criterion. A comparison of a later sprint with its own
-  parent cannot answer this question.
+- **Verified on 12 December 2026.** The [ARM64 comparison](epic-1/sprints/s25c.md#arm64-comparison)
+  of S25L at `5d1c8b93` against two builds of `62146d6f` covered index
+  writes with 0, 1, 3 and 6 indexes under S25L's criterion.
 
 ## After S24
 
