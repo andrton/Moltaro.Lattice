@@ -1,79 +1,44 @@
 using System.Buffers.Binary;
+using Moltaro.Lattice.Replication.Transactions;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// How the sender of one child reads the tail (DeliveryTail), outside every lock: from where its stream
-// begins, block after block, only the bytes a block has published as complete (DeliveryBlock). Before it
-// reads a block it names it in its cursor, so that the block is not released while it reads it; it moves
-// to the next block only once it has read this one to its end, and the end of a block is published
-// before the link to the next.
-internal sealed class DeliveryReader
+// Reads one child's cursor under the lock of the writes. A span from Take lives
+// only until the connection copies it into its own frame in the same hold.
+// Revocation clears the cursor even while the sender is suspended.
+internal sealed class DeliveryReader(DeliveryCursor cursor)
 {
-    private readonly DeliveryCursor _cursor;
+    public DeliveryBlock Block => cursor.Block ?? throw new IOException("The delivery cursor was removed.");
 
-    private DeliveryBlock _block;
-
-    private int _offset;
-
-    public DeliveryReader(DeliveryCursor cursor)
-    {
-        _cursor = cursor;
-        _block = cursor.Block;
-        _offset = cursor.StartOffset;
-    }
-
-    // Where the reader stands, for a wait for more (DeliveryTail.WaitForMoreAsync).
-    public DeliveryBlock Block => _block;
-
-    public int Offset => _offset;
-
-    // Whether bytes are there to read, in this block or, once it is read to its end, in the next.
     public bool HasBytes()
     {
-        while (true)
+        var block = Block;
+        if (cursor.Offset == block.Used && block.Next is { } next)
         {
-            if (_offset < _block.Used)
-            {
-                return true;
-            }
-
-            var next = _block.Next;
-
-            if (next is null)
-            {
-                return false;
-            }
-
-            // The end of this block was published before the link: read it again.
-            if (_offset < _block.Used)
-            {
-                return true;
-            }
-
-            _cursor.Block = next;
-            _block = next;
-            _offset = 0;
+            cursor.Block = next;
+            cursor.Offset = 0;
+            block = next;
         }
+
+        return cursor.Offset < block.Used;
     }
 
-    // The sequence and the length of the transaction that starts here, its header and its effects; its
-    // header is in one block (DeliveryTail). HasBytes was true.
+    // The encoder always puts the entire header in one block.
     public (ulong Sequence, long Length) Transaction()
     {
-        var header = _block.Bytes.AsSpan(_offset);
+        var header = Block.Bytes.AsSpan(cursor.Offset);
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(header);
         var effects = (long)BinaryPrimitives.ReadUInt64LittleEndian(header[sizeof(ulong)..]);
 
-        return (sequence, Replication.Transactions.TransactionFormat.HeaderSize + effects);
+        return (sequence, TransactionFormat.HeaderSize + effects);
     }
 
-    // The next bytes, at most the count given, all of one block. HasBytes was true.
     public ReadOnlySpan<byte> Take(long most)
     {
-        var count = (int)Math.Min(most, _block.Used - _offset);
-        var bytes = _block.Bytes.AsSpan(_offset, count);
-
-        _offset += count;
+        var block = Block;
+        var count = (int)Math.Min(most, block.Used - cursor.Offset);
+        var bytes = block.Bytes.AsSpan(cursor.Offset, count);
+        cursor.Offset += count;
 
         return bytes;
     }

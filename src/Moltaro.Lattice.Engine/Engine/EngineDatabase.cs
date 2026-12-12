@@ -981,7 +981,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var roots = new RootTable(_budget, _testInputs?.RootPageLimit);
             var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim);
             var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime);
-            var delivery = new DeliveryTail();
+            var delivery = !child && _options.ListenUri is not null
+                ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
+                    _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
+                : new DeliveryTail();
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType => EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 

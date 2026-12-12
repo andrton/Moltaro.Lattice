@@ -42,7 +42,7 @@ namespace Moltaro.Lattice.Engine.Children;
 // (docs/decisions/memory-and-access.md).
 //
 // The lock of the writes is the database's; every member here that takes it holds it for work in memory
-// only and takes no other lock inside it.
+// only and takes no other lock inside it. A reset always runs after the lock.
 internal sealed class Capture
 {
     private readonly Arena _arena;
@@ -85,13 +85,12 @@ internal sealed class Capture
     // The schema in its compiled form (Replication.Load.SchemaTransfer).
     public byte[] SavedSchema { get; }
 
-    // The tail of the transactions, which the senders of the children read without the lock and wait on
-    // (DeliveryTail.WaitForMoreAsync).
+    // Senders read under the lock of the writes and wait for more outside it.
     public DeliveryTail Tail { get; }
 
     // Registers the capture of a child, in one hold of the lock of the writes, and returns what it starts
     // from (see the class). Unavailable once the database faulted.
-    public CaptureStart Register()
+    public CaptureStart Register(Action reset)
     {
         lock (_writes)
         {
@@ -102,7 +101,7 @@ internal sealed class Capture
 
             var captureStart = _clock.Sequence;
 
-            return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart));
+            return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart, reset));
         }
     }
 
@@ -145,6 +144,11 @@ internal sealed class Capture
     {
         lock (_writes)
         {
+            if (cursor.Block is null)
+            {
+                throw new IOException("The capture lost its claim on delivery.");
+            }
+
             Tail.EndCapture(cursor);
 
             return _clock.Sequence;
@@ -155,10 +159,14 @@ internal sealed class Capture
     // .Acknowledge): false for a sequence no child can have applied.
     public bool Acknowledge(DeliveryCursor cursor, ulong applied)
     {
+        bool accepted;
         lock (_writes)
         {
-            return Tail.Acknowledge(cursor, applied);
+            accepted = Tail.Acknowledge(cursor, applied);
         }
+
+        Tail.ResetRevoked();
+        return accepted;
     }
 
     // The connection of the cursor has ended, whatever the step: nothing is held for it any more.

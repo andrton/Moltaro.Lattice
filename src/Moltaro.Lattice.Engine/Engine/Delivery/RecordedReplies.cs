@@ -10,10 +10,9 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // The order that matters. The success of a forwarded write is recorded in the hold of the lock of the
 // writes that publishes it, before its transaction is appended to the tail (Writes.WriteExecutor), and the
 // sender sends every reply recorded before it frames its next transaction, which it looks for only after
-// it has read that the transaction is there: the read of the end of a block of the tail has acquire
-// semantics and the append that published it release semantics (DeliveryBlock), so a reply recorded
-// before the append is seen by a sender that has seen the transaction. So a child never receives the
-// transaction of a write it forwarded before that write's reply. A refusal belongs to no transaction and is
+// it has read that the transaction is there. The same lock protects the append and the read of its
+// transaction header, so a sender that sees the transaction also sees the reply. A child always receives
+// the reply before the transaction of its write. A refusal belongs to no transaction and is
 // recorded outside the lock of the writes, before the write leaves the barrier of the close
 // (Writes.ForwardedOrigin.Refuse), or by the receiver for a request it refuses itself; its record wakes the
 // senders, since no publication will. So once the barrier of a closing master has drained, every reply of

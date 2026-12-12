@@ -7,7 +7,7 @@ public sealed class DeliveryLimitTests
 {
     private const long Ceiling = 33_554_432;
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(null, null)]
     [InlineData(4_194_304L, null)]
     [InlineData(5 * Ceiling - 1, null)]
@@ -25,7 +25,7 @@ public sealed class DeliveryLimitTests
 
     // With a 20-byte header the encoded lengths are 100, 40 and 30. A threshold of 70
     // includes the smaller two even when the publication of the largest comes last.
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(69, false)]
     [InlineData(70, true)]
     [InlineData(71, true)]
@@ -54,7 +54,7 @@ public sealed class DeliveryLimitTests
         }
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void Only_one_maximum_is_free_and_the_later_equal_maximum_survives_release()
     {
         var tail = Tail(100);
@@ -75,7 +75,7 @@ public sealed class DeliveryLimitTests
         Assert.False(tail.Acknowledge(child, 1));
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void Releasing_the_largest_recomputes_the_allowance_for_each_remaining_suffix()
     {
         var tail = Tail(80);
@@ -101,7 +101,7 @@ public sealed class DeliveryLimitTests
         tail.Unsubscribe(loading);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void Two_oversized_transactions_revoke_every_tied_laggard_but_leave_the_later_capture()
     {
         var tail = Tail(40);
@@ -122,7 +122,7 @@ public sealed class DeliveryLimitTests
         Assert.Equal(0, tail.PendingBytes);
     }
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(200)]
     [InlineData(50)]
     public void The_next_largest_still_counts_as_free_after_the_first_maximum_is_acknowledged(int firstLength)

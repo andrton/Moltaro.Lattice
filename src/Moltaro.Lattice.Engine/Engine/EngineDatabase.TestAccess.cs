@@ -55,7 +55,7 @@ internal sealed partial class EngineDatabase
         }
 
         return new HeldMemory(_budget.Charged, _budget.Peak, _budget.Headroom, parts.Arena.GrantedSegments, parts.Arena.SegmentSize,
-            held, parts.Delivery.CapacityBytes);
+            held, parts.Delivery.CapacityBytes, parts.Delivery.MetadataCapacityBytes);
     });
 
     internal void ResetBudgetPeak() => _budget.ResetPeak();

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 public sealed class DeliveryWriteTests
 {
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task The_reply_decides_whether_a_forwarded_write_is_known_to_have_committed_at_eviction(bool replied)
@@ -73,7 +73,7 @@ public sealed class DeliveryWriteTests
         }
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task The_next_publication_in_the_same_group_sees_no_history_for_the_evicted_child()
     {
         const int small = DeliveryStreamTests.Small;
@@ -123,7 +123,7 @@ public sealed class DeliveryWriteTests
         }
     }
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]

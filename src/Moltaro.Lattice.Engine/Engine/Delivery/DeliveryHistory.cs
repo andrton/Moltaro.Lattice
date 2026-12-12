@@ -1,0 +1,88 @@
+using Moltaro.Lattice.Storage.Budgeting;
+
+namespace Moltaro.Lattice.Engine.Delivery;
+
+// The pending suffix of the shared history. Publication order makes the sequence
+// implicit in the FIFO. The first entry belongs to the next sequence needed by
+// the slowest child. All access is under the lock of the writes. Dropping this
+// object on the last removal releases both the FIFO and the maxima.
+internal sealed class DeliveryHistory
+{
+    private readonly DeliveryMaxima _maxima = new();
+    private DeliveryPage? _first;
+    private DeliveryPage? _last;
+    private int _pages;
+    private int _start;
+    private int _end;
+
+    public long PendingBytes { get; private set; }
+
+    public ulong FirstSequence { get; private set; }
+
+    public long Oldest => _first!.Entries[_start].Timestamp;
+
+    public long BeyondLargest => PendingBytes - _maxima.Largest;
+
+    public long CapacityBytes =>
+        _pages * MemoryBudget.ArrayBytes<(long, long)>(DeliveryPage.Size) + _maxima.CapacityBytes;
+
+    public IEnumerable<Array> Arrays()
+    {
+        for (var page = _first; page is not null; page = page.Next)
+        {
+            yield return page.Entries;
+        }
+
+        if (_maxima.Backing.Length != 0)
+        {
+            yield return _maxima.Backing;
+        }
+    }
+
+    // Before publication, make room without changing the pending suffix.
+    public void Reserve(long length)
+    {
+        _maxima.Reserve(length);
+        if (_last is null)
+        {
+            _first = _last = new DeliveryPage();
+            _pages = 1;
+        }
+        else if (PendingBytes > 0 && _end == DeliveryPage.Size)
+        {
+            _last.Next = new DeliveryPage();
+            _last = _last.Next;
+            _pages++;
+            _end = 0;
+        }
+    }
+
+    public void Append(ulong sequence, long length, long timestamp)
+    {
+        if (PendingBytes == 0)
+        {
+            FirstSequence = sequence;
+            _start = 0;
+            _end = 0;
+        }
+
+        _last!.Entries[_end++] = (length, timestamp);
+        PendingBytes += length;
+        _maxima.Append(length, sequence);
+    }
+
+    public long RemoveFirst()
+    {
+        var length = _first!.Entries[_start++].Length;
+        _maxima.Remove(FirstSequence++);
+        PendingBytes -= length;
+        if (_start == DeliveryPage.Size && _first.Next is not null)
+        {
+            _first = _first.Next;
+            _start = 0;
+            _pages--;
+        }
+
+        return length;
+    }
+}

@@ -8,7 +8,7 @@ public sealed class DeliveryDeadlineTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(-1, true)]
     [InlineData(0, false)]
     [InlineData(1, false)]
@@ -28,7 +28,7 @@ public sealed class DeliveryDeadlineTests
         tail.Unsubscribe(cursor);
     }
 
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     public void A_timer_alone_expires_the_oldest_claim_and_preserves_a_later_capture(int offset)
@@ -64,7 +64,7 @@ public sealed class DeliveryDeadlineTests
         tail.Unsubscribe(later);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void A_queued_expiry_for_an_acknowledged_change_cannot_end_the_next_change_early()
     {
         var time = new ControlledTime();
@@ -95,7 +95,7 @@ public sealed class DeliveryDeadlineTests
         Assert.Equal(0, tail.PendingBytes);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void An_applied_moves_expiry_to_the_next_publication_time_without_restarting_its_age()
     {
         var time = new ControlledTime();

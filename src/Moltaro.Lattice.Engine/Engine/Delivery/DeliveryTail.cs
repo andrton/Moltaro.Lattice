@@ -1,44 +1,43 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// The committed transactions a master holds for its children (docs/design/milestone-1-engine-contract.md,
-// "Replication transport and initial loading"): one shared tail, appended to in the order of the sequences,
-// with one cursor for each child, from the registration of its capture until its connection ends. "The
-// tail of the children" there says how its blocks are filled, appended to and released.
+// One ordered history for all captures and streams. A cursor claims the suffix
+// after its last Applied. The longest suffix has the largest sum less its largest
+// transaction, and the oldest deadline. As long as that suffix exceeds either
+// limit, remove every cursor tied there and trim to the next oldest position.
 //
-// Who calls what. Every member but Wake and WaitForMoreAsync is called under the lock of the writes,
-// which protects the state of the tail; the senders of the children read the blocks without it
-// (DeliveryReader), and wait for more outside every lock (WaitForMoreAsync), woken by the publishing thread
-// after it has released the lock (Wake).
-//
-// What it guarantees. The tail has the order of the positions, and a capture registered in a hold of the
-// lock of the writes (Subscribe) has every transaction after its start in the tail, none before. Nothing of
-// a transaction is visible until Commit. A block is let go of only once no sender reads it or will, and it
-// is emptied then, so that it keeps no later block reachable. A write allocates nothing for the tail while
-// the spare block is there to be refilled, and with no cursor registered nothing is encoded or retained.
-// The tail has no bound yet and is managed memory outside the budget of the instance: a write of the master
-// is never refused or delayed because of a child.
-internal sealed class DeliveryTail : IBufferWriter<byte>
+// Writes protects the data, the cursor of each sender and the history timer.
+// Copying into a frame holds Writes, sending that frame does not. Removal drops
+// the block reference immediately. Wake and ResetRevoked run after the lock.
+// With no cursors there are no blocks, metadata arrays or live timers.
+// See docs/design/milestone-1-engine-contract.md, "The tail of the children".
+internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) : IBufferWriter<byte>
 {
-    public DeliveryTail()
+    public const long DefaultCeiling = 32L * 1024 * 1024;
+
+    public DeliveryTail() : this(DefaultCeiling, TimeSpan.FromSeconds(30), new Lock(), TimeProvider.System)
     {
     }
 
-    public DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) =>
-        throw new NotSupportedException();
+    public long ByteLimit { get; } = byteLimit;
 
-    // The maximum pending transaction bytes beyond one largest transaction per child.
-    public long ByteLimit => throw new NotSupportedException();
+    public TimeSpan PeerTimeout { get; } = timeout;
 
-    // Under the writes lock, count the arrays of lengths, publication times and candidate
-    // maxima separately from the blocks. Tests size the same arrays independently.
-    public long MetadataCapacityBytes => throw new NotSupportedException();
+    public Lock Writes { get; } = writes;
 
-    public IEnumerable<Array> MetadataArrays() => throw new NotSupportedException();
+    public TimeProvider Time { get; } = time;
+
+    private DeliveryHistory? _history;
+    private ITimer? _expiry;
+    private ulong? _scheduled;
+    private DeliveryCursor? _resets;
+
+    public long MetadataCapacityBytes => _history?.CapacityBytes ?? 0;
+
+    public IEnumerable<Array> MetadataArrays() => _history?.Arrays() ?? [];
 
     // The bytes of a block: above the 85,000 bytes from which an array is in the large object heap, and
     // more than the largest span a transaction asks for at once, the payload of one block of the arena
@@ -64,17 +63,9 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
     // A released block, emptied, that the next block taken refills.
     private DeliveryBlock? _spare;
 
-    // Where the first transaction not released yet begins: a block of the tail and a place in it.
-    private DeliveryBlock? _released;
-
+    // The released prefix of the first block.
     private int _releasedAt;
 
-    // The sequence of the last transaction appended.
-    private ulong _lastSequence;
-
-    private long _appendedBytes;
-
-    private long _releasedBytes;
     private long _capacityBytes;
 
     private int _captures;
@@ -105,7 +96,7 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
     public int ActiveCaptures => _captures;
 
     // The bytes of the transactions appended and not released (EngineCounters.PendingDeliveryBytes).
-    public long PendingBytes => _appendedBytes - _releasedBytes;
+    public long PendingBytes => _history?.PendingBytes ?? 0;
 
     // The physical capacity of the tail: the arrays of the blocks it holds, the spare included. It is
     // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md,
@@ -130,6 +121,18 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
 
         _sequence = sequence;
         _length = TransactionFormat.HeaderSize + effectsLength;
+        _history!.Reserve(_length);
+        if (_expiry is null)
+        {
+            // Reserve the shared timer before publication. A request's execution
+            // context must not live as long as the subscription.
+            using (ExecutionContext.SuppressFlow())
+            {
+                _expiry = Time.CreateTimer(static state => ((DeliveryTail)state!).Expire(), this,
+                    Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
         _writing = current;
         _writingAt = current.Used;
         _taken = null;
@@ -154,67 +157,41 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
 
     public void Advance(int count) => _writingAt += count;
 
-    // Appends the transaction begun, in the hold that published it.
+    // Each publication is accounted for before the next write of its group can start.
     public void Commit()
     {
-        var current = _current!;
-
-        if (_taken is null)
+        _writing!.Used = _writingAt;
+        if (_taken is not null)
         {
-            current.Publish(_writingAt);
-        }
-        else
-        {
-            // The blocks taken are not reachable yet: their ends and links were stored before the link
-            // from the current block, which a sender follows only after it has read the current block's
-            // end.
-            _writing!.Publish(_writingAt);
-
-            if (_currentEnd > current.Used)
-            {
-                current.Publish(_currentEnd);
-            }
-
-            current.Link(_taken);
+            _current!.Used = _currentEnd;
+            _current.Next = _taken;
             _current = _writing;
+            _taken = null;
+            ReleaseConsumedBlocks();
         }
 
-        _appendedBytes += _length;
-        _lastSequence = _sequence;
-
-        // The block the transaction ends in (see DeliveryBlock), for a release by whole blocks.
-        _writing!.EndSequence = _sequence;
-        _writing.EndOffset = _writingAt;
-        _writing.EndAppended = _appendedBytes;
         _writing = null;
-
-        // The blocks taken are linked from the current block now: the tail keeps them through its list
-        // alone, so that one let go of is not kept reachable from here.
-        _taken = null;
+        var now = Time.GetTimestamp();
+        _history!.Append(_sequence, _length, now);
+        Enforce(now);
     }
 
-    // Registers the cursor of a child whose capture starts at the published position given: every
-    // transaction published from this hold on is appended for it, from where the current block ends.
-    public DeliveryCursor Subscribe(ulong startPosition)
+    public DeliveryCursor Subscribe(ulong startPosition, Action? reset = null)
     {
         if (_current is null)
         {
             _current = Take();
             _first = _current;
-            _released = _current;
             _releasedAt = 0;
+            _history = new DeliveryHistory();
         }
 
-        var cursor = new DeliveryCursor(_current, _current.Used, startPosition);
-
+        var cursor = new DeliveryCursor(_current, _current.Used, startPosition, reset);
         _cursors.Add(cursor);
         _captures++;
-
         return cursor;
     }
 
-    // The capture of the cursor has copied its last root; it holds the tail from its start until its
-    // child acknowledges.
     public void EndCapture(DeliveryCursor cursor)
     {
         if (cursor.Capturing)
@@ -224,63 +201,159 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         }
     }
 
-    // The child of the cursor has applied the stream up to the sequence: what no child needs any more is
-    // released. False for a sequence before what it acknowledged already or after what it was sent, which
-    // no child can have applied; nothing changes then.
     public bool Acknowledge(DeliveryCursor cursor, ulong applied)
     {
-        if (applied < cursor.Acknowledged || applied > cursor.Sent)
+        // A timer callback may have been queued but not run. An Applied arriving
+        // at the deadline cannot reclaim a position whose claim already expired.
+        var now = Time.GetTimestamp();
+        Enforce(now);
+        if (cursor.Block is null || applied < cursor.Acknowledged || applied > cursor.Sent)
         {
             return false;
         }
 
-        cursor.Acknowledged = applied;
-        Release();
+        if (cursor.Acknowledged != applied)
+        {
+            cursor.Acknowledged = applied;
+            Release();
+            Schedule(now);
+        }
 
         return true;
     }
 
-    // The connection of the cursor has ended, its sender with it: its capture, if it was copying, ends,
-    // and the tail is no longer held for it.
     public void Unsubscribe(DeliveryCursor cursor)
     {
-        EndCapture(cursor);
-
         if (_cursors.Remove(cursor))
         {
+            EndCapture(cursor);
+            cursor.Block = null;
             Release();
+            Schedule(Time.GetTimestamp());
         }
     }
 
-    // Outside every lock, after a hold that appended: the senders that wait look again.
-    public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
-
-    // Outside every lock: completes once bytes are there to read after the place given, in the block or
-    // in a block after it, or a reply of the sender's connection waits (RecordedReplies, whose refusals
-    // wake the senders as an append does). The token ends the wait, with OperationCanceledException; the
-    // close of the master is in it.
-    public async ValueTask WaitForMoreAsync(DeliveryBlock block, int offset, RecordedReplies replies, CancellationToken cancellationToken)
+    // Any thread outside the lock. A refusal can race a publication, so only one
+    // of them takes the detached list. No socket or cancellation runs under Writes.
+    public void ResetRevoked()
     {
-        while (true)
+        if (Volatile.Read(ref _resets) is null)
         {
-            // The signal is taken before the block and the replies are read: an append or a reply after
-            // the read completes this signal, one before it is seen.
-            var signal = Volatile.Read(ref _signal);
+            return;
+        }
 
+        DeliveryCursor? resets;
+        lock (Writes)
+        {
+            resets = _resets;
+            _resets = null;
+        }
+
+        while (resets is { } cursor)
+        {
+            resets = cursor.NextReset;
+            cursor.NextReset = null;
+            cursor.Reset!();
+        }
+    }
+
+    public void Wake()
+    {
+        Interlocked.Exchange(ref _signal, null)?.TrySetResult();
+        ResetRevoked();
+    }
+
+    // Register the signal before looking for work. A concurrent reply either
+    // completes it or is already visible. The asynchronous wait holds no block.
+    public Task WaitForMoreAsync(DeliveryReader reader, RecordedReplies replies, CancellationToken cancellationToken)
+    {
+        Task waiting;
+        lock (Writes)
+        {
+            var signal = Volatile.Read(ref _signal);
             if (signal is null)
             {
-                var made = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                signal = Interlocked.CompareExchange(ref _signal, made, null) ?? made;
+                signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Interlocked.Exchange(ref _signal, signal);
             }
 
-            if (offset < block.Used || block.Next is not null || replies.HasReplies)
+            if (reader.HasBytes() || replies.HasReplies)
             {
-                return;
+                return Task.CompletedTask;
             }
 
-            await signal.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            waiting = signal.Task;
         }
+
+        return waiting.WaitAsync(cancellationToken);
+    }
+
+    private void Enforce(long now)
+    {
+        while (_history is { PendingBytes: > 0 } pending &&
+            (pending.BeyondLargest > ByteLimit || Time.GetElapsedTime(pending.Oldest, now) >= PeerTimeout))
+        {
+            for (var index = _cursors.Count - 1; index >= 0; index--)
+            {
+                var cursor = _cursors[index];
+                if (cursor.Acknowledged < pending.FirstSequence)
+                {
+                    _cursors.RemoveAt(index);
+                    EndCapture(cursor);
+                    cursor.Block = null;
+                    if (cursor.Reset is not null)
+                    {
+                        cursor.NextReset = _resets;
+                        _resets = cursor;
+                    }
+                }
+            }
+
+            Release();
+        }
+
+        Schedule(now);
+    }
+
+    // Only the oldest publication determines when to wake.
+    private void Schedule(long now)
+    {
+        if (_history is not { PendingBytes: > 0 } pending)
+        {
+            if (_scheduled is not null)
+            {
+                _expiry!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _scheduled = null;
+            }
+
+            return;
+        }
+
+        if (_scheduled == pending.FirstSequence)
+        {
+            return;
+        }
+
+        _scheduled = pending.FirstSequence;
+        var remaining = PeerTimeout - Time.GetElapsedTime(pending.Oldest, now);
+        if (remaining < TimeSpan.Zero)
+        {
+            remaining = TimeSpan.Zero;
+        }
+
+        _expiry!.Change(remaining, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Expire()
+    {
+        lock (Writes)
+        {
+            // A stale or early notification must recheck the current oldest entry.
+            _scheduled = null;
+            Enforce(Time.GetTimestamp());
+        }
+
+        ResetRevoked();
     }
 
     // The transaction continues in a block taken for it (docs/design/milestone-1-engine-contract.md, "The tail
@@ -296,8 +369,8 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         }
         else
         {
-            _writing!.Publish(_writingAt);
-            _writing.Link(next);
+            _writing!.Used = _writingAt;
+            _writing.Next = next;
         }
 
         _writing = next;
@@ -318,74 +391,64 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
         return block;
     }
 
-    // Releases every transaction up to the lowest position acknowledged and lets go of every block it empties
-    // that no sender reads (docs/design/milestone-1-engine-contract.md, "The tail of the children"), or of
-    // everything when no cursor is registered.
+    // Acknowledgements release an entire prefix. The FIFO supplies its exact
+    // lengths, so removing transactions never decodes their headers again.
     private void Release()
     {
-        if (_current is null)
-        {
-            return;
-        }
-
         if (_cursors.Count == 0)
         {
-            // No sender is left: every connection with a cursor ended before its cursor went. With no
-            // child and no capture the master retains nothing, its blocks included; the next cursor takes
-            // a block anew (Subscribe). Each block let go of is emptied, as one let go of below is, so
-            // that a block something else still holds keeps no later one reachable.
-            for (var block = _first; block is not null;)
-            {
-                var next = block.Next;
-
-                block.Reset();
-                block = next;
-            }
-
-            _releasedBytes = _appendedBytes;
+            _expiry?.Dispose();
+            _expiry = null;
+            _scheduled = null;
+            _history = null;
             _first = null;
             _current = null;
-            _released = null;
             _spare = null;
             _taken = null;
             _writing = null;
             Volatile.Write(ref _capacityBytes, 0);
-
             return;
         }
 
         var lowest = ulong.MaxValue;
-
         foreach (var cursor in _cursors)
         {
             lowest = Math.Min(lowest, cursor.Acknowledged);
         }
 
-        if (lowest >= _lastSequence)
+        var pending = _history!;
+        while (pending.PendingBytes > 0 && pending.FirstSequence <= lowest)
         {
-            // Every child has applied everything: nothing to read.
-            _released = _current;
-            _releasedAt = _current.Used;
-            _releasedBytes = _appendedBytes;
-        }
-        else
-        {
-            AdvanceReleasedByBlocks(lowest);
-
-            while (TryUnreleased(out var sequence, out var length) && sequence <= lowest)
+            var left = pending.RemoveFirst();
+            while (left > 0)
             {
-                _releasedBytes += length;
-                AdvanceReleased(length);
+                var count = (int)Math.Min(left, _first!.Used - _releasedAt);
+                _releasedAt += count;
+                left -= count;
+                ReleaseConsumedBlocks();
             }
         }
+    }
 
-        while (!ReferenceEquals(_first, _released) && !HoldsASender(_first!))
+    // Every remaining cursor has already sent the whole released prefix. A
+    // cursor standing at the very end must advance when the next block appears,
+    // even if its sender is currently suspended with a full frame buffer.
+    private void ReleaseConsumedBlocks()
+    {
+        while (_releasedAt == _first!.Used && _first.Next is { } next)
         {
-            var passed = _first!;
+            var passed = _first;
+            foreach (var cursor in _cursors)
+            {
+                if (ReferenceEquals(cursor.Block, passed))
+                {
+                    cursor.Block = next;
+                    cursor.Offset = 0;
+                }
+            }
 
-            _first = passed.Next;
-
-            // No sender reads it, none can reach it again, and emptied it links no later block.
+            _first = next;
+            _releasedAt = 0;
             passed.Reset();
             if (_spare is null)
             {
@@ -396,98 +459,5 @@ internal sealed class DeliveryTail : IBufferWriter<byte>
                 Volatile.Write(ref _capacityBytes, _capacityBytes - BlockArrayBytes);
             }
         }
-    }
-
-    // Moves the start of what is not released, block by block, to the end of the last transaction that
-    // every child has applied and that ends in a block before the one that holds the lowest position, so
-    // that only the headers inside that block are read (Release): a block in which a transaction ends
-    // records the last of them at Commit, and the transactions of a block are in the order of their
-    // sequences. A block in which none ends lies inside one transaction, and the search goes on past it.
-    private void AdvanceReleasedByBlocks(ulong lowest)
-    {
-        var block = _released!;
-
-        while (true)
-        {
-            if (block.EndSequence > lowest)
-            {
-                return;
-            }
-
-            if (block.EndSequence != 0 && block.EndAppended > _releasedBytes)
-            {
-                _released = block;
-                _releasedAt = block.EndOffset;
-                _releasedBytes = block.EndAppended;
-            }
-
-            if (ReferenceEquals(block, _current))
-            {
-                return;
-            }
-
-            block = block.Next!;
-        }
-    }
-
-    // The sequence and the length of the first transaction not released, from its header, which is in one block
-    // (docs/design/milestone-1-engine-contract.md, "The tail of the children"); false when every transaction
-    // appended is released.
-    private bool TryUnreleased(out ulong sequence, out long length)
-    {
-        if (_releasedAt == _released!.Used)
-        {
-            // The end of a block that is not the current one is final.
-            if (ReferenceEquals(_released, _current))
-            {
-                sequence = 0;
-                length = 0;
-
-                return false;
-            }
-
-            _released = _released.Next!;
-            _releasedAt = 0;
-        }
-
-        var header = _released.Bytes.AsSpan(_releasedAt, TransactionFormat.HeaderSize);
-
-        sequence = BinaryPrimitives.ReadUInt64LittleEndian(header);
-        length = TransactionFormat.HeaderSize + (long)BinaryPrimitives.ReadUInt64LittleEndian(header[sizeof(ulong)..]);
-
-        return true;
-    }
-
-    // Moves the start of what is not released past the bytes given, from block to block.
-    private void AdvanceReleased(long length)
-    {
-        while (true)
-        {
-            var count = (int)Math.Min(length, _released!.Used - _releasedAt);
-
-            _releasedAt += count;
-            length -= count;
-
-            if (length == 0)
-            {
-                return;
-            }
-
-            _released = _released.Next!;
-            _releasedAt = 0;
-        }
-    }
-
-    private bool HoldsASender(DeliveryBlock block)
-    {
-        foreach (var cursor in _cursors)
-        {
-            if (ReferenceEquals(cursor.Block, block))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

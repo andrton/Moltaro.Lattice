@@ -10,7 +10,7 @@ public sealed class DeliveryStreamTests
     // layout version, then the payload of the Piece without its arena header, and the ASCII name.
     internal const int Small = 20 + 1 + 8 + 4 + 8 + 4 + 4 + (PieceSchema.FixedSize - 32) + 8;
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public async Task Continuous_writes_stop_accumulating_for_a_peer_that_sends_no_applied()
     {
         await using var master = await DeliveryMaster.OpenAsync(limit: 3 * Small);

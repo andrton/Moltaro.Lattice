@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class DeliveryStorageTests
 {
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void Short_final_UTF8_input_can_span_blocks_and_completed_history_stays_within_the_physical_bound()
     {
         var tail = new DeliveryTail();
@@ -40,7 +40,7 @@ public sealed class DeliveryStorageTests
         Check(tail);
     }
 
-    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    [Fact]
     public void Tiny_changes_grow_and_release_metadata_and_an_evicted_reader_keeps_no_history()
     {
         var tail = new DeliveryTail(16_384, TimeSpan.FromSeconds(30), new Lock(), new ControlledTime());

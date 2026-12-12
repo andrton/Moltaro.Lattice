@@ -25,8 +25,8 @@ namespace Moltaro.Lattice.Engine.Children;
 // closes in order sends one frame Closed after the replies and the tail it owes, and Closed is true when it
 // is sent: every request of the connection not answered before it was not executed and will not be. The end
 // of the connection leaves nothing waiting on the side of the master, and its port is free once the close
-// has completed. A send to a child that does not read has no deadline yet (exception X6), so such a child
-// holds the tail.
+// has completed. An expired or oversized history claim is revoked under the lock of the writes,
+// then the connection is reset outside it.
 internal sealed class ChildConnection
 {
     private readonly FrameConnection _connection;
@@ -74,9 +74,12 @@ internal sealed class ChildConnection
 
     private RequestReceiver? _requests;
 
-    // Ends the connection at once, by a reset: for the close of the master, for a connection that did not
-    // end within the time the listener gives it; RunAsync then ends.
-    public void Reset() => _connection.Reset();
+    // A revoked claim or an expired deadline ends the connection by reset.
+    public void Reset()
+    {
+        _connection.Reset();
+        _finishing.Cancel();
+    }
 
     // Releases the buffers of the connection, once its loops are done with them.
     public void ReleaseBacking() => _connection.ReleaseBacking();
@@ -127,7 +130,7 @@ internal sealed class ChildConnection
                 return;
             }
 
-            var start = _capture.Register();
+            var start = _capture.Register(Reset);
             // The receiver can fail to reserve its scratch. From registration onwards
             // every exit must return the cursor, including that refusal.
             cursor = start.Cursor;
@@ -265,14 +268,17 @@ internal sealed class ChildConnection
             // write that appended in between would be missed.
             var finishing = _finishing.IsCancellationRequested;
 
-            if (reader.HasBytes())
+            (ulong Sequence, long Length)? transaction;
+            lock (_capture.Tail.Writes)
+            {
+                transaction = reader.HasBytes() ? reader.Transaction() : null;
+            }
+
+            if (transaction is { } next)
             {
                 // The replies before the transaction (Delivery.RecordedReplies, "The order that matters").
                 await AddRepliesAsync(cancellationToken).ConfigureAwait(false);
-
-                var (sequence, length) = reader.Transaction();
-
-                await AddTransactionAsync(reader, cursor, sequence, length, cancellationToken).ConfigureAwait(false);
+                await AddTransactionAsync(reader, cursor, next.Sequence, next.Length, cancellationToken).ConfigureAwait(false);
 
                 continue;
             }
@@ -287,7 +293,16 @@ internal sealed class ChildConnection
             if (finishing)
             {
                 await MakeRoomAsync(0, cancellationToken).ConfigureAwait(false);
-                AddClosed();
+                lock (_capture.Tail.Writes)
+                {
+                    if (cursor.Block is null)
+                    {
+                        throw new IOException("The child lost its claim on delivery.");
+                    }
+
+                    AddClosed();
+                }
+
                 await FlushAsync(cancellationToken).ConfigureAwait(false);
                 _connection.EndSending();
 
@@ -306,35 +321,14 @@ internal sealed class ChildConnection
         _connection.Add(FrameKindEnum.Closed, 0, ReadOnlySpan<byte>.Empty);
     }
 
-    // Cuts the transaction of the sequence into Transaction frames, its last one marked, each within one
-    // block of the tail, and sends what waits before a frame that would not fit beside it. A transaction is
-    // appended whole, but the link to a block it continues in is stored after the end of the block before,
-    // so the rest may be a wait away. The cursor counts the transaction as sent when its last frame is added, before
-    // that frame is sent: the child may apply and acknowledge it as soon as it is sent, which can be before
-    // this task goes on, and an Applied of a transaction whose last frame was not added is refused
-    // (Delivery.DeliveryTail.Acknowledge).
+    // The entire transaction is visible. Copy one frame per hold so no span
+    // survives a wait for a send, a reply, or another publication.
     private async ValueTask AddTransactionAsync(DeliveryReader reader, DeliveryCursor cursor, ulong sequence, long length, CancellationToken cancellationToken)
     {
         var remaining = length;
 
         while (remaining > 0)
         {
-            if (!reader.HasBytes())
-            {
-                // A reply that waits is taken here: the wait below returns at once while one does.
-                if (_replies.HasReplies)
-                {
-                    await AddRepliesAsync(cancellationToken).ConfigureAwait(false);
-
-                    continue;
-                }
-
-                // The rest of a transaction appended whole: only the end of the connection ends this wait.
-                await WaitForMoreAsync(reader, cancellationToken, cancellationToken).ConfigureAwait(false);
-
-                continue;
-            }
-
             // A reply has priority between the frames of a transaction (milestone contract, "Replication
             // transport and initial loading"): one recorded now answers a later transaction or none, so
             // it still comes before the transaction of its write.
@@ -346,11 +340,18 @@ internal sealed class ChildConnection
             // Room for the largest frame the rest can give; the block may give less.
             await MakeRoomAsync((int)Math.Min(remaining, Protocol.MaxDataPayload), cancellationToken).ConfigureAwait(false);
 
-            remaining -= AddFrame(reader, remaining);
-
-            if (remaining == 0)
+            lock (_capture.Tail.Writes)
             {
-                cursor.Sent = sequence;
+                if (!reader.HasBytes())
+                {
+                    throw new InvalidOperationException("The committed transaction ended before its announced length.");
+                }
+
+                remaining -= AddFrame(reader, remaining);
+                if (remaining == 0)
+                {
+                    cursor.Sent = sequence;
+                }
             }
         }
     }
@@ -452,7 +453,7 @@ internal sealed class ChildConnection
 
         try
         {
-            await _capture.Tail.WaitForMoreAsync(reader.Block, reader.Offset, _replies, waitEnds).ConfigureAwait(false);
+            await _capture.Tail.WaitForMoreAsync(reader, _replies, waitEnds).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
