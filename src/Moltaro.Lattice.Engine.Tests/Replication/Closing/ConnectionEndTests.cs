@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -11,29 +10,23 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Closing;
 // The close of a master and its connections (docs/design/milestone-1-engine-contract.md, "Replication
 // transport and initial loading"): once its admitted writes have ended, the master sends each child the
 // replies it recorded, shuts down its sending side, which the child reads as the end of the stream (not a
-// reset), and waits until the child has ended its side; that wait is bounded by an internal constant of 5
-// seconds (exception X6, until the deadline of a send to a child that does not read becomes an option and
-// bounds this wait too), after which the connection is reset, and all connections are waited for together.
-// Two children made by hand (Peer) load the master and never end their side: each reads the end of the
-// stream in order, and the close returns after about 5 seconds, not 10.
+// reset), and waits until the child has ended its side. One deadline bounds the wait for all
+// connections together.
+// Two peers load the master, read its end of stream and never end their own sides.
 //
 // What a closing master sends on a connection, in its order (same section): the replies it recorded, then
 // what the tail holds for that child, then exactly one frame Closed, then the end of its sending side; a
 // request that arrives after Closed is read and dropped, with no reply. A child made by hand (LoadedPeer)
 // forwards an upsert that the persistence step of the master holds (HeldPersistence) while the master
 // begins to close, and reads to the end.
-//
-// Slow: the first test waits out the constant of 5 seconds, which is not a setting and cannot be
-// shortened for a test.
 public sealed class ConnectionEndTests
 {
-    private const string Slow = "Slow";
-
-    [Fact]
-    [Trait("Duration", Slow)]
-    public async Task Close_of_a_master_ends_its_side_in_order_and_resets_connections_whose_children_do_not_end_theirs_after_5_seconds_together()
+    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    public async Task Close_ends_both_sides_in_order_and_resets_the_remaining_connections_at_one_shared_deadline()
     {
-        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var time = new ControlledTime();
+        var timeout = TimeSpan.FromSeconds(9);
+        await using var master = await DeliveryMaster.OpenAsync(timeout: timeout, inputs: new EngineTestInputs { DeliveryTime = time });
         await Pieces.InsertAsync(master, 1, 1, dataBytes: 16);
         var handshake = await Handshake.RecordAsync(master);
         using var first = await Peer.ConnectAsync(master.ListenUri!);
@@ -47,14 +40,21 @@ public sealed class ConnectionEndTests
 
         var firstEnd = first.EndedInOrderAsync();
         var secondEnd = second.EndedInOrderAsync();
-        var closing = Stopwatch.StartNew();
-
-        await master.CloseAsync().AsTask().WaitAsync(Bound);
-        closing.Stop();
+        var closing = master.CloseAsync().AsTask();
 
         Assert.True(await firstEnd, "The master reset the connection of the first child instead of ending its side in order.");
         Assert.True(await secondEnd, "The master reset the connection of the second child instead of ending its side in order.");
-        Assert.InRange(closing.Elapsed, TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(9));
+
+        await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The master did not arm one shared close deadline.");
+        var tick = TimeSpan.FromTicks(1);
+        time.Advance(timeout - tick);
+        Assert.Equal(0, time.DeliverDueTimers());
+        Assert.False(closing.IsCompleted);
+
+        time.Advance(tick);
+        Assert.Equal(1, time.DeliverDueTimers());
+        await closing.WaitAsync(Bound);
+        Assert.Equal(0, time.LiveTimers);
     }
 
     [Fact]

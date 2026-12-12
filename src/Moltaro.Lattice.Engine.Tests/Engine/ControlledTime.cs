@@ -34,7 +34,18 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
 
     public void Advance(TimeSpan elapsed) => Interlocked.Add(ref _timestamp, elapsed.Ticks);
 
-    public void DeliverDueTimers()
+    public int ArmedTimers
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _timers.Count(timer => timer.Armed);
+            }
+        }
+    }
+
+    public int DeliverDueTimers()
     {
         Expiry[] timers;
         lock (_gate)
@@ -42,10 +53,7 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
             timers = [.. _timers];
         }
 
-        foreach (var timer in timers)
-        {
-            timer.Deliver();
-        }
+        return timers.Count(timer => timer.Deliver());
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -65,19 +73,22 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
     {
         private long _dueAt;
 
-        public void Deliver()
+        public bool Armed => _dueAt != long.MaxValue;
+
+        public bool Deliver()
         {
             lock (owner._gate)
             {
                 if (!owner._timers.Contains(this) || Volatile.Read(ref owner._timestamp) < _dueAt)
                 {
-                    return;
+                    return false;
                 }
 
                 _dueAt = long.MaxValue;
             }
 
             callback(state);
+            return true;
         }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
