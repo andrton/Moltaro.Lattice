@@ -19,6 +19,49 @@ public sealed class CancellationTests
     internal const string PendingWithdrawal = "The child sender does not yet order admission, withdrawal and take together.";
 
     [Fact(Skip = PendingWithdrawal)]
+    public async Task Cancellation_before_registration_returns_the_charge_without_queuing_on_a_healthy_connection()
+    {
+        using var cancellation = new CancellationTokenSource();
+        ChildSender? sender = null;
+        var cancel = false;
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(link.Address),
+            new EngineTestInputs
+            {
+                DisableBackgroundMaintenance = true,
+                BeforeChildWriteAdmission = (queue, _) =>
+                {
+                    if (cancel)
+                    {
+                        sender = queue;
+                        cancellation.Cancel();
+                    }
+                },
+            });
+        var pieces = child.Set<PieceSchema.Piece>();
+        await link.HoldOnceAcknowledgedAsync();
+        var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
+        await link.HeldAsync();
+        var baseline = child.Budget.Charged;
+
+        cancel = true;
+        var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
+        cancel = false;
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
+        Assert.False(taken.IsCompleted);
+        Assert.Equal(baseline, child.Budget.Charged);
+        Assert.Equal(0, sender!.QueuedCount);
+
+        var fence = pieces.InsertAsync(PieceSchema.Of(3, name: 8)).AsTask();
+        link.Release();
+        await ApplicationWait.WithCaptureAsync(taken.WaitAsync(Bound), child);
+        await fence.WaitAsync(Bound);
+        Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
+    }
+
+    [Fact(Skip = PendingWithdrawal)]
     public async Task The_sender_skips_a_cancelled_write_even_while_its_notification_is_held()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -53,6 +96,46 @@ public sealed class CancellationTests
             held.Release();
             await cancelling.WaitAsync(Bound);
         }
+    }
+
+    [Fact(Skip = PendingWithdrawal)]
+    public async Task The_sender_observes_close_before_cancellation_when_both_notifications_are_held()
+    {
+        using var closed = new HeldEngineCallback();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(link.Address),
+            new EngineTestInputs { AfterCloseStatePublication = closed.Hold });
+        var pieces = child.Set<PieceSchema.Piece>();
+        await link.HoldOnceAcknowledgedAsync();
+        var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
+        await link.HeldAsync();
+        using var cancellation = new CancellationTokenSource();
+        var queued = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
+        using var notification = new HeldCancellation(cancellation.Token);
+        var cancelling = cancellation.CancelAsync();
+        await notification.ReachedAsync();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        try
+        {
+            await closed.ReachedAsync(closing);
+            Assert.False(queued.IsCompleted);
+            link.Release();
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => queued.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            Assert.False(closed.HasContinued);
+            Assert.False(cancelling.IsCompleted);
+        }
+        finally
+        {
+            closed.Release();
+            notification.Release();
+            await Task.WhenAll(closing, cancelling).WaitAsync(Bound);
+            await Record.ExceptionAsync(() => taken.WaitAsync(Bound));
+        }
+
+        Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
     }
 
     [Fact(Skip = PendingWithdrawal)]
