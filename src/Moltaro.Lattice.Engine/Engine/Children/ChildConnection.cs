@@ -71,7 +71,7 @@ internal sealed class ChildConnection
         _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
-        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend);
+        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
         _replies = new RecordedReplies(capture.Tail);
     }
 
@@ -322,7 +322,7 @@ internal sealed class ChildConnection
             {
                 await MakeRoomAsync(0, cancellationToken).ConfigureAwait(false);
                 AddClosed();
-                await _connection.SendAsync(CheckClosed, cancellationToken).ConfigureAwait(false);
+                await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
                 _connection.EndSending();
 
                 return;
@@ -340,7 +340,14 @@ internal sealed class ChildConnection
         _connection.Add(FrameKindEnum.Closed, 0, ReadOnlySpan<byte>.Empty);
     }
 
-    private void CheckClosed() => _capture.Tail.EnsureCanClose(_cursor!);
+    // A refusal before registration has no claim to check.
+    private void CheckDelivery()
+    {
+        if (_cursor is { } cursor)
+        {
+            _capture.Tail.EnsureCanSend(cursor);
+        }
+    }
 
     // The entire transaction is visible. Copy one frame per hold so no span
     // survives a wait for a send, a reply, or another publication.

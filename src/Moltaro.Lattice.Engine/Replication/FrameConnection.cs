@@ -31,7 +31,8 @@ namespace Moltaro.Lattice.Replication;
 // uses each side, and the two sides may be used by two tasks at once, as a master sends a child its
 // stream while it receives what the child has applied (Engine.Children.ChildConnection). Dispose and
 // Reset may come from another thread to end it, and the calls in progress then fail. No lock is held
-// across I/O. Only a master's send deadline uses a lock, for its timer state.
+// across I/O. Before each socket send a master checks its delivery claim (taking the writes lock
+// only for possible expiry), then the send and shutdown deadlines under the send timer's lock.
 //
 // The waits. The master bounds each pending send by SlowPeerTimeout. A child
 // relies on cancellation to end a blocked send (exception X6). A receive waits for
@@ -50,6 +51,8 @@ internal sealed class FrameConnection : IDisposable
     private readonly PeerDeadline? _sendDeadline;
 
     private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
+
+    private readonly Action? _checkDelivery;
 
     // Received bytes: the unread ones lie from _start to _end.
     private byte[] _received;
@@ -73,10 +76,11 @@ internal sealed class FrameConnection : IDisposable
     // handshake waits for the reply to a small frame, so the socket sends at once, without the delay
     // that holds back a small segment.
     public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline = null,
-        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend = null)
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend = null, Action? checkDelivery = null)
     {
         _sendDeadline = sendDeadline;
         _beforeMasterSend = beforeMasterSend;
+        _checkDelivery = checkDelivery;
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
@@ -146,10 +150,7 @@ internal sealed class FrameConnection : IDisposable
 
     // Sends every frame added since the last send. A failure of the socket passes through as the
     // socket reports it; the token ends the wait with OperationCanceledException.
-    public ValueTask SendAsync(CancellationToken cancellationToken) => SendAsync(null, cancellationToken);
-
-    // Only the final flush with Closed must also confirm ownership of history.
-    public async ValueTask SendAsync(Action? checkClosed, CancellationToken cancellationToken)
+    public async ValueTask SendAsync(CancellationToken cancellationToken)
     {
         var unsent = _outgoing.WrittenMemory;
 
@@ -165,7 +166,7 @@ internal sealed class FrameConnection : IDisposable
                 await beforeSend(unsent, cancellationToken).ConfigureAwait(false);
             }
 
-            checkClosed?.Invoke();
+            _checkDelivery?.Invoke();
             _sendDeadline?.Admit();
             var sent = await _socket.SendAsync(unsent, SocketFlags.None, cancellationToken).ConfigureAwait(false);
             if (sent == 0 && _sendDeadline is not null)

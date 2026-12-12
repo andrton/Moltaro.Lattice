@@ -35,6 +35,13 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     private DeliveryHistory? _history;
     private ITimer? _expiry;
     private ulong? _scheduled;
+
+    // Senders read these before any socket submission. The first publication
+    // sets the timestamp before making the pending flag visible. Advancing
+    // the head publishes a later timestamp only after revoked cursors lost
+    // their blocks. Reading an older stamp can only cause an extra recheck.
+    private long _oldest;
+    private volatile bool _pending;
     private DeliveryCursor? _resets;
 
     public long MetadataCapacityBytes => _history?.CapacityBytes ?? 0;
@@ -152,9 +159,23 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public void Advance(int count) => _writingAt += count;
 
+    // Publish the first deadline before the position becomes visible. A sender
+    // can otherwise miss it during index removal or retirement after publication.
+    public long PublicationTimestamp()
+    {
+        var now = Time.GetTimestamp();
+        if (!_pending)
+        {
+            Volatile.Write(ref _oldest, now);
+            _pending = true;
+        }
+
+        return now;
+    }
+
     // Standalone encoders publish at Commit. The master has already made its
     // position visible and gives us the timestamp of that earlier publication.
-    public void Commit() => Commit(Time.GetTimestamp());
+    public void Commit() => Commit(PublicationTimestamp());
 
     public void Commit(long publishedAt)
     {
@@ -182,6 +203,11 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // preserving earlier commits and the claims on them.
     public void DiscardUncommitted()
     {
+        if (PendingBytes == 0)
+        {
+            _pending = false;
+        }
+
         _writing = null;
         while (_taken is not null)
         {
@@ -236,19 +262,22 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return true;
     }
 
-    // A final send may have been suspended past the age of an unconfirmed
-    // change. An expired claim must end by reset even if its timer is late.
-    public void EnsureCanClose(DeliveryCursor cursor)
+    // Even bytes already copied into a frame need a live claim at the next
+    // socket call. Normally the sender can decide without contending with
+    // publication. Only a possibly expired head requires checking all claims.
+    public void EnsureCanSend(DeliveryCursor cursor)
     {
-        bool registered;
-        lock (Writes)
+        while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout)
         {
-            Enforce(Time.GetTimestamp());
-            registered = cursor.Block is not null;
+            lock (Writes)
+            {
+                Enforce(Time.GetTimestamp());
+            }
+
+            ResetRevoked();
         }
 
-        ResetRevoked();
-        if (!registered)
+        if (cursor.Block is null)
         {
             throw new IOException("The child lost its claim on delivery.");
         }
@@ -369,6 +398,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     {
         if (_history is not { PendingBytes: > 0 } pending)
         {
+            _pending = false;
             if (_scheduled is not null)
             {
                 _expiry!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -384,6 +414,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         }
 
         _scheduled = pending.FirstSequence;
+        Volatile.Write(ref _oldest, pending.Oldest);
         // Releasing a large prefix must not extend the next claim's lifetime.
         var remaining = PeerTimeout - Time.GetElapsedTime(pending.Oldest);
         if (remaining < TimeSpan.Zero)

@@ -10,9 +10,7 @@ public sealed class DelayedSendTests
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
-    private const string Pending = "The master does not yet recheck publication age before every socket submission.";
-
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task No_further_frame_is_admitted_when_history_expires_during_a_pending_send(bool loading)
