@@ -16,19 +16,33 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25C
+
+Architect's review at `be29f9f6`, 12 December 2026. Keep the two
+[receiver and comment tasks](#after-s25l). No new task.
+
+- **Refused.** Removing more forwarding state would lose a guarantee.
+  ChildSender needs both links for direct withdrawal and its shutdown flag
+  to refuse admission before the follower reports loss. ForwardedCall checks
+  the token at take when notification lags. The detachable reference keeps
+  a caller's other registrations from retaining the request. Forwarder waits
+  with just the reply task and update outcomes so a held continuation cannot
+  keep the request alive. The [S25C cases](epic-1/sprints/s25c.md#record)
+  keep the order of holding, cancelling and releasing each send visible.
+
 ## After S25L
 
 Architect's review at `f185b0c3`, 12 December 2026. Includes S25FR and
 the probes at `f377f89f`. The [S25 completion proposal](epic-1/README.md#completing-s25)
 puts the cancellation defect ahead of structural work.
 
-- **Taken ([S25LR](epic-1/sprints/s25lr.md)).** Share detached receiver setup
+- **Done in [S25LR](epic-1/sprints/s25lr.md#record) (`91472c40`).** Shared detached receiver setup
   across PartialCatchUpTests, ReceivedCollectionTests and ReceivedScratchFixture.
-  Keep ownership of the arena and failure injection visible in each scenario.
+  Each scenario retains ownership of its arena and its failure injection.
   S25C replaced ForwardedCall.State, Withdrawn and Ended with queue
   membership and lifecycle checks. No forwarding cleanup remains here.
-- **Taken (S25LR).** EngineTestInputs and FinalNativeCleanupTests should identify
-  the injected failure and actual array release. Use “publishing thread” in
+- **Done in S25LR (`91472c40`).** EngineTestInputs and FinalNativeCleanupTests identify
+  the injected failure and actual array release. “Publishing thread” now appears in
   RefusedWriteTests, RetiredNodeTests and AutomaticRelocationTests.
 - **Refused.** A common padded type for SequenceLine, LifecycleLine and
   IndexTableCounts would obscure different widths and ownership. Retain the
