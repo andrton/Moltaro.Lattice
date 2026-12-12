@@ -889,7 +889,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
                 CatchUp = catchUp;
                 _follower = follower;
-                _following = Task.Run(() => follower.FollowAsync(_closing.Token));
+                _following = InstanceWorker.Start(() => follower.FollowAsync(_closing.Token));
                 BecomeReady();
             }
         }
@@ -906,7 +906,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
         if (_testInputs?.DisableBackgroundMaintenance != true)
         {
-            _maintaining = Task.Run(() => MaintainAsync(_closing.Token));
+            _maintaining = InstanceWorker.Start(() => MaintainAsync(_closing.Token));
         }
     }
 

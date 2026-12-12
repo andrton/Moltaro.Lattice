@@ -245,6 +245,8 @@ public sealed class LatticeDatabaseOptions
 
     /// <summary>
     /// Checks that the options describe a supported instance.
+    /// When an address has an invalid form, the error names the option and the required form
+    /// without including the supplied address.
     /// </summary>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: a required value is missing, a
@@ -299,21 +301,13 @@ public sealed class LatticeDatabaseOptions
     // address has none of them.
     private static void CheckAddress(Uri address, string option, bool portMayBeChosen)
     {
-        if (!address.IsAbsoluteUri || !string.Equals(address.Scheme, AddressScheme, StringComparison.Ordinal))
+        var firstPort = portMayBeChosen ? 0 : 1;
+        if (!address.IsAbsoluteUri || !string.Equals(address.Scheme, AddressScheme, StringComparison.Ordinal)
+            || address.AbsolutePath is not ("" or "/") || address.Query.Length > 0
+            || address.Fragment.Length > 0 || address.UserInfo.Length > 0
+            || address.Host.Length == 0 || address.Port < firstPort)
         {
-            throw Invalid($"{option} {address} is not an address of the form {AddressScheme}://host:port.");
-        }
-
-        if (address.AbsolutePath is not ("" or "/") || address.Query.Length > 0 || address.Fragment.Length > 0 || address.UserInfo.Length > 0)
-        {
-            throw Invalid($"{option} {address} names more than a host and a port; an address has the form {AddressScheme}://host:port.");
-        }
-
-        if (address.Host.Length == 0 || address.Port < 0 || (address.Port == 0 && !portMayBeChosen))
-        {
-            throw Invalid(portMayBeChosen
-                ? $"{option} {address} names no host or no port; an address has the form {AddressScheme}://host:port, with port 0 for a port the system chooses."
-                : $"{option} {address} names no host or no port; a child is given the address its master reports, with the port it listens at.");
+            throw Invalid($"{option} must have the form {AddressScheme}://host:port with a port from {firstPort} to 65535.");
         }
     }
 

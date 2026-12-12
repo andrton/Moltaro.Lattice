@@ -231,7 +231,7 @@ public sealed class LatticeDatabaseOptionsTests
         "lattice:///",
     ];
 
-    [Theory(Skip = OpeningContextTests.Pending)]
+    [Theory]
     [MemberData(nameof(RejectedAddresses))]
     public void An_invalid_ListenUri_reports_the_required_form_without_disclosing_the_address(string text)
     {
@@ -240,7 +240,7 @@ public sealed class LatticeDatabaseOptionsTests
         AssertAddressError(error, text, nameof(options.ListenUri), "0");
     }
 
-    [Theory(Skip = OpeningContextTests.Pending)]
+    [Theory]
     [MemberData(nameof(RejectedAddresses))]
     [InlineData("lattice://urimarkerhost:0")]
     public void An_invalid_MasterUri_reports_the_required_form_without_disclosing_the_address(string text)
@@ -250,7 +250,7 @@ public sealed class LatticeDatabaseOptionsTests
         AssertAddressError(error, text, nameof(options.MasterUri), "1");
     }
 
-    [Fact(Skip = OpeningContextTests.Pending)]
+    [Fact]
     public void Creating_a_database_does_not_disclose_a_rejected_address()
     {
         const string Text = "lattice://urimarkeruser:urimarkerpassword@urimarkerhost:7400";

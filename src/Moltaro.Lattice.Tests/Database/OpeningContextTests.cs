@@ -7,12 +7,10 @@ namespace Moltaro.Lattice.Tests.Database;
 // the opening token are still alive. The caller must see it throughout the call, even on failure.
 public sealed class OpeningContextTests
 {
-    internal const string Pending = "The engine still retains the opening context and discloses rejected addresses.";
-
     [Theory]
-    [InlineData(false, false, Skip = Pending)]
+    [InlineData(false, false)]
     [InlineData(false, true)]
-    [InlineData(true, false, Skip = Pending)]
+    [InlineData(true, false)]
     [InlineData(true, true)]
     public async Task A_ready_master_releases_the_value_of_the_opening_request(bool listen, bool suppressFlow)
     {
@@ -26,7 +24,7 @@ public sealed class OpeningContextTests
     }
 
     [Theory]
-    [InlineData(false, Skip = Pending)]
+    [InlineData(false)]
     [InlineData(true)]
     public async Task Connected_nodes_release_both_requests_and_forward_writes_after_the_opening_tokens_are_cancelled(bool suppressFlow)
     {
