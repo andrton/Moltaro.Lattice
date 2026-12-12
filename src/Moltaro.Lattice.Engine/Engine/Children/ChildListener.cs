@@ -53,7 +53,10 @@ internal sealed class ChildListener
     // The connections that run, with their tasks; none is added once the listener stops.
     private readonly Dictionary<ChildConnection, Task> _connections = [];
 
-    private bool _stopping;
+    // Publish one origin to every sender before the first Finish. Senders can
+    // check it under their own deadline gate without taking the listener lock.
+    private long _graceStart;
+    private volatile bool _stopping;
 
     private Task _accepting = Task.CompletedTask;
 
@@ -119,7 +122,12 @@ internal sealed class ChildListener
 
         lock (_lock)
         {
-            _stopping = true;
+            if (!_stopping)
+            {
+                _graceStart = _capture.Tail.Time.GetTimestamp();
+                _stopping = true;
+            }
+
             running = [_accepting, .. _connections.Values];
             connections = [.. _connections.Keys];
         }
@@ -134,7 +142,7 @@ internal sealed class ChildListener
 
         if (connections.Length > 0)
         {
-            grace.Start();
+            grace.Start(_graceStart);
         }
 
         _closing.Cancel();
@@ -147,6 +155,9 @@ internal sealed class ChildListener
 
         await Task.WhenAll(running).ConfigureAwait(false);
     }
+
+    private bool GraceExpired(long now) =>
+        _stopping && _capture.Tail.Time.GetElapsedTime(_graceStart, now) >= _capture.Tail.PeerTimeout;
 
     // For the inspection of the tests (EngineDatabase.InspectHeld): the arrays each connection holds. It
     // takes the lock of the connections, which no thread holds while it takes the lock of the writes: a
@@ -216,7 +227,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, _testInputs);
+            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, GraceExpired, _testInputs);
         }
         catch (Exception)
         {

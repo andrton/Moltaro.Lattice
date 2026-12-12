@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Replication;
 // One reusable timer per owner. The lock protects only timing state. A notification
 // can race progress, disposal or a later send, so recheck the current interval
 // under the lock and reset outside it.
-internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action reset) : IDisposable
+internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action reset, Func<long, bool>? graceExpired = null) : IDisposable
 {
     private readonly Lock _gate = new();
     private ITimer? _timer;
@@ -22,28 +22,53 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
         }
     }
 
-    public void Start()
+    public void Start() => Start(time.GetTimestamp());
+
+    public void Start(long startedAt)
     {
         lock (_gate)
         {
             _timer ??= CreateTimer(time, static state => ((PeerDeadline)state!).Expire(), this);
-            _start = time.GetTimestamp();
+            _start = startedAt;
             _pending = true;
-            _timer.Change(interval, Timeout.InfiniteTimeSpan);
+            Arm();
         }
     }
 
-    // A delayed callback cannot make a late send count as progress.
-    public void Progress(bool more)
+    // Timer creation or registration itself can consume the interval.
+    private void Arm()
+    {
+        var left = interval - time.GetElapsedTime(_start);
+        _timer!.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+    }
+
+    // Check admission after any suspension and before handing bytes to the socket.
+    // The listener's grace period can predate even the first byte of this send.
+    public void Admit() => Check(progress: false, more: false);
+
+    public void Progress(bool more) => Check(progress: true, more);
+
+    private void Check(bool progress, bool more)
     {
         lock (_gate)
         {
             var now = time.GetTimestamp();
-            if (_pending && time.GetElapsedTime(_start, now) < interval)
+            if (_pending && time.GetElapsedTime(_start, now) < interval && graceExpired?.Invoke(now) != true)
             {
-                _pending = more;
-                _start = now;
-                _timer!.Change(more ? interval : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                if (progress)
+                {
+                    _pending = more;
+                    if (more)
+                    {
+                        _start = now;
+                        Arm();
+                    }
+                    else
+                    {
+                        _timer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    }
+                }
+
                 return;
             }
 

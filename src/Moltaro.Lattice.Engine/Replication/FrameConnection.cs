@@ -146,7 +146,10 @@ internal sealed class FrameConnection : IDisposable
 
     // Sends every frame added since the last send. A failure of the socket passes through as the
     // socket reports it; the token ends the wait with OperationCanceledException.
-    public async ValueTask SendAsync(CancellationToken cancellationToken)
+    public ValueTask SendAsync(CancellationToken cancellationToken) => SendAsync(null, cancellationToken);
+
+    // Only the final flush with Closed must also confirm ownership of history.
+    public async ValueTask SendAsync(Action? checkClosed, CancellationToken cancellationToken)
     {
         var unsent = _outgoing.WrittenMemory;
 
@@ -162,6 +165,8 @@ internal sealed class FrameConnection : IDisposable
                 await beforeSend(unsent, cancellationToken).ConfigureAwait(false);
             }
 
+            checkClosed?.Invoke();
+            _sendDeadline?.Admit();
             var sent = await _socket.SendAsync(unsent, SocketFlags.None, cancellationToken).ConfigureAwait(false);
             if (sent == 0 && _sendDeadline is not null)
             {

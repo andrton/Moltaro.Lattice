@@ -63,14 +63,14 @@ internal sealed class ChildConnection
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        EngineTestInputs? testInputs)
+        Func<long, bool> graceExpired, EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
         _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
-        var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset);
+        var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
         _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend);
         _replies = new RecordedReplies(capture.Tail);
     }
@@ -321,17 +321,8 @@ internal sealed class ChildConnection
             if (finishing)
             {
                 await MakeRoomAsync(0, cancellationToken).ConfigureAwait(false);
-                lock (_capture.Tail.Writes)
-                {
-                    if (cursor.Block is null)
-                    {
-                        throw new IOException("The child lost its claim on delivery.");
-                    }
-
-                    AddClosed();
-                }
-
-                await FlushAsync(cancellationToken).ConfigureAwait(false);
+                AddClosed();
+                await _connection.SendAsync(CheckClosed, cancellationToken).ConfigureAwait(false);
                 _connection.EndSending();
 
                 return;
@@ -348,6 +339,8 @@ internal sealed class ChildConnection
         _closed = true;
         _connection.Add(FrameKindEnum.Closed, 0, ReadOnlySpan<byte>.Empty);
     }
+
+    private void CheckClosed() => _capture.Tail.EnsureCanClose(_cursor!);
 
     // The entire transaction is visible. Copy one frame per hold so no span
     // survives a wait for a send, a reply, or another publication.

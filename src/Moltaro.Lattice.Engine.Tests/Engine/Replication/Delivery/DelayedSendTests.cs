@@ -8,11 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 // notification and observe what actually crossed the connection.
 public sealed class DelayedSendTests
 {
-    private const string Pending = "The master does not yet check elapsed time before sending after a delay.";
-
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Registering_the_first_send_timer_does_not_restart_the_interval()
     {
         ControlledTime? time = null;
@@ -38,7 +36,7 @@ public sealed class DelayedSendTests
         Assert.DoesNotContain(relay.FromMaster, frame => frame.Kind == FrameKindEnum.HelloReply);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_refusal_cannot_be_sent_after_the_send_or_shutdown_deadline(bool shuttingDown)
@@ -93,7 +91,7 @@ public sealed class DelayedSendTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_held_Closed_cannot_be_sent_after_the_first_deadline(bool earlierHistory)

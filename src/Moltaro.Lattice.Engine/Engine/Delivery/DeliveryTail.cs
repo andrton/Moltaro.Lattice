@@ -236,6 +236,24 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return true;
     }
 
+    // A final send may have been suspended past the age of an unconfirmed
+    // change. An expired claim must end by reset even if its timer is late.
+    public void EnsureCanClose(DeliveryCursor cursor)
+    {
+        bool registered;
+        lock (Writes)
+        {
+            Enforce(Time.GetTimestamp());
+            registered = cursor.Block is not null;
+        }
+
+        ResetRevoked();
+        if (!registered)
+        {
+            throw new IOException("The child lost its claim on delivery.");
+        }
+    }
+
     public void Unsubscribe(DeliveryCursor cursor)
     {
         if (_cursors.Remove(cursor))
