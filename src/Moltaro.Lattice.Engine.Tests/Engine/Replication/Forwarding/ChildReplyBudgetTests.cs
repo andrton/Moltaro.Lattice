@@ -1,0 +1,118 @@
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Memory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
+
+// A real reply reaches the child with no room to copy it. The relay passes it whole (null)
+// or cuts it after the first body byte, leaving room for zero pieces or just the first.
+// The transaction and Closed must stay behind the reply, even when both have already arrived.
+public sealed class ChildReplyBudgetTests
+{
+    [Theory]
+    [InlineData(null, "commit")]
+    [InlineData(0, "commit")]
+    [InlineData(1, "commit")]
+    [InlineData(null, "duplicate")]
+    [InlineData(1, "duplicate")]
+    [InlineData(1, "close child")]
+    public async Task A_child_with_a_full_budget_preserves_the_reply_ahead_of_the_transaction_and_Closed(int? acceptedPieces, string end)
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var source = master.Set<PieceSchema.Piece>();
+        var initial = await source.InsertAsync(PieceSchema.Of(1, 8));
+        var filled = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EngineDatabase? receiving = null;
+        var added = 0UL;
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+        {
+            if (frame.Kind != FrameKindEnum.WriteReply)
+            {
+                return [frame.WithStreamSequence(frame.StreamSequence + added)];
+            }
+
+            var room = acceptedPieces == 1 ? RuntimeLayout.ArrayBytes(typeof(byte), 1) : 0;
+            filled.SetResult(LeaveAbout(receiving!, room, out _));
+            if (acceptedPieces is null)
+            {
+                return [frame];
+            }
+
+            var frames = ForwardPayload.Frames(frame.Kind, frame.CorrelationId, frame.StreamSequence,
+                ForwardPayload.BodyOf([frame]), framePayload: sizeof(ulong) + 1);
+            added = (ulong)frames.Count - 1;
+            return frames;
+        });
+
+        var allocator = new CountingNativeAllocator();
+        var pressure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transaction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound, 4L * Segment),
+            new EngineTestInputs
+            {
+                Allocator = allocator,
+                DisableBackgroundMaintenance = true,
+                ChildRetryPause = ReplicationNodes.BeyondTheBound,
+                ObserveChildPressure = _ => pressure.TrySetResult(),
+                BeforeChildTransactionFrame = (_, _) => transaction.TrySetResult(),
+            });
+        receiving = child;
+        var local = child.Set<PieceSchema.Piece>();
+        var writing = local.InsertAsync(PieceSchema.Of(end == "duplicate" ? 1 : 2, 16)).AsTask();
+        using var held = await filled.Task.WaitAsync(Bound);
+        var position = master.Position;
+        Assert.Equal(initial.Position.Sequence + (end == "duplicate" ? 0UL : 1UL), position.Sequence);
+
+        // A whole reply can be read in place. In that case the first signal can be the
+        // transaction itself, or completion of the refused call.
+        var closing = end == "close child" ? Task.CompletedTask : master.CloseAsync().AsTask();
+        await Task.WhenAny(pressure.Task, transaction.Task, writing).WaitAsync(Bound);
+        if (acceptedPieces is not null)
+        {
+            Assert.True(pressure.Task.IsCompleted);
+            Assert.False(transaction.Task.IsCompleted);
+            Assert.False(writing.IsCompleted);
+            Assert.Equal(initial.Position, child.Position);
+            Assert.Null(local.Get(2L));
+            Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > initial.Position.Sequence);
+            Assert.Equal(acceptedPieces.Value, child.InspectHeld().Arrays.Count(array => array.Owner == "MessageAssembler"));
+        }
+
+        if (end == "close child")
+        {
+            await child.CloseAsync().AsTask().WaitAsync(Bound);
+            var unknown = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
+            allocator.ExpectEverythingReturned();
+            return;
+        }
+
+        held.Dispose();
+        await closing.WaitAsync(Bound);
+        await child.FollowingTask!.WaitAsync(Bound);
+        Assert.Contains(relay.ToChild, frame => frame.Kind == FrameKindEnum.Closed);
+        Assert.Equal(position, child.Position);
+        if (end == "duplicate")
+        {
+            var refusal = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.DuplicateKey, refusal.Error);
+            Assert.Equal(8, local.Get(1L)?.Name.Length);
+        }
+        else
+        {
+            Assert.Equal(16, local.Get(2L)?.Name.Length);
+            var result = await writing.WaitAsync(Bound);
+            Assert.True(result.Changed);
+            Assert.Equal(position, result.Position);
+        }
+
+        Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
+        Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "MessageAssembler");
+    }
+}
