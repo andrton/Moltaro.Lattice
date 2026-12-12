@@ -879,6 +879,13 @@ for the next change, reply or incoming frame ends on connection loss or
 shutdown. A child waiting for the reply to its own write has no separate
 reply timeout yet (exception X6).
 
+A master checks the history claim, the send deadline and any shared
+close deadline before each socket submission, including a partial send
+or a final Closed. Previously admitted bytes can still arrive. A sender
+reads the shared oldest timestamp and checks registration. Only possible
+expiry requires the writes lock to recheck age and revoke claims.
+Acknowledgement at or past the deadline cannot renew a claim.
+
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
 it, and at the close of the master when the child ended its side within the time the
 listener gives: what was sent arrives, then the end. By a reset otherwise, so that the end
@@ -953,8 +960,11 @@ to in the order of the sequences, with one cursor for each child.
 the writes lock before publishing its stores. Begin knows the full length.
 An append fills the current 1 MiB block, moving a transaction that fits a
 fresh block to the next block if the current one lacks room. Large
-transactions span blocks. Commit publishes complete bytes and links
-after the stores, in position order. The sender checks the committed sequence
+transactions span blocks. If publication fails before delivery commits,
+drop the uncommitted blocks and preserve the earlier suffix. The age
+starts when the database publishes its position, before index removal
+and retirement. Commit publishes complete bytes and links after the
+stores, in position order. The sender checks the committed sequence
 with an acquire read after the publisher has made the links, payload
 and retention decision visible. A forwarded success is recorded before that
 append. While a child loads it claims every transaction after

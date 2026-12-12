@@ -463,6 +463,11 @@ while orders keep arriving. The master keeps accepting writes. It saves one copy
 of the changes the children still need and disconnects a child that falls too
 far behind. Other children continue receiving changes.
 
+After the master accepts a child, it can fall behind during the initial load
+even when every frame arrives within `OpenTimeout`. If the master disconnects
+it for this reason, `OpenAsync` fails with `Unavailable` and the instance
+closes. Try opening a new child after the burst.
+
 A child that was already open can still answer local reads. They may be stale.
 Use a session when a read must include a particular write. If the child cannot
 reach that position, the read fails. Dispose the disconnected child and open a

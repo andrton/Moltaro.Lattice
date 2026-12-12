@@ -22,13 +22,13 @@ Architect's review at `2d168f6e`, 12 December 2026. No separate refactoring
 sprint. Worker startup, address checks and the earlier lifecycle changes
 need no further extraction.
 
-- **Joined (S25N).** If both delivery history walks remain, share their
-  transaction header decoding beside TransactionFormat.WriteHeader. Keep
-  validation of incoming data separate. Preserve the format, release
-  boundaries, read p99 and write throughput.
-- **Correctness (S25N).** Check the gap between registering a capture and
-  constructing the request receiver under memory pressure. A failure at
-  this point must leave no cursor holding future deliveries.
+- **Resolved in S25N.** Release now consumes the lengths kept for the
+  delivery limit. Only the sender reads a transaction header from retained
+  history, so a shared decoder would have one caller. Incoming validation
+  is separate. See the [record](epic-1/sprints/s25n.md#record).
+- **Corrected in S25N.** The connection owns its cursor as soon as the
+  capture registers. A regression checks that failure to construct the
+  request receiver frees the cursor and later writes accumulate nothing.
 
 ## After S25LR
 
