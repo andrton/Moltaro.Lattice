@@ -122,6 +122,31 @@ public sealed class DeliveryLimitTests
         Assert.Equal(0, tail.PendingBytes);
     }
 
+    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [InlineData(200)]
+    [InlineData(50)]
+    public void The_next_largest_still_counts_as_free_after_the_first_maximum_is_acknowledged(int firstLength)
+    {
+        var tail = Tail(80);
+        var child = tail.Subscribe(0);
+        tail.EndCapture(child);
+        Append(tail, 1, firstLength - 20);
+        Append(tail, 2, 50 - 20);
+        Append(tail, 3, 30 - 20);
+        child.Sent = 1;
+        Assert.True(tail.Acknowledge(child, 1));
+
+        // The remaining 50 is larger than every later append. Removing it by mistake
+        // would charge 30 + 22 + 22 plus at least 20 extra bytes.
+        Append(tail, 4, 22 - 20);
+        Append(tail, 5, 22 - 20);
+        Assert.Equal(124, tail.PendingBytes);
+        Assert.Equal(1, tail.CursorCount);
+        Append(tail, 6, 21 - 20);
+        Assert.False(tail.Retains);
+        Assert.Equal(0, tail.PendingBytes);
+    }
+
     private static DeliveryTail Tail(long limit) =>
         new(limit, TimeSpan.FromSeconds(30), new Lock(), new ControlledTime());
 }

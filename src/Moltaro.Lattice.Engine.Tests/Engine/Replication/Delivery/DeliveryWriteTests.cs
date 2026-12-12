@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -69,6 +70,56 @@ public sealed class DeliveryWriteTests
         finally
         {
             storage.ReleaseAll();
+        }
+    }
+
+    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    public async Task The_next_publication_in_the_same_group_sees_no_history_for_the_evicted_child()
+    {
+        const int small = DeliveryStreamTests.Small;
+        var storage = new HeldPersistence();
+        await using var master = await DeliveryMaster.OpenAsync(limit: small,
+            inputs: new EngineTestInputs { Persistence = storage });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        using var pause = child.SuspendApplying();
+        var source = master.Set<PieceSchema.Piece>();
+        var observations = new List<(int Cursors, long Pending, int Blocks, long Capacity)>();
+
+        try
+        {
+            var first = PieceSchema.Of(1, 8);
+            var preceding = source.InsertAsync(first).AsTask();
+            await storage.NextAsync();
+            PieceSchema.Piece[] group = [PieceSchema.Of(2, 8), PieceSchema.Of(3, 8), PieceSchema.Of(4, 8, data: 180_000)];
+            var writes = group.Select(piece => source.InsertAsync(piece).AsTask()).ToArray();
+            await CountersWait.PreparedAsync(master, PieceTally.SlotBytesOf([first, .. group]));
+            master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, Observe);
+            storage.ReleaseAll();
+            await Task.WhenAll([preceding, .. writes]).WaitAsync(Bound);
+
+            // The first grouped write fills the allowance. The second crosses it. Even
+            // while encoding the third, no block may remain for that sole subscriber.
+            Assert.Equal(new[] { 1, 3 }, storage.Commits.Select(commit => commit.Count));
+            Assert.Equal(4, observations.Count);
+            Assert.Equal(1, observations[2].Cursors);
+            Assert.Equal(2 * small, observations[2].Pending);
+            Assert.True(observations[2].Blocks > 0);
+            Assert.Equal((0, 0L, 0, 0L), observations[3]);
+            Assert.NotNull(source.Get(4L));
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+
+        void Observe()
+        {
+            var tail = master.Parts!.Delivery;
+            observations.Add((tail.CursorCount, tail.PendingBytes, DeliveryInventory.Blocks(tail).Length, tail.CapacityBytes));
+            if (observations.Count < 4)
+            {
+                master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, Observe);
+            }
         }
     }
 

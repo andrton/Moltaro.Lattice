@@ -13,6 +13,48 @@ public sealed class DeliverySendTests
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_outstanding_delivery_deadline_does_not_keep_the_first_writers_context(bool suppressFlow)
+    {
+        await using var master = await DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound,
+            inputs: new EngineTestInputs { DeliveryTime = TimeProvider.System });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        using var pause = child.SuspendApplying();
+        var request = await WriteInRequestAsync(master, suppressFlow);
+        Assert.True(master.Counters.PendingDeliveryBytes > 0);
+
+        // A completing write can still have the caller on its stack. Let it unwind
+        // before collecting, with the unconfirmed transaction still in the tail.
+        await Task.Yield();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(request.IsAlive);
+        Assert.True(master.Counters.PendingDeliveryBytes > 0);
+        pause.Dispose();
+        await child.WaitForPositionAsync(master.Position, Bound);
+    }
+
+    private static async Task<WeakReference> WriteInRequestAsync(EngineDatabase master, bool suppressFlow)
+    {
+        var value = new object();
+        var ambient = new AsyncLocal<object> { Value = value };
+        Task writing;
+        using (suppressFlow ? ExecutionContext.SuppressFlow() : default)
+        {
+            writing = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+            Assert.Same(value, ambient.Value);
+            Assert.Equal(suppressFlow, ExecutionContext.IsFlowSuppressed());
+        }
+
+        await writing.WaitAsync(Bound);
+        Assert.Same(value, ambient.Value);
+        Assert.False(ExecutionContext.IsFlowSuppressed());
+        return new WeakReference(value);
+    }
+
     [Fact(Skip = ReplicationNodes.DeliveryPending)]
     public async Task An_idle_peer_outlives_the_default_timeout_but_an_unconfirmed_write_expires_after_thirty_seconds()
     {
@@ -147,6 +189,46 @@ public sealed class DeliverySendTests
         Inspect(master, 0);
         await master.CloseAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(0, time.LiveTimers);
+    }
+
+    [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    public async Task Progress_during_a_load_gives_the_next_pending_send_a_full_interval()
+    {
+        var time = new ControlledTime();
+        var held = new HeldMasterSend(FrameKindEnum.Blocks, () => time.Advance(Second));
+        await using var master = await DeliveryMaster.OpenAsync(timeout: 3 * Second,
+            inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8, data: 100_000));
+        await using var link = FrameRelay.Start(master.ListenUri!);
+        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound));
+        var opening = child.OpenAsync().AsTask();
+
+        using (held)
+        {
+            await held.EnteredAsync();
+            await Eventually.HoldsAsync(() => link.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Blocks && !frame.EndsABody),
+                "The first frame of the root did not reach the relay.");
+            Assert.Equal(0, master.Counters.PendingDeliveryBytes);
+
+            // The first send started at zero and made progress at one second.
+            // At three seconds its original deadline must no longer end the load.
+            time.Advance(2 * Second);
+            time.DeliverDueTimers();
+            Assert.False(held.Interrupted);
+            Assert.Equal(1, master.Counters.ActiveCaptures);
+            time.Advance(Second - Tick);
+            time.DeliverDueTimers();
+            Assert.False(held.Interrupted);
+            Assert.False(opening.IsCompleted);
+            time.Advance(Tick);
+            time.DeliverDueTimers();
+            await held.CancelledAsync();
+        }
+
+        var error = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
+        await Eventually.HoldsAsync(() => master.Counters.ActiveCaptures == 0, "The expired load still has a capture.");
+        Inspect(master, 0);
     }
 
     [Theory(Skip = ReplicationNodes.DeliveryPending)]

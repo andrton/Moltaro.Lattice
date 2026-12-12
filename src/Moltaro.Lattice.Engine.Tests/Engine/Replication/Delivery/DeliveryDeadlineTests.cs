@@ -65,6 +65,37 @@ public sealed class DeliveryDeadlineTests
     }
 
     [Fact(Skip = ReplicationNodes.DeliveryPending)]
+    public void A_queued_expiry_for_an_acknowledged_change_cannot_end_the_next_change_early()
+    {
+        var time = new ControlledTime();
+        var tail = new DeliveryTail(100, Timeout, new Lock(), time);
+        var cursor = tail.Subscribe(0);
+        tail.EndCapture(cursor);
+        Append(tail, 1, 1);
+        time.Advance(TimeSpan.FromSeconds(1));
+        Append(tail, 2, 2);
+        tail.Wake();
+        cursor.Sent = 2;
+
+        time.Advance(TimeSpan.FromSeconds(2) - Tick);
+        var stale = time.QueueNotification();
+        Assert.True(tail.Acknowledge(cursor, 1));
+        tail.Wake();
+        time.Advance(Tick);
+        stale();
+        Assert.Equal(1, tail.CursorCount);
+        Assert.Equal(22, tail.PendingBytes);
+
+        time.Advance(TimeSpan.FromSeconds(1) - Tick);
+        time.DeliverDueTimers();
+        Assert.True(tail.Retains);
+        time.Advance(Tick);
+        time.DeliverDueTimers();
+        Assert.False(tail.Retains);
+        Assert.Equal(0, tail.PendingBytes);
+    }
+
+    [Fact(Skip = ReplicationNodes.DeliveryPending)]
     public void An_applied_moves_expiry_to_the_next_publication_time_without_restarting_its_age()
     {
         var time = new ControlledTime();

@@ -45,6 +45,16 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
         }
     }
 
+    // Capture the scheduled notification separately from delivery. Once queued, an
+    // old callback may run even after a subsequent Change or Dispose.
+    public Action QueueNotification()
+    {
+        lock (_gate)
+        {
+            return Assert.Single(_timers, timer => timer.Armed).Notification;
+        }
+    }
+
     public int DeliverDueTimers()
     {
         Expiry[] timers;
@@ -75,6 +85,8 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
 
         public bool Armed => _dueAt != long.MaxValue;
 
+        public void Notification() => callback(state);
+
         public bool Deliver()
         {
             lock (owner._gate)
@@ -87,7 +99,7 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
                 _dueAt = long.MaxValue;
             }
 
-            callback(state);
+            Notification();
             return true;
         }
 
