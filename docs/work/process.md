@@ -307,7 +307,11 @@ the same inputs. Check the first successful run from a clean project, the distin
 between delivered and planned features, and what the user must do on failure.
 Check the rendered links and examples in the intended format, including the package
 README when shipped. Report findings under the same severity rules. The author fixes
-them. Before release, read the whole public guide. A sentence brought up to date or
+them. Check that the reader can get a safe first result without optional
+tuning and can explain a failure and the next step in application terms.
+For each new option, verify the default path in a test and the example
+of when to change it in the reference. Before release, read the whole public
+guide. A sentence brought up to date or
 an internal planning document needs no extra role.
 
 **What is checked:**

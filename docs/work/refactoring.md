@@ -16,6 +16,20 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25H
+
+Architect's review at `2d168f6e`, 12 December 2026. No separate refactoring
+sprint. Worker startup, address checks and the earlier lifecycle changes
+need no further extraction.
+
+- **Joined (S25N).** If both delivery history walks remain, share their
+  transaction header decoding beside TransactionFormat.WriteHeader. Keep
+  validation of incoming data separate. Preserve the format, release
+  boundaries, read p99 and write throughput.
+- **Correctness (S25N).** Check the gap between registering a capture and
+  constructing the request receiver under memory pressure. A failure at
+  this point must leave no cursor holding future deliveries.
+
 ## After S25LR
 
 Architect's review at `50068d82`, 12 December 2026. The receiver tests

@@ -8,6 +8,21 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## Safe defaults and replication history
+
+On 12 December 2026 the owner approved safe operation without optional
+tuning, plain application examples in user guides and option B for
+[S25N](sprints/s25n.md). The master keeps one shared delivery history.
+Count all unconfirmed transactions except a single largest one against
+the byte limit. A large write can then be followed by a small write
+before the first acknowledgement, even when both were published together.
+Charging only transactions at or below the limit would make increasing
+the limit disconnect a child that previously fit. Taking a large write
+alone could disconnect a healthy child on the very next small write.
+The tradeoff is up to one more limit of ordinary data compared with the
+old rule. This changes replication only, including its integration in S33.
+The limits on write groups and base application still take a large item alone.
+
 ## Answered after the fourth review, 14 November 2026
 
 **P10. Answered on 14 November 2026: an edit that states nothing new is made in the commit

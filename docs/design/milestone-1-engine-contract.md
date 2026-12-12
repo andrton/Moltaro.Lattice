@@ -644,7 +644,7 @@ only while a child or a capture is registered; it is encoded once for all childr
 framed per connection, on that child's sender task, outside every lock. Every
 child has its own cursor, and the master releases the tail up to the lowest position
 among its children and registered captures. The tail is managed memory outside the
-instance budget, unbounded until S33; a write of the master is never refused or delayed
+instance budget, currently unbounded. A write of the master is never refused or delayed
 because a child is slow (decided after the study of S11). The tail retains whole blocks
 of 1 MiB: at most the bytes not yet applied, rounded up to blocks, plus the block being
 filled, a block a sender still reads, and one spare; with no child and no capture it
@@ -1492,15 +1492,17 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Journal trigger / hard limit | 64 MiB or 5 s oldest unapplied; no hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused. Without one the time of a recovery grows with the unapplied tail |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | min(32 MiB, 20% instance budget) / 256 KiB. The bound of pending replication is built with S33; until then it is counted and reported, and a slow child makes it grow |
-| Slow-peer retention deadline / concurrent captures | 30 s / up to 10 captures at once, configurable; a child beyond the limit waits before its capture is registered. Built with S33; until then captures are not limited |
+| Shared pending replication / per-peer I/O buffer | min(32 MiB, 20% instance budget) plus one largest transaction / 256 KiB. Pending replication is counted but still unbounded until the delivery limit is implemented |
+| Slow-peer retention deadline / concurrent captures | 30 s planned / up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 
-One root and one transaction may
-be larger than any bounded buffer of this table — an internal
-group, the pending replication, a batch of base application: each of them bounds what
-accumulates and takes a transaction that exceeds it alone, and none refuses a transaction
-for its own size. The MemoryOnly engine charges memory by structure, and reserves before
+An internal group or a batch of base application takes a transaction
+larger than its limit alone. For pending replication the agreed bound
+excludes one largest transaction from the sum of the unconfirmed encoded
+changes, including transaction headers. This lets a large transaction
+and a following small change reach a healthy child together. The limit
+bounds accumulation. None of these limits refuses a transaction for its
+own size. The MemoryOnly engine charges memory by structure, and reserves before
 it acquires and before a transaction can publish. A native segment is charged at its
 grant with its managed metadata, the empty reserve, unused slots and alignment tails
 included, and released when it is returned; native slots within a charged segment add no

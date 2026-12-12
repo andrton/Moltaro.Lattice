@@ -137,6 +137,11 @@ These hold across the contract and the engine.
     named for what it is for.
 12. **Performance is a design goal, proven by measurement.** Avoid needless copies and
     allocations on read paths, but justify added complexity with a number.
+13. **Safe defaults for ordinary use.** Once the caller has made the required
+    choices, the database protects itself without tuning. Every optional setting
+    must solve a concrete application problem. A caller who leaves it out should
+    never need to understand the engine to operate safely. Apply this to storage
+    providers and integrations as well.
 
 ## Quality Priorities
 
@@ -323,6 +328,12 @@ dotnet run --project Moltaro.Lattice.Samples
 
 ## Documentation
 
+- Write user guides for the person building an application. Start with a familiar
+  situation, show what the database does by default and tell the reader what
+  to do if it fails. Use a small example to explain a tradeoff. Introduce a
+  technical term only when the reader needs it and explain it on first use.
+  Keep optional tuning out of the first run. In the reference, state when to
+  change a setting, what it costs and what happens if it is omitted.
 - Everything in the repository is written in English: documentation, code comments, XML
   documentation, test names and commit messages. This holds whatever language the task
   was given in.
