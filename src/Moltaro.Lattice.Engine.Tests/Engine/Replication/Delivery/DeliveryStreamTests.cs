@@ -8,7 +8,7 @@ public sealed class DeliveryStreamTests
 {
     // One 20-byte transaction header, a 1-byte Write and 8-byte length, a type, sequence, member and
     // layout version, then the payload of the Piece without its arena header, and the ASCII name.
-    private const int Small = 20 + 1 + 8 + 4 + 8 + 4 + 4 + (PieceSchema.FixedSize - 32) + 8;
+    internal const int Small = 20 + 1 + 8 + 4 + 8 + 4 + 4 + (PieceSchema.FixedSize - 32) + 8;
 
     [Fact(Skip = ReplicationNodes.DeliveryPending)]
     public async Task Continuous_writes_stop_accumulating_for_a_peer_that_sends_no_applied()
