@@ -112,6 +112,9 @@ public sealed class ChildWritePrecedenceTests
         await using var child = await ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, SmallMemoryLimit), new EngineTestInputs());
         await LoseMasterAsync(master);
+
+        // The follower may release its frame buffers after the master closes. Let it finish before sizing the array.
+        await child.FollowingTask!.WaitAsync(Bound);
         using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
 
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -100,14 +101,15 @@ internal sealed class ChildListener
 
             listener = new ChildListener(socket, capture, writes, helloTimeout,
                 new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, observeRequestFrame, beforeReplyDrain);
+
+            // Even a connection already waiting in the backlog must start outside the opening context.
+            listener._accepting = InstanceWorker.Start(listener.AcceptAsync);
         }
         catch
         {
             socket.Dispose();
             throw;
         }
-
-        listener._accepting = listener.AcceptAsync();
 
         return listener;
     }

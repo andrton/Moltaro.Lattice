@@ -207,6 +207,70 @@ public sealed class LatticeDatabaseOptionsTests
         AssertInvalid(Child(new Uri("lattice://127.0.0.1:0")));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(65535)]
+    public void Both_addresses_accept_the_first_and_last_ports_a_child_can_use(int port)
+    {
+        var address = new Uri($"lattice://localhost:{port}");
+        MemoryOnlyMaster(address).Validate();
+        Child(address).Validate();
+    }
+
+    // Every supplied component that can carry a private value has a marker, including the host.
+    // The hostless address has no such component, so check the entire rejected text as well.
+    public static TheoryData<string> RejectedAddresses =>
+    [
+        "lattice://urimarkeruser:urimarkerpassword@urimarkerhost:7400",
+        "lattice://urimarkerhost:7400?token=urimarkerquery",
+        "lattice://urimarkerhost:7400#urimarkerfragment",
+        "lattice://urimarkerhost:7400/urimarkerpath",
+        "urimarkerrelative",
+        "urimarkerscheme://urimarkerhost:7400",
+        "lattice://urimarkerhost",
+        "lattice:///",
+    ];
+
+    [Theory]
+    [MemberData(nameof(RejectedAddresses))]
+    public void An_invalid_ListenUri_reports_the_required_form_without_disclosing_the_address(string text)
+    {
+        var options = MemoryOnlyMaster(new Uri(text, UriKind.RelativeOrAbsolute));
+        var error = Assert.Throws<LatticeException>(options.Validate);
+        AssertAddressError(error, text, nameof(options.ListenUri), "0");
+    }
+
+    [Theory]
+    [MemberData(nameof(RejectedAddresses))]
+    [InlineData("lattice://urimarkerhost:0")]
+    public void An_invalid_MasterUri_reports_the_required_form_without_disclosing_the_address(string text)
+    {
+        var options = Child(new Uri(text, UriKind.RelativeOrAbsolute));
+        var error = Assert.Throws<LatticeException>(options.Validate);
+        AssertAddressError(error, text, nameof(options.MasterUri), "1");
+    }
+
+    [Fact]
+    public void Creating_a_database_does_not_disclose_a_rejected_address()
+    {
+        const string Text = "lattice://urimarkeruser:urimarkerpassword@urimarkerhost:7400";
+        var options = Child(new Uri(Text));
+        var error = Assert.Throws<LatticeException>(() => LatticeDatabase.Create(options));
+        AssertAddressError(error, Text, nameof(options.MasterUri), "1");
+    }
+
+    private static void AssertAddressError(LatticeException error, string text, string option, string firstPort)
+    {
+        Assert.Equal(LatticeErrorEnum.InvalidConfiguration, error.Error);
+        var diagnostic = error.ToString();
+        Assert.DoesNotContain("urimarker", diagnostic, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(text, diagnostic, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(option, error.Message, StringComparison.Ordinal);
+        Assert.Contains("lattice://host:port", error.Message, StringComparison.Ordinal);
+        Assert.Contains(firstPort, error.Message, StringComparison.Ordinal);
+        Assert.Contains("65535", error.Message, StringComparison.Ordinal);
+    }
+
     private static Uri AddressOf(string form) => form switch
     {
         "another scheme" => new Uri("tcp://127.0.0.1:7400"),

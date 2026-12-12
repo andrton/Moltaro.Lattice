@@ -134,6 +134,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// the first blocked change.
     /// </para>
     /// <para>
+    /// Background maintenance, the listener and replication workers run without the execution
+    /// context of the caller that opens the database.
+    /// </para>
+    /// <para>
     /// A master and its children can be opened in one process. Cancelling or failing the
     /// call closes the instance; a cancelled call ends in <see cref="OperationCanceledException"/>.
     /// If the instance is closed while the open waits, the open ends in
