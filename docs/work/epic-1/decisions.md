@@ -23,6 +23,21 @@ The tradeoff is up to one more limit of ordinary data compared with the
 old rule. This changes replication only, including its integration in S33.
 The limits on write groups and base application still take a large item alone.
 
+## S25N close and residual risks
+
+On 12 December 2026 the owner accepted the [measured write cost](sprints/s25n.md#arm64-results)
+of keeping both delivery bounds and authorized moving on. The three
+write-rate losses stand. The controls did not establish a single cause
+or a remedy. [S28, S33 and S35](sprints/s25n.md#follow-up) will check
+the costs in the durable, steady and burst workloads.
+
+The owner also accepted the risk of the [three unidentified failures](sprints/s25n.md#unresolved-test-failures)
+in the Debug run at `e6f9c5dc`. The missing diagnostics prevent a
+finding about their cause. Permission to proceed applies to those
+three historical failures alone. Keep complete logs from the start
+of each full suite. Any new failure blocks merge until explained and
+fixed under the [existing rule](../process.md#cost-against-value).
+
 ## Answered after the fourth review, 14 November 2026
 
 **P10. Answered on 14 November 2026: an edit that states nothing new is made in the commit
