@@ -2,12 +2,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Positions;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
@@ -226,17 +223,8 @@ public sealed class ReceivedCollectionTests
     public void A_stale_write_with_a_duplicate_Set_member_refuses_the_transaction_and_releases_an_earlier_prepared_insert(int count)
     {
         using var arena = new Arena(new ArenaOptions { MemoryLimit = RootArena.DefaultMemoryLimit }, new MemoryBudget());
-        var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var lifecycle = ReadyLifecycle.Of(owner);
-        var epochs = new ReadEpochs(lifecycle);
-        var retired = new RetiredMemory(epochs, arena, roots);
-        var clock = new PositionClock(1, lifecycle);
         var layout = Layout();
-        var table = EntityTable.Open(layout.EntityType, Schema, arena, roots, epochs, retired, clock, seed: 0);
-        var tables = new EntityTables([table]);
-        var publisher = new ChangePublisher(arena, roots, retired, clock, tables);
-        var received = new ReceivedChanges(arena, roots, retired, clock, epochs, tables, publisher, new Lock(), new CloseBarrier(owner),
+        var (received, table, roots, clock) = DetachedReceiver.Create(arena, Schema, layout.EntityType, new Lock(),
             () => Assert.Fail("No publication was started."));
 
         // The load copied a newer state of key 2 than the transaction carries. Key 1 is fresh and

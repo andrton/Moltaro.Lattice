@@ -198,7 +198,7 @@ public sealed class AutomaticRelocationTests
         }
 
         // Ordinary cleanup returns the same real slots and their charge, irrespective of
-        // whether the worker or the writer crosses the safe epoch first.
+        // whether the worker or the publishing thread crosses the safe epoch first.
         node.DrainRetired();
         Assert.Equal(0, Charge(node));
         Assert.Equal(0, node.Counters.Arena.RetiredBytes);
