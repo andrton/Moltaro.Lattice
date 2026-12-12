@@ -215,7 +215,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         {
             cursor.Acknowledged = applied;
             Release();
-            Schedule(now);
+            Schedule();
         }
 
         return true;
@@ -227,7 +227,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         {
             Detach(cursor);
             Release();
-            Schedule(Time.GetTimestamp());
+            Schedule();
         }
     }
 
@@ -328,11 +328,11 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             Release();
         }
 
-        Schedule(now);
+        Schedule();
     }
 
     // Only the oldest publication determines when to wake.
-    private void Schedule(long now)
+    private void Schedule()
     {
         if (_history is not { PendingBytes: > 0 } pending)
         {
@@ -351,7 +351,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         }
 
         _scheduled = pending.FirstSequence;
-        var remaining = PeerTimeout - Time.GetElapsedTime(pending.Oldest, now);
+        // Releasing a large prefix must not extend the next claim's lifetime.
+        var remaining = PeerTimeout - Time.GetElapsedTime(pending.Oldest);
         if (remaining < TimeSpan.Zero)
         {
             remaining = TimeSpan.Zero;
