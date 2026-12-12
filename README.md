@@ -456,8 +456,57 @@ its frames, at most 64 KiB and a header of 32 bytes, arrives whole within the ti
 If a child cannot hold its initial state, opening fails with `Unavailable`. An open
 child short of memory or usable root slots pauses at the next change. It serves local
 reads at its applied position and resumes in order when capacity returns on the same
-connection. The master keeps publishing. A stalled child can retain a growing delivery
-history on the master until the connection ends or the child catches up.
+connection.
+
+**If a child falls behind.** Suppose a child pauses for a long garbage collection
+while orders keep arriving. The master keeps accepting writes. It saves one copy
+of the changes the children still need and disconnects a child that falls too
+far behind. Other children continue receiving changes.
+
+A child that was already open can still answer local reads. They may be stale.
+Use a session when a read must include a particular write. If the child cannot
+reach that position, the read fails. Dispose the disconnected child and open a
+new one with the same options to load the current data. If a write was in flight,
+check [its outcome](#write-outcomes) before deciding whether to repeat it.
+
+**Optional settings on the listening master.** Start with the defaults.
+Change them only when a normal burst or a long initial load disconnects a
+child you expect to keep.
+
+- `PendingDeliveryByteLimit` defaults to the smaller of 32 MiB and one fifth
+  of the memory budget in force at open, rounded down to whole bytes.
+  Each child may need that much plus its single largest outstanding change.
+  With a 32 MiB allowance, transactions of 40, 20 and 12 MiB fit. Another
+  byte exceeds it. These sizes include transaction headers and exclude
+  network framing. A larger allowance gives a child more room to catch up
+  during bursts and lets the master hold more memory outside `MemoryLimit`.
+  The history is shared by all children. Actual memory also includes
+  partially filled blocks and bookkeeping.
+- `SlowPeerTimeout` defaults to 30 seconds. A child must confirm that it has
+  applied each change within that time from publication, even while loading.
+  A load can keep receiving data and still miss this deadline. The same
+  setting limits a stalled send and gives all connections together that
+  long to finish when the master closes. The first deadline reached wins.
+  Increase it for a long load under writes if the extra retention and longer
+  shutdown are acceptable. A quiet connection with no work stays open.
+
+For example, on a master where a burst requires 40 MiB beyond the largest
+transaction and a load under writes takes 45 seconds, these settings allow
+some extra room.
+
+```csharp
+var masterOptions = new LatticeDatabaseOptions
+{
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = schema,
+    ListenUri = address,
+    PendingDeliveryByteLimit = 48L * 1024 * 1024,
+    SlowPeerTimeout = TimeSpan.FromMinutes(1),
+};
+```
+
+Use a positive byte count and a timeout greater than zero and at most one
+day. Invalid values give `InvalidConfiguration`.
 
 ### Write outcomes
 

@@ -186,8 +186,7 @@ address reservations are additional observations, not synonyms for live payload.
 Categories must be defined without double-counting; thresholds remain Q14/Q17 work.
 MemoryOnly enforces peak preparation and publication capacity in one instance budget,
 which [the memory budget](#the-memory-budget) below describes. Public pressure
-diagnostics, retention limits for slow children and reconnect or reload remain separate
-work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
+diagnostics and automatic reconnection or reload remain separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
 defines the accounting boundary.
 
 By the owner's decision of 15 November 2026 an entity has no size limit of its own, and the
@@ -306,8 +305,10 @@ Not charged: the owner objects of the structures and of their pieces (their arra
 the working objects of a write under its estimate — edits, claims, decoded commands and
 keys, the key set of a batch, replies, the registration of a forwarded call —
 application memory and garbage awaiting collection, the workspace of an enumeration,
-which the read budget bounds, and the delivery tail of a master, which is reported as its
-own figure until its retention policy is built.
+which the read budget bounds, and a master's shared delivery history. The
+[delivery policy](milestone-1-engine-contract.md#the-tail-of-the-children)
+bounds that history separately. Report encoded changes, block capacity
+and metadata capacity independently.
 
 **The arrays released after the reads.** An array that a read may still hold, which its
 structure replaced by a copy or dropped, keeps its charge until no read that could hold it

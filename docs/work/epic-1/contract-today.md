@@ -73,8 +73,9 @@ a frame carries a CRC32C and no address travels; `OpenTimeout` bounds reaching t
 and the time without a frame. From S11 the master keeps writing while children
 load and follow: a child ends its load at a fixed position of the master and applies the
 master's changes in order, each whole, at the master's positions and revisions; the
-master releases a change when every child has applied it, and until S33 nothing bounds
-what it keeps for a child that falls behind. From S12 a child forwards its writes to its
+master releases a change when every participating child has confirmed application.
+Since [S25N](sprints/s25n.md) the master disconnects children that exceed
+the byte or time allowance. From S12 a child forwards its writes to its
 master on its one connection: the child validates and encodes the root, the master checks
 it as a child checks a root of a load and executes it, and the reply reaches the child
 before the transaction of that write; the call returns when the child has applied it. A
