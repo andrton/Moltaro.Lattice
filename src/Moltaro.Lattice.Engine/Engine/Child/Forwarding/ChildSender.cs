@@ -64,6 +64,18 @@ internal sealed class ChildSender
         _pending = pending;
     }
 
+    // Tests inspect actual queue membership while a send is held.
+    internal int QueuedCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _queue.Count;
+            }
+        }
+    }
+
     // Queues the request of a call, after every request queued before it; false once the sender has ended,
     // and the call is not queued.
     public bool TryQueue(ForwardedCall call)

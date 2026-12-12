@@ -51,22 +51,21 @@ internal sealed class Forwarder
     // How long a write waits for its application when its session does not say.
     private readonly TimeSpan _synchronizationTimeout;
 
-    // What a test of the engine runs when the memory of the child refuses a write, before the call is
-    // decided again (EngineTestInputs.BeforeChildMemoryRefusalDecision); null otherwise.
-    private readonly Action? _beforeMemoryRefusalDecision;
+    // Tests can hold a write before admission or at a refusal of memory.
+    private readonly EngineTestInputs? _testInputs;
 
     // The sender of the connection while the child follows its master; null before and once it has lost
     // it (Following.Follower).
     private volatile ChildSender? _sender;
 
     public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget,
-        Action? beforeMemoryRefusalDecision)
+        EngineTestInputs? testInputs)
     {
         _clock = clock;
         _lifecycle = lifecycle;
         _synchronizationTimeout = synchronizationTimeout;
         _budget = budget;
-        _beforeMemoryRefusalDecision = beforeMemoryRefusalDecision;
+        _testInputs = testInputs;
     }
 
     // The child follows its master, and its writes go through the sender of the connection.
@@ -178,7 +177,7 @@ internal sealed class Forwarder
     // budget never decides the outcome alone. WriteRejected with Memory otherwise.
     private Exception RefusalForMemory(LatticeException memory, LatticeSession? session, CancellationToken cancellationToken)
     {
-        _beforeMemoryRefusalDecision?.Invoke();
+        _testInputs?.BeforeChildMemoryRefusalDecision?.Invoke();
 
         return RefusalAtCall(_sender, session, cancellationToken) ?? memory;
     }
@@ -260,6 +259,7 @@ internal sealed class Forwarder
 
         try
         {
+            _testInputs?.BeforeChildWriteAdmission?.Invoke(sender, call);
             call.WithdrawOn(cancellationToken);
 
             // The sender ended since it was read: the call was never queued, and it is decided as at the call,
