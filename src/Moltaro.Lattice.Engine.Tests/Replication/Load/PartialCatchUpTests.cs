@@ -4,11 +4,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Moltaro.Lattice.Engine.Child.Loading;
-using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Positions;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -345,17 +343,8 @@ public sealed class PartialCatchUpTests
 
     private static (ReceivedChanges Received, RootTable Roots, PositionClock Clock) Receiver(Arena arena)
     {
-        var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
-        var lifecycle = ReadyLifecycle.Of(owner);
-        var epochs = new ReadEpochs(lifecycle);
-        var retired = new RetiredMemory(epochs, arena, roots);
-        var clock = new PositionClock(1, lifecycle);
         var type = Assert.Single(UpdateSchema.Schema.EntityTypes);
-        var table = EntityTable.Open(type, UpdateSchema.Schema, arena, roots, epochs, retired, clock, seed: 0);
-        var tables = new EntityTables([table]);
-        var publisher = new ChangePublisher(arena, roots, retired, clock, tables);
-        var received = new ReceivedChanges(arena, roots, retired, clock, epochs, tables, publisher, new Lock(), new CloseBarrier(owner),
+        var (received, _, roots, clock) = DetachedReceiver.Create(arena, UpdateSchema.Schema, type, new Lock(),
             () => Assert.Fail("No publication fault was expected."));
         return (received, roots, clock);
     }

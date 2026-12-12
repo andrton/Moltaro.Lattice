@@ -8,8 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
 // Close waits for protected reads before freeing native memory (arena-protocol.md,
 // "Deferred reclamation"). The allocator accounts for each native segment independently
-// of the closed database. A large retire queue reaches a managed allocation during the
-// final drain even after every retirement has been reclaimed.
+// of the closed database. The test grows the retirement queue so the final drain
+// reaches the trim. It can inject a failure just before the empty queue releases
+// its backing array and the associated budget charge.
 public sealed class FinalNativeCleanupTests
 {
     [Theory]

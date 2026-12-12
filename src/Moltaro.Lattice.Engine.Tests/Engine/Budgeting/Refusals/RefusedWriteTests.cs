@@ -19,8 +19,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 // many rounds are stated by RefusalResolutionTests. The database is opened with an arena of two
 // segments of the default size with room for backing metadata (EngineTestInputs, exception X3), and a
 // piece holds a Binary value of 3 MiB: two states of it fit, three do not. A replace retires the state
-// it replaced, which stays retired: a look of the writer comes only after a segment of retired bytes or
-// a table's worth of retired things. So:
+// it replaced. Here the publishing thread leaves that state retired because neither threshold
+// has been reached yet (one segment of retired bytes or as many retired items as epoch slots).
 // - A replace whose new state fits only once the retired one is freed, which no read holds, succeeds.
 // - When a read held inside the protection (ArmReadSwitch) holds the retired state, the replace waits
 //   for it, which the switch of the engine that runs when a refused write begins to wait tells

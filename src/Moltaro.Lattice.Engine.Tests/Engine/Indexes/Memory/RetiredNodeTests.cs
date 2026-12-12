@@ -15,9 +15,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Memory;
 //   replace that moves an entity to another key of ByNumber retires at least one node of 1 KiB beside its
 //   old root, and the retired bytes are those roots and whole nodes.
 // - Once the read has left, a drain frees them all.
-// - Without a drain, the writes after the read has left free them on their own path: within as many
-//   further writes as the epoch table has slots, the look of the writer frees what the read kept (arena
-//   protocol, "Deferred reclamation").
+// - Without an explicit drain, the publishing thread frees what the read kept within as many
+//   further writes as the epoch table has slots (arena-protocol.md, "Deferred reclamation").
 // Counted has the fixed part of 48 bytes, the slot of its root.
 public sealed class RetiredNodeTests
 {

@@ -2,13 +2,10 @@ using System.Buffers;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Positions;
-using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
@@ -21,7 +18,7 @@ internal sealed class ReceivedScratchFixture
     private const string Name = "nnnnnn";
 
     private readonly Arena _arena;
-    private readonly RootTable _roots = new(new MemoryBudget(), pageLimit: null);
+    private readonly RootTable _roots;
     private readonly RootLayout _layout;
     private readonly EntityTable _table;
     private readonly PositionClock _clock;
@@ -30,19 +27,11 @@ internal sealed class ReceivedScratchFixture
     public ReceivedScratchFixture(Arena arena)
     {
         _arena = arena;
-        var owner = new object();
-        var lifecycle = ReadyLifecycle.Of(owner);
-        var epochs = new ReadEpochs(lifecycle);
-        var retired = new RetiredMemory(epochs, arena, _roots);
-        _clock = new PositionClock(1, lifecycle);
         var schema = PieceSchema.Schema;
         var type = schema.EntityTypes.Single(entity => entity.Name == "Piece");
         _layout = RootLayout.Compile(type, schema);
-        _table = EntityTable.Open(type, schema, arena, _roots, epochs, retired, _clock, seed: 0);
-        var tables = new EntityTables([_table]);
-        var publisher = new ChangePublisher(arena, _roots, retired, _clock, tables);
         var writes = new Lock();
-        _received = new ReceivedChanges(arena, _roots, retired, _clock, epochs, tables, publisher, writes, new CloseBarrier(owner),
+        (_received, _table, _roots, _clock) = DetachedReceiver.Create(arena, schema, type, writes,
             () => Assert.Fail("No publication fault was expected."),
             (count, member, _, _) =>
             {

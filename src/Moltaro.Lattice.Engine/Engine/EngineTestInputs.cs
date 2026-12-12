@@ -55,8 +55,8 @@ internal sealed class EngineTestInputs
     // admitted operations and network have ended, immediately before waiting for that reader.
     public Action? BeforeCloseReadWait { get; init; }
 
-    // Invoked before the retirement queue allocates to trim itself in the final drain,
-    // after the close has joined operations and reads. It can stand in for allocation failure.
+    // A test can inject a failure during the final drain, just before the empty
+    // retirement queue releases its backing array and the associated budget charge.
     public Action? BeforeCloseRetiredTrim { get; init; }
 
     // Under Writes, observes the count, reservation and capacity of the empty retirement

@@ -250,7 +250,7 @@ Why this order:
 | [S25FR](sprints/s25fr.md) | Refactoring after S25F | Refactoring | Done on 7 December 2026. [Record](sprints/s25fr.md#record) |
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Done on 8 December 2026. [Record](sprints/s25l.md#record) |
 | [S25C](sprints/s25c.md) | Cancellation and ownership of queued child writes | Full, critical | Done on 12 December 2026. [Record](sprints/s25c.md#record) |
-| [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Not started. Contract pending |
+| [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Done on 12 December 2026. [Record](sprints/s25lr.md#record) |
 | [S25H](sprints/s25h.md) | Opening context and error messages | Full | Not started. Contract pending |
 | [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Not started. Contract pending |
 | [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Not started. Contract pending |
