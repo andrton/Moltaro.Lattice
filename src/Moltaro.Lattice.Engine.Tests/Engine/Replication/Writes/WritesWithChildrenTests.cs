@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -73,25 +75,24 @@ public sealed class WritesWithChildrenTests
     [Fact]
     public async Task Writes_that_race_the_registration_of_a_child_are_all_published_and_all_reach_the_child()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        const int burst = 4096;
+        var held = new HeldMasterSend(FrameKindEnum.HelloReply);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
+            new EngineTestInputs { BeforeMasterSend = held.WaitAsync });
+        await using var child = (EngineDatabase)LatticeDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!));
         var published = new ConcurrentBag<long>();
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = Enumerable.Range(0, Writers).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
 
-        // Each writer inserts pieces of its own until an insert it began after the child was ready has
-        // ended; it signals once its first insert has ended. An insert that fails fails the writer. Each
-        // writer runs on a thread of its own (OwnThread): an insert of a MemoryOnly master completes at
-        // once, so a writer never gives its thread back while the child opens.
-        var writers = Enumerable.Range(0, Writers)
+        // Four writers race registration on their own threads. Even if none of their writes
+        // is acknowledged before readiness, the whole burst fits in the default delivery limit.
+        Task[] StartWriters(int first, int count) => Enumerable.Range(0, Writers)
             .Select(writer => OwnThread.Run(() =>
             {
                 var pieces = master.Set<PieceSchema.Piece>();
 
-                for (var attempt = 0L; ; attempt++)
+                for (var attempt = first; attempt < first + count; attempt++)
                 {
                     var id = (writer * 1_000_000_000L) + attempt;
-                    var afterReady = ready.Task.IsCompleted;
-
                     OwnThread.Wait(pieces.InsertAsync(PieceSchema.Of(id, name: 8)));
                     published.Add(id);
 
@@ -99,21 +100,33 @@ public sealed class WritesWithChildrenTests
                     {
                         started[writer].TrySetResult();
                     }
-
-                    if (afterReady)
-                    {
-                        return;
-                    }
                 }
             }))
             .ToArray();
 
-        // Every writer has ended its first insert before the child opens; a writer that failed its first
-        // insert has ended, and the test reports it below.
-        await Task.WhenAll(writers.Select((running, index) => Task.WhenAny(running, started[index].Task))).WaitAsync(Bound);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        ready.SetResult();
-        await Task.WhenAll(writers).WaitAsync(Bound);
+        Task opening;
+        using (held)
+        {
+            var writers = StartWriters(0, burst);
+            try
+            {
+                // Start opening as soon as every writer has inserted once or failed.
+                await Task.WhenAll(writers.Select((running, index) => Task.WhenAny(running, started[index].Task))).WaitAsync(Bound);
+                opening = child.OpenAsync().AsTask();
+            }
+            finally
+            {
+                await Task.WhenAll(writers).WaitAsync(Bound);
+            }
+
+            // Registration precedes the hello reply. Even if the burst finished before
+            // registration, each writer now publishes into the tail before the child is ready.
+            await held.EnteredAsync();
+            await Task.WhenAll(StartWriters(burst, 1)).WaitAsync(Bound);
+        }
+
+        await opening.WaitAsync(Bound);
+        await Task.WhenAll(StartWriters(burst + 1, 1)).WaitAsync(Bound);
 
         await Eventually.AtAsync(child, master.Position);
 
