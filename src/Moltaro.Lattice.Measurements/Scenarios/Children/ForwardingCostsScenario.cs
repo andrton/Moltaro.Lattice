@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 //   beside one caller that forwards replaces of a blob of 32 MiB through the same child: p50, p99 and the
 //   largest time of a small write. And how late the child's Applied arrives while a request of 32 MiB is
 //   on its way: the master replaces a small blob of its own, then waits until it holds nothing for its
-//   child any more (PendingDeliveryBytes is 0), which happens when the Applied of that write has arrived;
+//   child any more and verifies the child is still following, so it has acknowledged that write;
 //   alone and beside the large forwarding.
 // - Close. A master with a child and 16 callers forwarding through it is closed: how long its close takes
 //   with the forwarded writes in flight. A child with 16 callers forwarding through it is closed: how long
@@ -65,26 +65,30 @@ internal static class ForwardingCostsScenario
 
         using var stop = new CancellationTokenSource();
         var largeWrites = 0L;
-        var forwarding = new Thread(() =>
+        var forwarding = Task.Factory.StartNew(() =>
         {
             while (!stop.IsCancellationRequested)
             {
                 blobs.ReplaceAsync(large).AsTask().GetAwaiter().GetResult();
                 largeWrites++;
             }
-        })
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        string beside;
+        string appliedBeside;
+        try
         {
-            IsBackground = true,
-        };
+            Thread.Sleep(500);
+            beside = Timed(() => blobs.ReplaceAsync(small[next++ % small.Length]).AsTask().GetAwaiter().GetResult());
+            appliedBeside = Timed(() => AppliedDelay(master, masterBlobs, own));
+        }
+        finally
+        {
+            stop.Cancel();
+            forwarding.WaitAsync(DeliveryChecks.Bound).GetAwaiter().GetResult();
+        }
 
-        forwarding.Start();
-        Thread.Sleep(500);
-
-        var beside = Timed(() => blobs.ReplaceAsync(small[next++ % small.Length]).AsTask().GetAwaiter().GetResult());
-        var appliedBeside = Timed(() => AppliedDelay(master, masterBlobs, own));
-
-        stop.Cancel();
-        forwarding.Join();
+        DeliveryChecks.WaitForDrain(master, children: 1);
 
         return
         [
@@ -101,10 +105,7 @@ internal static class ForwardingCostsScenario
     {
         blobs.ReplaceAsync(own).AsTask().GetAwaiter().GetResult();
 
-        while (master.Counters.PendingDeliveryBytes > 0)
-        {
-            Thread.SpinWait(20);
-        }
+        DeliveryChecks.WaitForDrain(master, children: 1, spin: true);
     }
 
     private static IEnumerable<string> Closes()
@@ -115,11 +116,11 @@ internal static class ForwardingCostsScenario
         for (var round = 0; round < 5; round++)
         {
             {
-                var master = OpenMaster();
+                using var master = OpenMaster();
                 using var child = OpenChild(master.ListenUri!);
                 using var callers = Callers.Start(child);
 
-                callers.WaitForWrites(1_000);
+                callers.WaitForWrites(master, 1_000);
 
                 var closing = Stopwatch.StartNew();
 
@@ -129,10 +130,10 @@ internal static class ForwardingCostsScenario
 
             {
                 using var master = OpenMaster();
-                var child = OpenChild(master.ListenUri!);
+                using var child = OpenChild(master.ListenUri!);
                 using var callers = Callers.Start(child);
 
-                callers.WaitForWrites(1_000);
+                callers.WaitForWrites(master, 1_000);
 
                 var closing = Stopwatch.StartNew();
 
@@ -154,6 +155,7 @@ internal static class ForwardingCostsScenario
 
         using var master = OpenMaster();
         var (masterBytes, reported) = RemoteForwarder.Run(master.ListenUri!, Writes);
+        DeliveryChecks.WaitForDrain(master, children: 0);
 
         using var child = OpenChild(master.ListenUri!);
         var blobs = child.Set("Blob");
@@ -172,6 +174,7 @@ internal static class ForwardingCostsScenario
         }
 
         together = GC.GetTotalAllocatedBytes(precise: true) - together;
+        DeliveryChecks.WaitForDrain(master, children: 1);
 
         return
         [
@@ -257,6 +260,8 @@ internal static class ForwardingCostsScenario
 
         private long _writes;
 
+        private volatile bool _stopping;
+
         private Callers(EngineDatabase child)
         {
             var blobs = child.Set("Blob");
@@ -267,7 +272,7 @@ internal static class ForwardingCostsScenario
 
                 try
                 {
-                    for (var next = 0; ; next++)
+                    for (var next = 0; !_stopping; next++)
                     {
                         blobs.ReplaceAsync(own[next % own.Length]).AsTask().GetAwaiter().GetResult();
                         Interlocked.Increment(ref _writes);
@@ -295,19 +300,35 @@ internal static class ForwardingCostsScenario
             return callers;
         }
 
-        public void WaitForWrites(long writes)
+        public void WaitForWrites(EngineDatabase master, long writes)
         {
+            var started = Stopwatch.GetTimestamp();
             while (Interlocked.Read(ref _writes) < writes)
             {
+                DeliveryChecks.RequireFollowing(master, children: 1);
+                if (Stopwatch.GetElapsedTime(started) >= DeliveryChecks.Bound)
+                {
+                    throw new TimeoutException($"The forwarding callers did not complete {writes} writes before the close.");
+                }
+
                 Thread.Sleep(1);
             }
+
+            DeliveryChecks.RequireFollowing(master, children: 1);
         }
 
         public void Dispose()
         {
+            // A failed warm-up must also release callers while the child is still open.
+            _stopping = true;
+            var started = Stopwatch.GetTimestamp();
             foreach (var thread in _threads)
             {
-                thread.Join();
+                var left = DeliveryChecks.Bound - Stopwatch.GetElapsedTime(started);
+                if (left <= TimeSpan.Zero || !thread.Join(left))
+                {
+                    throw new TimeoutException("The forwarding callers did not stop.");
+                }
             }
         }
     }

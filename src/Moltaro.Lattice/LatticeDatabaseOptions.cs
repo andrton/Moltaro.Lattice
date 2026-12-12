@@ -98,6 +98,57 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// How many bytes of changes a listening master keeps for a child in addition to
+    /// its single largest pending transaction. With <see langword="null"/> (the default),
+    /// opening the master selects the smaller of 32 MiB and one fifth of the effective
+    /// <see cref="MemoryLimit"/>, rounded down to whole bytes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A change stays pending from publication until the child confirms it has applied it,
+    /// including changes published while the child loads. Count each encoded transaction
+    /// with its header, excluding network framing. All children share one history.
+    /// A single large transaction can always be delivered regardless of this limit.
+    /// </para>
+    /// <para>
+    /// Raise the limit to let a child catch up after a burst of writes at the cost of
+    /// retaining more memory. When a child exceeds the limit, the master disconnects it.
+    /// A ready child can still serve local reads that may be stale. Reopen it to load
+    /// current data. The time limit in <see cref="SlowPeerTimeout"/> still applies.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> rejects a nonpositive value with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
+    /// </para>
+    /// </remarks>
+    public long? PendingDeliveryByteLimit { get; init; }
+
+    /// <summary>
+    /// How long a listening master allows a child to leave a change unconfirmed or
+    /// a pending send to make no progress. The default is 30 seconds.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The master disconnects the child when either interval expires. The first runs
+    /// from publication of the oldest change the child has yet to confirm as applied.
+    /// Sending more bytes only restarts the second interval. An idle connection with
+    /// no outstanding work can stay open. When closing, the master gives all connections
+    /// together this long to finish before resetting those that remain.
+    /// </para>
+    /// <para>
+    /// Allow more time if children regularly need longer to apply a large write. This
+    /// can delay shutdown and keep changes in memory longer. The byte limit in
+    /// <see cref="PendingDeliveryByteLimit"/> still applies. Reopen a disconnected child
+    /// to resume replication.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> rejects a value outside the range from one tick through
+    /// one day with <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
+    /// </para>
+    /// </remarks>
+    public TimeSpan SlowPeerTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// How long an operation may wait for this instance to reach a position: the position
     /// required by a <see cref="LatticeSession"/>, or, on a child, the position of a write
     /// it has just submitted. A session can set its own value. The wait is always finite.
@@ -205,7 +256,8 @@ public sealed class LatticeDatabaseOptions
     /// pages, both tables during index growth, shared text and the backing still held for readers.
     /// It covers native scratch while a read uses it. Application memory, managed enumeration
     /// workspace governed by <see cref="ReadMemoryLimit"/>, and the master's retained delivery
-    /// history are outside this budget. Process memory also includes runtime overhead and
+    /// history governed by <see cref="PendingDeliveryByteLimit"/> are outside this budget.
+    /// Process memory also includes runtime overhead and
     /// managed memory awaiting collection.
     /// </para>
     /// <para>
@@ -266,6 +318,16 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(OpenTimeout))
         {
             throw Invalid($"{nameof(OpenTimeout)} must be finite and positive.");
+        }
+
+        if (PendingDeliveryByteLimit is <= 0)
+        {
+            throw Invalid($"{nameof(PendingDeliveryByteLimit)} must be positive when set. Leave it null for the default.");
+        }
+
+        if (!IsFiniteTimeout(SlowPeerTimeout))
+        {
+            throw Invalid($"{nameof(SlowPeerTimeout)} must be positive and at most one day.");
         }
 
         if (MemoryLimit is { } memory && memory < ArenaSegmentSize)

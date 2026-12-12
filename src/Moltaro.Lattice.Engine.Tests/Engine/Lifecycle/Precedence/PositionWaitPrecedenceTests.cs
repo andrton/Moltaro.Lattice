@@ -87,7 +87,7 @@ public sealed class PositionWaitPrecedenceTests
     public async Task A_registered_wait_whose_token_is_cancelled_reports_its_token_when_the_child_then_loses_its_master()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var unreached = PositionOf(HistoryOf(child.Position), PositionSequence.Of(child.Position) + 1);

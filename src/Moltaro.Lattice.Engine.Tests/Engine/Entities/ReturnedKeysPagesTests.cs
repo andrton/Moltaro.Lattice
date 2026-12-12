@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
@@ -49,7 +48,7 @@ public sealed class ReturnedKeysPagesTests
     public async Task The_full_key_pass_can_run_past_two_bounds_with_progress_and_times_out_after_one_without_it(bool keepProgress)
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         var progress = KeyPass(time);
         var realTimeProgress = KeyPass(TimeProvider.System);
         var reached = new TaskCompletionSource[3];
@@ -133,7 +132,7 @@ public sealed class ReturnedKeysPagesTests
     public async Task A_progress_wait_arms_a_timer_with_less_than_a_millisecond_left()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         var progress = KeyPass(time);
         var work = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         time.Advance(Bound - TimeSpan.FromTicks(1));

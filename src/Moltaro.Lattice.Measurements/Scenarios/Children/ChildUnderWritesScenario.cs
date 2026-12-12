@@ -104,10 +104,14 @@ internal static class ChildUnderWritesScenario
                 return Stopwatch.GetElapsedTime(started);
             })).ToArray();
 
-            Task.WaitAll(times);
+            if (!Task.WaitAll(times, DeliveryChecks.Bound))
+            {
+                throw new TimeoutException("The children did not finish loading beside the writer.");
+            }
 
             var read = readers.Stop();
             var peak = sampler.Stop();
+            DeliveryChecks.RequireFollowing(users.Database, children);
 
             for (var index = 0; index < instances.Count; index++)
             {
@@ -129,6 +133,8 @@ internal static class ChildUnderWritesScenario
             {
                 child.Dispose();
             }
+
+            DeliveryChecks.WaitForDrain(users.Database, children: 0);
         }
     }
 
@@ -152,6 +158,7 @@ internal static class ChildUnderWritesScenario
             parts.Add($"child {index + 1} applied {PerSecond(childAfter - childrenBefore[index], elapsed)} transactions/s, {users.Counters.PublishedSequence - childAfter} behind at the end");
         }
 
+        DeliveryChecks.RequireFollowing(users.Database, children.Count);
         return string.Join("; ", parts);
     }
 

@@ -251,8 +251,8 @@ Why this order:
 | [S25L](sprints/s25l.md) | One lifecycle of the instance | Full, critical | Done on 8 December 2026. [Record](sprints/s25l.md#record) |
 | [S25C](sprints/s25c.md) | Cancellation and ownership of queued child writes | Full, critical | Done on 12 December 2026. [Record](sprints/s25c.md#record) |
 | [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Done on 12 December 2026. [Record](sprints/s25lr.md#record) |
-| [S25H](sprints/s25h.md) | Opening context and error messages | Full, critical | Done on 12 December 2026. [Record](sprints/s25h.md#record) and [child opening follow-up](sprints/s25n.md#child-opening-control) |
-| [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Not started. Contract pending |
+| [S25H](sprints/s25h.md) | Opening context and error messages | Full, critical | Done on 12 December 2026. [Record](sprints/s25h.md#record) and [completed child opening control](sprints/s25n.md#child-opening-result) |
+| [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Done on 12 December 2026. [Record](sprints/s25n.md#record), [pull request fixes](sprints/s25n.md#pull-request-verification), [owner acceptance of write costs and three unexplained failures](decisions.md#s25n-close-and-residual-risks), [follow-up in S28, S33 and S35](sprints/s25n.md#follow-up) |
 | [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Not started. Contract pending |
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full | Not started. Contract pending |
 | [S25D](sprints/s25d.md) | Local status | Full | Not started. Contract pending |

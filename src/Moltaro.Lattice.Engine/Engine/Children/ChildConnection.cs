@@ -25,8 +25,8 @@ namespace Moltaro.Lattice.Engine.Children;
 // closes in order sends one frame Closed after the replies and the tail it owes, and Closed is true when it
 // is sent: every request of the connection not answered before it was not executed and will not be. The end
 // of the connection leaves nothing waiting on the side of the master, and its port is free once the close
-// has completed. A send to a child that does not read has no deadline yet (exception X6), so such a child
-// holds the tail.
+// has completed. An expired or oversized history claim is revoked under the lock of the writes,
+// then the connection is reset outside it.
 internal sealed class ChildConnection
 {
     private readonly FrameConnection _connection;
@@ -44,6 +44,15 @@ internal sealed class ChildConnection
     // the stream finishes its work.
     private readonly CancellationTokenSource _finishing = new();
 
+    // A reset interrupts even a pending send in a draining stream.
+    private readonly CancellationTokenSource _ending = new();
+
+    // Registration and reset share the lock of the writes. A peer can time out
+    // before the Hello has arrived or while it is still copying the load.
+    private DeliveryCursor? _cursor;
+
+    private bool _ended;
+
     // Set by the sender when it adds the frame Closed; the receiver drops every request from then on.
     private volatile bool _closed;
 
@@ -54,14 +63,15 @@ internal sealed class ChildConnection
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        Action<RequestReceiver>? observeRequestFrame, Func<CancellationToken, ValueTask>? beforeReplyDrain)
+        Func<long, bool> graceExpired, EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
-        _observeRequestFrame = observeRequestFrame;
-        _beforeReplyDrain = beforeReplyDrain;
-        _connection = new FrameConnection(socket, writes.Budget);
+        _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
+        _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
+        var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
+        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
         _replies = new RecordedReplies(capture.Tail);
     }
 
@@ -74,9 +84,36 @@ internal sealed class ChildConnection
 
     private RequestReceiver? _requests;
 
-    // Ends the connection at once, by a reset: for the close of the master, for a connection that did not
-    // end within the time the listener gives it; RunAsync then ends.
-    public void Reset() => _connection.Reset();
+    // A revoked claim or an expired deadline ends the connection by reset.
+    public void Reset() => End(inOrder: false);
+
+    private void End(bool inOrder)
+    {
+        lock (_capture.Tail.Writes)
+        {
+            if (_ended)
+            {
+                return;
+            }
+
+            _ended = true;
+            if (_cursor is not null)
+            {
+                _capture.Tail.Unsubscribe(_cursor);
+            }
+        }
+
+        if (inOrder)
+        {
+            _connection.Dispose();
+        }
+        else
+        {
+            _connection.Reset();
+            _ending.Cancel();
+            _finishing.Cancel();
+        }
+    }
 
     // Releases the buffers of the connection, once its loops are done with them.
     public void ReleaseBacking() => _connection.ReleaseBacking();
@@ -101,7 +138,6 @@ internal sealed class ChildConnection
     // failure does to it.
     public async Task RunAsync()
     {
-        DeliveryCursor? cursor = null;
         var inOrder = false;
         var finishing = _finishing.Token;
 
@@ -127,18 +163,28 @@ internal sealed class ChildConnection
                 return;
             }
 
-            var start = _capture.Register();
+            CaptureStart start;
+            lock (_capture.Tail.Writes)
+            {
+                if (_ended)
+                {
+                    return;
+                }
+
+                start = _capture.Register(Reset);
+                // Even a failure reserving receiver scratch must return the cursor.
+                _cursor = start.Cursor;
+            }
 
             // The receiver of forwarded requests, with its charged buffers, exists from before the load,
             // so that the child cannot be Ready before the master holds it.
             _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
-            cursor = start.Cursor;
             _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
             await SchemaTransfer.AddAsync(_connection, _capture.SavedSchema, start.Counts, finishing).ConfigureAwait(false);
 
             var readiness = await LoadAsync(start, finishing).ConfigureAwait(false);
 
-            inOrder = await StreamAsync(cursor, readiness).ConfigureAwait(false);
+            inOrder = await StreamAsync(start.Cursor, readiness).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -148,21 +194,9 @@ internal sealed class ChildConnection
         }
         finally
         {
-            if (inOrder)
-            {
-                _connection.Dispose();
-            }
-            else
-            {
-                _connection.Reset();
-            }
-
+            End(inOrder);
             _requests?.Dispose();
             ReleaseBacking();
-            if (cursor is not null)
-            {
-                _capture.Unregister(cursor);
-            }
         }
     }
 
@@ -213,10 +247,9 @@ internal sealed class ChildConnection
     {
         // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
         // master (_finishing), which does not stop the sender: it then finishes what it owes the child.
-        using var ending = new CancellationTokenSource();
-        using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(ending.Token, _finishing.Token);
-        var sending = DeliverAsync(cursor, waitEnds.Token, ending.Token);
-        var receiving = ReceiveAsync(cursor, readiness, ending.Token);
+        using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(_ending.Token, _finishing.Token);
+        var sending = DeliverAsync(cursor, waitEnds.Token, _ending.Token);
+        var receiving = ReceiveAsync(cursor, readiness, _ending.Token);
         var first = await Task.WhenAny(sending, receiving).ConfigureAwait(false);
 
         // The sender of a closing master sends Closed, ends its side in order and leaves the receiver to
@@ -225,7 +258,7 @@ internal sealed class ChildConnection
 
         if (!senderFinished)
         {
-            await ending.CancelAsync().ConfigureAwait(false);
+            await _ending.CancelAsync().ConfigureAwait(false);
         }
 
         try
@@ -263,14 +296,17 @@ internal sealed class ChildConnection
             // write that appended in between would be missed.
             var finishing = _finishing.IsCancellationRequested;
 
-            if (reader.HasBytes())
+            (ulong Sequence, long Length)? transaction;
+            lock (cursor.Gate)
+            {
+                transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
+            }
+
+            if (transaction is { } next)
             {
                 // The replies before the transaction (Delivery.RecordedReplies, "The order that matters").
                 await AddRepliesAsync(cancellationToken).ConfigureAwait(false);
-
-                var (sequence, length) = reader.Transaction();
-
-                await AddTransactionAsync(reader, cursor, sequence, length, cancellationToken).ConfigureAwait(false);
+                await AddTransactionAsync(reader, cursor, next.Sequence, next.Length, cancellationToken).ConfigureAwait(false);
 
                 continue;
             }
@@ -286,13 +322,13 @@ internal sealed class ChildConnection
             {
                 await MakeRoomAsync(0, cancellationToken).ConfigureAwait(false);
                 AddClosed();
-                await FlushAsync(cancellationToken).ConfigureAwait(false);
+                await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
                 _connection.EndSending();
 
                 return;
             }
 
-            await WaitForMoreAsync(reader, waitEnds, cancellationToken).ConfigureAwait(false);
+            await WaitForMoreAsync(cursor, waitEnds, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -304,35 +340,23 @@ internal sealed class ChildConnection
         _connection.Add(FrameKindEnum.Closed, 0, ReadOnlySpan<byte>.Empty);
     }
 
-    // Cuts the transaction of the sequence into Transaction frames, its last one marked, each within one
-    // block of the tail, and sends what waits before a frame that would not fit beside it. A transaction is
-    // appended whole, but the link to a block it continues in is stored after the end of the block before,
-    // so the rest may be a wait away. The cursor counts the transaction as sent when its last frame is added, before
-    // that frame is sent: the child may apply and acknowledge it as soon as it is sent, which can be before
-    // this task goes on, and an Applied of a transaction whose last frame was not added is refused
-    // (Delivery.DeliveryTail.Acknowledge).
+    // A refusal before registration has no claim to check.
+    private void CheckDelivery()
+    {
+        if (_cursor is { } cursor)
+        {
+            _capture.Tail.EnsureCanSend(cursor);
+        }
+    }
+
+    // The entire transaction is visible. Copy one frame per hold so no span
+    // survives a wait for a send, a reply, or another publication.
     private async ValueTask AddTransactionAsync(DeliveryReader reader, DeliveryCursor cursor, ulong sequence, long length, CancellationToken cancellationToken)
     {
         var remaining = length;
 
         while (remaining > 0)
         {
-            if (!reader.HasBytes())
-            {
-                // A reply that waits is taken here: the wait below returns at once while one does.
-                if (_replies.HasReplies)
-                {
-                    await AddRepliesAsync(cancellationToken).ConfigureAwait(false);
-
-                    continue;
-                }
-
-                // The rest of a transaction appended whole: only the end of the connection ends this wait.
-                await WaitForMoreAsync(reader, cancellationToken, cancellationToken).ConfigureAwait(false);
-
-                continue;
-            }
-
             // A reply has priority between the frames of a transaction (milestone contract, "Replication
             // transport and initial loading"): one recorded now answers a later transaction or none, so
             // it still comes before the transaction of its write.
@@ -344,11 +368,18 @@ internal sealed class ChildConnection
             // Room for the largest frame the rest can give; the block may give less.
             await MakeRoomAsync((int)Math.Min(remaining, Protocol.MaxDataPayload), cancellationToken).ConfigureAwait(false);
 
-            remaining -= AddFrame(reader, remaining);
-
-            if (remaining == 0)
+            lock (cursor.Gate)
             {
-                cursor.Sent = sequence;
+                if (!reader.HasBytes())
+                {
+                    throw new InvalidOperationException("The committed transaction ended before its announced length.");
+                }
+
+                remaining -= AddFrame(reader, remaining);
+                if (remaining == 0)
+                {
+                    cursor.Sent = sequence;
+                }
             }
         }
     }
@@ -444,13 +475,13 @@ internal sealed class ChildConnection
     // Every wait of delivery goes through here, and delivery sends otherwise only when the next frame does
     // not fit, so this send is what keeps a last Transaction frame or a reply from being held while the
     // sender waits; Closed is sent by the flush that follows it.
-    private async ValueTask WaitForMoreAsync(DeliveryReader reader, CancellationToken waitEnds, CancellationToken cancellationToken)
+    private async ValueTask WaitForMoreAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
         await FlushAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await _capture.Tail.WaitForMoreAsync(reader.Block, reader.Offset, _replies, waitEnds).ConfigureAwait(false);
+            await _capture.Tail.WaitForMoreAsync(cursor, _replies, waitEnds).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

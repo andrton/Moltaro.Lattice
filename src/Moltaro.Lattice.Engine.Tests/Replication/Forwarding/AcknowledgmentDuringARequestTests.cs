@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
-using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
@@ -59,7 +58,7 @@ public sealed class AcknowledgmentDuringARequestTests
 
         if (expireObserver)
         {
-            var time = new PositionWaitTime();
+            var time = new ControlledTime();
             var observing = writing.WaitAsync(Bound, time);
             time.Advance(Bound);
             time.DeliverDueTimers();

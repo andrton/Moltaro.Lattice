@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
-using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
@@ -21,7 +20,7 @@ public sealed class SessionReadAdmissionTests
     [InlineData(true)]
     public async Task Fresh_session_reads_after_Closed_are_disposed_while_registered_waits_end_in_Unavailable(bool childRole)
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         using var gate = new HeldEngineCallback();
         var inputs = new EngineTestInputs { AfterCloseStatePublication = gate.Hold, PositionWaitTime = time };
         await using var master = childRole

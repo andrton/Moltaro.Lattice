@@ -18,7 +18,7 @@ public sealed class ChildPositionDeadlineTests
     [Fact]
     public async Task A_child_wait_succeeds_at_its_deadline_when_it_published_the_position_before_the_deadline_and_has_yet_to_wake_waiters()
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var position = NextPosition(child.Position);
@@ -42,7 +42,7 @@ public sealed class ChildPositionDeadlineTests
     [Fact]
     public async Task A_child_wait_times_out_at_its_deadline_when_the_follower_has_yet_to_publish_the_position()
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var initial = child.Position;
@@ -71,7 +71,7 @@ public sealed class ChildPositionDeadlineTests
     [InlineData(true)]
     public async Task A_wait_for_a_published_position_refuses_a_child_already_marked_Faulted_before_the_clock_is_notified(bool alreadyWaiting)
     {
-        var time = new PositionWaitTime();
+        var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var position = NextPosition(child.Position);
@@ -120,7 +120,7 @@ public sealed class ChildPositionDeadlineTests
     public async Task A_registered_wait_on_a_healthy_child_keeps_the_token_when_its_callback_ends_the_wait()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var initial = child.Position;
@@ -141,7 +141,7 @@ public sealed class ChildPositionDeadlineTests
     public async Task A_registered_wait_reports_Unavailable_when_cancelled_after_Closed_becomes_visible()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         using var notification = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
@@ -191,7 +191,7 @@ public sealed class ChildPositionDeadlineTests
     public async Task Success_decided_while_Ready_can_be_observed_after_Closed()
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var position = NextPosition(child.Position);
@@ -214,7 +214,7 @@ public sealed class ChildPositionDeadlineTests
     private static async Task ExpectCloseBeforePublicationAsync(bool deliverTimer)
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         using var notification = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
@@ -276,7 +276,7 @@ public sealed class ChildPositionDeadlineTests
     private static async Task ExpectPriorFaultAsync(bool deliverCancellationFirst)
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new PositionWaitTime(afterFirstTimer: timerArmed.SetResult);
+        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var initial = child.Position;

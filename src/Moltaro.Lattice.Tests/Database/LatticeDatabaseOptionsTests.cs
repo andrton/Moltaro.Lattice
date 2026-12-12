@@ -130,6 +130,48 @@ public sealed class LatticeDatabaseOptionsTests
         AssertInvalid(MemoryOnlyMaster(memoryLimit: long.MinValue));
     }
 
+    [Fact]
+    public void Delivery_defaults_use_the_instance_budget_and_allow_thirty_seconds()
+    {
+        var options = new LatticeDatabaseOptions();
+        Assert.Null(options.PendingDeliveryByteLimit);
+        Assert.Equal(TimeSpan.FromSeconds(30), options.SlowPeerTimeout);
+    }
+
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public void Both_roles_validate_delivery_limits_even_when_they_do_not_listen(LatticeRoleEnum role, bool listening)
+    {
+        var tick = TimeSpan.FromTicks(1);
+        var day = TimeSpan.FromDays(1);
+
+        Options(null, tick).Validate();
+        Options(1, tick + tick).Validate();
+        Options(2, day - tick).Validate();
+        Options(long.MaxValue, day).Validate();
+
+        AssertInvalid(Options(0, day));
+        AssertInvalid(Options(-1, day));
+        AssertInvalid(Options(long.MinValue, day));
+        AssertInvalid(Options(1, -tick));
+        AssertInvalid(Options(1, TimeSpan.Zero));
+        AssertInvalid(Options(1, Timeout.InfiniteTimeSpan));
+        AssertInvalid(Options(1, day + tick));
+
+        LatticeDatabaseOptions Options(long? limit, TimeSpan timeout) => new()
+        {
+            Role = role,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = role == LatticeRoleEnum.Master ? Schema : null,
+            ListenUri = listening ? Master : null,
+            MasterUri = role == LatticeRoleEnum.Child ? Master : null,
+            PendingDeliveryByteLimit = limit,
+            SlowPeerTimeout = timeout,
+        };
+    }
+
     // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
     // checked by Validate for every role: a child waits for its master by it, and a master gives a
     // connecting node the same time to introduce itself.

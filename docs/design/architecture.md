@@ -221,8 +221,9 @@ state, opening fails with `Unavailable`. A ready child with insufficient capacit
 keeps its applied position and local reads. It retains the blocked frame or assembled
 transaction and retries in order on the same connection when useful capacity returns.
 Only a fully applied transaction advances its applied position. If the shortage
-persists, a stalled cursor can retain delivery history on the master. A delivery
-retention limit and reconnect with reload are planned.
+persists, the master can disconnect the child. The child keeps its last applied
+state for local reads. To resume replication, open a new child. Automatic
+reconnection and reload are planned.
 
 <!-- DIAGRAM:replication -->
 
@@ -242,12 +243,15 @@ may already be visible. Unconstrained reads can use intact local state during la
 disconnection. A ready child reports its applied position. Public diagnostics for
 master progress and pressure are planned.
 
-The master retains a shared delivery tail only while recipients need it; its bound is
-planned and not built yet.
-Acknowledgements release delivery claims. In the planned reconnect flow, a child that
-needs changes the master no longer
-retains reloads fully, with one arena and bounded read waiting; an empty restarted child
-cannot serve data offline.
+The master keeps one shared history until the remaining children confirm
+application. For each child, including one loading, `PendingDeliveryByteLimit`
+bounds the encoded bytes beyond its one largest unconfirmed transaction.
+`SlowPeerTimeout` limits the age of the oldest such transaction, a stalled
+send and the time all connections get to finish together during shutdown.
+A child that crosses a bound loses its claim. See
+[delivery and release](milestone-1-engine-contract.md#the-tail-of-the-children).
+In the planned reconnect flow a child that needs changes the master no longer
+holds reloads fully. An empty restarted child cannot serve data offline.
 
 <a id="deployment"></a>
 <a id="control-and-maintenance"></a>

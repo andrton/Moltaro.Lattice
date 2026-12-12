@@ -36,17 +36,21 @@ internal static class LargeWriteChildScenario
 
     private const int Copies = 20;
 
+    private const long DeliveryLimit = 4L * 1024 * 1024 * 1024;
+
     public static IReadOnlyList<string> Run()
     {
         var lines = new List<string>
         {
             $"Large entities as in large-writes: 1 entity of {Number(LargeWritesScenario.LargeBytes)} bytes and {Number(LargeWritesScenario.SmallEntities)} of {LargeWritesScenario.SmallBytes} bytes, MemoryOnly, accepting children on the loopback interface",
+            "This workload uses a 4 GiB PendingDeliveryByteLimit. At the historical p50 of 27.6 to 34.8 ms per 32 MiB replacement, a 2.5 s run (0.5 s warm-up and 2 s measurement) would write about 2.25 to 2.85 GiB before encoding overhead. The child acknowledges each run before the next.",
         };
 
         using var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LargeWritesScenario.Schema,
+            PendingDeliveryByteLimit = DeliveryLimit,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
         });
 
@@ -63,7 +67,7 @@ internal static class LargeWriteChildScenario
             blobs.InsertAsync(record).AsTask().GetAwaiter().GetResult();
         }
 
-        lines.AddRange(Series(database, blobs, large, small, "no child"));
+        lines.AddRange(Series(database, blobs, large, small, child: null));
 
         using (var child = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
@@ -73,19 +77,10 @@ internal static class LargeWriteChildScenario
         }))
         {
             child.OpenAsync().AsTask().GetAwaiter().GetResult();
-            lines.AddRange(Series(database, blobs, large, small, "1 child following"));
-
-            var waited = Stopwatch.StartNew();
-            var target = database.Counters.PublishedSequence;
-
-            while (child.Counters.PublishedSequence < target)
-            {
-                Thread.Sleep(1);
-            }
-
-            lines.Add($"1 child following: it reached the master {Milliseconds(waited.Elapsed)} ms after the last series");
+            lines.AddRange(Series(database, blobs, large, small, child));
         }
 
+        DeliveryChecks.WaitForDrain(database, children: 0);
         lines.AddRange(Copied());
         lines.Add(SmallCopied());
 
@@ -114,7 +109,7 @@ internal static class LargeWriteChildScenario
 
         RootStorage.Publish(arena, layout, root);
 
-        var tail = new TailCopy();
+        using var tail = new TailCopy();
         var times = new List<double>();
 
         for (var round = 0; round < 3; round++)
@@ -134,8 +129,10 @@ internal static class LargeWriteChildScenario
         return $"A write's copy of a small root for the tail (a user of the fixture, {BlockExport.Length(arena, layout, root)} bytes exported; TransactionEncoder.Write into the blocks of the tail, released after each), {Count} times in each of 3 rounds: {string.Join(", ", times.Select(time => $"{time.ToString("F0", CultureInfo.InvariantCulture)} ns"))} each";
     }
 
-    private static List<string> Series(EngineDatabase database, ILatticeSet blobs, LatticeRecord large, LatticeRecord[] small, string children)
+    private static List<string> Series(EngineDatabase database, ILatticeSet blobs, LatticeRecord large, LatticeRecord[] small, EngineDatabase? child)
     {
+        DeliveryChecks.RequireFollowing(database, child is null ? 0 : 1);
+        var children = child is null ? "no child" : "1 child following";
         var largeTimes = new long[LargeWritesScenario.MostTimed];
         var smallTimes = new long[LargeWritesScenario.MostTimed];
         var next = 0;
@@ -150,12 +147,32 @@ internal static class LargeWriteChildScenario
         void WriteSmall() => blobs.ReplaceAsync(small[next++ % small.Length]).AsTask().GetAwaiter().GetResult();
 
         var largeAlone = LargeWritesScenario.Series([(WriteLarge, largeTimes)]);
-        var largeLine = $"{children}, 1 caller that replaces an entity of 32 MiB, alone: {LargeWritesScenario.Rate(largeAlone[0])}, time of a write, which holds the lock of the writes, {LargeWritesScenario.Times(largeTimes, largeAlone[0])}; PendingDeliveryBytes after a write, peak {Number(peak)}";
+        var aloneDrain = Drain();
+        var largeLine = $"{children}, 1 caller that replaces an entity of 32 MiB, alone: {LargeWritesScenario.Rate(largeAlone[0])}, time of a write, which holds the lock of the writes, {LargeWritesScenario.Times(largeTimes, largeAlone[0])}; PendingDeliveryBytes after a write, peak {Number(peak)}{aloneDrain}";
 
         var beside = LargeWritesScenario.Series([(WriteSmall, smallTimes), (WriteLarge, largeTimes)]);
-        var besideLine = $"{children}, 1 caller that replaces small entities beside 1 caller that replaces an entity of 32 MiB: small {LargeWritesScenario.Rate(beside[0])}, time of a small write {LargeWritesScenario.Times(smallTimes, beside[0])}; large {LargeWritesScenario.Rate(beside[1])}, time of a large write {LargeWritesScenario.Times(largeTimes, beside[1])}";
+        var besideDrain = Drain();
+        var besideLine = $"{children}, 1 caller that replaces small entities beside 1 caller that replaces an entity of 32 MiB: small {LargeWritesScenario.Rate(beside[0])}, time of a small write {LargeWritesScenario.Times(smallTimes, beside[0])}; large {LargeWritesScenario.Rate(beside[1])}, time of a large write {LargeWritesScenario.Times(largeTimes, beside[1])}{besideDrain}";
 
         return [largeLine, besideLine];
+
+        string Drain()
+        {
+            if (child is null)
+            {
+                return string.Empty;
+            }
+
+            var started = Stopwatch.GetTimestamp();
+            var target = database.Position;
+            DeliveryChecks.WaitForDrain(database, children: 1);
+            if (child.Position != target)
+            {
+                throw new InvalidOperationException("The child did not reach the master at the end of the series.");
+            }
+
+            return $"; child acknowledged all writes {Milliseconds(Stopwatch.GetElapsedTime(started))} ms after the series";
+        }
     }
 
     // The two copies of a root of 32 MiB, in isolation (see the class).
@@ -184,9 +201,9 @@ internal static class LargeWriteChildScenario
 
         RootStorage.Publish(arena, layout, root);
 
-        var buffer = new TransferBuffer(new MemoryBudget());
+        using var buffer = new TransferBuffer(new MemoryBudget());
         var reused = new byte[BlockExport.Length(arena, layout, root)];
-        var tail = new TailCopy();
+        using var tail = new TailCopy();
         var capture = new List<TimeSpan>();
         var delivery = new List<TimeSpan>();
         var reusedCopy = new List<TimeSpan>();
@@ -247,7 +264,7 @@ internal static class LargeWriteChildScenario
 
     // A tail of one child that applies each transaction at once: the copy a write makes for the tail, and
     // its release, as the lock of the writes and the sender of the child do them.
-    private sealed class TailCopy
+    private sealed class TailCopy : IDisposable
     {
         private readonly DeliveryTail _tail = new();
 
@@ -259,7 +276,12 @@ internal static class LargeWriteChildScenario
 
         public TailCopy()
         {
-            _cursor = _tail.Subscribe(startPosition: 0);
+            lock (_tail.Writes)
+            {
+                _cursor = _tail.Subscribe(startPosition: 0);
+                _tail.EndCapture(_cursor);
+            }
+
             _reader = new DeliveryReader(_cursor);
         }
 
@@ -268,16 +290,37 @@ internal static class LargeWriteChildScenario
             _sequence++;
             var change = new PreparedChange(ChangeKindEnum.Insert, table, default, default, root, default);
 
-            TransactionEncoder.Write(_tail, _sequence, new ReadOnlySpan<PreparedChange>(in change), arena);
-            _tail.Commit();
-
-            while (_reader.HasBytes())
+            lock (_tail.Writes)
             {
-                _reader.Take(long.MaxValue);
+                TransactionEncoder.Write(_tail, _sequence, new ReadOnlySpan<PreparedChange>(in change), arena);
+                _tail.Commit();
             }
 
-            _cursor.Sent = _sequence;
-            _tail.Acknowledge(_cursor, _sequence);
+            lock (_cursor.Gate)
+            {
+                while (_reader.HasBytes())
+                {
+                    _reader.Take(long.MaxValue);
+                }
+
+                _cursor.Sent = _sequence;
+            }
+
+            lock (_tail.Writes)
+            {
+                if (!_tail.Acknowledge(_cursor, _sequence) || _tail.PendingBytes != 0)
+                {
+                    throw new InvalidOperationException("The isolated delivery copy was not acknowledged.");
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_tail.Writes)
+            {
+                _tail.Unsubscribe(_cursor);
+            }
         }
     }
 

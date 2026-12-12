@@ -1,48 +1,40 @@
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// Where one child of a master stands in the tail (DeliveryTail), from the registration of its capture
-// until its connection ends.
-internal sealed class DeliveryCursor
+// The writes lock protects the claim and acknowledgements. The sender takes
+// only Gate for its position and one copy into a frame. Revocation and moving
+// past a released block take the writes lock first, then Gate. Clearing Block
+// revokes access even when the sender is suspended. Sent publishes the last
+// complete transaction to the receiver validating Applied.
+internal sealed class DeliveryCursor(DeliveryBlock start, int offset, ulong position, Action? reset)
 {
-    private ulong _sent;
+    private DeliveryBlock? _block = start;
+    private ulong _sent = position;
 
-    private DeliveryBlock _block;
+    public Lock Gate { get; } = new();
 
-    public DeliveryCursor(DeliveryBlock start, int startOffset, ulong startPosition)
-    {
-        _block = start;
-        StartOffset = startOffset;
-        Acknowledged = startPosition;
-        _sent = startPosition;
-        Capturing = true;
-    }
-
-    // Where in its first block the stream of the child begins: the end of the current block when its
-    // capture was registered, at S, so that the first transaction after it is the one of S + 1.
-    public int StartOffset { get; }
-
-    // The block the sender of the child reads, its first block until the sender moves on: set by the
-    // sender before it reads a block, read under the lock of the writes, where a block a sender reads is
-    // not released (DeliveryTail.Release). The sender moves only forward.
-    public DeliveryBlock Block
+    // The writes lock alone suffices to check registration. Only removal
+    // under both locks sets this to null.
+    public DeliveryBlock? Block
     {
         get => Volatile.Read(ref _block);
         set => Volatile.Write(ref _block, value);
     }
 
-    // Under the lock of the writes: the sequence up to which the child has applied the stream, S until
-    // its first Applied. The tail is held for the child from the transaction after it.
-    public ulong Acknowledged { get; set; }
+    public int Offset { get; set; } = offset;
 
-    // Under the lock of the writes: whether its capture is still copying (EngineCounters.ActiveCaptures).
-    public bool Capturing { get; set; }
+    public ulong Acknowledged { get; set; } = position;
 
-    // The last sequence the sender of the child has handed to the connection whole, its last frame
-    // included; written by the sender, read under the lock of the writes, where an Applied beyond it is
-    // refused: a child cannot have applied what it was not sent.
+    public bool Capturing { get; set; } = true;
+
+    // Set only when the complete transaction is in the connection's frame buffer.
     public ulong Sent
     {
         get => Volatile.Read(ref _sent);
         set => Volatile.Write(ref _sent, value);
     }
+
+    // A standalone reader has no connection to reset. Always called outside the lock.
+    public Action? Reset { get; } = reset;
+
+    public DeliveryCursor? NextReset { get; set; }
 }

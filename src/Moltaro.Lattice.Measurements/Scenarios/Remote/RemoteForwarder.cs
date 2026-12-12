@@ -34,10 +34,19 @@ internal static class RemoteForwarder
         process.StandardInput.WriteLine("go");
         process.StandardInput.Flush();
 
-        var reported = process.StandardOutput.ReadLine()?.Trim() ?? "nothing reported";
+        var reported = process.StandardOutput.ReadLine()?.Trim();
         var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
 
         process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The remote forwarder exited with code {process.ExitCode}.");
+        }
+
+        if (string.IsNullOrEmpty(reported))
+        {
+            throw new InvalidOperationException("The remote forwarder returned no allocation measurement.");
+        }
 
         return (allocated / writes, reported);
     }

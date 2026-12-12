@@ -24,8 +24,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // series with 4 and with 2 readers, below that, measure what a child does to a read.
 //
 // Two series that are not reported run first, so that the laptop has left the burst of speed it starts
-// a load with; then the rounds run three times. After each series with children the master is let to
-// hold nothing for them before the next, so that a series does not start with the work of the last one.
+// a load with; then the rounds run three times. All children must acknowledge the series before
+// disconnecting, so that a series does not start with the work of the last one.
 //
 // A run takes about two minutes on the development machine.
 internal static class ReadersBesideChildScenario
@@ -65,6 +65,7 @@ internal static class ReadersBesideChildScenario
         {
             foreach (var (readers, children, remote) in Round)
             {
+                DeliveryChecks.WaitForDrain(users.Database, children: 0);
                 var instances = Enumerable.Range(0, children).Select(_ => remote ? (IDisposable)RemoteChild.Start(users.ListenUri!) : OpenChild(users.ListenUri!)).ToList();
                 var of = $"{Of(children)}{(remote ? " in processes of their own" : "")}";
 
@@ -72,10 +73,7 @@ internal static class ReadersBesideChildScenario
                 {
                     lines.Add($"{of}, {readers} readers beside 1 caller that replaces: {Series(users, keys, readers)}");
 
-                    while (users.Counters.PendingDeliveryBytes > 0)
-                    {
-                        Thread.Sleep(1);
-                    }
+                    DeliveryChecks.WaitForDrain(users.Database, children);
                 }
                 finally
                 {

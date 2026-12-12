@@ -21,8 +21,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // is not reported, so that the laptop of development has left the short burst of speed it starts a load
 // with (its single caller ran 2.5 to 3 times faster in the first seconds of a run than afterwards on
 // 17 November 2026). For each round, the children are opened at the address of the master and follow it
-// through every series. After each series the time until the master holds nothing for its children —
-// every child has applied every write — is reported, and the peak of PendingDeliveryBytes during it,
+// through every series. After each series the time until all those children have acknowledged every
+// write is reported, and the peak of PendingDeliveryBytes during it,
 // sampled every 5 ms. Children in the process of the master take its processors as well, an upper bound
 // of what a child costs it; children in processes of their own (RemoteChild) take processors of the same
 // machine, but no thread, lock or heap of the master's process.
@@ -63,6 +63,7 @@ internal static class FollowingChildrenScenario
 
         foreach (var (children, remote) in Rounds)
         {
+            DeliveryChecks.WaitForDrain(users.Database, children: 0);
             var instances = Enumerable.Range(0, children).Select(_ => remote ? (IDisposable)RemoteChild.Start(users.ListenUri!) : OpenChild(users.ListenUri!)).ToList();
             var of = $"{Of(children)}{(remote && children > 0 ? " in processes of their own" : "")}";
 
@@ -110,10 +111,19 @@ internal static class FollowingChildrenScenario
 
         sampler.Start();
 
-        var line = series();
-
-        Volatile.Write(ref stopping, true);
-        sampler.Join();
+        string line;
+        try
+        {
+            line = series();
+        }
+        finally
+        {
+            Volatile.Write(ref stopping, true);
+            if (!sampler.Join(DeliveryChecks.Bound))
+            {
+                throw new TimeoutException("The pending delivery sampler did not stop.");
+            }
+        }
 
         if (children == 0)
         {
@@ -122,10 +132,7 @@ internal static class FollowingChildrenScenario
 
         var waited = Stopwatch.StartNew();
 
-        while (users.Counters.PendingDeliveryBytes > 0)
-        {
-            Thread.Sleep(1);
-        }
+        DeliveryChecks.WaitForDrain(users.Database, children);
 
         return $"{line}; PendingDeliveryBytes peak {ReadSeries.Number(peak)}; the children had applied everything {waited.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms after the series";
     }

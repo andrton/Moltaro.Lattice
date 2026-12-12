@@ -48,6 +48,7 @@ public sealed class SegmentEvacuationResumptionTests
         await InsertAsync(master, 1, AnchorChunks);
         for (var group = 0; group < activeSourceSegments; group++)
         {
+            await WaitForSeedAcknowledgementAsync(master, child);
             await InsertAsync(master, TargetKey + group * RegionsPerSegment, RegionsPerSegment);
         }
 

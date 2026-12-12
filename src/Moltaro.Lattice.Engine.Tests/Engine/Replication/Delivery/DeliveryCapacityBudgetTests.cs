@@ -87,20 +87,8 @@ public sealed class DeliveryCapacityBudgetTests
             master.WithOwnershipAudit(() =>
             {
                 held = master.InspectHeld();
-                var observed = new HashSet<DeliveryBlock>(ReferenceEqualityComparer.Instance);
-                TakeChain(tail.FirstBlock);
-                TakeChain(tail.TakenBlock);
-                TakeChain(tail.SpareBlock);
-                blocks = [.. observed];
+                blocks = DeliveryInventory.Blocks(tail);
                 logical = tail.PendingBytes;
-
-                void TakeChain(DeliveryBlock? block)
-                {
-                    while (block is not null && observed.Add(block))
-                    {
-                        block = block.Next;
-                    }
-                }
             });
             var bytes = blocks.Sum(block => ArrayBytes(typeof(byte), block.Bytes.Length));
             Assert.Equal(bytes, held.DeliveryCapacityBytes);

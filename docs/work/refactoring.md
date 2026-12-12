@@ -16,6 +16,20 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25H
+
+Architect's review at `2d168f6e`, 12 December 2026. No separate refactoring
+sprint. Worker startup, address checks and the earlier lifecycle changes
+need no further extraction.
+
+- **Resolved in S25N.** Release now consumes the lengths kept for the
+  delivery limit. Only the sender reads a transaction header from retained
+  history, so a shared decoder would have one caller. Incoming validation
+  is separate. See the [record](epic-1/sprints/s25n.md#record).
+- **Corrected in S25N.** The connection owns its cursor as soon as the
+  capture registers. A regression checks that failure to construct the
+  request receiver frees the cursor and later writes accumulate nothing.
+
 ## After S25LR
 
 Architect's review at `50068d82`, 12 December 2026. The receiver tests
