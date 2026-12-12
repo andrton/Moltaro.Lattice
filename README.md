@@ -439,6 +439,12 @@ await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptio
 });
 ```
 
+A database can outlive the request that opens it. Background maintenance,
+the listener and replication workers run without the opening caller's
+execution context. When `Validate` rejects a malformed `ListenUri` or
+`MasterUri`, the error names the option and required format without
+printing the supplied address.
+
 A master and its children connect over TCP, in one process or in several. An address is
 `lattice://host:port`. With port 0
 the system chooses a free port, and the open master reports it in its `ListenUri` property,
