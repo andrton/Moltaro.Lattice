@@ -282,6 +282,7 @@ internal sealed class WriteExecutor
         }
         catch (Exception exception)
         {
+            _delivery.DiscardUncommitted();
             failure = exception;
         }
 
@@ -645,6 +646,8 @@ internal sealed class WriteExecutor
             ReachFaultPoint(EngineFaultPointEnum.DuringPublication);
         }
 
+        // Index removal and retirement after the position count towards delivery age.
+        var publishedAt = delivers ? _delivery.Time.GetTimestamp() : 0;
         _changes.PublishPositionAndAfter(changes, sequence, publishesPosition: true);
 
         // The reply of a write a child forwarded, before its transaction is appended, so that the child
@@ -659,7 +662,7 @@ internal sealed class WriteExecutor
 
         if (delivers)
         {
-            _delivery.Commit();
+            _delivery.Commit(publishedAt);
             _delivered = true;
         }
     }

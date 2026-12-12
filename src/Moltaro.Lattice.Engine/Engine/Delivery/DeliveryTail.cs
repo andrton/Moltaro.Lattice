@@ -152,8 +152,11 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public void Advance(int count) => _writingAt += count;
 
-    // Each publication is accounted for before the next write of its group can start.
-    public void Commit()
+    // Standalone encoders publish at Commit. The master has already made its
+    // position visible and gives us the timestamp of that earlier publication.
+    public void Commit() => Commit(Time.GetTimestamp());
+
+    public void Commit(long publishedAt)
     {
         _writing!.Used = _writingAt;
         if (_taken is not null)
@@ -166,13 +169,25 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         }
 
         _writing = null;
-        var now = Time.GetTimestamp();
-        _history!.Append(_sequence, _length, now);
-        Enforce(now);
+        _history!.Append(_sequence, _length, publishedAt);
+        Enforce(Time.GetTimestamp());
 
         // Only now can any surviving sender see the next transaction. Its
         // reply, all of its blocks and its history claim are already complete.
         Volatile.Write(ref _committed, _sequence);
+    }
+
+    // Until Commit the current block's published end has not moved and the
+    // additional blocks are a separate chain. Drop only that chain on a fault,
+    // preserving earlier commits and the claims on them.
+    public void DiscardUncommitted()
+    {
+        _writing = null;
+        while (_taken is not null)
+        {
+            _taken = _taken.Next;
+            Volatile.Write(ref _capacityBytes, _capacityBytes - BlockArrayBytes);
+        }
     }
 
     public DeliveryCursor Subscribe(ulong startPosition, Action? reset = null)

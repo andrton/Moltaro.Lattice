@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class DeliveryStorageTests
 {
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(0)]
     [InlineData(256)]
     public async Task A_fault_during_publication_discards_only_the_uncommitted_delivery_blocks(int committed)

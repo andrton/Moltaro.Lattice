@@ -16,8 +16,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // (BoundedWait).
 internal static class ReplicationNodes
 {
-    public const string DeliveryPending = "Delivery age at publication and failed append cleanup are not implemented yet.";
-
     // An open timeout far beyond the bound of a wait of a test (TestWait.Bound): an open given it that ends
     // within the bound did not end because its time was up.
     public static readonly TimeSpan BeyondTheBound = TimeSpan.FromHours(1);

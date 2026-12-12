@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 public sealed class DeliveryWriteTests
 {
-    [Theory(Skip = ReplicationNodes.DeliveryPending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Delivery_age_starts_when_the_database_position_becomes_visible(bool afterPosition)
