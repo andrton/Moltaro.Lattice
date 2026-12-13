@@ -510,7 +510,9 @@ public sealed class ChildWritePrecedenceTests
     {
         using var held = new HeldEngineCallback();
         var time = expire ? new ControlledTime() : null;
-        using var admission = expire ? new HeldEngineCallback() : null;
+        // Closed can stop the next send even while the follower holds the loss
+        // notification. Keep the sender from draining the queue before cancellation.
+        using var admission = expire || end == EndEnum.Lost ? new HeldEngineCallback() : null;
         var inputs = HoldEnd(end, held, time: time, admission: admission);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
@@ -569,6 +571,11 @@ public sealed class ChildWritePrecedenceTests
 
                 notification.Release();
                 await cancelling.WaitAsync(Bound);
+            }
+
+            if (end == EndEnum.Lost)
+            {
+                Assert.False(admission!.HasContinued);
             }
         }
         finally
