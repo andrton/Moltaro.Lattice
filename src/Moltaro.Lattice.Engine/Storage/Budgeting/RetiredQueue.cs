@@ -32,6 +32,9 @@ internal sealed class RetiredQueue<T>
     // The length of the ring: the items it holds without growing.
     public int Capacity => _ring.Length;
 
+    // The position in a nonempty ring, even when the head and the offset add up to more than Int32.MaxValue.
+    internal static int RingIndex(int head, int offset, int capacity) => throw new NotSupportedException();
+
     // The item that many places after the head.
     public ref T this[int index] => ref _ring[(_head + index) % _ring.Length];
 
@@ -55,6 +58,10 @@ internal sealed class RetiredQueue<T>
         Count--;
         return item;
     }
+
+    // For a growth of the retirement queue, take the larger of the request and a doubling, starting at four.
+    // Zero means no array can hold the request.
+    internal static int GrowthCapacity(int capacity, long needed) => throw new NotSupportedException();
 
     // For the retirement queue: grows the ring by doubling, charged before it is allocated, so that it holds
     // count items in all; the items keep their order. A refusal of the budget, BudgetRefusedException, leaves

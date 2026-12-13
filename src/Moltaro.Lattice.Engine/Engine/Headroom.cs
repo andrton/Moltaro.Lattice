@@ -90,6 +90,10 @@ internal static class Headroom
         return BatchInputCharge.WriteBytes(0) + RetiredQueue<RetiredItem>.MostGrowthBytes(places);
     }
 
+    // The reserve for the entity type with the most secondary indexes. Only the estimate of the ring
+    // is bounded by the largest possible array. An actual request still has to fit.
+    internal static long DeleteReserveBytes(int secondaryIndexes) => throw new NotSupportedException();
+
     // For the build of a master: the arena holds blocks of the size of the index nodes for one delete
     // (Storage.Arena.HoldNodeBlocks; docs/design/write-path.md, "The refusal"), for each size as many for each
     // index of the entity type with the most indexes of that node size as one remove takes from an index
