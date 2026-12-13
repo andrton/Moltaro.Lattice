@@ -106,7 +106,8 @@ public enum LatticeErrorEnum
     /// Once the child knows a write committed, it reports this error with the position
     /// if it closes, faults or loses the connection before it can confirm application,
     /// or if the separate synchronization wait expires. The supplied session advances
-    /// to cover that position.
+    /// to cover that position. The message explains why the application wait ended
+    /// when known, and the inner exception preserves the failure of that wait.
     /// </remarks>
     SynchronizationTimeout = 11,
 

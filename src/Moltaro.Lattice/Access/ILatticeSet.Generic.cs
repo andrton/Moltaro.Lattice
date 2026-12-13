@@ -61,7 +61,7 @@ namespace Moltaro.Lattice.Access;
 /// before the synchronization wait expires, or because it closes, faults or loses its
 /// master, the call reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
 /// <see cref="LatticeException.CommittedPosition"/> set. The session advances even in
-/// this case. Do not repeat the write.
+/// this case. The message explains why the wait ended when known. Do not repeat the write.
 /// </para>
 /// <para>
 /// Do not change the entity, its collections or its byte arrays until the write completes:

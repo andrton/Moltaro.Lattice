@@ -175,6 +175,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
 
+    public LatticeDatabaseStatus GetLocalStatus() =>
+        throw new NotSupportedException("Local status is not implemented yet.");
+
     public LatticeSchema Schema
     {
         get
