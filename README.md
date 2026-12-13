@@ -588,7 +588,7 @@ the instance faults. Check `State` before interpreting a disconnection.
 The maintenance result survives close. Closing still cleans up before
 reporting the worker failure.
 
-See [MasterAndChildSample](src/Moltaro.Lattice.Samples/Replication/MasterAndChildSample.cs)
+See [MasterAndChildSample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Replication/MasterAndChildSample.cs)
 for a local read after the master closes.
 
 ### Write outcomes
