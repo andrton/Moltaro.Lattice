@@ -130,7 +130,7 @@ internal static class UpdateCommands
         var ordinal = UpdateOperands.ReadUInt32(ref input);
         var structure = root.Structure;
         var path = structure.RootPath(ordinal);
-        if (path is null || ReferenceEquals(path[0], root.EntityType.PrimaryKey[0]))
+        if (path is null || root.EntityType.PrimaryKey.Contains(path[0]))
         {
             throw Protocol.Invalid($"The target {ordinal} cannot be updated.");
         }

@@ -300,11 +300,25 @@ internal sealed class RequestReceiver : IDisposable
     // unit.
     private bool HoldsKey(EntityTable table, in ReceivedRoot received, in EntityKey key)
     {
-        if (table.Keys.KeyKind == KeyKindEnum.Text)
+        switch (table.Keys.KeyKind)
         {
-            return string.Equals(_import.TextKey(received), key.Text, StringComparison.Ordinal);
-        }
+            case KeyKindEnum.Text:
+                return string.Equals(_import.TextKey(received, table.Keys.Field), key.Text, StringComparison.Ordinal);
+            case KeyKindEnum.Composite:
+                var fields = table.EntityType.PrimaryKey;
+                for (var index = 0; index < fields.Count; index++)
+                {
+                    // The request and root were encoded from the very same values.
+                    // Even equivalent spellings must match here code unit for code unit.
+                    if (!_import.KeyPart(received, fields[index]).SameValue(key.Composite.Part(index)))
+                    {
+                        return false;
+                    }
+                }
 
-        return table.Keys.KeysEqual(table.Keys.ReadFixedKey(_import.FixedKeyBytes(received)), key);
+                return true;
+            default:
+                return table.Keys.KeysEqual(table.Keys.ReadFixedKey(_import.FixedKeyBytes(received)), key);
+        }
     }
 }
