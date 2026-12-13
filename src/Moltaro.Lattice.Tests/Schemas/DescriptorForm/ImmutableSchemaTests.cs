@@ -37,9 +37,55 @@ public sealed class ImmutableSchemaTests
         Assert.True(written.Count == 0, $"Changed through a cast: {string.Join(", ", written)}.");
     }
 
-    private static LatticeSchema SchemaOf(string form)
+    [Theory]
+    [MemberData(nameof(Forms))]
+    public void No_collection_of_a_schema_can_be_changed_through_its_synchronization_root(string form)
     {
-        var compiled = ValueSchema.Compile();
+        var json = Descriptor.With(ValueSchema.Json, "'PrimaryKey': [1],", "'PrimaryKey': [1, 20],");
+        var schema = SchemaOf(form, json);
+        var user = ValueSchema.User(schema);
+        var address = ValueSchema.OwnedType(schema, "Address");
+        var color = Assert.Single(schema.EnumTypes);
+        var index = user.Indexes.Single(each => each.Name == "ByLoginAndWorkFloor");
+        var part = index.Parts[1];
+        var written = new List<string>();
+
+        Check("LatticeSchema.EntityTypes", schema.EntityTypes);
+        Check("LatticeSchema.EnumTypes", schema.EnumTypes);
+        Check("LatticeSchema.OwnedTypes", schema.OwnedTypes);
+        Check("LatticeEntityType.Fields", user.Fields);
+        Check("LatticeEntityType.PrimaryKey", user.PrimaryKey);
+        Check("LatticeEntityType.Indexes", user.Indexes);
+        Check("LatticeOwnedType.Fields", address.Fields);
+        Check("LatticeEnumType.Members", color.Members);
+        Check("LatticeIndex.Parts", index.Parts);
+        Check("LatticeIndexPart.Path", part.Path);
+
+        Assert.True(written.Count == 0, $"Changed through SyncRoot: {string.Join(", ", written)}.");
+        Assert.Equal([1, 20], user.PrimaryKey.Select(field => field.Id));
+
+        void Check<T>(string name, IReadOnlyList<T> collection) where T : class
+        {
+            Assert.NotEmpty(collection);
+            var before = collection.ToArray();
+            Refused(() =>
+            {
+                if (collection is System.Collections.ICollection items && items.SyncRoot is System.Collections.IList list)
+                {
+                    list[0] = before.Length > 1 ? before[1] : null;
+                }
+            });
+
+            if (!collection.SequenceEqual(before, ReferenceEqualityComparer.Instance))
+            {
+                written.Add(name);
+            }
+        }
+    }
+
+    private static LatticeSchema SchemaOf(string form, string json = ValueSchema.Json)
+    {
+        var compiled = LatticeSchema.Compile(json);
 
         if (form == "compiled")
         {
