@@ -82,6 +82,19 @@ internal static class RecordValues
         {
             CopyText(declaration, value, place);
         }
+        else if (declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+        {
+            // Capture and wire decoding have already established the declared
+            // widths. Only text validity remains a submission-time check.
+            var key = (PrimaryKey)value;
+            for (var index = 0; index < key.Count; index++)
+            {
+                if (key.Part(index).Text is { } text)
+                {
+                    CopyText(declaration, text, place);
+                }
+            }
+        }
         else if (declaration.Type == LatticeFieldTypeEnum.Enum)
         {
             CopyEnum(declaration, value, place);

@@ -20,7 +20,7 @@ internal sealed class EditedAssociation
         _stored = stored;
         Count = stored?.Count ?? 0;
         var declaration = element.DeclarationOf(0);
-        _newKeys = new Dictionary<object, int>(new KeyComparison(declaration.TextComparison));
+        _newKeys = new Dictionary<object, int>(new KeyComparison(declaration));
 
         if (assigned is not null)
         {
@@ -58,7 +58,7 @@ internal sealed class EditedAssociation
                 return false;
             }
 
-            if (key is string)
+            if (key is not null && _stored!.Value.MemberHasText)
             {
                 resolved = new ResolvedCommand(command with { First = _stored!.Value.Spelling(original) }, setsValue);
             }
@@ -139,11 +139,20 @@ internal sealed class EditedAssociation
         Count++;
     }
 
-    private sealed class KeyComparison(TextComparison? text) : IEqualityComparer<object>
+    private sealed class KeyComparison(LatticeValueDeclaration declaration) : IEqualityComparer<object>
     {
-        public new bool Equals(object? left, object? right) =>
-            text is not null && left is string a && right is string b ? text.Equals(a, b) : object.Equals(left, right);
+        public new bool Equals(object? left, object? right) => left switch
+        {
+            string text when right is string other => declaration.TextComparison!.Equals(text, other),
+            PrimaryKey key when right is PrimaryKey other => declaration.Target!.Equals(key, other),
+            _ => object.Equals(left, right),
+        };
 
-        public int GetHashCode(object key) => text is not null && key is string value ? text.GetHashCode(value) : key.GetHashCode();
+        public int GetHashCode(object key) => key switch
+        {
+            string text => declaration.TextComparison!.GetHashCode(text),
+            PrimaryKey value => declaration.Target!.GetHashCode(value),
+            _ => key.GetHashCode(),
+        };
     }
 }

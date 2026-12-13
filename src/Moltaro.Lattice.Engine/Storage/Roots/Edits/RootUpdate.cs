@@ -50,7 +50,7 @@ internal sealed class RootUpdate
             var command = expected.Command;
             if (!Apply(command, out var actual) ||
                 actual.ReplacesMapValue != expected.ReplacesMapValue ||
-                (command.First is string spelling && actual.Command.First is string found && !StringComparer.Ordinal.Equals(spelling, found)))
+                (command.First is string or PrimaryKey && !Equals(command.First, actual.Command.First)))
             {
                 throw TargetMissing(layout.EntityType, command.Name, "does not match the committed collection action.");
             }

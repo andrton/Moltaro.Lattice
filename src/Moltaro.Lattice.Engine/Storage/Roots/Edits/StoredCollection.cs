@@ -37,7 +37,9 @@ internal readonly struct StoredCollection
     public int Find(object? key) =>
         CollectionLookup.Find(_arena, _element, _collection, _arena.Payload(_holder), _encoding, IndexValue.Of(key));
 
-    public string Spelling(int ordinal)
+    public bool MemberHasText => _element.MemberHasText;
+
+    public object Spelling(int ordinal)
     {
         var keys = new CollectionKeys(_arena, _element, _collection, _arena.Payload(_holder), _encoding);
         return keys.Spelling(ordinal);

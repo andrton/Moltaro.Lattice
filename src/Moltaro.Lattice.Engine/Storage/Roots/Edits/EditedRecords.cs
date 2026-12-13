@@ -35,10 +35,12 @@ internal readonly struct EditedRecords(
             var old = arena.Payload(address)[(offset - BlockHeader.Size)..];
             if (entry.ReplacesSecond)
             {
-                ref readonly var key = ref element.Place(0);
-                if (key.Type == StoredTypeEnum.String)
+                foreach (ref readonly var part in element.MemberParts)
                 {
-                    length += Inline(ResidentDescriptor.Read(old[key.Offset..]));
+                    if (part.Type == StoredTypeEnum.String)
+                    {
+                        length += Inline(ResidentDescriptor.Read(old[part.Offset..]));
+                    }
                 }
 
                 length += NewInline(element, 1, entry.Second);
@@ -78,14 +80,20 @@ internal readonly struct EditedRecords(
             if (entry.ReplacesSecond)
             {
                 NestedValues.StartRecord(ref holder, element, at);
-                ref readonly var key = ref element.Place(0);
-                if (key.Type == StoredTypeEnum.String)
+                foreach (ref readonly var part in element.MemberParts)
                 {
-                    holder.Retain(key, at + key.Offset, address, offset + key.Offset);
-                }
-                else
-                {
-                    old.Slice(key.Offset, key.Width).CopyTo(holder.At(at + key.Offset, key.Width));
+                    if (part.Type == StoredTypeEnum.String)
+                    {
+                        holder.Retain(part, at + part.Offset, address, offset + part.Offset);
+                        if (holder.Refused)
+                        {
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        old.Slice(part.Offset, part.Width).CopyTo(holder.At(at + part.Offset, part.Width));
+                    }
                 }
 
                 if (!holder.Refused)

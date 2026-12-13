@@ -96,6 +96,14 @@ internal sealed class StructureLayout
         if (collection.Type != LatticeFieldTypeEnum.List)
         {
             MostElements = Math.Min(MostElements, CollectionLookup.MostEntries);
+            foreach (ref readonly var part in MemberParts)
+            {
+                if (part.Type == StoredTypeEnum.String)
+                {
+                    MemberHasText = true;
+                    break;
+                }
+            }
         }
     }
 
@@ -175,6 +183,13 @@ internal sealed class StructureLayout
     // A reference is addressed as a whole. Only its storage uses the individual key parts.
     public ReadOnlySpan<StoredField> ReferenceParts(int position) =>
         _places.AsSpan(_children[position], _declarations[position].Target!.PrimaryKey.Count);
+
+    public bool MemberHasText { get; }
+
+    // The physical fields of a Map key or Set member, in declaration order.
+    public ReadOnlySpan<StoredField> MemberParts => _places[0].Type == StoredTypeEnum.CompositeReference
+        ? ReferenceParts(0)
+        : _places.AsSpan(0, 1);
 
     // In a packed collection, all fixed fields of a reference are consecutive
     // in the same record. Its logical place has no byte width of its own.

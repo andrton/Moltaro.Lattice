@@ -29,4 +29,6 @@ internal interface IViewStorage
     ViewPackedBlock ReadPackedListBlock(ViewCollection collection, int block);
 
     int FindEntry(scoped in ViewCollection collection, in IndexValue key);
+
+    int FindEntry(scoped in ViewCollection collection, in PrimaryKey key);
 }

@@ -77,6 +77,8 @@ internal readonly struct IndexValue
     // The text of a String value; null for any other.
     public string? Text => _type == LatticeFieldTypeEnum.String ? (string)_reference! : null;
 
+    public ref readonly PrimaryKey Composite => ref Unsafe.Unbox<PrimaryKey>(_reference!);
+
     // The value of one of the eight integer types, widened without a change of value.
     public Int128 Integer => _type switch
     {
@@ -164,6 +166,10 @@ internal readonly struct IndexValue
             if (_type == LatticeFieldTypeEnum.String)
             {
                 FieldValues.ThrowIfNotWellFormed(declaration, fieldName, (string)_reference!, parameterName);
+            }
+            else if (_type == LatticeFieldTypeEnum.Reference && !FieldValues.ValidLookup(declaration.Target!, Composite))
+            {
+                throw FieldValues.CannotBeUsed(declaration, fieldName, _reference!, parameterName);
             }
             else if (declaration.EnumType is { } enumType)
             {

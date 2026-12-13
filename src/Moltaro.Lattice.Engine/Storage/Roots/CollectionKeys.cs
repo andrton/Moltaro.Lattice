@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Values;
@@ -51,17 +52,35 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
 
     private LatticeValueDeclaration Declaration => _entry.DeclarationOf(0);
 
-    public void Encode(in IndexValue probe, Span<byte> destination)
+    // CollectionLookup specializes these operations only for validated
+    // PrimaryKey and IndexValue probes. Encode one fixed scalar once for
+    // the whole search. A composite never needs scratch wider than one part.
+    public void Encode<TProbe>(in TProbe key, Span<byte> destination)
+        where TProbe : struct
     {
+        if (typeof(TProbe) == typeof(PrimaryKey))
+        {
+            return;
+        }
+
+        ref readonly var probe = ref Unsafe.As<TProbe, IndexValue>(ref Unsafe.AsRef(in key));
         if (!probe.IsNull && Key.Type != StoredTypeEnum.String)
         {
             StoredScalars.WriteBound(destination, Key.Type, probe);
         }
     }
 
-    public uint Hash(in IndexValue probe, ReadOnlySpan<byte> fixedProbe)
+    public uint Hash<TProbe>(in TProbe key, ReadOnlySpan<byte> fixedProbe)
+        where TProbe : struct
     {
         var seed = _arena.HashSeed;
+        if (typeof(TProbe) == typeof(PrimaryKey))
+        {
+            ref readonly var composite = ref Unsafe.As<TProbe, PrimaryKey>(ref Unsafe.AsRef(in key));
+            return ValueComparer.KeyHash(Declaration.Target!.PrimaryKey, composite, seed);
+        }
+
+        ref readonly var probe = ref Unsafe.As<TProbe, IndexValue>(ref Unsafe.AsRef(in key));
         if (probe.IsNull)
         {
             return NullHash(seed);
@@ -81,8 +100,22 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
         }
 
         Span<byte> scratch = stackalloc byte[16];
+        if (Key.Type == StoredTypeEnum.CompositeReference)
+        {
+            var hash = 0U;
+            foreach (ref readonly var field in _entry.ReferenceParts(0))
+            {
+                var next = field.Type == StoredTypeEnum.String
+                    ? ValueComparer.TextHash(field.Field.Declaration, Text(ordinal, field.Offset), seed)
+                    : ValueComparer.FixedHash(field.Type, Bytes(ordinal, field.Offset, field.Width, scratch), seed);
+                hash = ValueComparer.AppendHash(hash, next, seed);
+            }
+
+            return hash;
+        }
+
         return Key.Type == StoredTypeEnum.String
-            ? ValueComparer.TextHash(Declaration, Text(ordinal), seed)
+            ? ValueComparer.TextHash(Declaration, Text(ordinal, Key.Offset), seed)
             : ValueComparer.FixedHash(Key.Type, Bytes(ordinal, Key.Offset, Key.Width, scratch), seed);
     }
 
@@ -97,17 +130,36 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
 
         if (Key.Type == StoredTypeEnum.String)
         {
-            return ValueComparer.CompareText(Text(left), Text(right), Declaration.TextComparison!) == 0;
+            return ValueComparer.CompareText(Text(left, Key.Offset), Text(right, Key.Offset), Declaration.TextComparison!) == 0;
         }
 
         Span<byte> leftScratch = stackalloc byte[16];
         Span<byte> rightScratch = stackalloc byte[16];
-        return ValueComparer.CompareStored(Key.Type, Bytes(left, Key.Offset, Key.Width, leftScratch), Bytes(right, Key.Offset, Key.Width, rightScratch)) == 0;
+        foreach (ref readonly var field in _entry.MemberParts)
+        {
+            var order = field.Type == StoredTypeEnum.String
+                ? ValueComparer.CompareText(Text(left, field.Offset), Text(right, field.Offset), field.Field.Declaration.TextComparison!)
+                : ValueComparer.CompareStored(field.Type, Bytes(left, field.Offset, field.Width, leftScratch),
+                    Bytes(right, field.Offset, field.Width, rightScratch));
+            if (order != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    public bool Equal(int ordinal, in IndexValue probe, ReadOnlySpan<byte> fixedProbe)
+    public bool Equal<TProbe>(int ordinal, in TProbe key, ReadOnlySpan<byte> fixedProbe)
+        where TProbe : struct
     {
         var isNull = IsNull(ordinal);
+        if (typeof(TProbe) == typeof(PrimaryKey))
+        {
+            return !isNull && EqualReference(ordinal, Unsafe.As<TProbe, PrimaryKey>(ref Unsafe.AsRef(in key)));
+        }
+
+        ref readonly var probe = ref Unsafe.As<TProbe, IndexValue>(ref Unsafe.AsRef(in key));
         if (isNull || probe.IsNull)
         {
             return isNull == probe.IsNull;
@@ -115,19 +167,48 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
 
         if (Key.Type == StoredTypeEnum.String)
         {
-            return ValueComparer.TextEquals(Text(ordinal), Declaration, probe.Text.AsSpan());
+            return ValueComparer.TextEquals(Text(ordinal, Key.Offset), Declaration, probe.Text.AsSpan());
         }
 
         Span<byte> scratch = stackalloc byte[16];
         return ValueComparer.CompareStored(Key.Type, Bytes(ordinal, Key.Offset, Key.Width, scratch), fixedProbe) == 0;
     }
 
+    private bool EqualReference(int ordinal, in PrimaryKey key)
+    {
+        Span<byte> scratch = stackalloc byte[16];
+        Span<byte> expected = stackalloc byte[16];
+        var fields = _entry.ReferenceParts(0);
+        for (var index = 0; index < fields.Length; index++)
+        {
+            ref readonly var field = ref fields[index];
+            var part = key.Part(index);
+            if (field.Type == StoredTypeEnum.String)
+            {
+                if (!ValueComparer.TextEquals(Text(ordinal, field.Offset), field.Field.Declaration, part.Text))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            var bytes = expected[..field.Width];
+            StoredScalars.WriteKeyPart(bytes, field.Type, part);
+            if (!Bytes(ordinal, field.Offset, field.Width, scratch).SequenceEqual(bytes))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // The spelling of a key that the lookup found by the schema comparison.
-    public string Spelling(int ordinal)
+    public object Spelling(int ordinal)
     {
         var payload = RecordPayload(ordinal, out var start);
-        var text = ResidentDescriptor.Read(payload[(start + Key.Offset)..]);
-        return StoredText.Read(_arena, text, payload, _encoding);
+        return NestedValues.Read(_arena, _entry, payload[start..], payload, 0, _encoding)!;
     }
 
     public ReadOnlySpan<byte> EntryParts(int ordinal, out ReadOnlySpan<byte> tail, out int start)
@@ -156,10 +237,10 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
         return (bits[0] & (1 << (Key.NullBit % 8))) != 0;
     }
 
-    private StoredTextReader Text(int ordinal)
+    private StoredTextReader Text(int ordinal, int offset)
     {
         var payload = RecordPayload(ordinal, out var start);
-        var text = ResidentDescriptor.Read(payload[(start + Key.Offset)..]);
+        var text = ResidentDescriptor.Read(payload[(start + offset)..]);
         return new StoredTextReader(_arena, text, payload, _encoding);
     }
 

@@ -346,27 +346,7 @@ internal readonly struct PrimaryKeys
         return ValueComparer.GuidHash(key.Guid, _seed);
     }
 
-    // The caller already checked every width. Integer bits are the same in every
-    // fitting representation, including an unsigned value above Int64.MaxValue.
-    public uint HashOf(in PrimaryKey key)
-    {
-        var fields = _entityType.PrimaryKey;
-        var hash = 0U;
-        for (var index = 0; index < fields.Count; index++)
-        {
-            var declaration = fields[index].Declaration;
-            var part = key.Part(index);
-            var next = declaration.Type switch
-            {
-                LatticeFieldTypeEnum.String => ValueComparer.TextHash(declaration, part.Text, _seed),
-                LatticeFieldTypeEnum.Guid => ValueComparer.GuidHash(part.Get<Guid>(), _seed),
-                _ => IntegerHash(unchecked((long)part.Integer)),
-            };
-            hash = ValueComparer.AppendHash(hash, next, _seed);
-        }
-
-        return hash;
-    }
+    public uint HashOf(in PrimaryKey key) => ValueComparer.KeyHash(_entityType.PrimaryKey, key, _seed);
 
     // The hash of an integer key in the index, of its 64 bits as EntityKey.Integer holds them (HashOf).
     public uint IntegerHash(long integer) => ValueComparer.IntegerHash(integer, _seed);

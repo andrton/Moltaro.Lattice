@@ -76,9 +76,12 @@ internal static class FieldValues
         return true;
     }
 
+    public static bool ValidLookup(ReferenceTarget target, in PrimaryKey key) =>
+        TryBind(target, key, checkText: true, normalize: false, out _);
+
     public static void ValidateLookup(LatticeEntityType entityType, in PrimaryKey key)
     {
-        if (!TryBind(entityType.Target, key, checkText: true, normalize: false, out _))
+        if (!ValidLookup(entityType.Target, key))
         {
             throw InvalidKey(entityType);
         }

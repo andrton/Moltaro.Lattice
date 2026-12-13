@@ -114,6 +114,12 @@ internal sealed class ResidentViews(Arena arena, LatticeStringEncodingEnum encod
         return new ViewPackedBlock(bytes, layout.Size);
     }
 
+    public int FindEntry(scoped in ViewCollection collection, in PrimaryKey key)
+    {
+        var descriptor = ResidentDescriptor.Read(collection.Holder[collection.DescriptorOffset..]);
+        return CollectionLookup.Find(arena, (StructureLayout)collection.EntryLayout, descriptor, collection.Holder, encoding, key);
+    }
+
     public int FindEntry(scoped in ViewCollection collection, in IndexValue key)
     {
         var descriptor = ResidentDescriptor.Read(collection.Holder[collection.DescriptorOffset..]);

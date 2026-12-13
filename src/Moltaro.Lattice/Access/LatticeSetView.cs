@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Schema;
 
@@ -26,17 +25,8 @@ public readonly ref struct LatticeSetView
     /// <param name="member">The member to find. Null is allowed with a compatible nullable declaration.</param>
     /// <returns><see langword="true"/> when the Set contains the member.</returns>
     /// <exception cref="ArgumentException">The member cannot bind to the Set's member declaration.</exception>
-    public bool Contains<TMember>(TMember member)
-    {
-        var supplied = IndexValue.Of(member);
-        if (supplied.IsNull && !_element.IsNullable)
-        {
-            throw new ArgumentException("The Set does not allow null members.", nameof(member));
-        }
-
-        var probe = supplied.Bind(_element, "Set member", nameof(member));
-        return _storage.FindEntry(_collection, probe) >= 0;
-    }
+    public bool Contains<TMember>(TMember member) =>
+        _collection.Find(_storage, _element, member, "Set member", nameof(member)) >= 0;
 
     /// <summary>Starts traversal of the members for the duration of the viewer, with no order guaranteed.</summary>
     public Enumerator GetEnumerator() => new(this);

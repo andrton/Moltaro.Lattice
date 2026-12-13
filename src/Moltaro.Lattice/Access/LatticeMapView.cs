@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Schema;
 
@@ -29,14 +28,7 @@ public readonly ref struct LatticeMapView
     /// <exception cref="ArgumentException">The key is null or cannot bind to the Map's key declaration.</exception>
     public bool TryGetValue<TKey>(TKey key, out LatticeValueView value)
     {
-        var supplied = IndexValue.Of(key);
-        if (supplied.IsNull)
-        {
-            throw new ArgumentException("A Map key cannot be null.", nameof(key));
-        }
-
-        var probe = supplied.Bind(_declaration.Key!, "Map key", nameof(key));
-        var ordinal = _storage.FindEntry(_collection, probe);
+        var ordinal = _collection.Find(_storage, _declaration.Key!, key, "Map key", nameof(key));
         if (ordinal < 0)
         {
             value = default;

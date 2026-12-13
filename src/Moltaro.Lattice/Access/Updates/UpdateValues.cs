@@ -26,7 +26,7 @@ internal static class UpdateValues
             return CheckNull(declaration, field);
         }
 
-        if (scalar && !IsBoundEnum(value.GetType(), binding))
+        if (scalar && declaration.ScalarType != LatticeFieldTypeEnum.Reference && !IsBoundEnum(value.GetType(), binding))
         {
             return IndexValue.Of(value).BindShape(declaration, field, nameof(value)).ToObject();
         }
@@ -84,6 +84,10 @@ internal static class UpdateValues
                 }
 
                 return entries;
+
+            case LatticeFieldTypeEnum.Reference when declaration.ScalarType == LatticeFieldTypeEnum.Reference:
+                return FieldValues.NormalizeReference(declaration, value, writing: false)
+                    ?? throw FieldValues.CannotBeUsed(declaration, field, value, nameof(value));
 
             case LatticeFieldTypeEnum.Enum when IsBoundEnum(value.GetType(), binding):
                 return binding!.EnumToInteger!(value);

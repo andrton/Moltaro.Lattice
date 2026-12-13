@@ -136,6 +136,27 @@ internal static class ValueComparer
         return GuidHash(halves, Unsafe.Add(ref halves, 1), seed);
     }
 
+    // The caller already checked every width. Integer bits are the same in every
+    // fitting representation, including an unsigned value above Int64.MaxValue.
+    public static uint KeyHash(IReadOnlyList<LatticeField> fields, in PrimaryKey key, ulong seed)
+    {
+        var hash = 0U;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var declaration = fields[index].Declaration;
+            var part = key.Part(index);
+            var next = declaration.Type switch
+            {
+                LatticeFieldTypeEnum.String => TextHash(declaration, part.Text, seed),
+                LatticeFieldTypeEnum.Guid => GuidHash(part.Get<Guid>(), seed),
+                _ => IntegerHash(unchecked((long)part.Integer), seed),
+            };
+            hash = AppendHash(hash, next, seed);
+        }
+
+        return hash;
+    }
+
     // Fold one complete scalar hash at a time in key order. Text boundaries therefore
     // survive even when two adjacent parts would concatenate to the same spelling.
     public static uint AppendHash(uint preceding, uint part, ulong seed) =>
