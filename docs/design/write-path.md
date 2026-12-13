@@ -590,16 +590,19 @@ after the lock the waits for a position are woken and end (`EngineDatabase.Fault
 writes of the group published before the failure get their results; the write whose
 publication failed and the writes of the group after it get `IndeterminateOutcome`, the
 first with the failure as its `InnerException`, and when the persistence step itself
-failed the whole group does; every other write admitted, one that waits for another write
-among them, gets `Unavailable` once it has released what it held, its token being no
-condition beside the fault. Every later write is `Unavailable`, and a close works.
+failed the whole group does. Every admitted write still waiting for
+dispatch gets `Unavailable`, regardless of cancellation. A faulted
+instance refuses subsequent writes and still closes.
 
 A broken retirement reservation or unexpected failure inside automatic
-maintenance can also fault an instance. A pending storage call can
-finish later. Its completion must release the group's resources without
-publishing into a faulted instance. Already confirmed writes stand.
-A dispatched write that cannot publish has an indeterminate outcome.
-An admitted write that cannot reach storage is refused. See
+maintenance can also fault an instance. A dispatched group stays inside
+the close barrier until storage returns. Even on a successful return
+the engine refuses publication and reports `IndeterminateOutcome` for
+those writes. In that case there is no storage failure to attach.
+Confirmed results stand. Undispatched writes get `Unavailable`. When
+retirement is uncertain, leave prepared storage to arena disposal at
+close. Walking it to return individual reservations could touch a
+partly released structure. See
 [reclamation and relocation](arena-protocol.md#reclamation-and-relocation).
 
 ### What the executor does
