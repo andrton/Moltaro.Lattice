@@ -105,10 +105,11 @@ a child is sent to the master, executed there, and its result is returned to the
 The calling code is the same on both and does not need to know which it runs on.
 
 Lattice is not a distributed database that accepts a write on any node. There is no
-second master, and a child never executes a write by itself: when a child cannot reach
-the master, its writes fail with `Unavailable` — or with `IndeterminateOutcome` when the
-reply of a write already sent is lost — while reads from its own memory that wait for no
-position go on. A fair picture is a database with a master and, in every other process,
+second master, and a child never executes a write by itself. When a child cannot reach
+the master, a write it knows could not execute fails with `Unavailable`. If the master
+may have received the whole request and the outcome is unknown, the child reports
+`IndeterminateOutcome`. Local reads that require no position can continue.
+A fair picture is a database with a master and, in every other process,
 a read replica that works like a cache which never misses and which the application
 never has to invalidate.
 
@@ -549,11 +550,11 @@ the commit even if this wait fails.
 **Reading your own writes.** A child follows its master as it applies each change. Two rules make
 that safe to build on:
 
-- A write submitted through an open child completes when that child has applied it, so
-  the child's next read sees it. If the child closes after the master's reply has arrived
-  but before the child has confirmed that it applied the write, the write ends in
-  `SynchronizationTimeout` with its committed position: it was committed and is not to be
-  submitted again. Other children can catch up later.
+- A write through a child completes successfully once the child has applied it, so
+  its next read sees it. If the child closes after confirming the master's commit
+  but before confirming local application, the write ends in
+  `SynchronizationTimeout` with its committed position. Do not submit the write
+  again. Other children can catch up later.
 - A `LatticeSession` carries "what I have already seen" from one operation to the next. An
   operation that takes a session first waits until the node that serves it has caught up,
   and fails with `SynchronizationTimeout` rather than answer from older data.

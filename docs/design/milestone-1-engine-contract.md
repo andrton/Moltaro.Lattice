@@ -1060,9 +1060,10 @@ A call, in its order:
    an empty one is bound, and one of another history, also one another database bound
    first, is HistoryMismatch, since no node can order a write after it ([session
    consistency](../decisions/session-consistency.md#facade-handoff)); the master checks it
-   again. So the session of a write the master committed always moves to its position
-   (step 4). A token cancelled already ends the call. The child does not wait for the
-   position of the session: the master orders the write after it ([session
+   again. For a confirmed commit the session advances to cover that position when
+   the local wait ends (step 4). A token cancelled already ends the call. The child
+   does not wait for the position of the session. The master orders the write after it
+   ([session
    consistency](../decisions/session-consistency.md#facade-handoff)).
 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
    expected revision, the position of the session, the key, and for an insert, a replace
