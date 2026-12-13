@@ -53,9 +53,7 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     public bool TryGet<TKey>(TKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision)
         where TKey : notnull
     {
-        var entityKey = KeyArgument.Of(_operations.Table, key);
-
-        entity = _operations.TryRead<ClassCopy<TEntity>, TEntity>(entityKey, new ClassCopy<TEntity>(_copier), out revision, out _);
+        entity = _operations.TryRead<TKey, ClassCopy<TEntity>, TEntity>(key, new ClassCopy<TEntity>(_copier), out revision);
 
         return entity is not null;
     }
@@ -65,7 +63,7 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        return _operations.ReadAsync<ClassCopy<TEntity>, TEntity>(KeyArgument.Of(_operations.Table, key), new ClassCopy<TEntity>(_copier), session, cancellationToken);
+        return _operations.ReadAsync<TKey, ClassCopy<TEntity>, TEntity>(key, new ClassCopy<TEntity>(_copier), session, cancellationToken);
     }
 
     public bool TryView<TKey, TView, TResult>(TKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
@@ -73,10 +71,9 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        var entityKey = KeyArgument.Of(_operations.Table, key);
-        var fields = _operations.BindView<TView, TEntity>();
 
-        return _operations.TryView(entityKey, (fields, viewer), CallViewer<TView, TResult>, out result, out _);
+        return _operations.TryView(key, viewer, CallViewer<TView, TResult>,
+            static (operations, callback) => (operations.BindView<TView, TEntity>(), callback), out result);
     }
 
     public bool TryView<TKey, TView, TState, TResult>(TKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer,
@@ -85,10 +82,9 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        var entityKey = KeyArgument.Of(_operations.Table, key);
-        var fields = _operations.BindView<TView, TEntity>();
 
-        return _operations.TryView(entityKey, (fields, state, viewer), CallViewer<TView, TState, TResult>, out result, out _);
+        return _operations.TryView(key, (state, viewer), CallViewer<TView, TState, TResult>,
+            static (operations, input) => (operations.BindView<TView, TEntity>(), input.state, input.viewer), out result);
     }
 
     public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TView, TResult>(TKey key, LatticeSession session,
@@ -98,9 +94,8 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(viewer);
-        var entityKey = KeyArgument.Of(_operations.Table, key);
 
-        return _operations.ViewAsync(entityKey, session, viewer, CallViewer<TView, TResult>,
+        return _operations.ViewAsync(key, session, viewer, CallViewer<TView, TResult>,
             static (operations, callback) => (operations.BindView<TView, TEntity>(), callback), cancellationToken);
     }
 
@@ -111,9 +106,8 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(viewer);
-        var entityKey = KeyArgument.Of(_operations.Table, key);
 
-        return _operations.ViewAsync(entityKey, session, (state, viewer), CallViewer<TView, TState, TResult>,
+        return _operations.ViewAsync(key, session, (state, viewer), CallViewer<TView, TState, TResult>,
             static (operations, input) => (operations.BindView<TView, TEntity>(), input.state, input.viewer), cancellationToken);
     }
 

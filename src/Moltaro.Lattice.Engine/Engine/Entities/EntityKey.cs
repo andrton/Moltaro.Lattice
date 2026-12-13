@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Entities;
@@ -13,28 +14,36 @@ namespace Moltaro.Lattice.Engine.Entities;
 // - a Guid key holds the Guid;
 // - a String key holds the text and its hash in the primary index, under the comparison the key field
 //   declares and the seed of the instance, computed when the key is made, before the read enters the
-//   protection of reads (PrimaryKeys.TextHash).
+//   protection of reads (PrimaryKeys.TextHash);
+// - a retained composite key uses the same reference and hash slots for the immutable key in
+//   declared types. Direct composite reads borrow the caller's PrimaryKey instead.
 // The members of the other kinds are empty.
 internal readonly struct EntityKey
 {
     private readonly LatticeFieldTypeEnum _type;
 
-    private EntityKey(LatticeFieldTypeEnum type, long integer, Guid guid, string? text, uint textHash)
+    private readonly object? _reference;
+
+    private EntityKey(LatticeFieldTypeEnum type, long integer, Guid guid, object? reference, uint hash)
     {
         _type = type;
         Integer = integer;
         Guid = guid;
-        Text = text;
-        TextHash = textHash;
+        _reference = reference;
+        Hash = hash;
     }
 
     public long Integer { get; }
 
     public Guid Guid { get; }
 
-    public string? Text { get; }
+    public string? Text => _reference as string;
 
-    public uint TextHash { get; }
+    public ref readonly PrimaryKey Composite => ref Unsafe.Unbox<PrimaryKey>(_reference!);
+
+    public uint Hash { get; }
+
+    public static EntityKey OfComposite(object normalized, uint hash) => new(LatticeFieldTypeEnum.Reference, 0, default, normalized, hash);
 
     // An integer key of the key type, given as its 64 bits as Integer says.
     public static EntityKey OfInteger(LatticeFieldTypeEnum type, long bits) => new(type, bits, default, null, 0);
@@ -46,6 +55,7 @@ internal readonly struct EntityKey
     // The key for a message, as the caller gave it.
     public override string ToString() => _type switch
     {
+        LatticeFieldTypeEnum.Reference => $"composite key of {Composite.Count} fields",
         LatticeFieldTypeEnum.String => Text!,
         LatticeFieldTypeEnum.Guid => Guid.ToString(),
         LatticeFieldTypeEnum.UInt64 => unchecked((ulong)Integer).ToString(CultureInfo.InvariantCulture),

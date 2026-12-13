@@ -242,34 +242,55 @@ internal sealed class EntityTable
     // one until the write is published or withdrawn.
     public void KeepStoredKey(RootHandle handle, object?[] values)
     {
-        var key = EntityType.PrimaryKey[0];
-
-        if (key.Declaration.TextComparison is not { IgnoresCase: true })
+        var fields = EntityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
         {
-            return;
+            var field = fields[index];
+            if (field.Declaration.TextComparison is not { IgnoresCase: true })
+            {
+                continue;
+            }
+
+            var stored = new RootReader(_arena, Layout, _roots.Entry(handle).Root);
+            if (!ValueComparer.SameText(stored.ReadText(field), (string)values[field.Ordinal]!))
+            {
+                values[field.Ordinal] = stored.GetString(field);
+            }
+        }
+    }
+
+    // Only the two checked shapes reach the protected lookup. Specializing the same
+    // algorithm keeps a scalar lookup small and a composite key in the caller's storage.
+    private uint LookupHash<TLookup>(in TLookup key)
+        where TLookup : struct
+    {
+        if (typeof(TLookup) == typeof(PrimaryKey))
+        {
+            return Keys.HashOf(Unsafe.As<TLookup, PrimaryKey>(ref Unsafe.AsRef(in key)));
         }
 
-        var stored = new RootReader(_arena, Layout, _roots.Entry(handle).Root);
-
-        if (!ValueComparer.SameText(stored.ReadText(key), (string)values[key.Ordinal]!))
+        if (typeof(TLookup) == typeof(EntityKey))
         {
-            values[key.Ordinal] = stored.GetString(key);
+            return Keys.HashOf(Unsafe.As<TLookup, EntityKey>(ref Unsafe.AsRef(in key)));
         }
+
+        throw new UnreachableException();
     }
 
     // Reads the entity with the key into the copy: true when it exists, with the revision of the
     // state copied; false when it does not. The sequence is that of the answer, as the comment of the
     // class says. ObjectDisposedException after the close. The token of an asynchronous read ends its
     // wait for a slot of the protection, with OperationCanceledException (ReadEpochs.Enter).
-    public bool TryRead<TCopy, TResult>(in EntityKey key, ref TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+        where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
+        var hash = LookupHash(key);
         var protection = _epochs.Enter(cancellationToken);
 
         try
         {
-            var hash = Keys.HashOf(key);
             var found = TryFindSlot(key, hash, out var slot);
 
             // A key it finds needs the sequence of the database once, in TryCopy. An absent key needs
@@ -311,16 +332,17 @@ internal sealed class EntityTable
 
     // Takes one stamped root under its own epoch and holds that epoch while the
     // viewer runs. The answer's sequence is the one sampled by this lookup.
-    public bool TryView<TState, TResult>(in EntityKey key, ResidentViews views, TState state,
+    public bool TryView<TLookup, TState, TResult>(in TLookup key, ResidentViews views, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result,
         out ulong sequence, CancellationToken cancellationToken)
+        where TLookup : struct
     {
+        var hash = LookupHash(key);
         var protection = _epochs.Enter(cancellationToken);
         Exception failure;
 
         try
         {
-            var hash = Keys.HashOf(key);
             var found = TryFindSlot(key, hash, out var slot);
             while (!found)
             {
@@ -708,7 +730,7 @@ internal sealed class EntityTable
                         // entity of an answer whose end it sees, or the first entity of a lazy search by a
                         // full key of an integer or Guid key, which keeps only that key (FirstKey); room for
                         // the key; room for the entry.
-                        keepsFirst = progress is null && !ends && full && !skips && copies && !search.HoldsAnswer && Keys.KeyKind != KeyKindEnum.Text;
+                        keepsFirst = progress is null && !ends && full && !skips && copies && !search.HoldsAnswer && Keys.KeyKind is KeyKindEnum.Integer or KeyKindEnum.Guid;
 
                         var needsProgress = !keepsFirst && (progress is not null || skips || !ends);
                         var bound = 0;
@@ -886,7 +908,8 @@ internal sealed class EntityTable
     }
 
     // The slot of the root entry of the key: the first entry of its hash whose root stores the key.
-    private bool TryFindSlot(in EntityKey key, uint hash, out uint slot)
+    private bool TryFindSlot<TLookup>(in TLookup key, uint hash, out uint slot)
+        where TLookup : struct
     {
         var probe = _index.Find(hash);
 
@@ -907,15 +930,25 @@ internal sealed class EntityTable
     // key"). The comparison is written here, in the read, with what the keys give, so that the JIT inlines it
     // into a read by key at every tier: as a member of the keys of its own, tiered compilation leaves it out
     // of line, behind the read of the root it inlines first.
-    private bool KeyEquals(uint slot, in EntityKey key)
+    private bool KeyEquals<TLookup>(uint slot, in TLookup lookup)
+        where TLookup : struct
     {
         var stored = new RootReader(_arena, Layout, _roots.EntryOfSlot(slot).AcquireRoot());
+        if (typeof(TLookup) == typeof(PrimaryKey))
+        {
+            return Keys.Matches(stored, Unsafe.As<TLookup, PrimaryKey>(ref Unsafe.AsRef(in lookup)));
+        }
+
+        // LookupHash checked this shape, or the publishing thread supplied its retained key.
+        Debug.Assert(typeof(TLookup) == typeof(EntityKey));
+        ref readonly var key = ref Unsafe.As<TLookup, EntityKey>(ref Unsafe.AsRef(in lookup));
         var field = Keys.Field;
 
         return Keys.KeyKind switch
         {
             KeyKindEnum.Integer => Keys.StoredInteger(stored) == key.Integer,
             KeyKindEnum.Guid => stored.GetGuid(field) == key.Guid,
+            KeyKindEnum.Composite => Keys.Matches(stored, key.Composite),
             _ => ValueComparer.TextEquals(stored.ReadText(field), field.Declaration, key.Text),
         };
     }

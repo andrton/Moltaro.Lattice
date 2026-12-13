@@ -20,6 +20,29 @@ namespace Moltaro.Lattice.Engine.Sets;
 // enters the protection.
 internal static class KeyArgument
 {
+    // A direct read borrows the composite value, including one the caller already
+    // boxed. The async forms copy that immutable value into their state before waiting.
+    public static ref readonly PrimaryKey Composite<TKey>(EntityTable table, in TKey key)
+        where TKey : notnull
+    {
+        if (typeof(TKey) == typeof(PrimaryKey))
+        {
+            ref readonly var typed = ref Unsafe.As<TKey, PrimaryKey>(ref Unsafe.AsRef(in key));
+            FieldValues.ValidateLookup(table.EntityType, typed);
+            return ref typed;
+        }
+
+        ArgumentNullException.ThrowIfNull(key);
+        if (key is not PrimaryKey)
+        {
+            throw FieldValues.InvalidKey(table.EntityType);
+        }
+
+        ref readonly var boxed = ref Unsafe.Unbox<PrimaryKey>(key);
+        FieldValues.ValidateLookup(table.EntityType, boxed);
+        return ref boxed;
+    }
+
     // A key given as a value of its own type, through a class or by name.
     public static EntityKey Of<TKey>(EntityTable table, TKey key)
         where TKey : notnull
@@ -62,9 +85,13 @@ internal static class KeyArgument
                 return Text(table, text);
         }
 
-        // The check of the core refuses the key with its message: it accepts no key that is refused
-        // above.
-        FieldValues.NormalizeKey(table.EntityType, key);
+        // A retained key has its declared widths. For scalar keys the check of
+        // the core refuses any value that did not match above.
+        var normalized = FieldValues.NormalizeKey(table.EntityType, key);
+        if (table.Keys.KeyKind == KeyKindEnum.Composite)
+        {
+            return OfNormalized(table, normalized);
+        }
 
         throw new UnreachableException($"The core accepted the key '{key}' for {table.EntityType.Name}, which the engine refused.");
     }
@@ -72,13 +99,14 @@ internal static class KeyArgument
     // The key among the values a write took of an object or a record, which the core checked: the
     // value of the type the key field declares, and for a String well-formed text.
     public static EntityKey OfValues(EntityTable table, object?[] values) =>
-        OfNormalized(table, values[table.EntityType.PrimaryKey[0].Ordinal]!);
+        OfNormalized(table, FieldValues.KeyOfValues(table.EntityType, values));
 
     public static EntityKey OfNormalized(EntityTable table, object key) =>
         table.Keys.KeyKind switch
         {
             KeyKindEnum.Integer => Integer(table, IntegerOf(key)!.Value),
             KeyKindEnum.Guid => EntityKey.OfGuid((Guid)key),
+            KeyKindEnum.Composite => EntityKey.OfComposite(key, table.Keys.HashOf(Unsafe.Unbox<PrimaryKey>(key))),
             _ => EntityKey.OfText((string)key, table.Keys.TextHash((string)key)),
         };
 

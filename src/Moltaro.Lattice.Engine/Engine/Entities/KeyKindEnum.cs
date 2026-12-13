@@ -14,4 +14,7 @@ internal enum KeyKindEnum
 
     // A String key, compared with the comparison its field declares, Ordinal or OrdinalIgnoreCase.
     Text,
+
+    // Ordered scalar fields. Each uses its own type and text comparison.
+    Composite,
 }

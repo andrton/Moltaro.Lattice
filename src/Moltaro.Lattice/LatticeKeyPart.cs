@@ -46,17 +46,7 @@ public readonly struct LatticeKeyPart
             return false;
         }
 
-        Int128 value = _type switch
-        {
-            LatticeFieldTypeEnum.Int8 => Get<sbyte>(),
-            LatticeFieldTypeEnum.UInt8 => Get<byte>(),
-            LatticeFieldTypeEnum.Int16 => Get<short>(),
-            LatticeFieldTypeEnum.UInt16 => Get<ushort>(),
-            LatticeFieldTypeEnum.Int32 => Get<int>(),
-            LatticeFieldTypeEnum.UInt32 => Get<uint>(),
-            LatticeFieldTypeEnum.Int64 => Get<long>(),
-            _ => Get<ulong>(),
-        };
+        var value = Integer;
         if (!IntegerRange.Of(type).Contains(value))
         {
             return false;
@@ -75,6 +65,19 @@ public readonly struct LatticeKeyPart
         };
         return true;
     }
+
+    // For an integer part only. Int128 represents both signed and unsigned 64-bit keys.
+    internal Int128 Integer => _type switch
+    {
+        LatticeFieldTypeEnum.Int8 => Get<sbyte>(),
+        LatticeFieldTypeEnum.UInt8 => Get<byte>(),
+        LatticeFieldTypeEnum.Int16 => Get<short>(),
+        LatticeFieldTypeEnum.UInt16 => Get<ushort>(),
+        LatticeFieldTypeEnum.Int32 => Get<int>(),
+        LatticeFieldTypeEnum.UInt32 => Get<uint>(),
+        LatticeFieldTypeEnum.Int64 => Get<long>(),
+        _ => Get<ulong>(),
+    };
 
     internal T Get<T>()
     {

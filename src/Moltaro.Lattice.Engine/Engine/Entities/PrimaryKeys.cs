@@ -52,16 +52,15 @@ internal readonly struct PrimaryKeys
     public PrimaryKeys(LatticeEntityType entityType, LatticeStringEncodingEnum stringEncoding, ulong seed)
     {
         _entityType = entityType;
-        KeyKind = KeyKindOf(entityType.PrimaryKey[0]);
-        _unsignedKey = entityType.PrimaryKey[0].Declaration.Type
-            is LatticeFieldTypeEnum.UInt8 or LatticeFieldTypeEnum.UInt16 or LatticeFieldTypeEnum.UInt32 or LatticeFieldTypeEnum.UInt64;
+        KeyKind = entityType.PrimaryKey.Count == 1 ? KeyKindOf(entityType.PrimaryKey[0]) : KeyKindEnum.Composite;
+        _unsignedKey = IsUnsigned(entityType.PrimaryKey[0]);
         _stringEncoding = stringEncoding;
         _seed = seed;
     }
 
     public KeyKindEnum KeyKind { get; }
 
-    // The key field of the entity type.
+    // The key field for a scalar lookup.
     public LatticeField Field => _entityType.PrimaryKey[0];
 
     // A fixed-width key read from the canonical bytes of a checked root, for child application
@@ -200,8 +199,39 @@ internal readonly struct PrimaryKeys
     {
         KeyKindEnum.Integer => left.Integer == right.Integer,
         KeyKindEnum.Guid => left.Guid == right.Guid,
+        KeyKindEnum.Composite => _entityType.Target.Equals(left.Composite, right.Composite),
         _ => _entityType.PrimaryKey[0].Declaration.TextComparison!.Equals(left.Text, right.Text),
     };
+
+    // A hash match is only a candidate. Compare every field of that same root,
+    // with the comparison and signedness of the individual key declaration.
+    public bool Matches(in RootReader stored, in PrimaryKey key)
+    {
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var field = fields[index];
+            var part = key.Part(index);
+            var same = field.Declaration.Type switch
+            {
+                LatticeFieldTypeEnum.String => ValueComparer.TextEquals(stored.ReadText(field), field.Declaration, part.Text),
+                LatticeFieldTypeEnum.Guid => stored.GetGuid(field) == part.Get<Guid>(),
+                _ => StoredInteger(stored, field) == unchecked((long)part.Integer),
+            };
+            if (!same)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsUnsigned(LatticeField field) => field.Declaration.Type
+        is LatticeFieldTypeEnum.UInt8 or LatticeFieldTypeEnum.UInt16 or LatticeFieldTypeEnum.UInt32 or LatticeFieldTypeEnum.UInt64;
+
+    private static long StoredInteger(in RootReader stored, LatticeField field) =>
+        IsUnsigned(field) ? unchecked((long)stored.GetUnsigned(field)) : stored.GetInteger(field);
 
     // The words of the integer or Guid key a root stores, as a place of the set of a walk holds them
     // (ReturnedKeys): the integer and 0, or the two halves of the Guid.
@@ -252,9 +282,9 @@ internal readonly struct PrimaryKeys
     // their keys (Writes.PendingWrite.SharesEntityWith).
     public uint HashOf(in EntityKey key)
     {
-        if (KeyKind == KeyKindEnum.Text)
+        if (KeyKind is KeyKindEnum.Text or KeyKindEnum.Composite)
         {
-            return key.TextHash;
+            return key.Hash;
         }
 
         if (KeyKind == KeyKindEnum.Integer)
@@ -262,10 +292,29 @@ internal readonly struct PrimaryKeys
             return IntegerHash(key.Integer);
         }
 
-        var guid = key.Guid;
-        ref var halves = ref Unsafe.As<Guid, long>(ref guid);
+        return ValueComparer.GuidHash(key.Guid, _seed);
+    }
 
-        return GuidHash(halves, Unsafe.Add(ref halves, 1));
+    // The caller already checked every width. Integer bits are the same in every
+    // fitting representation, including an unsigned value above Int64.MaxValue.
+    public uint HashOf(in PrimaryKey key)
+    {
+        var fields = _entityType.PrimaryKey;
+        var hash = 0U;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var declaration = fields[index].Declaration;
+            var part = key.Part(index);
+            var next = declaration.Type switch
+            {
+                LatticeFieldTypeEnum.String => ValueComparer.TextHash(declaration, part.Text, _seed),
+                LatticeFieldTypeEnum.Guid => ValueComparer.GuidHash(part.Get<Guid>(), _seed),
+                _ => IntegerHash(unchecked((long)part.Integer)),
+            };
+            hash = ValueComparer.AppendHash(hash, next, _seed);
+        }
+
+        return hash;
     }
 
     // The hash of an integer key in the index, of its 64 bits as EntityKey.Integer holds them (HashOf).
@@ -293,10 +342,24 @@ internal readonly struct PrimaryKeys
                 return IntegerHash(StoredInteger(stored));
 
             case KeyKindEnum.Guid:
-                var guid = stored.GetGuid(field);
-                ref var halves = ref Unsafe.As<Guid, long>(ref guid);
+                return ValueComparer.GuidHash(stored.GetGuid(field), _seed);
 
-                return GuidHash(halves, Unsafe.Add(ref halves, 1));
+            case KeyKindEnum.Composite:
+                var hash = 0U;
+                var fields = _entityType.PrimaryKey;
+                for (var index = 0; index < fields.Count; index++)
+                {
+                    var current = fields[index];
+                    var next = current.Declaration.Type switch
+                    {
+                        LatticeFieldTypeEnum.String => ValueComparer.TextHash(current.Declaration, stored.ReadText(current), _seed),
+                        LatticeFieldTypeEnum.Guid => ValueComparer.GuidHash(stored.GetGuid(current), _seed),
+                        _ => IntegerHash(StoredInteger(stored, current)),
+                    };
+                    hash = ValueComparer.AppendHash(hash, next, _seed);
+                }
+
+                return hash;
 
             default:
                 return ValueComparer.TextHash(field.Declaration, stored.ReadText(field), _seed);

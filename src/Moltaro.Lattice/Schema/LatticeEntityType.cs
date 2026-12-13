@@ -29,14 +29,15 @@ public sealed class LatticeEntityType
     // take them as a span (FieldsByOrdinal).
     private readonly LatticeField[] _fields;
 
-    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, IReadOnlyList<LatticeField> key, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
+    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, ReferenceTarget target, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
     {
         Id = id;
         Name = name;
         ClrTypeName = clrTypeName;
         _fields = fields;
         Fields = Array.AsReadOnly(fields);
-        PrimaryKey = key;
+        Target = target;
+        PrimaryKey = target.PrimaryKey;
         Indexes = Array.AsReadOnly(indexes);
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;
@@ -73,6 +74,9 @@ public sealed class LatticeEntityType
     /// and a <see cref="Lattice.PrimaryKey"/> for two or more.
     /// </summary>
     public IReadOnlyList<LatticeField> PrimaryKey { get; }
+
+    // An identity and a reference to it have the same declarations and equality.
+    internal ReferenceTarget Target { get; }
 
     /// <summary>The declared secondary indexes, in declaration order.</summary>
     public IReadOnlyList<LatticeIndex> Indexes { get; }

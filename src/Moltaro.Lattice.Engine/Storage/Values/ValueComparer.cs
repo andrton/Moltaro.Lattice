@@ -130,6 +130,17 @@ internal static class ValueComparer
     // The hash of a Guid from its two halves.
     public static uint GuidHash(long low, long high, ulong seed) => (uint)Mix((ulong)low ^ Mix((ulong)high ^ seed));
 
+    public static uint GuidHash(Guid value, ulong seed)
+    {
+        ref var halves = ref Unsafe.As<Guid, long>(ref value);
+        return GuidHash(halves, Unsafe.Add(ref halves, 1), seed);
+    }
+
+    // Fold one complete scalar hash at a time in key order. Text boundaries therefore
+    // survive even when two adjacent parts would concatenate to the same spelling.
+    public static uint AppendHash(uint preceding, uint part, ulong seed) =>
+        IntegerHash(((long)preceding << 32) | part, seed);
+
     // Fixed values hash by their logical equality. The float representations and decimal scale are
     // retained in storage, but do not distinguish equal keys.
     public static uint FixedHash(StoredTypeEnum type, ReadOnlySpan<byte> value, ulong seed) => type switch

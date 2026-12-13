@@ -201,12 +201,13 @@ internal static class SchemaBuilder
     private static LatticeEntityType BuildEntityType(EntityTypeDraft draft, LatticeStringEncodingEnum stringEncoding, DeclarationBuilder declarations)
     {
         var name = draft.Name!;
-        var key = declarations.TargetOf(name).PrimaryKey;
+        var target = declarations.TargetOf(name);
+        var key = target.PrimaryKey;
         var fields = BuildFields(draft.Fields, "entity type", name, declarations, key);
 
         var indexes = IndexBuilder.Build(name, fields, draft.Indexes);
         var layoutFingerprint = SchemaFingerprints.Layout(stringEncoding, key, fields);
-        return new LatticeEntityType(draft.Id, name, draft.ClrTypeName, fields, key, indexes, stringEncoding, layoutFingerprint);
+        return new LatticeEntityType(draft.Id, name, draft.ClrTypeName, fields, target, indexes, stringEncoding, layoutFingerprint);
     }
 
     // The fields of an entity type or of an owned type, which is the scope of their identities
