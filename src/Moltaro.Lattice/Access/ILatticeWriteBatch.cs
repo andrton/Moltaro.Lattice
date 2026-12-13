@@ -1,11 +1,27 @@
 namespace Moltaro.Lattice.Access;
 
 /// <summary>
-/// Several writes that the database executes together or not at all. Obtained from
-/// <see cref="ILatticeDatabase.CreateWriteBatch"/>, filled with operations and submitted
-/// once with <see cref="CommitAsync(CancellationToken)"/>.
+/// Several writes that the database executes together or not at all. We recommend
+/// <c>using var batch = database.CreateWriteBatch();</c> to release the local memory
+/// reservation if you leave the scope before submitting the batch.
 /// </summary>
 /// <remarks>
+/// <para>
+/// <b>Lifetime.</b> The optional <c>using</c> calls <see cref="IDisposable.Dispose"/>
+/// even on an early return or exception. Before submission, disposal discards the copied
+/// inputs and keys and immediately returns the entire reservation to the instance budget.
+/// The operating system may see no immediate change in memory use. Disposal is safe on
+/// an empty batch, on repeated calls and after the database closes.
+/// </para>
+/// <para>
+/// Only <see cref="CommitAsync(CancellationToken)"/> or its session overload submits
+/// the batch. Always await the call and check its outcome. After submission disposal
+/// has no effect, even while the call is pending. It cannot cancel the write or make
+/// the batch reusable. A successful addition consumes an update even if you abandon
+/// the batch. <see cref="LatticeCommandResult.Changed"/> remains readable after
+/// success and disposal and throws <see cref="InvalidOperationException"/> without
+/// a successful commit.
+/// </para>
 /// <para>
 /// <b>What a batch guarantees.</b> The master executes all operations of a batch as one
 /// change at one position, or none of them, and a child applies it as a whole. No reader, on
@@ -28,7 +44,7 @@ namespace Moltaro.Lattice.Access;
 /// <b>Building.</b> Adding an operation to a batch of an open database contacts nothing. The
 /// entity or record is copied when it is added, so later edits of the object are not part of
 /// the batch. Adding a partial update validates its copied content synchronously before
-/// checking whether the batch was submitted, whether the entity is already addressed and
+/// checking whether the batch was submitted or disposed, whether the entity is already addressed and
 /// whether the database has closed. An invalid input or a duplicate operation therefore
 /// has the same error on an open or closed database. Once these checks pass, adding any
 /// operation to a closed database throws <see cref="ObjectDisposedException"/>. A batch
@@ -91,9 +107,12 @@ namespace Moltaro.Lattice.Access;
 /// available only on success.
 /// </para>
 /// </remarks>
-public interface ILatticeWriteBatch
+public interface ILatticeWriteBatch : IDisposable
 {
-    /// <summary>The number of operations added so far.</summary>
+    /// <summary>
+    /// The number of operations accepted, even after disposal. This does not indicate
+    /// whether any operation ran.
+    /// </summary>
     int Count { get; }
 
     /// <summary>Adds the creation of a new entity. The primary key is taken from the entity.</summary>
@@ -107,7 +126,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Insert<TEntity>(TEntity entity)
         where TEntity : class;
 
@@ -121,7 +140,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Insert(LatticeRecord record);
 
     /// <summary>Adds the replacement of an existing entity as a whole.</summary>
@@ -134,7 +153,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Replace<TEntity>(TEntity entity)
         where TEntity : class;
 
@@ -152,7 +171,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Replace<TEntity>(TEntity entity, LatticeRevision expectedRevision)
         where TEntity : class;
 
@@ -166,7 +185,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Replace(LatticeRecord record);
 
     /// <summary>
@@ -183,7 +202,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Replace(LatticeRecord record, LatticeRevision expectedRevision);
 
     /// <summary>
@@ -199,7 +218,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Upsert<TEntity>(TEntity entity)
         where TEntity : class;
 
@@ -215,7 +234,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Upsert(LatticeRecord record);
 
     /// <summary>
@@ -234,7 +253,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Delete<TEntity>(object key)
         where TEntity : class;
 
@@ -255,7 +274,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Delete<TEntity>(object key, LatticeRevision expectedRevision)
         where TEntity : class;
 
@@ -275,7 +294,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Delete<TKey>(string entityName, TKey key)
         where TKey : notnull;
 
@@ -296,7 +315,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Delete<TKey>(string entityName, TKey key, LatticeRevision expectedRevision)
         where TKey : notnull;
 
@@ -312,7 +331,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> when copied operands violate the schema.
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Update(LatticeUpdate update);
 
     /// <summary>
@@ -328,7 +347,7 @@ public interface ILatticeWriteBatch
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> when copied operands violate the schema.
     /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The database of the batch is closed.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Update(LatticeUpdate update, LatticeRevision expectedRevision);
 
     /// <summary>
@@ -357,11 +376,11 @@ public interface ILatticeWriteBatch
     /// database. An update contributes a change if any of its commands changed the entity.
     /// </returns>
     /// <exception cref="InvalidOperationException">
-    /// The batch is empty or has already been submitted.
+    /// The batch is open and empty or has already been submitted.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// An uncancelled submission of a valid batch to a closed database. Reported through the
-    /// returned task.
+    /// Through the returned task, the batch was disposed before submission (even if empty)
+    /// or an uncancelled valid batch was submitted to a closed database.
     /// </exception>
     /// <exception cref="LatticeException">
     /// The error of the operation that made the master refuse the batch:
@@ -387,7 +406,11 @@ public interface ILatticeWriteBatch
     /// On a child, cancels the batch until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
     /// <exception cref="InvalidOperationException">
-    /// The batch is empty or has already been submitted.
+    /// The batch is open and empty or has already been submitted.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">The session is null. Thrown by the call.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// Through the returned task, as for <see cref="CommitAsync(CancellationToken)"/>.
     /// </exception>
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(CancellationToken)"/>, and

@@ -33,7 +33,7 @@ LatticeSchema schema = null!;
     (SchemaDeclarationsSample.Run, Implemented),
     (DictionaryStringsSample.RunAsync, Implemented),
     (NestedValuesSample.RunAsync, Planned),
-    (WriteBatchSample.RunAsync, Implemented),
+    (WriteBatchSample.RunAsync, Planned),
     (PartialUpdateSample.RunAsync, Implemented),
     (MemoryLimitSample.RunAsync, Implemented),
     (ReadLimitsSample.RunAsync, Implemented),

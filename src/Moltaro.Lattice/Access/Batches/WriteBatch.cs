@@ -51,6 +51,8 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     public int Count { get; private set; }
 
+    public void Dispose() => throw new NotSupportedException("Write batch disposal is not implemented yet.");
+
     public void Insert<TEntity>(TEntity entity)
         where TEntity : class =>
         Save(WriteKindEnum.Insert, entity, null);

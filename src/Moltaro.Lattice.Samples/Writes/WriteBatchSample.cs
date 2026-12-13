@@ -23,15 +23,26 @@ internal static class WriteBatchSample
         var users = database.Set<User>();
         var settings = database.Set("Setting");
 
-        // A new user and the settings that belong to it, together. Building the batch
-        // touches nothing in the database; every entity is checked and copied as it is added.
-        var onboarding = database.CreateWriteBatch();
-        onboarding.Insert(new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true });
-        onboarding.Insert(new User { Id = 2, Name = "Grace", Department = "Research", Enabled = true });
-        onboarding.Upsert(Setting(settings, "research.lead", "research", "lead", "1"));
+        // We recommend a using declaration. An early return or exception gives the local budget
+        // back immediately. Disposal neither submits a write nor cancels one.
+        async Task StartTeamAsync(string? leadId)
+        {
+            using var batch = database.CreateWriteBatch();
+            batch.Insert(new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true });
+            batch.Insert(new User { Id = 2, Name = "Grace", Department = "Research", Enabled = true });
+            if (leadId is null)
+            {
+                return;
+            }
 
-        var saved = await onboarding.CommitAsync();
-        Console.WriteLine($"Saved {onboarding.Count} entities at position {saved.Position}");
+            batch.Upsert(Setting(settings, "research.lead", "research", "lead", leadId));
+            var saved = await batch.CommitAsync();
+            Console.WriteLine($"Saved {batch.Count} entities at position {saved.Position}");
+        }
+
+        await StartTeamAsync(leadId: null);
+        Console.WriteLine($"No lead chosen. Ada was saved: {users.Get(1) is not null}");
+        await StartTeamAsync(leadId: "1");
 
         // A change that depends on what was read: hand the lead over from Ada to Grace,
         // provided nobody has changed the setting in the meantime. Disabling Ada and
@@ -42,7 +53,7 @@ internal static class WriteBatchSample
         ada!.Enabled = false;
         lead!["Value"] = "2";
 
-        var handover = database.CreateWriteBatch();
+        using var handover = database.CreateWriteBatch();
         handover.Replace(ada, adaRevision);
         handover.Replace(lead, leadRevision);
 
@@ -58,7 +69,7 @@ internal static class WriteBatchSample
         }
 
         // When one operation cannot be executed, the whole batch is refused.
-        var conflicting = database.CreateWriteBatch();
+        using var conflicting = database.CreateWriteBatch();
         conflicting.Insert(new User { Id = 3, Name = "Linus", Enabled = true });
         conflicting.Insert(new User { Id = 2, Name = "Another Grace", Enabled = true });
 
