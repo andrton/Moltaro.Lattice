@@ -84,6 +84,7 @@ public sealed class LocalStatusTests
     {
         using var handshake = new HeldMasterSend(FrameKindEnum.HelloReply);
         using var load = new HeldMasterSend(FrameKindEnum.LoadEnd);
+        using var placement = new HeldEngineCallback();
         using var preparation = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
@@ -93,23 +94,34 @@ public sealed class LocalStatusTests
                 await load.WaitAsync(bytes, token);
             },
         });
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
         await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound),
-            new EngineTestInputs { BeforeChildPreparationMember = _ => preparation.Hold() });
+            new EngineTestInputs
+            {
+                BeforeReceivedRootListGrowth = (_, _, _, _) => placement.Hold(),
+                BeforeChildPreparationMember = _ => preparation.Hold(),
+            });
         Inactive(child, LatticeRoleEnum.Child, LatticeDatabaseStateEnum.Created);
         using (handshake)
         using (load)
+        using (placement)
         using (preparation)
         {
             var opening = child.OpenAsync().AsTask();
             await handshake.EnteredAsync();
             Opening(LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting);
 
-            // The master registered the empty capture before sending the handshake.
+            // The capture already includes the first root. This insert must arrive during catch-up.
             await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
             handshake.Dispose();
             await load.EnteredAsync();
             await Eventually.HoldsAsync(() => child.State == LatticeDatabaseStateEnum.Loading, "The handshake did not finish.");
+            // Holding LoadEnd still lets the child build and charge its storage.
+            // Hold local placement too so the budget stays fixed across both reads.
+            await placement.ReachedAsync(opening);
             Opening(LatticeDatabaseStateEnum.Loading, LatticeConnectionStateEnum.Connected);
+            Assert.False(placement.HasContinued);
+            placement.Release();
             load.Dispose();
             await preparation.ReachedAsync(opening);
             Opening(LatticeDatabaseStateEnum.CatchingUp, LatticeConnectionStateEnum.Connected);
