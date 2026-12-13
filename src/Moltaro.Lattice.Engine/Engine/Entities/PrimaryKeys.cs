@@ -319,7 +319,7 @@ internal readonly struct PrimaryKeys
             return KeyKind == KeyKindEnum.Text ? new PartSizes(TextBound(stored, Field)) : default;
         }
 
-        var count = new PartSizes.Counter(maxArrayLength, ValueBlocks.MostValueBytes + LengthUnits, PartBuffer<char>.Prefix);
+        var count = new PartSizeCounter(maxArrayLength, ValueBlocks.MostValueBytes + LengthUnits, PartBuffer<char>.Prefix);
         var fields = _entityType.PrimaryKey;
         for (var index = 0; index < fields.Count; index++)
         {

@@ -281,7 +281,7 @@ internal sealed class IndexLayout
             return new PartSizes(FixedEntryBytes);
         }
 
-        var count = new PartSizes.Counter(maxArrayLength, DetachedTextStart + ValueBlocks.MostValueBytes, PartBuffer<byte>.Prefix);
+        var count = new PartSizeCounter(maxArrayLength, DetachedTextStart + ValueBlocks.MostValueBytes, PartBuffer<byte>.Prefix);
         var offset = IdentityBytes + NullBitmapBytes;
         count.Add(offset);
 

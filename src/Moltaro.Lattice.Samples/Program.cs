@@ -29,7 +29,7 @@ LatticeSchema schema = null!;
     (DynamicAccessSample.RunAsync, Implemented),
     (ViewSample.RunAsync, Implemented),
     (KeyTypesSample.RunAsync, Implemented),
-    (CompositeKeySample.RunAsync, Planned),
+    (CompositeKeySample.RunAsync, Implemented),
     (ClosedPropertiesSample.RunAsync, Implemented),
     (SchemaDeclarationsSample.Run, Implemented),
     (DictionaryStringsSample.RunAsync, Implemented),
