@@ -42,6 +42,8 @@ internal ref struct IndexWalk
     // The entry the walk goes on after, in detached form with the identity the step gave it, or empty.
     private readonly ReadOnlySpan<byte> _after;
 
+    private readonly ReadOnlySpan<byte[]> _afterSegments;
+
     // Where the walk stands in the tree once it has started.
     private TreePlace _place;
 
@@ -49,15 +51,12 @@ internal ref struct IndexWalk
 
     private bool _done;
 
-    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from,
-        ReadOnlySpan<byte> after, Span<byte> scratch, ReadOnlySpan<byte[]> afterSegments) => throw new NotSupportedException();
-
     // The walk of the bound key over the index, in reverse when asked: after the identity given, for a key
     // that gives every part of the index and no range, which its search says it is (IsFullKey), default at
     // the start; after the entry given, in detached form, for any other key, empty at the start. The scratch
     // is where the walk writes its search keys: one of SearchKey.ScratchBytes for a full key, which takes one
     // search key, two for any other.
-    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from, ReadOnlySpan<byte> after, Span<byte> scratch)
+    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from, ReadOnlySpan<byte> after, Span<byte> scratch, ReadOnlySpan<byte[]> afterSegments = default)
     {
         var layout = index.Layout;
         var first = scratch[..SearchKey.ScratchBytes];
@@ -65,6 +64,7 @@ internal ref struct IndexWalk
         _index = index;
         _reverse = reverse;
         _after = after;
+        _afterSegments = afterSegments;
         _place = default;
         _started = false;
         _done = false;
@@ -116,7 +116,7 @@ internal ref struct IndexWalk
         if (!_started)
         {
             _started = true;
-            _place = _after.IsEmpty ? _index.Tree.Seek(_start, side) : _index.Tree.Seek(_after, side);
+            _place = _after.IsEmpty ? _index.Tree.Seek(_start, side) : _index.Tree.Seek(_after, side, _afterSegments);
         }
         else
         {

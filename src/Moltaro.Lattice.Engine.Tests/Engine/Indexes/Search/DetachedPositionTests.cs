@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // sum of the texts. Test the large lengths without ever copying a large value.
 public sealed class DetachedPositionTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void Texts_that_fit_individually_can_cross_both_the_array_and_signed_integer_boundaries(bool reference)
@@ -75,7 +75,7 @@ public sealed class DetachedPositionTests
         Assert.Equal(Array.MaxLength, WalkProgress.CapacityFor(1 << 30, (1 << 30) + 1));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void A_growth_or_a_failed_build_preserves_the_previous_position_and_the_next_step_can_replace_it()
     {
         using var item = new RootArena(Mixed, "Item");

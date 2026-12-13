@@ -52,15 +52,12 @@ internal sealed class IndexOrder
 
     // The order of two entries of the index: below zero when the first comes first. For the publishing
     // thread, and for a reader that descends again at a fence, which is a copy of an entry.
-    public int Compare(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+    public int Compare(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments = default)
     {
-        var order = _oneNumber ? NumberOf(left).CompareTo(NumberOf(right)) : CompareKeys(left, right);
+        var order = _oneNumber ? NumberOf(left).CompareTo(NumberOf(right)) : CompareKeys(left, right, leftSegments);
 
         return order != 0 ? order : IdentityOf(left).CompareTo(IdentityOf(right));
     }
-
-    public int Compare(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments) =>
-        throw new NotSupportedException();
 
     // Whether two entries have equal keys by the order, whatever their identities and their bytes.
     public bool SameKey(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
@@ -239,14 +236,24 @@ internal sealed class IndexOrder
     private static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
 
     // The parts of two entries, one after the other (see the class).
-    private int CompareKeys(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+    private int CompareKeys(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments = default)
     {
+        var header = left;
         var leftOffset = IndexLayout.IdentityBytes + _layout.NullBitmapBytes;
         var rightOffset = leftOffset;
 
         foreach (ref readonly var part in _layout.Parts)
         {
-            var leftNull = _layout.IsNull(left, part);
+            // Only a detached position on the left can have a tail.
+            // Its first segment keeps the bitmap for every part.
+            if (leftOffset == left.Length)
+            {
+                left = PartBuffer<byte>.Used(leftSegments[0]);
+                leftSegments = leftSegments[1..];
+                leftOffset = 0;
+            }
+
+            var leftNull = _layout.IsNull(header, part);
             var rightNull = _layout.IsNull(right, part);
             int order;
 

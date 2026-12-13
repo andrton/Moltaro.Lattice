@@ -146,8 +146,18 @@ internal struct IndexSearch
         throw state.ReadRefusal();
     }
 
-    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName) =>
-        throw new NotSupportedException();
+    // Outside read protection. Check the joint peak before allocating
+    // either the returned key or the position that goes with it.
+    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName)
+    {
+        var progress = Progress!;
+        if (Limits.LimitsMemory)
+        {
+            CheckMemory(progress.BytesWithRoomFor(key, entry), cancellationToken, entityName, indexName);
+        }
+
+        progress.MakeRoom(key, entry);
+    }
 
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more
     // bytes than the memory limit; on a failure of the limit it lets go of what it remembers, as CheckRound

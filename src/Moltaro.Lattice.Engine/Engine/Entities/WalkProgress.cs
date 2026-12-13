@@ -27,18 +27,19 @@ namespace Moltaro.Lattice.Engine.Entities;
 // Staged, then committed: a step detaches the entry of the entity it returns into the room for it, stages
 // its key and, for FindAsync under a memory limit, everything stored for it (RootReader.EntityBytes), and
 // the search commits them once the entity is built (Commit), so that an entity whose build fails is read
-// again by the next step, which stages anew over what was staged for it. The two entries are two arrays of one
-// capacity, which a commit swaps.
+// again by the next step, which stages anew over what was staged for it. Commit swaps the two buffers.
+// Ordinary positions use two flat arrays. A position too large for one array is backed by segments,
+// grown on the staging side only, so that the previous position remains readable until publication.
 internal sealed class WalkProgress
 {
     // The capacity of the first arrays of the entries: enough for an entry of fixed parts of most indexes.
     private const int FirstEntryBytes = 64;
 
-    private byte[] _last = [];
+    private Array _last = Array.Empty<byte>();
 
     private int _lastLength;
 
-    private byte[] _staged = [];
+    private Array _staged = Array.Empty<byte>();
 
     private int _stagedLength = -1;
 
@@ -54,90 +55,97 @@ internal sealed class WalkProgress
 
     // The entry the walk stands after, in detached form with the identity the step gave it; empty before it
     // has committed one.
-    public ReadOnlySpan<byte> Last => _last.AsSpan(0, _lastLength);
+    public ReadOnlySpan<byte> Last => _last is byte[] flat
+        ? flat.AsSpan(0, _lastLength)
+        : PartBuffer<byte>.Used(((byte[][])_last)[0]);
 
-    public ReadOnlySpan<byte[]> LastSegments => throw new NotSupportedException();
+    public ReadOnlySpan<byte[]> LastSegments => _last is byte[][] segments ? segments.AsSpan(1) : default;
 
-    public static int CapacityFor(int current, int length) => throw new NotSupportedException();
+    public static int CapacityFor(int current, int length) =>
+        (int)Math.Min(Array.MaxLength, Math.Max(Math.Max(FirstEntryBytes, 2L * current), length));
 
-    public long BytesWithRoomFor(PartSizes? key, PartSizes entry) => throw new NotSupportedException();
+    // The returned keys and both buffers, including any segment directories.
+    public long Bytes => Returned.Bytes + EntryBytes;
 
-    public void StageEntry(IndexLayout layout, Arena arena, ReadOnlySpan<byte> entry, RootHandle identity, PartSizes size) =>
-        throw new NotSupportedException();
+    private long EntryBytes => PartBuffer<byte>.Bytes(_last) + PartBuffer<byte>.Bytes(_staged);
 
-    // The bytes it holds for the walk, by the rule of the class: the returned keys and its two entries.
-    public long Bytes => Returned.Bytes + _last.Length + _staged.Length;
-
-    // The bytes the answer of FindAsync holds, which count against the memory limit beside Bytes.
     public long Held { get; private set; }
 
-    // Whether an entry of the length given can be detached without allocating. Inside the protection of
-    // reads.
-    public bool HasRoomFor(int length) => length <= _last.Length;
+    public bool HasRoomFor(PartSizes size) => size.Length == 0 || PartBuffer<byte>.Fits(_staged, size);
 
-    // The most bytes it holds at once, the answer included, while it makes room for one more key whose text
-    // takes at most keyBound code units, -1 for no key, and for an entry of the length given: the new
-    // arrays of the entries beside the old ones.
-    public long BytesWithRoomFor(int keyBound, int length)
+    // The peak of making room for the key, then for the position.
+    // The buffers replaced by a growth are still live during it.
+    public long BytesWithRoomFor(PartSizes? key, PartSizes entry)
     {
-        var keys = keyBound < 0 ? Returned.Bytes : Returned.BytesWithRoomFor(keyBound);
-        var entries = (long)_last.Length + _staged.Length;
-
-        if (!HasRoomFor(length))
+        var after = Returned.Bytes;
+        var peak = key is { } size ? Returned.BytesWithRoomFor(size, out after) : after;
+        if (!HasRoomFor(entry))
         {
-            entries += 2L * CapacityFor(length);
+            var added = entry.Segments == 0
+                ? (GrowsBoth ? 2L : 1L) * NewCapacity(entry)
+                : entry.SegmentBytes<byte>();
+            peak = Math.Max(peak, after + added);
         }
 
-        return keys + entries + Held;
+        return checked(Held + EntryBytes + peak);
     }
 
-    // Makes room for one more key whose text takes at most keyBound code units, -1 for none, and for an
-    // entry of the length given, keeping the entry the walk stands after. Outside the protection of reads.
-    public void MakeRoom(int keyBound, int length)
+    // Ordinary buffers grow together. After a segmented position,
+    // a small staging buffer need not match a much larger last one.
+    private bool GrowsBoth => _last is byte[] last && _staged is byte[] staged && last.Length == staged.Length;
+
+    private int NewCapacity(PartSizes size) =>
+        CapacityFor(_staged is byte[] flat ? flat.Length : 0, checked((int)size.Length));
+
+    // Outside read protection, once the search has admitted the peak.
+    public void MakeRoom(PartSizes? key, PartSizes entry)
     {
-        if (keyBound >= 0)
+        if (key is { } size)
         {
-            Returned.MakeRoom(keyBound);
+            Returned.MakeRoom(size);
         }
 
-        if (HasRoomFor(length))
+        if (HasRoomFor(entry))
         {
             return;
         }
 
-        var capacity = CapacityFor(length);
-        var last = new byte[capacity];
+        if (entry.Segments != 0)
+        {
+            _staged = entry.AllocateSegments<byte>();
+        }
+        else
+        {
+            var capacity = NewCapacity(entry);
+            var staged = new byte[capacity];
+            if (GrowsBoth)
+            {
+                var last = new byte[capacity];
+                Last.CopyTo(last);
+                _last = last;
+            }
 
-        Last.CopyTo(last);
-        _last = last;
-        _staged = new byte[capacity];
+            _staged = staged;
+        }
     }
 
-    // The room where a step writes the entry it stands at, of the length given, which it has room for: when
-    // a round of a step ends before an entry, so that the next round goes on there.
-    public Span<byte> StandAt(int length)
+    public void StageEntry(IndexLayout layout, Arena arena, ReadOnlySpan<byte> entry, RootHandle identity, PartSizes size)
     {
-        _lastLength = length;
-
-        return _last.AsSpan(0, length);
+        layout.Detach(arena, entry, _staged, identity);
+        _stagedLength = size.Segments == 0 ? checked((int)size.Length) : 0;
     }
 
-    // The room where a step detaches the entry it is about to return, of the length given, which it has
-    // room for.
-    public Span<byte> StageEntry(int length)
+    // A round stopped before this entry. Move only the position, never
+    // publishing the key or answer of a previous failed build.
+    public void StandAt(IndexLayout layout, Arena arena, ReadOnlySpan<byte> entry, RootHandle identity, PartSizes size)
     {
-        _stagedLength = length;
-
-        return _staged.AsSpan(0, length);
+        StageEntry(layout, arena, entry, identity, size);
+        CommitPosition();
     }
 
-    public void StageKey(uint hash, in RootReader stored, PartSizes size) => throw new NotSupportedException();
-
-    // Stages the key of the entity the step is about to return, which the returned keys have room for, with
-    // the bound HasRoomFor of the returned keys gave.
-    public void StageKey(uint hash, in RootReader stored, int bound)
+    public void StageKey(uint hash, in RootReader stored, PartSizes size)
     {
-        Returned.Stage(hash, stored, bound);
+        Returned.Stage(hash, stored, size);
         _keyStaged = true;
     }
 
@@ -146,9 +154,9 @@ internal sealed class WalkProgress
 
     // Remembers at once the key of an entity the walk passes over by Offset, which the returned keys have
     // room for.
-    public void Remember(uint hash, in RootReader stored, int bound)
+    public void Remember(uint hash, in RootReader stored, PartSizes size)
     {
-        Returned.Stage(hash, stored, bound);
+        Returned.Stage(hash, stored, size);
         Returned.Commit();
     }
 
@@ -161,9 +169,7 @@ internal sealed class WalkProgress
     {
         if (_stagedLength >= 0)
         {
-            (_last, _staged) = (_staged, _last);
-            _lastLength = _stagedLength;
-            _stagedLength = -1;
+            CommitPosition();
         }
 
         if (_keyStaged)
@@ -176,7 +182,10 @@ internal sealed class WalkProgress
         _stagedHeld = 0;
     }
 
-    // The capacity of the arrays of the entries that holds an entry of the length given: twice the present
-    // one, at least FirstEntryBytes and the length.
-    private int CapacityFor(int length) => Math.Max(Math.Max(FirstEntryBytes, 2 * _last.Length), length);
+    private void CommitPosition()
+    {
+        (_last, _staged) = (_staged, _last);
+        _lastLength = _stagedLength;
+        _stagedLength = -1;
+    }
 }

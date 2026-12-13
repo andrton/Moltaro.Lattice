@@ -426,8 +426,7 @@ internal sealed class EntityTable
 
             while (true)
             {
-                // The bound of the text of a key that needs room in the pass, or -1 when none does.
-                var room = -1;
+                PartSizes? room = null;
                 var protection = _epochs.Enter(cancellationToken);
 
                 try
@@ -483,7 +482,7 @@ internal sealed class EntityTable
                     }
 
                     // The end of the table, when the round neither stopped at its bound nor for room.
-                    if (room < 0 && position < stop && _clock.Sequence == before)
+                    if (room is null && position < stop && _clock.Sequence == before)
                     {
                         sequence = before;
 
@@ -497,14 +496,14 @@ internal sealed class EntityTable
 
                 // Outside the protection: the room is counted against the memory limit, whose check looks at
                 // the token first, then made.
-                if (room >= 0)
+                if (room is { } size)
                 {
                     if (pass.LimitsMemory)
                     {
-                        pass.CheckMemory(pass.Returned.BytesWithRoomFor(room), cancellationToken);
+                        pass.CheckMemory(pass.Returned.BytesWithRoomFor(size), cancellationToken);
                     }
 
-                    pass.Returned.MakeRoom(room);
+                    pass.Returned.MakeRoom(size);
                 }
             }
         }
@@ -647,16 +646,16 @@ internal sealed class EntityTable
 
             while (true)
             {
-                // What the round ends for, made outside the protection: room for a key whose text takes at
-                // most keyBound code units, -1 for none, and room for an entry of entryLength, 0 for none;
-                // a search without a WalkProgress makes one for either.
-                var keyBound = -1;
-                var entryLength = 0;
+                // The room this round needs, to be made after leaving
+                // protection. A fixed scalar key needs a place even
+                // though its chunk size is zero.
+                PartSizes? keySize = null;
+                PartSizes entrySize = default;
 
-                // The keys of the walk are written on the stack outside the protection, once for the round.
-                var after = !full && search.Progress is { } walked ? walked.Last : default;
-
-                var walk = new IndexWalk(index, key, full, search.Reverse, search.From, after, scratch);
+                var walked = full ? null : search.Progress;
+                var after = walked is null ? default : walked.Last;
+                var segments = walked is null ? default : walked.LastSegments;
+                var walk = new IndexWalk(index, key, full, search.Reverse, search.From, after, scratch, segments);
                 var protection = EnterProtection(ref search, cancellationToken);
 
                 try
@@ -674,7 +673,7 @@ internal sealed class EntityTable
                         // The bound of the work of a round: the next round goes on at this entry.
                         if (++passed > EntriesPerRound)
                         {
-                            entryLength = StandAt(index, entry, identity, full, ref search);
+                            entrySize = StandAt(index, entry, identity, full, ref search);
                             exhausted = false;
 
                             break;
@@ -733,13 +732,13 @@ internal sealed class EntityTable
                         keepsFirst = progress is null && !ends && full && !skips && copies && !search.HoldsAnswer && Keys.KeyKind is KeyKindEnum.Integer or KeyKindEnum.Guid;
 
                         var needsProgress = !keepsFirst && (progress is not null || skips || !ends);
-                        var bound = 0;
-                        var length = full || skips ? 0 : index.Layout.DetachedBytes(entry);
+                        PartSizes bound = default;
+                        var position = full || skips ? default : index.Layout.DetachedSize(entry, Array.MaxLength);
 
-                        if (needsProgress && (progress is null || !progress.Returned.HasRoomFor(reader, out bound) || !progress.HasRoomFor(length)))
+                        if (needsProgress && (progress is null || !progress.Returned.HasRoomFor(reader, out bound) || !progress.HasRoomFor(position)))
                         {
-                            keyBound = Keys.KeyKind == KeyKindEnum.Text ? Keys.TextBound(reader) : 0;
-                            entryLength = StandAt(index, entry, identity, full, ref search);
+                            keySize = progress is null ? Keys.ReturnedSize(reader, Array.MaxLength) : bound;
+                            entrySize = StandAt(index, entry, identity, full, ref search);
                             exhausted = false;
 
                             break;
@@ -779,7 +778,7 @@ internal sealed class EntityTable
 
                             if (!full)
                             {
-                                index.DetachAt(entry, progress.StageEntry(length), PlaceOf(identity, search.Reverse, after: true));
+                                progress.StageEntry(index.Layout, _arena, entry, PlaceOf(identity, search.Reverse, after: true), position);
                             }
                         }
 
@@ -834,19 +833,10 @@ internal sealed class EntityTable
 
                 // Outside the protection: what the round ended for is counted against the memory limit, whose
                 // check looks at the token first, then made.
-                if (search.Progress is null && (keyBound >= 0 || entryLength > 0))
+                if (keySize is not null || entrySize.Length > 0)
                 {
-                    search.Progress = new WalkProgress(Keys);
-                }
-
-                if (search.Progress is { } made && (keyBound >= 0 || !made.HasRoomFor(entryLength)))
-                {
-                    if (search.Limits.LimitsMemory)
-                    {
-                        search.CheckMemory(made.BytesWithRoomFor(keyBound, entryLength), cancellationToken, entityName, indexName);
-                    }
-
-                    made.MakeRoom(keyBound, entryLength);
+                    search.Progress ??= new WalkProgress(Keys);
+                    search.MakeRoom(keySize, entrySize, cancellationToken, entityName, indexName);
                 }
             }
         }
@@ -865,10 +855,10 @@ internal sealed class EntityTable
 
         if (search.Limits.LimitsMemory)
         {
-            search.CheckMemory(made.BytesWithRoomFor(0, 0) + FirstKey.Bytes, cancellationToken, entityName, indexName);
+            search.CheckMemory(made.Returned.BytesWithRoomFor(0) + FirstKey.Bytes, cancellationToken, entityName, indexName);
         }
 
-        made.MakeRoom(0, 0);
+        made.Returned.MakeRoom(default);
         made.Returned.Add(first.Hash, first.First, first.Second);
         search.Progress = made;
     }
@@ -886,25 +876,23 @@ internal sealed class EntityTable
     // at is returned, 0 when it stood. The next round then walks again over the entries this one passed,
     // which is correct because the matches it skipped by Offset are remembered: it passes over them by
     // their keys and counts none of them twice.
-    private int StandAt(SecondaryIndex index, ReadOnlySpan<byte> entry, RootHandle identity, bool full, ref IndexSearch search)
+    private PartSizes StandAt(SecondaryIndex index, ReadOnlySpan<byte> entry, RootHandle identity, bool full, ref IndexSearch search)
     {
         if (full)
         {
             search.From = PlaceOf(identity, search.Reverse, after: false);
 
-            return 0;
+            return default;
         }
 
-        var length = index.Layout.DetachedBytes(entry);
-
-        if (search.Progress is not { } progress || !progress.HasRoomFor(length))
+        var size = index.Layout.DetachedSize(entry, Array.MaxLength);
+        if (search.Progress is not { } progress || !progress.HasRoomFor(size))
         {
-            return length;
+            return size;
         }
 
-        index.DetachAt(entry, progress.StandAt(length), PlaceOf(identity, search.Reverse, after: false));
-
-        return 0;
+        progress.StandAt(index.Layout, _arena, entry, PlaceOf(identity, search.Reverse, after: false), size);
+        return default;
     }
 
     // The slot of the root entry of the key: the first entry of its hash whose root stores the key.

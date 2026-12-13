@@ -272,86 +272,75 @@ internal sealed class IndexLayout
         return true;
     }
 
-    public PartSizes DetachedSize(ReadOnlySpan<byte> entry, int maxArrayLength) => throw new NotSupportedException();
-
-    // The bytes the detached form of the entry of a node takes (Detach): its bytes, but that a String part
-    // which references a text entry takes the head and the length of the detached form and the bytes of
-    // the text. Inside the protection of reads.
-    public int DetachedBytes(ReadOnlySpan<byte> entry)
+    // A detached position owns its text. Measure complete parts in bytes
+    // under read protection, without relying on their sum fitting an int.
+    public PartSizes DetachedSize(ReadOnlySpan<byte> entry, int maxArrayLength)
     {
         if (!HasText)
         {
-            return FixedEntryBytes;
+            return new PartSizes(FixedEntryBytes);
         }
 
+        var count = new PartSizes.Counter(maxArrayLength, DetachedTextStart + ValueBlocks.MostValueBytes, PartBuffer<byte>.Prefix);
         var offset = IdentityBytes + NullBitmapBytes;
-        var length = offset;
-
-        foreach (ref readonly var part in Parts)
-        {
-            if (!part.IsText)
-            {
-                offset += part.Width;
-                length += part.Width;
-
-                continue;
-            }
-
-            var bytes = TextPartBytes(entry[offset]);
-
-            length += entry[offset] == SharedTextHead ? DetachedTextStart + (int)SharedDescriptorOf(entry[offset..]).Length : bytes;
-            offset += bytes;
-        }
-
-        return length;
-    }
-
-    // Writes the detached form of the entry of a node into the destination, which has DetachedBytes, and
-    // returns its bytes: the entry as it lies, but that a String part which references a text entry holds a
-    // copy of that text, in the encoding of the database, under a head of its own, so that the form owns its
-    // bytes and points into nothing the engine may free. ReadText and TryTextBytes read such a part without
-    // the arena, so the order of the index compares a detached entry as any other. The form in which a
-    // search holds the entry it stands after between two steps; it is never stored in a node. Inside the
-    // protection of reads, where the text entry of a shared key stays allocated while the node is.
-    public int Detach(Arena arena, ReadOnlySpan<byte> entry, Span<byte> destination)
-    {
-        if (!HasText)
-        {
-            entry[..FixedEntryBytes].CopyTo(destination);
-
-            return FixedEntryBytes;
-        }
-
-        var offset = IdentityBytes + NullBitmapBytes;
-        var length = offset;
-
-        entry[..offset].CopyTo(destination);
+        count.Add(offset);
 
         foreach (ref readonly var part in Parts)
         {
             var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
+            count.Add(part.IsText && entry[offset] == SharedTextHead
+                ? DetachedTextStart + (int)SharedDescriptorOf(entry[offset..]).Length
+                : bytes);
+            offset += bytes;
+        }
 
+        return count.Size;
+    }
+
+    // Only shared text changes form. Copy it under read protection while
+    // the node still owns it, with the length and a detached head so the
+    // comparison can read it after the node is gone. Each part stays in
+    // one span, and the identity and null bitmap are in the first span.
+    public void Detach(Arena arena, ReadOnlySpan<byte> entry, Array storage, RootHandle identity)
+    {
+        if (!HasText)
+        {
+            var flat = (byte[])storage;
+            entry[..FixedEntryBytes].CopyTo(flat);
+            WriteIdentity(flat, identity);
+            return;
+        }
+
+        var buffer = new PartBuffer<byte>(storage, 0);
+        var offset = IdentityBytes + NullBitmapBytes;
+        var header = buffer.Room(offset);
+        entry[..offset].CopyTo(header);
+        WriteIdentity(header, identity);
+        buffer.Advance(offset);
+
+        foreach (ref readonly var part in Parts)
+        {
+            var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
             if (part.IsText && entry[offset] == SharedTextHead)
             {
                 var descriptor = SharedDescriptorOf(entry[offset..]);
-
                 var textLength = descriptor.Length;
-
-                destination[length] = DetachedTextHead;
-                MemoryMarshal.Write(destination[(length + 1)..], in textLength);
-                ValueBlocks.CopyTo(arena, ValueBlocks.ResolveText(arena, descriptor), default, destination.Slice(length + DetachedTextStart, (int)descriptor.Length));
-                length += DetachedTextStart + (int)descriptor.Length;
+                var room = buffer.Room(DetachedTextStart + (int)textLength);
+                room[0] = DetachedTextHead;
+                MemoryMarshal.Write(room[1..], in textLength);
+                ValueBlocks.CopyTo(arena, ValueBlocks.ResolveText(arena, descriptor), default, room[DetachedTextStart..]);
+                buffer.Advance(room.Length);
             }
             else
             {
-                entry.Slice(offset, bytes).CopyTo(destination[length..]);
-                length += bytes;
+                entry.Slice(offset, bytes).CopyTo(buffer.Room(bytes));
+                buffer.Advance(bytes);
             }
 
             offset += bytes;
         }
 
-        return length;
+        buffer.Finish();
     }
 
     // Writes the identity into an entry, at its start: for a search that stands after or at the entry it

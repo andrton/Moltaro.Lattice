@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // scalar keys (queries.md, "Temporary memory of a read").
 public sealed class ReturnedCompositeTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8", 9)]
     [InlineData("Utf16", 18)]
     public void The_room_for_a_key_counts_the_sum_in_UTF16_code_units_without_truncating_it(string encoding, int count)
@@ -77,14 +77,14 @@ public sealed class ReturnedCompositeTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void One_directory_slot_per_key_can_reach_every_root_even_at_the_last_doubling()
     {
         var slots = ReturnedKeys.NextDirectoryLength(1 << 30);
         Assert.InRange(slots, RootTable.MostPages * RootTable.EntriesPerPage, Array.MaxLength);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Staging_again_replaces_the_unpublished_key_and_a_collision_checks_parts_in_every_segment()
     {
         using var item = new RootArena(DetachedPositionTests.Mixed, "Target");

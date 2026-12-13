@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
@@ -304,15 +305,129 @@ internal readonly struct PrimaryKeys
     public long StoredInteger(in RootReader stored) =>
         _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.PrimaryKey[0])) : stored.GetInteger(_entityType.PrimaryKey[0]);
 
-    public PartSizes ReturnedSize(in RootReader stored, int maxArrayLength) => throw new NotSupportedException();
+    // A composite returned key occupies the same chunks as String keys.
+    // The schema supplies the order and types. Each text has a length in
+    // code units, each integer its full bits, and a Guid all sixteen bytes.
+    private const int LengthUnits = sizeof(int) / sizeof(char);
+    private const int GuidUnits = 16 / sizeof(char);
+    private const int IntegerUnits = sizeof(long) / sizeof(char);
+
+    public PartSizes ReturnedSize(in RootReader stored, int maxArrayLength)
+    {
+        if (KeyKind != KeyKindEnum.Composite)
+        {
+            return KeyKind == KeyKindEnum.Text ? new PartSizes(TextBound(stored, Field)) : default;
+        }
+
+        var count = new PartSizes.Counter(maxArrayLength, ValueBlocks.MostValueBytes + LengthUnits, PartBuffer<char>.Prefix);
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            count.Add(PartBound(stored, fields[index]));
+        }
+
+        return count.Size;
+    }
+
+    private int PartBound(in RootReader stored, LatticeField field) => field.Declaration.Type switch
+    {
+        LatticeFieldTypeEnum.String => LengthUnits + TextBound(stored, field),
+        LatticeFieldTypeEnum.Guid => GuidUnits,
+        _ => IntegerUnits,
+    };
+
+    // Under read protection, into room already counted for the entire
+    // key. Decode straight into the chunk. A UTF-8 part can finish short
+    // of its bound, leaving more room for the next part.
+    public int CopyReturned(in RootReader stored, Array chunk, int start)
+    {
+        var buffer = new PartBuffer<char>(chunk, start);
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var field = fields[index];
+            var room = buffer.Room(PartBound(stored, field));
+            switch (field.Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    var length = room.Length == LengthUnits ? 0 : stored.ReadText(field).Read(room[LengthUnits..]);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room[..LengthUnits]), in length);
+                    buffer.Advance(LengthUnits + length);
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    var guid = stored.GetGuid(field);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room), in guid);
+                    buffer.Advance(room.Length);
+                    break;
+                default:
+                    var bits = StoredInteger(stored, field);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room), in bits);
+                    buffer.Advance(room.Length);
+                    break;
+            }
+        }
+
+        return buffer.Finish();
+    }
+
+    // Hash equality alone never suppresses a result. Read the stored
+    // root and the remembered parts under the same schema comparison.
+    public bool MatchesReturned(in RootReader stored, Array chunk, int start, int length)
+    {
+        var segments = chunk as char[][];
+        ReadOnlySpan<char> remaining = segments is null
+            ? ((char[])chunk).AsSpan(start, length)
+            : PartBuffer<char>.Used(segments[0]);
+        var segment = 0;
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            if (remaining.IsEmpty)
+            {
+                remaining = PartBuffer<char>.Used(segments![++segment]);
+            }
+
+            var field = fields[index];
+            switch (field.Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    var units = MemoryMarshal.Read<int>(MemoryMarshal.AsBytes(remaining[..LengthUnits]));
+                    if (!ValueComparer.TextEquals(stored.ReadText(field), field.Declaration, remaining.Slice(LengthUnits, units)))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[(LengthUnits + units)..];
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    if (stored.GetGuid(field) != MemoryMarshal.Read<Guid>(MemoryMarshal.AsBytes(remaining[..GuidUnits])))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[GuidUnits..];
+                    break;
+                default:
+                    if (StoredInteger(stored, field) != MemoryMarshal.Read<long>(MemoryMarshal.AsBytes(remaining[..IntegerUnits])))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[IntegerUnits..];
+                    break;
+            }
+        }
+
+        return true;
+    }
 
     // The code units the text of a String key that a root stores takes at most: its bytes in a UTF-8
     // database, where every byte is at most one code unit, and half its bytes in a UTF-16 one; at least
     // 2 for a text that is not empty, the room a read of stored text needs for a surrogate pair
     // (StoredTextReader.Read).
-    public int TextBound(in RootReader stored)
+    private int TextBound(in RootReader stored, LatticeField field)
     {
-        var bytes = stored.GetLength(_entityType.PrimaryKey[0]);
+        var bytes = stored.GetLength(field);
 
         if (bytes == 0)
         {

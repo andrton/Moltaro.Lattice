@@ -30,7 +30,7 @@ public sealed class SegmentedWalkTests
         ]}
         """);
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void The_limit_counts_the_answer_the_returned_key_and_the_position_before_either_store_grows()
     {
         using var parts = new StandaloneIndex(Schema, "Item", "ByText");
@@ -78,7 +78,7 @@ public sealed class SegmentedWalkTests
         Assert.Equal(peak, progress.Bytes + progress.Held);
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void A_prefix_walk_resumes_among_equal_entries_and_follows_the_last_text_across_leaves(bool reverse)
