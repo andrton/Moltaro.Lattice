@@ -34,7 +34,7 @@ public sealed class LatticeEnumType
         UnderlyingType = underlyingType;
         IsFlags = isFlags;
         IsOpen = isOpen;
-        Members = Array.AsReadOnly(members);
+        Members = new SchemaList<LatticeEnumMember>(members);
         _range = IntegerRange.Of(underlyingType);
         Values = [.. members.Select(member => member.Value).Distinct().Order()];
 

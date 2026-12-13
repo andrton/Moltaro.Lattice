@@ -188,7 +188,7 @@ internal static class SchemaBuilder
             throw Invalid($"entity type '{Shown(name)}' has no field with the primary key id {positions.Keys.First()}.");
         }
 
-        return Array.AsReadOnly(key);
+        return new SchemaList<LatticeField>(key);
     }
 
     private static LatticeOwnedType BuildOwnedType(OwnedTypeDraft draft, DeclarationBuilder declarations)

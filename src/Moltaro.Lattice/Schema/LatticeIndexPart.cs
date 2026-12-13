@@ -38,7 +38,7 @@ public sealed class LatticeIndexPart
 {
     internal LatticeIndexPart(LatticeField[] path)
     {
-        Path = Array.AsReadOnly(path);
+        Path = new SchemaList<LatticeField>(path);
         Field = path[^1];
 
         // Every step but the last is an owned value, which is absent when it is nullable and

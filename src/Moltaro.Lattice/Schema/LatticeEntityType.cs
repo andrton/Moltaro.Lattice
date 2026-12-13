@@ -35,10 +35,10 @@ public sealed class LatticeEntityType
         Name = name;
         ClrTypeName = clrTypeName;
         _fields = fields;
-        Fields = Array.AsReadOnly(fields);
+        Fields = new SchemaList<LatticeField>(fields);
         Target = target;
         PrimaryKey = target.PrimaryKey;
-        Indexes = Array.AsReadOnly(indexes);
+        Indexes = new SchemaList<LatticeIndex>(indexes);
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;
         _fieldsByName = fields.ToDictionary(field => field.Name, StringComparer.Ordinal);

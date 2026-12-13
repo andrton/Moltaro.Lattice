@@ -41,7 +41,7 @@ public sealed class LatticeIndex
     {
         Id = id;
         Name = name;
-        Parts = Array.AsReadOnly(parts);
+        Parts = new SchemaList<LatticeIndexPart>(parts);
         IsUnique = isUnique;
     }
 
