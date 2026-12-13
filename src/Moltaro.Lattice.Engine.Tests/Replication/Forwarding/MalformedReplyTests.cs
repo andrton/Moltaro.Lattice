@@ -1,6 +1,8 @@
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
@@ -42,6 +44,61 @@ public sealed class MalformedReplyTests
 
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, exception.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
+    }
+
+    [Fact]
+    public async Task A_first_reply_fragment_during_catch_up_fails_the_open_with_Unavailable()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var write = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8));
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+        {
+            if (frame.Kind != FrameKindEnum.LoadEnd)
+            {
+                return [frame];
+            }
+
+            // The child has sent no requests. If it accepts even this first fragment, the
+            // following transaction lets it reach Ready without ever seeing the rest of the reply.
+            var end = LoadEndPayload.Of(frame);
+            var first = ForwardPayload.Frames(ForwardPayload.WriteReply, 1, frame.StreamSequence + 1,
+                ForwardPayload.Result(write.Position, changed: true), framePayload: sizeof(ulong) + 1)[0];
+            var transaction = WireFrame.Make(FrameKindEnum.Transaction, Protocol.EndsABody, 0, frame.StreamSequence + 2,
+                TransactionPayload.Make(end.End, count: 1, [TransactionPayload.Unchanged]));
+            return [frame.WithPayload((end with { Start = end.End - 1 }).ToBytes()), first, transaction];
+        });
+        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound));
+
+        var error = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+        Assert.Contains(relay.ToChild, frame => frame.Kind == ForwardPayload.WriteReply && !frame.EndsABody);
+        Assert.DoesNotContain(relay.FromChild, frame => frame.Kind == FrameKindEnum.Applied);
+    }
+
+    [Fact]
+    public async Task A_reply_announcing_more_bytes_than_a_sequence_can_hold_ends_following_before_its_transaction()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+        {
+            if (frame.Kind != ForwardPayload.WriteReply)
+            {
+                return [frame];
+            }
+
+            var first = ForwardPayload.Frames(frame.Kind, frame.CorrelationId, frame.StreamSequence,
+                ForwardPayload.BodyOf([frame]), announcedLength: (ulong)long.MaxValue + 1, framePayload: sizeof(ulong));
+            return [first[0]];
+        });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        var initial = child.Position;
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+
+        await relay.ChildEndedAsync();
+        var error = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, error.Error);
+        Assert.Equal(initial, child.Position);
     }
 
     [Fact]

@@ -80,21 +80,33 @@ internal sealed class PendingRequests
     public bool ReplyInProgress => _replies.InProgress;
 
     // For the follower: a WriteReply frame (see the class), received when the child has applied the
-    // sequence given; the call it answers gets the reply once the reply is whole.
-    public void Receive(in ReceivedFrame frame, ulong applied)
+    // sequence given. A refusal leaves this frame to be tried again. A whole reply is decoded before
+    // the next receive because a reply of one frame borrows the connection buffer.
+    public LatticeLimitEnum? Receive(in ReceivedFrame frame, ulong applied)
     {
-        if (_replies.Accept(frame, long.MaxValue, out var correlationId, out var body) != MessageStepEnum.Whole)
+        var step = _replies.Accept(frame, long.MaxValue, out var correlationId, out var body);
+        if (step == MessageStepEnum.Refused)
         {
-            return;
+            return LatticeLimitEnum.Memory;
+        }
+
+        if (step == MessageStepEnum.Partial)
+        {
+            return null;
         }
 
         try
         {
             Answer(correlationId, body, applied);
+            return null;
         }
         finally
         {
-            _budget.Release(_replies.TakeCharge());
+            var charge = _replies.TakeCharge();
+            if (charge != 0)
+            {
+                _budget.Release(charge);
+            }
         }
     }
 
