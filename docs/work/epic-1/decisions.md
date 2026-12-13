@@ -18,6 +18,17 @@ approved the [cost of capturing a composite reference](../../decisions/index-acc
 in a secondary search. The [layout comparison](sprints/s25k.md#secondary-search-argument-sizes)
 explains the choice.
 
+On the same day the owner accepted a [performance exception for S25K
+alone](sprints/s25k.md#performance-against-the-brief). Retain the
+product at `58391a7b` despite 25 adverse comparisons out of 174.
+The [following measurement](sprints/s25k.md#capacity-matched-following-results)
+compares three builds at 512 MiB. The failure on the parent with
+the default limit remains on record. The cause of the rate losses
+is unresolved. Revisit scalar writes in [S28](sprints/s28.md),
+delivery and recovery in [S33](sprints/s33.md) and [S34](sprints/s34.md)
+and the full workloads in [S40](sprints/s40.md) and [S41](sprints/s41.md).
+No product default or later acceptance requirement changes.
+
 ## S25D local status and maintenance failures
 
 On 13 December 2026 the owner approved the [local status contract](sprints/s25d.md#approved-public-contract)

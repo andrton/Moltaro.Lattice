@@ -16,6 +16,20 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25K
+
+- **For the architect, residual P3.** In `ChildWritePrecedenceTests.cs`
+  at `874a0d77`, `ExpectQueuedWriteAsync` uses `ControlledTime` only for
+  the expiry variants. In the others the real 30 s delivery timer can
+  fire before the 60 s holds end. An expiry could mask missing withdrawal.
+  Supply the same controlled clock to all eight cases and advance it
+  only for expiry. Keep every ordering check, assertion and outcome.
+  Verify all variants under ordering stress. The original failure took
+  407 ms, well before this timer could expire.
+- The [second null check on a batch delete](#after-s25b) also awaits
+  the architect. A change to behavior or to an assertion is outside
+  either refactoring.
+
 ## After S25D
 
 Independent review of `1929ab8e`, 13 December 2026. No separate
