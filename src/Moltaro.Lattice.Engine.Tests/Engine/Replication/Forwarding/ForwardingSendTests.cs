@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -22,6 +23,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
     public async Task A_pending_final_send_is_possible_delivery_even_if_its_completion_fails_or_arrives_late(string end)
     {
         var time = new ControlledTime();
+        using var startup = new HeldEngineCallback();
         using var held = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,6 +37,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
         {
             DeliveryTime = time,
+            BeforeChildFollowing = startup.Hold,
             AfterMasterLost = () => lost.TrySetResult(),
             BeforeChildWriteAdmission = (_, call) => body = call.Request.BodyLength,
             ChildSocketSend = SendAsync,
@@ -42,10 +45,18 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             DisableBackgroundMaintenance = true,
         });
 
-        var idle = ExpectAtRest(child, allocator);
-        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+        Task<LatticeWriteResult> writing;
+        using (startup)
         using (held)
         {
+            // With work already queued, the sender can start its first send
+            // inline before the follower has begun receiving replies.
+            await startup.ReachedAsync();
+            var idle = ExpectAtRest(child, allocator);
+            writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+            Assert.False(startup.HasContinued);
+            startup.Release();
+
             await held.ReachedAsync();
             if (!shortSend)
             {
@@ -92,7 +103,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
 
             var sent = shortSend ? bytes[..^1] : bytes;
             await LoopbackLink.SendAsync(socket, sent, token);
-            held.Hold();
+            await held.HoldAsync();
             if (failSend)
             {
                 throw new IOException("The socket did not report completion.");
@@ -286,14 +297,14 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             frames++;
             if (!lateCompletion && frames == 2)
             {
-                held.Hold();
+                await held.HoldAsync();
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
             await LoopbackLink.SendAsync(socket, bytes, cancellationToken);
             if (lateCompletion && frame.EndsABody)
             {
-                held.Hold();
+                await held.HoldAsync();
             }
 
             return bytes.Length;
