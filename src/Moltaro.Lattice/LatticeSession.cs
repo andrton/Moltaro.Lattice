@@ -73,7 +73,9 @@ public sealed class LatticeSession
     /// </summary>
     /// <remarks>
     /// On a child it also bounds how long a write made with this session waits until the child
-    /// has applied it. It bounds only the waits on the node that serves the call: a write
+    /// has applied it. The time allowed to obtain the master's reply is set separately by
+    /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>. This session timeout applies
+    /// only on the node that serves the call. In particular, a write
     /// through a child does not carry it to the master, which waits for
     /// <see cref="MinPosition"/> with its own <see cref="LatticeDatabaseOptions.SynchronizationTimeout"/>.
     /// </remarks>

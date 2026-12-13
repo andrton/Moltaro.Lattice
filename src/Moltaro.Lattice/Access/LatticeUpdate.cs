@@ -169,11 +169,13 @@ public sealed class LatticeUpdate
     /// A submission that passes the synchronous argument and builder checks consumes the
     /// update. Invalid copied content fails the returned task with
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> before checking cancellation, the
-    /// database state or write conditions. A child normally returns the result after applying
-    /// the position. If it closes after receiving the master's reply and before it has
-    /// confirmed the write as applied, the call reports
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position, and
-    /// the command outcomes are not available.
+    /// database state or write conditions. On a child, cancellation can withdraw the update until
+    /// the sender takes it. <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> bounds
+    /// the wait for the master's answer. Check an
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> before retrying. After a known
+    /// commit, failure to confirm local application gives
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
+    /// The session advances but command outcomes are unavailable. Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
     /// <returns>

@@ -61,9 +61,10 @@ public enum LatticeErrorEnum
     /// A write is reported so as well when the instance became
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/> during its publication, or during the
     /// publication of a write taken for storage together with it and before it: storage took the
-    /// write, and the instance cannot show it. A write through a child is reported so as well
-    /// when the child had sent the whole write to its master and the connection ended, or the
-    /// child was closed, before the reply arrived: the master may have executed it.
+    /// write, and the instance cannot show it. For a write through a child, the master may have received the
+    /// entire request even if the send reported an error. If the connection ends, the child
+    /// closes or <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> expires before the
+    /// child can establish the outcome, check what happened before submitting another write.
     /// </remarks>
     IndeterminateOutcome = 8,
 
@@ -80,10 +81,10 @@ public enum LatticeErrorEnum
     /// states.
     /// </para>
     /// <para>
-    /// A write through a child is reported so as well when the child has no connection to its
-    /// master, when the connection ended or the child was closed before the child had sent the
-    /// whole write, and when a master that was closing did not execute it. In each case the
-    /// write was not executed.
+    /// For a write through a child this means the master could not have executed it.
+    /// For example, the child had no connection, the write expired in the queue, only
+    /// part of the request could have arrived, or the master confirmed on shutdown that
+    /// it did not execute the write. Lattice does not resubmit it.
     /// </para>
     /// <para>
     /// A child whose memory budget or root slots cannot hold its initial load reports this
@@ -98,18 +99,16 @@ public enum LatticeErrorEnum
     Unavailable = 9,
 
     /// <summary>
-    /// The node did not reach the required position within the synchronization timeout.
-    /// Nothing stale was returned. When <see cref="LatticeException.CommittedPosition"/> is
-    /// set, the master has committed the write, and only its arrival on this node is late.
+    /// The node could not confirm the required position in time. Nothing stale was
+    /// returned. When <see cref="LatticeException.CommittedPosition"/> is set, the master
+    /// committed the write. Do not repeat it.
     /// </summary>
     /// <remarks>
-    /// On a child that has lost its master the wait ends at once, because the position cannot
-    /// arrive; so does the wait of a write through a child that has faulted or closed after its
-    /// master committed the write. A write through the child that has its reply and waits for
-    /// the child to apply it ends so when the connection ends, the child faults or the child
-    /// closes, with
-    /// <see cref="LatticeException.CommittedPosition"/> set: the write is committed and must not
-    /// be repeated.
+    /// A wait for a position the child has yet to reach ends when it loses its master.
+    /// Once the child knows a write committed, it reports this error with the position
+    /// if it closes, faults or loses the connection before it can confirm application,
+    /// or if the separate synchronization wait expires. The supplied session advances
+    /// to cover that position.
     /// </remarks>
     SynchronizationTimeout = 11,
 

@@ -13,12 +13,14 @@ namespace Moltaro.Lattice.Access;
 /// declared for it. Owned records and writes follow the same rules as
 /// <see cref="ILatticeSet{TEntity}"/>. Records are owned copies. The
 /// synchronous reads return what this node has now, the asynchronous ones first wait for
-/// the position of a <see cref="LatticeSession"/>; writes are executed by the master and,
-/// through a child, complete when that child has applied them, and otherwise report
-/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position; do not
-/// change a record passed to a write, its collections or its byte arrays until the write
-/// completes, because the database reads them while the call runs; the same failures are
-/// reported.
+/// the position of a <see cref="LatticeSession"/>. A child gives each write
+/// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> to obtain a validated reply.
+/// Cancellation can withdraw it only until the sender takes it. If the answer is lost
+/// and execution was possible, check the outcome before retrying. After a confirmed
+/// commit, failure to confirm local application gives
+/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
+/// Do not repeat that write. Keep the record, its collections and its byte arrays
+/// unchanged until the call completes.
 /// A record of another entity type is an <see cref="ArgumentException"/>.
 /// </para>
 /// <para>

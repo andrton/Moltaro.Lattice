@@ -76,15 +76,18 @@ namespace Moltaro.Lattice.Access;
 /// unset.
 /// </para>
 /// <para>
-/// A batch submitted through a child is executed by the master and completes when that
-/// child has applied it. When the child does not apply it within the synchronization
-/// timeout, the commit fails with <see cref="LatticeErrorEnum.SynchronizationTimeout"/>
-/// and <see cref="LatticeException.CommittedPosition"/> set: the batch is committed, is
-/// not rolled back and must not be submitted again. If the child closes after receiving
-/// the master's reply and before it has confirmed the batch as applied, the commit reports
-/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position, and the
-/// command outcomes are not available. The result of each update command is available only
-/// after a successful commit.
+/// A child forwards the entire batch under one
+/// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>. Cancellation can withdraw it
+/// until the sender takes it. If the master might have received the whole batch and
+/// its outcome is unknown, the child reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+/// Check what happened before submitting another batch.
+/// </para>
+/// <para>
+/// After a confirmed commit the child waits separately for local application. If it
+/// cannot confirm application, including on close, fault or disconnection, the call
+/// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
+/// <see cref="LatticeException.CommittedPosition"/> set. The session advances. Do not
+/// submit those changes again. Command outcomes are available only on success.
 /// </para>
 /// </remarks>
 public interface ILatticeWriteBatch
@@ -334,7 +337,7 @@ public interface ILatticeWriteBatch
     /// <remarks>
     /// <para>
     /// A batch is submitted once. After this call it accepts no more operations and cannot
-    /// be submitted again, whatever the outcome; build a new batch instead.
+    /// be submitted again, whatever the outcome. Check the outcome before building a new batch.
     /// </para>
     /// <para>
     /// A batch refused for its operations names one of them, in two phases: first each operation

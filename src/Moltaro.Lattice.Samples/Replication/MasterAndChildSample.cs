@@ -21,18 +21,39 @@ internal static class MasterAndChildSample
 
         // The child gets the schema and the whole database from the master at the address it
         // reports. It is readable as soon as OpenAsync completes; if it cannot reach its master,
-        // or nothing arrives from it, for OpenTimeout, the open fails with Unavailable.
+        // or the load stalls, the default OpenTimeout allows 30 seconds.
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
-            OpenTimeout = TimeSpan.FromSeconds(10),
         });
 
-        // A write through the child is executed by the master and completes when this
-        // child has applied it: the child reads its own write at once.
-        await child.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true });
+        // The child allows 30 seconds by default from queuing Ada's insert to confirming
+        // the master's answer. After a commit it allows another 10 seconds for local application.
+        var session = new LatticeSession();
+        try
+        {
+            await child.Set<User>().InsertAsync(
+                new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true }, session);
+        }
+        catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
+        {
+            Console.WriteLine("Ada's insert did not run. If disconnected, reopen the child before trying again.");
+            return;
+        }
+        catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.IndeterminateOutcome)
+        {
+            Console.WriteLine("Ada's insert may have run. Check the master before trying again.");
+            return;
+        }
+        catch (LatticeException exception) when (exception.CommittedPosition is not null)
+        {
+            Console.WriteLine($"Ada was saved at {session.MinPosition}. Do not insert again.");
+            Console.WriteLine("Use the session on the next read to wait for that change.");
+            return;
+        }
+
         Console.WriteLine($"Child reads its own write: {child.Set<User>().Get(1)}");
 
         // A write batch through the child is executed by the master as one write, at one position, and
@@ -46,7 +67,6 @@ internal static class MasterAndChildSample
         // A write somewhere else, here on the master, reaches the child a moment later.
         // A session carries "what I have already seen" from one operation to the next:
         // the read below waits until the child has caught up with the write above it.
-        var session = new LatticeSession();
         await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace", Department = "Compilers", Enabled = true }, session);
 
         var grace = await child.Set<User>().GetAsync(2, session);
