@@ -352,34 +352,61 @@ one succeeds; a write of a value that another write still in progress takes or g
 waits for it. A batch is checked on the state it leaves, so it may exchange two values, or
 delete an entity and give its value to another.
 
-**Writing several entities together.** One write is atomic for one entity. Writes that have to succeed or fail together are submitted as one
-write batch, which may address different entity types:
+**Writing several entities together.** A single write is atomic for one
+entity. Use a batch to add Ada and change the theme together. If the setting
+is missing, skip both changes.
+**We recommend `using var batch = database.CreateWriteBatch();`** so that an
+early return or exception releases the space reserved for an unsubmitted batch.
 
 ```csharp
-if (settings.TryGet("ui.theme", out var setting, out var settingRevision))
+await AddUserAsync();
+
+async Task AddUserAsync()
 {
-    setting!["Value"] = "light";
-    var batch = database.CreateWriteBatch();
+    using var batch = database.CreateWriteBatch();
     batch.Insert(new User { Id = 7, Name = "Ada" });
+    if (!settings.TryGet("ui.theme", out var setting, out var settingRevision))
+    {
+        Console.WriteLine("No theme setting. No user added.");
+        return;
+    }
+
+    setting!["Value"] = "light";
     batch.Replace(setting, settingRevision);
-    LatticeWriteResult result = await batch.CommitAsync();
+    var result = await batch.CommitAsync();
+    Console.WriteLine($"Saved both changes at position {result.Position}.");
 }
 ```
 
-The master executes the whole batch at one position or refuses it as a whole; a batch
-committed through a child reaches the master as one request and completes when that child
-has applied all of it. No reader,
-on any node, sees an entity of the batch changed before that position on that node, and a
-read that begins once its node has reached that position, as a read with the session of the
-commit does, sees all of it; a search or an enumeration that runs while the batch is
-published is no snapshot and may return some of its entities as they were before and
-others as after. A batch takes one operation per entity. Building the batch takes local
-memory for its owned snapshots and the structures that hold them. If the local instance
-cannot hold an addition, the adding method throws `WriteRejected` with `Limit` set to
-`Memory`. For a whole entity, validation and encoding can precede this refusal.
-The previous operations stay in the batch and the addition can be tried again.
-`CommitAsync` checks capacity for execution separately. A batch cannot read and takes
-no place in the write queue while it is being built.
+`using` is optional. It calls `Dispose()` when you leave the scope. If you
+haven't submitted the batch, disposal discards the copied inputs and makes
+their space available in the local memory budget immediately. Abandoning a
+batch without disposal can tie up that space until garbage collection. The
+operating system may see no immediate change in memory use.
+
+Disposal never submits or cancels a write. Always await `CommitAsync` and
+[check the outcome](#write-outcomes). If the setting changed since you read
+it, `RevisionConflict` means neither change was made. Read it again before
+deciding whether to build a new batch. Once you submit or dispose of a batch,
+you cannot reuse it.
+`Count` tells you how many operations you added, even after disposal. It
+does not tell you whether they ran.
+
+A batch accepts one operation per entity and may span entity types in one
+database. The master executes the whole batch at one position or refuses
+it as a whole. A child forwards it as one request and reports success
+after applying all of it. No reader sees a change before its node reaches
+that position. A read that starts once the node has reached it, such as a
+read with the session of the commit, sees all the changes. A search or
+enumeration that spans publication may see some entities before the change
+and others after it.
+
+Building a batch reserves local memory for its copies without entering the
+write queue. A batch cannot read. If an addition cannot fit, it throws
+`WriteRejected` with `Limit` set to `Memory`. Validation and encoding can
+precede this refusal. Earlier operations stay in the batch. You can retry
+the addition when space is available. `CommitAsync` checks capacity for
+execution separately.
 
 **Editing part of an entity.** Create an update for an existing key, give it commands in
 execution order and commit it once. Both the class set and the set by name take schema
@@ -394,9 +421,12 @@ await edit.CommitAsync();
 Console.WriteLine(renamed.Changed);
 ```
 
-Each command copies its operands when added. An update can also be added to a write batch
-with `batch.Update(edit)` before either is submitted. A successful commit exposes each
-command's `Changed` result, including after local application on a child that stays open.
+Each command copies its operands when added. You can instead add the update
+to a batch with `batch.Update(edit)` before either is submitted. A successful
+addition consumes the update even if you abandon the batch. If the addition
+is refused for memory, you can retry it with the same update. A command's
+`Changed` result is available only after a successful commit, including local
+application on a child, and stays available after batch disposal.
 Assignment counts as a change even when the value compares equal. Removing an absent
 Map key or Set member and adding an existing Set member leave the revision as it was when
 the update has no other changes. A successful no-op still has a position.

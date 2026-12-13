@@ -277,10 +277,12 @@ a test has an unlimited one.
   unit reserves, and until when:
   - a batch, when a member is added, after every check of the addition and after the
     snapshot it builds: the encoded length and `PerMemberBytes`, and with the first member
-    also `PerUnitBytes` and `PerBuilderBytes` (640 bytes), the objects of the builder. One
-    finalizable owner per batch returns the whole charge when the execution of the batch
-    ends — on a child, at the reply of its master, before the child waits to apply the
-    batch —, or when an abandoned batch is collected. A snapshot longer than one piece of a
+    also `PerUnitBytes` and `PerBuilderBytes` (640 bytes), the objects of the builder.
+    Before submission, disposal returns the entire charge immediately. If the caller
+    abandons the batch without disposal, the finalizer of `BatchInputCharge` returns it.
+    After submission only the write returns the charge, once, at the end of execution.
+    On a child this happens at the reply or forwarding failure, before any wait for
+    local application. A snapshot longer than one piece of a
     transfer (64 KiB) is held in pieces, which keep it off the large object heap and charge
     nothing of their own: its encoded length is charged here. A batch committed on a child
     also reserves the encoded length of its request once it is encoded and before it is
@@ -450,9 +452,9 @@ before once a drain empties the queue, so the bytes the reserve lent to it are f
 (`RetiredQueue.ReturnLentGrowth`).
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
-and no batch alive — the charge equals the native grants with their metadata, the arrays the
+and no batch holding a reservation — the charge equals the native grants with their metadata, the arrays the
 structures hold, those waiting for the reads and their store among them, and the headroom;
-while batches or writes are alive it exceeds that by at
+while batches or writes hold reservations it exceeds that by at
 most their estimates, and it reads above the limit only while a single delete has the
 reserve for one delete, by the bytes of the reserve at most. The tests of the engine check it through an inspection of what the
 instance holds (`EngineDatabase.InspectHeld`). The counter of the text table
