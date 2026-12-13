@@ -44,12 +44,16 @@ namespace Moltaro.Lattice.Access;
 /// any other reference type is refused, as a null of a type no field has.
 /// </para>
 /// <para>
-/// A key is a small value. Making one allocates nothing and boxes none of its values when each
-/// is a <see cref="PrimaryKey"/> or has the .NET type of a scalar field, or is a <see cref="Nullable{T}"/> of one, or a
-/// <see cref="string"/>: the values are kept in the key as they were given, and a value given as
-/// an <see cref="object"/> is unboxed, not boxed again. A value of any other type is kept as an
-/// object, to be refused when the key is used. A key can be kept and used for any number of
-/// searches, from any thread; a copy of a key is the same key.
+/// Making a key allocates nothing for scalar field types, their nullable forms or strings.
+/// For each new non-null composite reference, <c>Equal</c> may box the immutable
+/// <see cref="PrimaryKey"/> once, at most one object and 144 managed bytes. Its parts
+/// are never boxed separately. A typed null, a value already boxed and a bound passed
+/// to <see cref="Range"/> need no new box. Values of other types are held as objects
+/// and refused when the key is used.
+/// </para>
+/// <para>
+/// A key can be kept, copied and used for any number of searches from any thread.
+/// Binding it to an index and reusing it never box the arguments again.
 /// </para>
 /// <para>
 /// A key is made by <see cref="All"/>, an <c>Equal</c> or <see cref="Range"/>. The default value

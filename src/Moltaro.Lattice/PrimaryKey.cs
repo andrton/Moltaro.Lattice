@@ -10,6 +10,9 @@ namespace Moltaro.Lattice;
 /// accepts integers that fit each declared width and uses each field's text comparison.
 /// A lookup requires every field and well-formed text. A stored reference returns the
 /// declared CLR types. No lookup parses text or follows a reference implicitly.
+/// Direct primary-key lookup does not box the key. For the cost of capturing a
+/// composite reference in a secondary search, see <see cref="Access.IndexKey"/>
+/// and <see cref="Access.IndexBound"/>.
 /// </remarks>
 public readonly struct PrimaryKey : IEquatable<PrimaryKey>
 {

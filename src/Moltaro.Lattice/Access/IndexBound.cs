@@ -8,9 +8,11 @@ namespace Moltaro.Lattice.Access;
 /// </summary>
 /// <remarks>
 /// A bound is a small value, made by <see cref="Inclusive{T}"/> or <see cref="Exclusive{T}"/>.
-/// Making one allocates nothing and boxes nothing when its value has the .NET type of a scalar
-/// field type, or is a <see cref="string"/>, as a value of an <see cref="IndexKey"/> is kept. The
-/// default value of <see cref="IndexBound"/>, which neither makes, has no value and tells
+/// Making either bound allocates nothing for scalar field types or strings. For a composite
+/// reference it may box the immutable <see cref="PrimaryKey"/> once, at most one object and
+/// 144 managed bytes. Its parts are never boxed separately. A value already boxed, binding
+/// the bound to an index and reusing it need no new box.
+/// The default value of <see cref="IndexBound"/>, which neither makes, has no value and tells
 /// nothing: a range with it is an <see cref="ArgumentException"/> when the key is used, and
 /// reading its <see cref="Value"/> or whether it <see cref="IsInclusive"/> is an
 /// <see cref="InvalidOperationException"/>. Its value is accepted and refused as a value of an
@@ -28,8 +30,8 @@ public readonly struct IndexBound
 
     /// <summary>The boundary value, as it was given.</summary>
     /// <remarks>
-    /// The value is boxed each time this property is read when it is of a value type. A search
-    /// does not read it.
+    /// Reading this property boxes a scalar value type each time. A composite reference
+    /// returns the box held by the bound. A search does not read this property.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// The bound is the default of <see cref="IndexBound"/>, which has no value.
@@ -46,7 +48,7 @@ public readonly struct IndexBound
             ? throw new InvalidOperationException("The bound tells nothing: it is the default of IndexBound, which Inclusive and Exclusive never make.")
             : _isInclusive;
 
-    // The value the bound holds, without a box.
+    // A search reads the held value directly, avoiding a box for scalar types.
     internal IndexValue Held { get; }
 
     /// <summary>A bound that includes the value: "from this value on" or "up to and including it".</summary>
