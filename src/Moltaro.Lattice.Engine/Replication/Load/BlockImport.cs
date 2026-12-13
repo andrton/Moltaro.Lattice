@@ -143,7 +143,7 @@ internal sealed class BlockImport : IDisposable
     public ReadOnlySpan<byte> FixedKeyBytes(in ReceivedRoot root)
     {
         var layout = root.Layout;
-        ref readonly var key = ref layout.StoredFieldOf(layout.EntityType.Key);
+        ref readonly var key = ref layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]);
         Debug.Assert(key.Type is StoredTypeEnum.SignedInteger or StoredTypeEnum.UnsignedInteger or StoredTypeEnum.Guid);
 
         return _payload.AsSpan(key.Offset - BlockHeader.Size, key.Width);
@@ -190,7 +190,7 @@ internal sealed class BlockImport : IDisposable
     public string TextKey(in ReceivedRoot root)
     {
         var layout = root.Layout;
-        var field = layout.EntityType.Key;
+        var field = layout.EntityType.PrimaryKey[0];
         ref readonly var stored = ref layout.StoredFieldOf(field);
         Debug.Assert(stored.Type == StoredTypeEnum.String);
         var descriptor = ValueBlocks.Read(_payload.AsSpan(stored.Offset - BlockHeader.Size));

@@ -48,7 +48,7 @@ public sealed class DescriptorFormTests
         var user = Assert.Single(schema.EntityTypes);
         Assert.Equal((1, "User", "MyApp.User"), (user.Id, user.Name, user.ClrTypeName));
         Assert.Equal([(1, "Id"), (2, "Login"), (3, "Region"), (4, "State")], user.Fields.Select(field => (field.Id, field.Name)));
-        Assert.Equal("Id", user.Key.Name);
+        Assert.Equal("Id", user.PrimaryKey[0].Name);
 
         var byLogin = Assert.Single(user.Indexes);
         Assert.Equal((1, "ByLogin", true), (byLogin.Id, byLogin.Name, byLogin.IsUnique));

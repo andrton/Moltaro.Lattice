@@ -52,8 +52,8 @@ internal readonly struct PrimaryKeys
     public PrimaryKeys(LatticeEntityType entityType, LatticeStringEncodingEnum stringEncoding, ulong seed)
     {
         _entityType = entityType;
-        KeyKind = KeyKindOf(entityType.Key);
-        _unsignedKey = entityType.Key.Declaration.Type
+        KeyKind = KeyKindOf(entityType.PrimaryKey[0]);
+        _unsignedKey = entityType.PrimaryKey[0].Declaration.Type
             is LatticeFieldTypeEnum.UInt8 or LatticeFieldTypeEnum.UInt16 or LatticeFieldTypeEnum.UInt32 or LatticeFieldTypeEnum.UInt64;
         _stringEncoding = stringEncoding;
         _seed = seed;
@@ -62,7 +62,7 @@ internal readonly struct PrimaryKeys
     public KeyKindEnum KeyKind { get; }
 
     // The key field of the entity type.
-    public LatticeField Field => _entityType.Key;
+    public LatticeField Field => _entityType.PrimaryKey[0];
 
     // A fixed-width key read from the canonical bytes of a checked root, for child application
     // or for checking the root of a forwarded write against the request key.
@@ -75,7 +75,7 @@ internal readonly struct PrimaryKeys
 
         Debug.Assert(KeyKind == KeyKindEnum.Integer);
         var integer = _unsignedKey ? unchecked((long)StoredScalars.ReadUnsigned(bytes)) : StoredScalars.ReadInteger(bytes);
-        return EntityKey.OfInteger(_entityType.Key.Declaration.Type, integer);
+        return EntityKey.OfInteger(_entityType.PrimaryKey[0].Declaration.Type, integer);
     }
 
     // A key of the String key type from its text, hashed under the seed of this instance: for the loader
@@ -144,7 +144,7 @@ internal readonly struct PrimaryKeys
                     throw InvalidKey($"{input.Remaining} bytes are fewer than an integer key takes.");
                 }
 
-                var type = _entityType.Key.Declaration.Type;
+                var type = _entityType.PrimaryKey[0].Declaration.Type;
 
                 // The value the 64 bits stand for: those of a UInt64 key read as unsigned, as EntityKey
                 // holds them (EntityKey.Integer).
@@ -200,7 +200,7 @@ internal readonly struct PrimaryKeys
     {
         KeyKindEnum.Integer => left.Integer == right.Integer,
         KeyKindEnum.Guid => left.Guid == right.Guid,
-        _ => _entityType.Key.Declaration.TextComparison!.Equals(left.Text, right.Text),
+        _ => _entityType.PrimaryKey[0].Declaration.TextComparison!.Equals(left.Text, right.Text),
     };
 
     // The words of the integer or Guid key a root stores, as a place of the set of a walk holds them
@@ -212,7 +212,7 @@ internal readonly struct PrimaryKeys
             return (StoredInteger(stored), 0);
         }
 
-        var guid = stored.GetGuid(_entityType.Key);
+        var guid = stored.GetGuid(_entityType.PrimaryKey[0]);
         ref var halves = ref Unsafe.As<Guid, long>(ref guid);
 
         return (halves, Unsafe.Add(ref halves, 1));
@@ -221,7 +221,7 @@ internal readonly struct PrimaryKeys
     // The integer key a root stores, as EntityKey.Integer holds it: read as the unsigned type it is
     // stored as when the key type is unsigned.
     public long StoredInteger(in RootReader stored) =>
-        _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.Key)) : stored.GetInteger(_entityType.Key);
+        _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.PrimaryKey[0])) : stored.GetInteger(_entityType.PrimaryKey[0]);
 
     // The code units the text of a String key that a root stores takes at most: its bytes in a UTF-8
     // database, where every byte is at most one code unit, and half its bytes in a UTF-16 one; at least
@@ -229,7 +229,7 @@ internal readonly struct PrimaryKeys
     // (StoredTextReader.Read).
     public int TextBound(in RootReader stored)
     {
-        var bytes = stored.GetLength(_entityType.Key);
+        var bytes = stored.GetLength(_entityType.PrimaryKey[0]);
 
         if (bytes == 0)
         {
@@ -276,7 +276,7 @@ internal readonly struct PrimaryKeys
 
     // The hash of a String key in the index, of the text a caller gave (HashOf); for Sets.KeyArgument,
     // which computes it before the read enters the protection of reads.
-    public uint TextHash(ReadOnlySpan<char> text) => ValueComparer.TextHash(_entityType.Key.Declaration, text, _seed);
+    public uint TextHash(ReadOnlySpan<char> text) => ValueComparer.TextHash(_entityType.PrimaryKey[0].Declaration, text, _seed);
 
     // The hash of the key a root stores, as HashOf hashes that key, without allocating: for the keys a
     // search through a secondary index remembers (Entities.WalkProgress), which meets its roots through
@@ -285,7 +285,7 @@ internal readonly struct PrimaryKeys
     // the protection of reads.
     public uint StoredHash(in RootReader stored)
     {
-        var field = _entityType.Key;
+        var field = _entityType.PrimaryKey[0];
 
         switch (KeyKind)
         {

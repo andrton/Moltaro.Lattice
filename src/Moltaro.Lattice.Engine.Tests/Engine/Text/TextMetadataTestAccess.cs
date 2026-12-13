@@ -66,7 +66,7 @@ internal static class TextMetadataTestAccess
             }
 
             var reader = new RootReader(arena, layout, address);
-            var key = reader.GetInteger(layout.EntityType.Key);
+            var key = reader.GetInteger(layout.EntityType.PrimaryKey[0]);
             if (expected.Contains(key))
             {
                 var descriptor = reader.ReadDescriptor(layout.StoredFieldOf(layout.EntityType.GetField(field)));

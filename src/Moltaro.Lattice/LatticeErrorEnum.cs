@@ -28,8 +28,7 @@ public enum LatticeErrorEnum
     /// of an owned value or an element of a List, is refused in the same way; and so is a List, at
     /// any depth, of more elements than <see cref="Schema.LatticeFieldTypeEnum.List"/> states, for
     /// an entity type the engine stores. An
-    /// integer that the enum type of its field does not declare — for a Flags type, a bit that no
-    /// member declares — is refused in the same way.
+    /// integer outside its enum type’s range or rejected by a closed enum is refused too.
     /// </remarks>
     ValidationFailed = 3,
 

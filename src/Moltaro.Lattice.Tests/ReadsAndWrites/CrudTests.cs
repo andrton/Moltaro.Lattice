@@ -27,7 +27,7 @@ public sealed class CrudTests
         var users = database.Set<User>();
 
         Assert.Equal("User", users.EntityType.Name);
-        Assert.Equal("Id", users.EntityType.Key.Name);
+        Assert.Equal("Id", users.EntityType.PrimaryKey[0].Name);
         Assert.Same(users, database.Set<User>());
     }
 

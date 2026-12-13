@@ -226,7 +226,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </item>
     /// <item>
     /// <term><see cref="LatticeFieldTypeEnum.Reference"/></term>
-    /// <description>The key type of the target.</description>
+    /// <description>The scalar key type of the target or <see cref="PrimaryKey"/> for
+    /// several fields. Use <c>PrimaryKey?</c> for a nullable composite reference.</description>
     /// </item>
     /// <item>
     /// <term><see cref="LatticeFieldTypeEnum.List"/> of T</term>

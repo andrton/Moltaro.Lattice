@@ -372,7 +372,7 @@ public sealed class SegmentEvacuationTests
             }
 
             var payload = arena.Payload(root);
-            var keyOffset = layout.StoredFieldOf(layout.EntityType.Key).Offset - BlockHeader.Size;
+            var keyOffset = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset - BlockHeader.Size;
             var key = MemoryMarshal.Read<long>(payload[keyOffset..]);
             var dataOffset = layout.StoredFieldOf(layout.EntityType.GetField("Data")).Offset;
             Assert.NotEqual(0, dataOffset % sizeof(ulong));

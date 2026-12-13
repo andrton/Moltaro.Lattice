@@ -15,7 +15,9 @@ namespace Moltaro.Lattice.Schema;
 /// stores in the same way fits one chunk of 65,504 bytes, an element that holds a String, a
 /// Binary or a List with room for 64 bytes of each. A database whose schema breaks one does not
 /// open: the open fails with <see cref="LatticeErrorEnum.InvalidSchema"/>, with the entity type
-/// named. A schema would need thousands of fixed-width fields to meet either.
+/// named. A Reference uses the target's key widths, one 16-byte descriptor per String
+/// even for dictionary text, and one null bit for the whole reference if optional.
+/// A collection record reserves 64 bytes per descriptor including those of a Reference.
 /// </remarks>
 public sealed class LatticeEntityType
 {
@@ -34,7 +36,7 @@ public sealed class LatticeEntityType
         ClrTypeName = clrTypeName;
         _fields = fields;
         Fields = Array.AsReadOnly(fields);
-        Key = key;
+        PrimaryKey = Array.AsReadOnly<LatticeField>([key]);
         Indexes = Array.AsReadOnly(indexes);
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;
@@ -64,8 +66,13 @@ public sealed class LatticeEntityType
     // through an interface and enumerated without an enumerator.
     internal ReadOnlySpan<LatticeField> FieldsByOrdinal => _fields;
 
-    /// <summary>The primary key field.</summary>
-    public LatticeField Key { get; }
+    /// <summary>
+    /// The required, immutable fields that identify an entity, in the order of the field IDs
+    /// in the descriptor's <c>PrimaryKey</c> array. Each distinct top-level field appears at
+    /// most once and must be an integer, a String or a Guid. Supply the scalar for one field
+    /// and a <see cref="Lattice.PrimaryKey"/> for two or more.
+    /// </summary>
+    public IReadOnlyList<LatticeField> PrimaryKey { get; }
 
     /// <summary>The declared secondary indexes, in declaration order.</summary>
     public IReadOnlyList<LatticeIndex> Indexes { get; }
@@ -76,12 +83,12 @@ public sealed class LatticeEntityType
 
     /// <summary>
     /// The fingerprint of how one entity of this type is stored: the string encoding of the
-    /// schema, which field is the primary key, and everything the entity stores, field by
+    /// schema, which fields form the primary key, and everything the entity stores, field by
     /// field.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Of the primary key it covers the identity of the key field. Of every field it covers
+    /// Of the primary key it covers the ordered IDs of the key fields. Of every field it covers
     /// the identity, type, nullability, string storage and, for an Enum field, the underlying
     /// type of its enum type. For an Owned field it covers the identity of the owned type and
     /// every field of it in the same way as a field of the entity type, and so on through the
@@ -90,17 +97,17 @@ public sealed class LatticeEntityType
     /// of the element, the key and the value in the same way: type, nullability, string
     /// storage and the underlying type of an enum; an element, a key or a value that is itself
     /// an owned value, a reference or a collection is covered as a field of that type is. For a
-    /// Reference it covers the type of the key of the entity type it refers to, and nothing
+    /// Reference it covers the ordered storage types of the target's key fields and nothing
     /// else of that entity type. So it changes when a field is added to an owned type that the
     /// entity type uses, when the declaration of an element changes, when the key type of a
-    /// referenced entity type changes, and when another field becomes the primary key.
+    /// referenced entity type changes, and when the key fields or their order change.
     /// </para>
     /// <para>
     /// It does not change when a comparison, an index, a name or the .NET class changes, or
     /// when another entity type changes in a way that does not alter what this one stores.
     /// The identity of the entity type is not part of it either: layout fingerprints are
     /// compared for one entity type in two versions of a schema, and two entity types with
-    /// the same fields and the same key field have the same layout fingerprint. Entities of
+    /// the same fields and the same ordered key fields have the same layout fingerprint. Entities of
     /// two schemas whose entity type has the same layout fingerprint are stored alike; when it
     /// differs, the entities of that type have to be converted.
     /// <see cref="LatticeSchema.Fingerprint"/> covers more.

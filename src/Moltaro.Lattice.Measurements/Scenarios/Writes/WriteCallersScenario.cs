@@ -152,7 +152,7 @@ internal static class WriteCallersScenario
             var user = own[next++ % own.Length];
 
             users.Insert(user);
-            users.Delete((long)user[user.EntityType.Key.Name]!);
+            users.Delete((long)user[user.EntityType.PrimaryKey[0].Name]!);
 
             return 2;
         };

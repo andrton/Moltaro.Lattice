@@ -565,7 +565,7 @@ public sealed class ResumableReclamationTests
                 return new Slot(address, header.Parent, header.Kind, Arena.BlockSizeFor((int)header.PayloadLength));
             }).ToArray();
 
-            var key = new RootReader(arena, layout, root).GetInteger(layout.EntityType.Key);
+            var key = new RootReader(arena, layout, root).GetInteger(layout.EntityType.PrimaryKey[0]);
             roots.Add(new RootImage(key, arena, layout, handle, root, slots));
         });
 

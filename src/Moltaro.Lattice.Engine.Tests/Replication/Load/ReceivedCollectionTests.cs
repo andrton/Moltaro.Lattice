@@ -269,7 +269,7 @@ public sealed class ReceivedCollectionTests
         database.ForEachLiveRoot((arena, layout, _, root) =>
         {
             var reader = new RootReader(arena, layout, root);
-            if (reader.GetInteger(layout.EntityType.Key) != id)
+            if (reader.GetInteger(layout.EntityType.PrimaryKey[0]) != id)
             {
                 return;
             }

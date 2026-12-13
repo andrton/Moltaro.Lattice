@@ -10,7 +10,7 @@ public sealed class UpdateContractTests
         var type = Assert.Single(UpdateSchema.Schema.EntityTypes);
         Assert.True(type.TryGetField("Login", out var field));
         Assert.Same(field, type.GetField("Login"));
-        Assert.Same(type.Key, type.GetField("Id"));
+        Assert.Same(Assert.Single(type.PrimaryKey), type.GetField("Id"));
         Assert.Throws<ArgumentException>("name", () => type.GetField("login"));
         Assert.Throws<ArgumentException>("name", () => type.GetField("Home.City"));
         Assert.Throws<ArgumentException>("name", () => type.GetField(""));

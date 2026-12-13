@@ -202,7 +202,9 @@ public sealed class LatticeValueDeclaration
     /// <item>
     /// <term><see cref="LatticeFieldTypeEnum.Reference"/></term>
     /// <description>
-    /// The key of the target, in the .NET type of that key; accepted: the same, and for the value of a field a number as the paragraph above says.
+    /// The scalar key of the target or <see cref="PrimaryKey"/> for several fields.
+    /// Composite parts use the declared types on read and accept fitting integer widths
+    /// on input, including within collections.
     /// </description>
     /// </item>
     /// <item>

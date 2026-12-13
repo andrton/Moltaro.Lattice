@@ -59,7 +59,7 @@ public sealed class StringPrimaryKeyPlacementTests
                 var reader = new RootReader(arena, layout, root);
                 var ordinal = (int)reader.GetInteger(layout.EntityType.GetField("Case"));
                 var payload = arena.Payload(root);
-                var key = layout.StoredFieldOf(layout.EntityType.Key);
+                var key = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]);
                 var descriptor = ResidentDescriptor.Read(payload[(key.Offset - BlockHeader.Size)..]);
                 var chunks = 0;
                 if (descriptor.Kind == DescriptorKindEnum.Block)

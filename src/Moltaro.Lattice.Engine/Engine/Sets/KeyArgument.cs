@@ -72,7 +72,7 @@ internal static class KeyArgument
     // The key among the values a write took of an object or a record, which the core checked: the
     // value of the type the key field declares, and for a String well-formed text.
     public static EntityKey OfValues(EntityTable table, object?[] values) =>
-        OfNormalized(table, values[table.EntityType.Key.Ordinal]!);
+        OfNormalized(table, values[table.EntityType.PrimaryKey[0].Ordinal]!);
 
     public static EntityKey OfNormalized(EntityTable table, object key) =>
         table.Keys.KeyKind switch
@@ -146,13 +146,13 @@ internal static class KeyArgument
 
     // Whether an integer is a value of the key type: one of another width that fits finds its entity,
     // and one that does not fit is refused, never cut or wrapped to the width.
-    private static bool Fits(EntityTable table, Int128 value) => IntegerRange.Of(table.EntityType.Key.Declaration.Type).Contains(value);
+    private static bool Fits(EntityTable table, Int128 value) => IntegerRange.Of(table.EntityType.PrimaryKey[0].Declaration.Type).Contains(value);
 
     // An integer key of the key type, as EntityKey holds it: the bits of a UInt64 as a long, and every
     // other value as itself.
     private static EntityKey Integer(EntityTable table, Int128 value)
     {
-        var type = table.EntityType.Key.Declaration.Type;
+        var type = table.EntityType.PrimaryKey[0].Declaration.Type;
 
         return EntityKey.OfInteger(type, type == LatticeFieldTypeEnum.UInt64 ? unchecked((long)(ulong)value) : (long)value);
     }
@@ -163,7 +163,7 @@ internal static class KeyArgument
     private static EntityKey Text(EntityTable table, string text)
     {
         ArgumentNullException.ThrowIfNull(text, "key");
-        FieldValues.ThrowIfNotWellFormed(table.EntityType.Key, text, "key");
+        FieldValues.ThrowIfNotWellFormed(table.EntityType.PrimaryKey[0], text, "key");
 
         return EntityKey.OfText(text, table.Keys.TextHash(text));
     }

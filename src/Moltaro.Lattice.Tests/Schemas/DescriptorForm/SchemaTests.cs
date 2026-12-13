@@ -13,8 +13,8 @@ public sealed class SchemaTests
 
         Assert.True(schema.TryGetEntityType("User", out var user));
         Assert.Equal("Moltaro.Lattice.Tests.User", user.ClrTypeName);
-        Assert.Equal("Id", user.Key.Name);
-        Assert.Equal(LatticeFieldTypeEnum.Int64, user.Key.Declaration.Type);
+        Assert.Equal("Id", user.PrimaryKey[0].Name);
+        Assert.Equal(LatticeFieldTypeEnum.Int64, user.PrimaryKey[0].Declaration.Type);
         Assert.Equal(["Id", "Name", "Email", "Age", "Enabled"], user.Fields.Select(field => field.Name));
 
         Assert.True(user.TryGetField("Age", out var age));
@@ -169,7 +169,7 @@ public sealed class SchemaTests
 
         static IEnumerable<string> Describe(LatticeSchema schema) =>
             schema.EntityTypes.SelectMany(entityType => entityType.Fields
-                .Select(field => $"{entityType.Id}:{entityType.Name}:{entityType.ClrTypeName}:{entityType.Key.Name}/{field.Id}:{field.Name}:{field.Declaration.Type}:{field.Declaration.IsNullable}")
+                .Select(field => $"{entityType.Id}:{entityType.Name}:{entityType.ClrTypeName}:{entityType.PrimaryKey[0].Name}/{field.Id}:{field.Name}:{field.Declaration.Type}:{field.Declaration.IsNullable}")
                 .Concat(entityType.Indexes.Select(index => $"{entityType.Name}/index {index.Name}({string.Join(",", index.Parts.Select(part => part.Field.Name))})")));
     }
 }

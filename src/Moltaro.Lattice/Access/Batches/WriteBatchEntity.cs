@@ -23,7 +23,7 @@ internal readonly struct WriteBatchEntity : IEquatable<WriteBatchEntity>
     }
 
     // The comparison of a String key; null for a key of another type.
-    private TextComparison? TextComparison => _entityType.Key.Declaration.TextComparison;
+    private TextComparison? TextComparison => _entityType.PrimaryKey[0].Declaration.TextComparison;
 
     public bool Equals(WriteBatchEntity other) =>
         ReferenceEquals(_entityType, other._entityType)

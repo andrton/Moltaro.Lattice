@@ -32,7 +32,7 @@ internal sealed class RecordModel
 
             foreach (var record in GeneratedRecords.Of(FixtureForms.Full, entityType))
             {
-                records.Add(record[record.EntityType.Key.Name]!, record);
+                records.Add(record[record.EntityType.PrimaryKey[0].Name]!, record);
             }
 
             _live.Add(entityType, records);
@@ -87,7 +87,7 @@ internal sealed class RecordModel
                 Assert.Null(change.Field);
                 Assert.NotNull(change.Record);
                 Assert.Equal(change.EntityType, change.Record.EntityType.Name);
-                Assert.Equal(change.Key, change.Record[change.Record.EntityType.Key.Name]);
+                Assert.Equal(change.Key, change.Record[change.Record.EntityType.PrimaryKey[0].Name]);
                 changed = change.Record;
                 break;
             default:
@@ -117,11 +117,11 @@ internal sealed class RecordModel
 
             if (record is not null)
             {
-                Assert.True(values.Add((string)record[field]!), $"{entityType} {record[record.EntityType.Key.Name]} takes the value of the Unique index {field} that another root holds.");
+                Assert.True(values.Add((string)record[field]!), $"{entityType} {record[record.EntityType.PrimaryKey[0].Name]} takes the value of the Unique index {field} that another root holds.");
             }
         }
 
-        var key = (existing ?? record)![(existing ?? record)!.EntityType.Key.Name]!;
+        var key = (existing ?? record)![(existing ?? record)!.EntityType.PrimaryKey[0].Name]!;
 
         if (record is null)
         {

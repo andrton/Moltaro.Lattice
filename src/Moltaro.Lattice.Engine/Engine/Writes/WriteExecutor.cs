@@ -578,7 +578,7 @@ internal sealed class WriteExecutor
     // than the root received.
     private bool KeepsAnotherSpelling(EntityTable table, RootHandle handle, BlockImport import, in ReceivedRoot received)
     {
-        var key = table.EntityType.Key;
+        var key = table.EntityType.PrimaryKey[0];
 
         if (key.Declaration.TextComparison is not { IgnoresCase: true })
         {

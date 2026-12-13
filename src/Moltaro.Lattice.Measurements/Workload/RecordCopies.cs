@@ -21,7 +21,7 @@ internal static class RecordCopies
 
     // The number a root of the fixture carries in its key: its identity, or for a setting the number of
     // its key setting-NNNNN.
-    public static long Number(LatticeRecord record) => record[record.EntityType.Key.Name] switch
+    public static long Number(LatticeRecord record) => record[record.EntityType.PrimaryKey[0].Name] switch
     {
         long identity => identity,
         string key => long.Parse(key.AsSpan(key.IndexOf('-') + 1), provider: null),

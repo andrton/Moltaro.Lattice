@@ -92,7 +92,7 @@ public sealed class MeasuredSizesTests
             await set.InsertAsync(user).AsTask().WaitAsync(Bound);
         }
 
-        var key = users[0][set.EntityType.Key.Name]!;
+        var key = users[0][set.EntityType.PrimaryKey[0].Name]!;
         for (var warm = 0; warm < 64; warm++)
         {
             await set.ReplaceAsync(users[0]).AsTask().WaitAsync(Bound);

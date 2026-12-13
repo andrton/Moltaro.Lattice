@@ -59,7 +59,7 @@ internal sealed class StandaloneKeys : IDisposable
         _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle), Seed);
         _layout = _table.Layout!;
         _fixedPart = new byte[RootReader.FixedPartLength(_layout)];
-        _offset = _layout.StoredFieldOf(entityType.Key).Offset - BlockHeader.Size;
+        _offset = _layout.StoredFieldOf(entityType.PrimaryKey[0]).Offset - BlockHeader.Size;
     }
 
     // The words of a place of these keys: 1 for an Int64, 2 for a Guid or a String.
@@ -83,7 +83,7 @@ internal sealed class StandaloneKeys : IDisposable
             });
             var writer = new RootWriter(_arena, _layout, new RootHandle(1, 1));
 
-            writer.SetString(_layout.EntityType.Key, text);
+            writer.SetString(_layout.EntityType.PrimaryKey[0], text);
             writer.SetString(Body, string.Empty);
             _root = writer.Complete();
 

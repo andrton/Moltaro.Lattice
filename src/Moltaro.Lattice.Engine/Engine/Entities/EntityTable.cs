@@ -242,7 +242,7 @@ internal sealed class EntityTable
     // one until the write is published or withdrawn.
     public void KeepStoredKey(RootHandle handle, object?[] values)
     {
-        var key = EntityType.Key;
+        var key = EntityType.PrimaryKey[0];
 
         if (key.Declaration.TextComparison is not { IgnoresCase: true })
         {

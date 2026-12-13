@@ -56,7 +56,7 @@ public sealed class ChurnTraceTests
             var records = GeneratedRecords.Of(FixtureForms.Full, entityType);
             var expected = records
                 .Where((record, position) => (position + 1) % RoundTripChurn.DeletedEvery == 0)
-                .Select(record => record[record.EntityType.Key.Name]!)
+                .Select(record => record[record.EntityType.PrimaryKey[0].Name]!)
                 .ToHashSet();
 
             Assert.Equal(records.Count / 10, expected.Count);
@@ -102,7 +102,7 @@ public sealed class ChurnTraceTests
             var record = records[count++];
 
             Assert.Equal(RootChangeKindEnum.Save, change.Kind);
-            Assert.Equal(record[record.EntityType.Key.Name], change.Key);
+            Assert.Equal(record[record.EntityType.PrimaryKey[0].Name], change.Key);
             Assert.True(RecordValues.Equal(RoundTripChurn.Moved(record), change.Record!), $"Away does not save the moved form of {change.EntityType} {change.Key}.");
         }
 
@@ -117,7 +117,7 @@ public sealed class ChurnTraceTests
         foreach (var record in GeneratedRecords.Of(FixtureForms.Full).Records)
         {
             var moved = RoundTripChurn.Moved(record);
-            var key = record.EntityType.Key.Name;
+            var key = record.EntityType.PrimaryKey[0].Name;
 
             Assert.Equal(record[key], moved[key]);
 
@@ -211,7 +211,7 @@ public sealed class ChurnTraceTests
     }
 
     private static Dictionary<(string, object), LatticeRecord> FixtureByKey(IEnumerable<LatticeRecord> records) =>
-        records.ToDictionary(record => (record.EntityType.Name, record[record.EntityType.Key.Name]!));
+        records.ToDictionary(record => (record.EntityType.Name, record[record.EntityType.PrimaryKey[0].Name]!));
 
     // What one walk of the trace showed.
     private sealed class Walk(string[] entityTypes)
@@ -246,7 +246,7 @@ public sealed class ChurnTraceTests
 
         public void Observe(LatticeRecord written, LatticeRecord original, HashSet<string> regions, HashSet<string> sections, HashSet<string> permissions)
         {
-            var key = written[written.EntityType.Key.Name]!;
+            var key = written[written.EntityType.PrimaryKey[0].Name]!;
 
             switch (written.EntityType.Name)
             {

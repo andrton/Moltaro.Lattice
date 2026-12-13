@@ -22,12 +22,22 @@ public readonly ref struct LatticeValueView
     /// <summary>The schema's declaration of this value, including its type and nullability.</summary>
     public LatticeValueDeclaration Declaration { get; }
 
-    /// <summary>Whether the value is null.</summary>
+    /// <summary>Whether the value is null. For a composite Reference this applies to the whole key.</summary>
     public bool IsNull => _storage.IsNull(_row, _position);
 
     /// <summary>
+    /// Borrows one field of a present composite Reference in target primary key order.
+    /// Read it as a scalar or text within this viewer. The target need not exist.
+    /// </summary>
+    /// <param name="index">The zero-based position in the target key.</param>
+    /// <exception cref="InvalidOperationException">The value is null or is not a composite Reference.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The position is outside the key.</exception>
+    public LatticeValueView GetKeyPart(int index) =>
+        throw new NotSupportedException("Composite references are not implemented yet.");
+
+    /// <summary>
     /// Reads a fixed-width scalar without allocating, including the integer of an Enum or the
-    /// fixed-width key of a Reference.
+    /// fixed-width scalar key of a Reference. For a composite Reference use <see cref="GetKeyPart"/>.
     /// </summary>
     /// <typeparam name="TValue">The declaration's non-null CLR type.</typeparam>
     /// <returns>The scalar, by value.</returns>

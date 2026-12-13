@@ -18,6 +18,8 @@ namespace Moltaro.Lattice.Access;
 /// <item><c>IndexKey.All</c> — the whole index in its order.</item>
 /// </list>
 /// <para>
+/// A composite Reference is one field. Supply its complete <see cref="PrimaryKey"/>.
+/// Each part follows the target's key rules, including integer fit and text comparison.
 /// Values are given in the order of the index fields and have the types of those fields. A
 /// number of another type is accepted when it is the same number in the type of the field: an
 /// integer of another width that fits; any integer for a Decimal field; an integer that a
@@ -43,7 +45,7 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// A key is a small value. Making one allocates nothing and boxes none of its values when each
-/// has the .NET type of a scalar field type, or is a <see cref="Nullable{T}"/> of one, or a
+/// is a <see cref="PrimaryKey"/> or has the .NET type of a scalar field, or is a <see cref="Nullable{T}"/> of one, or a
 /// <see cref="string"/>: the values are kept in the key as they were given, and a value given as
 /// an <see cref="object"/> is unboxed, not boxed again. A value of any other type is kept as an
 /// object, to be refused when the key is used. A key can be kept and used for any number of

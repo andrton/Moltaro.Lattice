@@ -153,13 +153,13 @@ public enum LatticeFieldTypeEnum : byte
     /// <summary>
     /// A reference to an entity of the entity type that the declaration names, see
     /// <see cref="LatticeValueDeclaration.ReferencedEntityTypeName"/>, held as the primary key
-    /// of the target in the .NET type of that key. A reference does not own its target, and
+    /// of the target, a scalar or a <see cref="PrimaryKey"/>. A reference does not own its target, and
     /// nothing checks that the target exists: an entity with that key may be absent, and
     /// deleting the target does not change the reference.
     /// </summary>
     /// <remarks>
-    /// A reference whose target has a String key holds text, and a write validates it as a String
-    /// value: text that is not well-formed, with a surrogate without its pair, and text above the
+    /// A nullable reference can omit only the whole key. A write validates each String
+    /// part separately as a String value. Malformed text and text above the
     /// bound of one value, see <see cref="String"/>, are refused with
     /// <see cref="LatticeErrorEnum.ValidationFailed"/>, with its place named, at every depth.
     /// </remarks>

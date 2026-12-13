@@ -48,7 +48,7 @@ public sealed class TextPolicyTests
         // A field that does not say Nullable is not nullable.
         Assert.True(setting.TryGetField("Priority", out var priority));
         Assert.False(priority.Declaration.IsNullable);
-        Assert.False(setting.Key.Declaration.IsNullable);
+        Assert.False(setting.PrimaryKey[0].Declaration.IsNullable);
 
         // A field that is not a String has no text policy, and only an Enum field has an enum type.
         Assert.Null(priority.Declaration.Comparison);
@@ -75,7 +75,7 @@ public sealed class TextPolicyTests
 
         // A primary key is compared by its policy too.
         Assert.True(schema.TryGetEntityType("Tag", out var tag));
-        Assert.Equal(LatticeStringComparisonEnum.OrdinalIgnoreCase, tag.Key.Declaration.Comparison);
+        Assert.Equal(LatticeStringComparisonEnum.OrdinalIgnoreCase, tag.PrimaryKey[0].Declaration.Comparison);
     }
 
     [Theory]

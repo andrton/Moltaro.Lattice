@@ -178,7 +178,7 @@ public sealed class RootSlotBudgetTests
         node.ForEachLiveRoot((arena, layout, handle, address) =>
         {
             var root = new RootReader(arena, layout, address);
-            if (root.GetInteger(layout.EntityType.Key) == key)
+            if (root.GetInteger(layout.EntityType.PrimaryKey[0]) == key)
             {
                 found = handle;
             }

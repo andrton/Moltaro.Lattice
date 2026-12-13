@@ -432,7 +432,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
             var reader = new RootReader(arena, layout, address);
             if (layout.EntityType.Name.StartsWith("Hole", StringComparison.Ordinal))
             {
-                if (reader.GetInteger(layout.EntityType.Key) == 1)
+                if (reader.GetInteger(layout.EntityType.PrimaryKey[0]) == 1)
                 {
                     anchors.Add(slot, new Location(arena, layout, handle, address, slot, ""));
                 }
@@ -444,7 +444,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
             var field = layout.StoredFieldOf(layout.EntityType.GetField("Values"));
             var edge = ResidentDescriptor.Read(arena.Payload(address)[(field.Offset - BlockHeader.Size)..]);
             var shape = CollectionMatrixProfile.ActualShape(arena, edge);
-            var keyField = layout.StoredFieldOf(layout.EntityType.Key);
+            var keyField = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]);
             var keyKind = keyField.Type == StoredTypeEnum.String
                 ? ResidentDescriptor.Read(arena.Payload(address)[(keyField.Offset - BlockHeader.Size)..]).Kind
                 : default;

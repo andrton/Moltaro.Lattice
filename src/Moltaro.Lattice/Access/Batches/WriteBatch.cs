@@ -144,7 +144,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     }
 
     private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, LatticeRevision? expectedRevision) =>
-        Add(kind, entityType, values[entityType.Key.Ordinal]!, values, expectedRevision);
+        Add(kind, entityType, values[entityType.PrimaryKey[0].Ordinal]!, values, expectedRevision);
 
     private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision)
     {

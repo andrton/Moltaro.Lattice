@@ -389,7 +389,7 @@ public sealed class ResumableTextReclamationTests
         (Arena Arena, RootLayout Layout, ArenaAddress Address) result = default;
         database.ForEachLiveRoot((arena, layout, _, address) =>
         {
-            if (new RootReader(arena, layout, address).GetInteger(layout.EntityType.Key) == key)
+            if (new RootReader(arena, layout, address).GetInteger(layout.EntityType.PrimaryKey[0]) == key)
             {
                 result = (arena, layout, address);
             }

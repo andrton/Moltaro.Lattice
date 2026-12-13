@@ -135,7 +135,7 @@ internal sealed class UserDatabase : IDisposable
             user[field.Name] = template[field.Name];
         }
 
-        user[template.EntityType.Key.Name] = key;
+        user[template.EntityType.PrimaryKey[0].Name] = key;
 
         return user;
     }

@@ -113,7 +113,7 @@ internal static class SchemaFingerprints
         foreach (var entityType in entityTypes.OrderBy(entityType => entityType.Id))
         {
             encoding.Identity(entityType.Id);
-            encoding.Identity(entityType.Key.Id);
+            encoding.Identity(entityType.PrimaryKey[0].Id);
             WriteFields(encoding, entityType.Fields, WriteDeclaration);
 
             encoding.Count(entityType.Indexes.Count);

@@ -37,7 +37,7 @@ internal static class FieldValues
     public static object NormalizeKey(LatticeEntityType entityType, object key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return NormalizeArgument(entityType.Key, key, nameof(key));
+        return NormalizeArgument(entityType.PrimaryKey[0], key, nameof(key));
     }
 
     // A value given as an argument to look an entity up with by its primary key. Normalized as

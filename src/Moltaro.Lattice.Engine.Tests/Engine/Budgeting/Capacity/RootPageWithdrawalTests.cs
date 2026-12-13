@@ -151,7 +151,7 @@ public sealed class RootPageWithdrawalTests
         node.ForEachLiveRoot((arena, layout, rootHandle, rootAddress) =>
         {
             var reader = new RootReader(arena, layout, rootAddress);
-            if (reader.GetInteger(layout.EntityType.Key) == 1)
+            if (reader.GetInteger(layout.EntityType.PrimaryKey[0]) == 1)
             {
                 handle = rootHandle;
                 address = rootAddress;

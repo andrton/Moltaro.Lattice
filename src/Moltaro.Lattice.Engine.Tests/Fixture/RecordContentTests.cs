@@ -31,7 +31,7 @@ public sealed class RecordContentTests
 
         foreach (var setting in GeneratedRecords.Of(form, "Setting"))
         {
-            Assert.Matches("^setting-[0-9]{5}$", (string)setting[setting.EntityType.Key.Name]!);
+            Assert.Matches("^setting-[0-9]{5}$", (string)setting[setting.EntityType.PrimaryKey[0].Name]!);
         }
     }
 
@@ -65,7 +65,7 @@ public sealed class RecordContentTests
         foreach (var entityTypeName in FixtureForms.Counts.Keys)
         {
             var records = GeneratedRecords.Of(form, entityTypeName);
-            var key = records[0].EntityType.Key.Name;
+            var key = records[0].EntityType.PrimaryKey[0].Name;
 
             Assert.Equal(records.Count, records.Select(record => record[key]).Distinct().Count());
         }

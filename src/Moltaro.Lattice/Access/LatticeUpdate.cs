@@ -12,8 +12,8 @@ namespace Moltaro.Lattice.Access;
 /// <remarks>
 /// <para>
 /// A field is named directly or by a dot-separated path through owned values, such as
-/// <c>Home.City</c>. A path cannot pass through a collection or a reference. The key
-/// and a whole owned value cannot be assigned. Each scalar target may be assigned once.
+/// <c>Home.City</c>. A path cannot pass through a collection or a reference. No key field
+/// may be assigned, even its existing value. A whole owned value cannot be assigned. Each scalar target may be assigned once.
 /// Whole-collection assignments and element commands may repeat and run in order.
 /// </para>
 /// <para>
@@ -21,7 +21,7 @@ namespace Moltaro.Lattice.Access;
 /// or numeric conversion according to the schema gives <see cref="ArgumentException"/>
 /// and leaves this update unchanged. A lossless numeric conversion uses the rules
 /// of an index search key. Inside a whole collection, operands use their declared types.
-/// Invalid copied content, including malformed text, undeclared enum values and missing
+/// Invalid copied content, including malformed text, disallowed enum values and missing
 /// required fields inside owned values, is checked upon submission. List positions and
 /// the size that results from an edit are checked when the command executes.
 /// </para>
@@ -271,7 +271,7 @@ public sealed class LatticeUpdate
             UpdateCommandKindEnum.SetAdd or UpdateCommandKindEnum.SetRemove => LatticeFieldTypeEnum.Set,
             _ => LatticeFieldTypeEnum.List,
         };
-        if (type != required || type == LatticeFieldTypeEnum.Owned || ReferenceEquals(path[0], EntityType.Key))
+        if (type != required || type == LatticeFieldTypeEnum.Owned || ReferenceEquals(path[0], EntityType.PrimaryKey[0]))
         {
             throw new ArgumentException($"The command {kind} cannot address '{EntityType.Name}.{field}'.", nameof(field));
         }

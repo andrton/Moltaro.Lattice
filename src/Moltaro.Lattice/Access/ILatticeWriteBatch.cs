@@ -49,9 +49,9 @@ namespace Moltaro.Lattice.Access;
 /// has the same error on an open or closed database. Once these checks pass, adding any
 /// operation to a closed database throws <see cref="ObjectDisposedException"/>. A batch
 /// takes one operation per entity. Two operations address the same entity when they name the
-/// same entity type and their primary keys are equal as the schema compares them: an integer
-/// key by its value whatever the width it was given in, a String key under the comparison
-/// declared for the key field. Adding a second operation for the same entity is an
+/// same entity type and all their key fields agree. A <see cref="PrimaryKey"/> supplies
+/// several fields in schema order. Each integer compares by value across fitting widths
+/// and each String uses its own comparison. Adding a second operation for the same entity is an
 /// <see cref="ArgumentException"/>, and the batch stays as it was. An entity that violates the
 /// schema is refused when it is added, with
 /// <see cref="LatticeErrorEnum.ValidationFailed"/>. Text that is not well-formed — a
@@ -62,10 +62,9 @@ namespace Moltaro.Lattice.Access;
 /// in a collection. A collection above its entry limit is refused in the same way, as
 /// <see cref="Schema.LatticeFieldTypeEnum.List"/>, <see cref="Schema.LatticeFieldTypeEnum.Map"/>
 /// and <see cref="Schema.LatticeFieldTypeEnum.Set"/> state. An integer
-/// that the enum type of its field does not declare — for a Flags type, a bit that no member
-/// declares — is refused in the same way. A key
-/// given to a delete that is a String which is not well-formed text is an
-/// <see cref="ArgumentException"/>, as a key of another type is. A batch is built by one
+/// that a closed enum does not allow is refused in the same way. A delete with
+/// a missing part, wrong shape, out-of-range integer or malformed text throws
+/// <see cref="ArgumentException"/> when added. A batch is built by one
 /// caller and is not safe to use from several threads at once.
 /// </para>
 /// <para>

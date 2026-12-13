@@ -223,7 +223,7 @@ internal static class SchemaBinaryFormat
             writer.Write(entityType.Id);
             writer.Write(entityType.Name);
             WriteClass(writer, entityType.ClrTypeName);
-            writer.Write(entityType.Key.Id);
+            writer.Write(entityType.PrimaryKey[0].Id);
             WriteFields(writer, entityType.Fields);
 
             writer.Write(entityType.Indexes.Count);

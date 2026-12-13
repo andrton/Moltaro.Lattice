@@ -100,12 +100,12 @@ internal static class RoundTripChurn
 
     private static IEnumerable<RootChange> Deletes(IEnumerable<LatticeRecord> fixture) =>
         fixture.Where(Deleted).Select(record =>
-            new RootChange(RootChangeKindEnum.Delete, record.EntityType.Name, record[record.EntityType.Key.Name]!, null, null, null));
+            new RootChange(RootChangeKindEnum.Delete, record.EntityType.Name, record[record.EntityType.PrimaryKey[0].Name]!, null, null, null));
 
     private static bool Deleted(LatticeRecord record) => RecordCopies.Number(record) % DeletedEvery == 0;
 
     private static RootChange Write(RootChangeKindEnum kind, LatticeRecord record) =>
-        new(kind, record.EntityType.Name, record[record.EntityType.Key.Name]!, null, null, record);
+        new(kind, record.EntityType.Name, record[record.EntityType.PrimaryKey[0].Name]!, null, null, record);
 
     // The next value of a set of 16 values numbered from 01 at the end, the last followed by the first:
     // region-16 by region-01.

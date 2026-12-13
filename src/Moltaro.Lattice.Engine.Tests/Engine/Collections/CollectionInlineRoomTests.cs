@@ -119,7 +119,7 @@ public sealed class CollectionInlineRoomTests
                 database.ForEachLiveRoot((arena, stored, _, root) =>
                 {
                     var reader = new RootReader(arena, stored, root);
-                    if (reader.GetInteger(stored.EntityType.Key) != key)
+                    if (reader.GetInteger(stored.EntityType.PrimaryKey[0]) != key)
                     {
                         return;
                     }

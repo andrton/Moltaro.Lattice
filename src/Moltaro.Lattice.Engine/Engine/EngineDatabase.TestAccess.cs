@@ -214,7 +214,7 @@ internal sealed partial class EngineDatabase
                         var root = parts.Roots.Entry(IndexLayout.IdentityOf(entry)).Root;
 
                         RootValues.Read(new RootReader(parts.Arena, table.Layout, root), entityType, values);
-                        entity = values[entityType.Key.Ordinal];
+                        entity = values[entityType.PrimaryKey[0].Ordinal];
                     }
 
                     items.Add((key, entity));
