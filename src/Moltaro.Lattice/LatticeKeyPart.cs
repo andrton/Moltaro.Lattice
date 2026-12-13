@@ -52,19 +52,22 @@ public readonly struct LatticeKeyPart
             return false;
         }
 
-        part = type switch
-        {
-            LatticeFieldTypeEnum.Int8 => (sbyte)value,
-            LatticeFieldTypeEnum.UInt8 => (byte)value,
-            LatticeFieldTypeEnum.Int16 => (short)value,
-            LatticeFieldTypeEnum.UInt16 => (ushort)value,
-            LatticeFieldTypeEnum.Int32 => (int)value,
-            LatticeFieldTypeEnum.UInt32 => (uint)value,
-            LatticeFieldTypeEnum.Int64 => (long)value,
-            _ => (ulong)value,
-        };
+        part = FromInteger(type, value);
         return true;
     }
+
+    // The caller has checked that the value fits this integer type.
+    internal static LatticeKeyPart FromInteger(LatticeFieldTypeEnum type, Int128 value) => type switch
+    {
+        LatticeFieldTypeEnum.Int8 => (sbyte)value,
+        LatticeFieldTypeEnum.UInt8 => (byte)value,
+        LatticeFieldTypeEnum.Int16 => (short)value,
+        LatticeFieldTypeEnum.UInt16 => (ushort)value,
+        LatticeFieldTypeEnum.Int32 => (int)value,
+        LatticeFieldTypeEnum.UInt32 => (uint)value,
+        LatticeFieldTypeEnum.Int64 => (long)value,
+        _ => (ulong)value,
+    };
 
     // For an integer part only. Int128 represents both signed and unsigned 64-bit keys.
     internal Int128 Integer => _type switch

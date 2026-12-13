@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Replication.Updates;
@@ -49,9 +48,6 @@ internal static class ForwardEncoding
     // the rest of a body holds at this size is refused before anything is taken for the members, so that what
     // the master takes for a batch grows with the bytes received, not with what a peer announces.
     public const int SmallestMember = 1 + sizeof(uint) + 1 + sizeof(uint);
-
-    // The most bytes of UTF-8 one character takes.
-    private const int MostBytesOfACharacter = 4;
 
     // The part of a request before its key.
     public static void WriteRequestHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision, LatticePosition? minimumPosition)
@@ -244,12 +240,7 @@ internal static class ForwardEncoding
         BinaryPrimitives.WriteUInt32LittleEndian(head[(1 + sizeof(int))..], (uint)Encoding.UTF8.GetByteCount(message));
         output.Advance(1 + sizeof(int) + sizeof(uint));
 
-        while (!message.IsEmpty)
-        {
-            Utf8.FromUtf16(message, output.GetSpan(MostBytesOfACharacter), out var read, out var written);
-            output.Advance(written);
-            message = message[read..];
-        }
+        Protocol.WriteUtf8(output, message);
 
         const int Most = 1 + sizeof(int) + 1 + sizeof(int) + 1 + (2 * sizeof(ulong)) + 1 + sizeof(int);
 

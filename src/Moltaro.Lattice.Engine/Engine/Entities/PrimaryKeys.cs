@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -33,10 +32,6 @@ namespace Moltaro.Lattice.Engine.Entities;
 // HashOf, KeysEqual and StoredWords.
 internal readonly struct PrimaryKeys
 {
-    // The most bytes of UTF-8 one character takes: a supplementary character, written from a pair of
-    // surrogates.
-    private const int MostBytesOfACharacter = 4;
-
     private readonly LatticeEntityType _entityType;
 
     // Whether an integer key is of an unsigned type, which the root stores as such.
@@ -82,113 +77,169 @@ internal readonly struct PrimaryKeys
     // (Child.Loading.ReceivedChanges).
     public EntityKey KeyOfText(string text) => EntityKey.OfText(text, TextHash(text));
 
-    // The bytes a key of this entity type takes in a Delete of the replication stream
-    // (Replication.Transactions.TransactionFormat), in the form WriteKey writes and ReadKey reads: an
-    // integer key as the 64 bits of EntityKey.Integer, a Guid key as its 16 bytes in the order of
-    // Guid.TryWriteBytes, a String key as the length of its UTF-8 (UInt32) and that UTF-8; numbers
-    // little-endian. The text of a key is well-formed, as the core checked it, so it has its UTF-8.
-    public int KeyLength(in EntityKey key) => KeyKind switch
+    // A lookup key on the wire is the ordered sequence of its declared parts. Each
+    // uses the scalar form: eight little-endian bytes of integer bits, a Guid in
+    // TryWriteBytes order, or a UInt32 length and that many UTF-8 bytes.
+    public long KeyLength(in EntityKey key)
     {
-        KeyKindEnum.Integer => sizeof(long),
-        KeyKindEnum.Guid => 16,
-        _ => sizeof(uint) + Encoding.UTF8.GetByteCount(key.Text!),
+        if (KeyKind != KeyKindEnum.Composite)
+        {
+            return PartLength(Field.Declaration.Type, key.Text);
+        }
+
+        ref readonly var value = ref key.Composite;
+        var fields = _entityType.PrimaryKey;
+        var length = 0L;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            length = checked(length + PartLength(fields[index].Declaration.Type, value.Part(index).Text));
+        }
+
+        return length;
+    }
+
+    private static long PartLength(LatticeFieldTypeEnum type, string? text) => type switch
+    {
+        LatticeFieldTypeEnum.String => (long)sizeof(uint) + Encoding.UTF8.GetByteCount(text!),
+        LatticeFieldTypeEnum.Guid => 16,
+        _ => sizeof(long),
     };
 
-    // Writes the key into the output, KeyLength bytes. A lookup can use another
-    // spelling than the stored key, with a different encoded size. String keys
-    // are streamed into spans, each with room for one whole character.
+    // The lookup spelling may have a different encoded size than the stored one.
+    // KeyLength and WriteKey both use the supplied text, even for sparse effects.
     public void WriteKey(in EntityKey key, IBufferWriter<byte> output)
     {
         switch (KeyKind)
         {
             case KeyKindEnum.Integer:
-                BinaryPrimitives.WriteInt64LittleEndian(output.GetSpan(sizeof(long)), key.Integer);
-                output.Advance(sizeof(long));
-                break;
-
+                WriteInteger(output, key.Integer);
+                return;
             case KeyKindEnum.Guid:
-                key.Guid.TryWriteBytes(output.GetSpan(16));
-                output.Advance(16);
-                break;
+                WriteGuid(output, key.Guid);
+                return;
+            case KeyKindEnum.Text:
+                WriteText(output, key.Text!);
+                return;
+        }
 
-            default:
-                var text = key.Text!.AsSpan();
-
-                BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), (uint)Encoding.UTF8.GetByteCount(text));
-                output.Advance(sizeof(uint));
-
-                while (!text.IsEmpty)
-                {
-                    Utf8.FromUtf16(text, output.GetSpan(MostBytesOfACharacter), out var read, out var written);
-                    output.Advance(written);
-                    text = text[read..];
-                }
-
-                break;
+        ref readonly var value = ref key.Composite;
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var part = value.Part(index);
+            switch (fields[index].Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    WriteText(output, part.Text!);
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    WriteGuid(output, part.Get<Guid>());
+                    break;
+                default:
+                    WriteInteger(output, unchecked((long)part.Integer));
+                    break;
+            }
         }
     }
 
-    // Reads a key that WriteKey wrote from the input, hashed under the seed of this instance, with the
-    // input advanced past it. ValidationFailed for bytes that are not a key of this entity type: too few
-    // of them, an integer outside the key type, text that is not well-formed UTF-8.
-    // This reads a lookup argument. The value bound of a stored String applies
-    // where a root's contents are checked.
+    private static void WriteInteger(IBufferWriter<byte> output, long bits)
+    {
+        BinaryPrimitives.WriteInt64LittleEndian(output.GetSpan(sizeof(long)), bits);
+        output.Advance(sizeof(long));
+    }
+
+    private static void WriteGuid(IBufferWriter<byte> output, Guid guid)
+    {
+        guid.TryWriteBytes(output.GetSpan(16));
+        output.Advance(16);
+    }
+
+    private static void WriteText(IBufferWriter<byte> output, string text)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), (uint)Encoding.UTF8.GetByteCount(text));
+        output.Advance(sizeof(uint));
+        Protocol.WriteUtf8(output, text);
+    }
+
+    // Only the schema determines where the key ends. The stored text bound applies
+    // when the root is checked, not to an equivalent lookup spelling.
     public EntityKey ReadKey(ref SequenceReader<byte> input)
     {
         switch (KeyKind)
         {
             case KeyKindEnum.Integer:
-                if (!input.TryReadLittleEndian(out long integer))
-                {
-                    throw InvalidKey($"{input.Remaining} bytes are fewer than an integer key takes.");
-                }
-
-                var type = _entityType.PrimaryKey[0].Declaration.Type;
-
-                // The value the 64 bits stand for: those of a UInt64 key read as unsigned, as EntityKey
-                // holds them (EntityKey.Integer).
-                Int128 value = type == LatticeFieldTypeEnum.UInt64 ? unchecked((ulong)integer) : integer;
-
-                if (!IntegerRange.Of(type).Contains(value))
-                {
-                    throw InvalidKey($"the integer {integer} is not a value of the key type {type}.");
-                }
-
-                return EntityKey.OfInteger(type, integer);
-
+                var type = Field.Declaration.Type;
+                return EntityKey.OfInteger(type, unchecked((long)ReadInteger(type, ref input)));
             case KeyKindEnum.Guid:
-                Span<byte> guid = stackalloc byte[16];
-
-                if (!input.TryCopyTo(guid))
-                {
-                    throw InvalidKey($"{input.Remaining} bytes are fewer than a Guid key takes.");
-                }
-
-                input.Advance(guid.Length);
-
-                return EntityKey.OfGuid(new Guid(guid));
-
-            default:
-                if (!input.TryReadLittleEndian(out int length) || length < 0 || length > input.Remaining)
-                {
-                    throw InvalidKey("the bytes do not hold the text they announce.");
-                }
-
-                string text;
-
-                try
-                {
-                    text = Protocol.StrictUtf8.GetString(input.UnreadSequence.Slice(0, length));
-                }
-                catch (DecoderFallbackException exception)
-                {
-                    throw InvalidKey($"its text is not well-formed UTF-8 ({exception.Message})");
-                }
-
-                input.Advance(length);
-
-                return KeyOfText(text);
+                return EntityKey.OfGuid(ReadGuid(ref input));
+            case KeyKindEnum.Text:
+                return KeyOfText(ReadText(ref input));
         }
+
+        var fields = _entityType.PrimaryKey;
+        var parts = new LatticeKeyPart[fields.Count];
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var fieldType = fields[index].Declaration.Type;
+            parts[index] = fieldType switch
+            {
+                LatticeFieldTypeEnum.String => ReadText(ref input),
+                LatticeFieldTypeEnum.Guid => ReadGuid(ref input),
+                _ => LatticeKeyPart.FromInteger(fieldType, ReadInteger(fieldType, ref input)),
+            };
+        }
+
+        var value = PrimaryKey.FromOwned(parts);
+        return EntityKey.OfComposite(value, HashOf(value));
+    }
+
+    private Int128 ReadInteger(LatticeFieldTypeEnum type, ref SequenceReader<byte> input)
+    {
+        if (!input.TryReadLittleEndian(out long integer))
+        {
+            throw InvalidKey($"{input.Remaining} bytes are fewer than an integer key takes.");
+        }
+
+        Int128 value = type == LatticeFieldTypeEnum.UInt64 ? unchecked((ulong)integer) : integer;
+        if (!IntegerRange.Of(type).Contains(value))
+        {
+            throw InvalidKey($"the integer {integer} is not a value of the key type {type}.");
+        }
+
+        return value;
+    }
+
+    private Guid ReadGuid(ref SequenceReader<byte> input)
+    {
+        Span<byte> guid = stackalloc byte[16];
+        if (!input.TryCopyTo(guid))
+        {
+            throw InvalidKey($"{input.Remaining} bytes are fewer than a Guid key takes.");
+        }
+
+        input.Advance(guid.Length);
+        return new Guid(guid);
+    }
+
+    private string ReadText(ref SequenceReader<byte> input)
+    {
+        if (!input.TryReadLittleEndian(out int length) || length < 0 || length > input.Remaining)
+        {
+            throw InvalidKey("the bytes do not hold the text they announce.");
+        }
+
+        string text;
+        try
+        {
+            text = Protocol.StrictUtf8.GetString(input.UnreadSequence.Slice(0, length));
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw InvalidKey($"its text is not well-formed UTF-8 ({exception.Message})");
+        }
+
+        input.Advance(length);
+        return text;
     }
 
     // Whether two keys of the entity type are one key, as the schema compares keys: an integer and a

@@ -43,7 +43,7 @@ public sealed class CompositeWireTests
         Assert.Equal(KeyOf(-128L), output.WrittenSpan.ToArray());
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Ordered_parts_consume_exactly_one_key_and_reject_bad_lengths_text_and_integers()
     {
         Assert.Equal(8, Protocol.WireFormat);

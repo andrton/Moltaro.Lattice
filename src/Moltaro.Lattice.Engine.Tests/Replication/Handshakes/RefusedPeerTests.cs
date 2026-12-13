@@ -61,7 +61,7 @@ public sealed class RefusedPeerTests
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public Task The_last_format_without_composite_keys_is_refused_before_any_load() =>
         Peer_whose_Hello_differs_is_refused_with_the_matching_reason_before_any_data_and_leaves_nothing_registered("the wire format 7", "Format");
 

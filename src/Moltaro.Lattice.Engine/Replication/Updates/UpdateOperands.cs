@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Schema;
@@ -110,13 +109,7 @@ internal static class UpdateOperands
         else if (value is string text)
         {
             WriteUInt32(output, (uint)Encoding.UTF8.GetByteCount(text));
-            var left = text.AsSpan();
-            while (!left.IsEmpty)
-            {
-                Utf8.FromUtf16(left, output.GetSpan(4), out var read, out var written);
-                output.Advance(written);
-                left = left[read..];
-            }
+            Protocol.WriteUtf8(output, text);
         }
         else if (value is byte[] bytes)
         {
