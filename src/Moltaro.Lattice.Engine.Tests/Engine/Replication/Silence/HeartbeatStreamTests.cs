@@ -55,6 +55,7 @@ public sealed class HeartbeatStreamTests
         await master.CloseAsync().AsTask().WaitAsync(Bound);
         await child.FollowingTask!.WaitAsync(Bound);
         Assert.Equal(LatticeStatusReasonEnum.MasterClosed, child.GetLocalStatus().Reason);
+        await Eventually.HoldsAsync(() => sending.LiveTimers == 0, "The master did not release its idle wait.");
         Assert.Equal(0, sending.LiveTimers);
         Assert.Equal(0, receiving.LiveTimers);
     }
@@ -114,10 +115,12 @@ public sealed class HeartbeatStreamTests
         {
             await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The master did not start the idle interval.");
             sending.Advance(TimeSpan.FromSeconds(9));
+            var previous = sending.ArmCount;
             var change = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
             await Eventually.AtAsync(child, change.Position);
             await ReplicationNodes.WaitForAcknowledgementAsync(master);
-            await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The master did not resume its idle wait.");
+            await Eventually.HoldsAsync(() => sending.ArmCount > previous && sending.ArmedTimers == 1,
+                "The master did not resume its idle wait.");
             sending.Advance(TimeSpan.FromSeconds(10) - Tick);
             Assert.Equal(0, sending.DeliverDueTimers());
             sending.Advance(Tick);
