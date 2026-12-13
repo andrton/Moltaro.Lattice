@@ -22,7 +22,7 @@ public sealed class CompositeLayoutTests
         Assert.Equal(2u, source.LayoutVersion);
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -37,7 +37,7 @@ public sealed class CompositeLayoutTests
         }
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -58,7 +58,7 @@ public sealed class CompositeLayoutTests
         }
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(false, -1)]
     [InlineData(false, 0)]
     [InlineData(false, 1)]

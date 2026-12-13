@@ -12,7 +12,7 @@ public sealed class CompositeInputTests
 {
     private const int Characters = 70_000;
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_batch_charges_the_retained_key_until_disposal_and_releases_both_input_and_budget(bool forwarded)
@@ -72,7 +72,7 @@ public sealed class CompositeInputTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task After_the_sender_moves_on_the_unanswered_request_stays_charged_until_the_reply()
     {
         using var answer = new HeldEngineCallback();

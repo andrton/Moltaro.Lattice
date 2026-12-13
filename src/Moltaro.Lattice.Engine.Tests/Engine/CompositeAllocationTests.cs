@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 [Collection<ManagedAllocationCollection>]
 public sealed class CompositeAllocationTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8")]
     [InlineData("Utf16")]
     public async Task A_fresh_short_or_reused_wide_key_requires_no_managed_allocation_for_a_hit_or_miss(string encoding)
@@ -51,7 +51,7 @@ public sealed class CompositeAllocationTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Reusing_a_search_on_a_composite_reference_allocates_only_what_the_same_scalar_search_does()
     {
         var name = new string('s', 65);
@@ -86,7 +86,7 @@ public sealed class CompositeAllocationTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_reused_key_wider_than_the_inline_form_compares_every_part_without_a_temporary_array()
     {
         const int count = 129;
@@ -133,7 +133,7 @@ public sealed class CompositeAllocationTests
         Assert.Equal(2, held.Get<int>(count - 1));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_different_five_part_key_on_each_read_costs_only_its_array()
     {
         await using var database = await EngineMaster.OpenAsync(CompositeRow.Schema());

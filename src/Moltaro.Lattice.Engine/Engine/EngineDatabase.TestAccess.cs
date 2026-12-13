@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
@@ -214,7 +215,7 @@ internal sealed partial class EngineDatabase
                         var root = parts.Roots.Entry(IndexLayout.IdentityOf(entry)).Root;
 
                         RootValues.Read(new RootReader(parts.Arena, table.Layout, root), entityType, values);
-                        entity = values[entityType.PrimaryKey[0].Ordinal];
+                        entity = FieldValues.KeyOfValues(entityType, values);
                     }
 
                     items.Add((key, entity));

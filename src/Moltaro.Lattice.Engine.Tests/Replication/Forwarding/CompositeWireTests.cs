@@ -84,7 +84,7 @@ public sealed class CompositeWireTests
         }
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("South", "West", true)]
     [InlineData("south", "West", false)]
     [InlineData("South", "WEST", false)]

@@ -52,7 +52,7 @@ public sealed class CompositeCaptureTests
         Assert.Equal(0, Capture(() => upper.Value));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Binding_a_fresh_argument_costs_only_its_capture_over_the_same_scalar_search()
     {
         await using var database = await EngineMaster.OpenAsync(CompositeRow.Schema("1,2,3"));

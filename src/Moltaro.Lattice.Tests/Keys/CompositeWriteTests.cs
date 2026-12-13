@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Tests.Keys;
 
 public sealed class CompositeWriteTests
 {
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Saves_and_partial_writes_check_the_addressed_revision_and_preserve_every_key_field()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Stock.Schema());
@@ -70,7 +70,7 @@ public sealed class CompositeWriteTests
         Assert.Empty(records.Enumerate());
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_batch_detects_aliases_at_addition_and_commits_distinct_addresses_together(bool forwarded)
@@ -140,7 +140,7 @@ public sealed class CompositeWriteTests
         Assert.Empty(master.Set("Stock").Enumerate());
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_wait_observes_the_write_or_cancellation_and_a_close_is_reported_by_the_task()
     {
         var database = await TestData.OpenMasterAsync(schema: Stock.Schema());

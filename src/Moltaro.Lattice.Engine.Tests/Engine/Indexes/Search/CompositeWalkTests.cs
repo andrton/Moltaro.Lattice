@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
 public sealed class CompositeWalkTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(0, false)]
     [InlineData(1, false)]
     [InlineData(0, true)]

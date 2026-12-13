@@ -30,7 +30,7 @@ public sealed class CompositeMemberTransferTests
         Assert.Equal(directories.Order(), reached.Select(row => row.Item4).Order());
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Composite_members_keep_every_part_during_load_and_forwarded_removal_and_insertion(
         string type, int width, int count, string shape)

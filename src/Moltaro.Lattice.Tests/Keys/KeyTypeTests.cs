@@ -74,7 +74,7 @@ public sealed class KeyTypeTests
         await @case.ExpectKeyArgumentsAsync(database);
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Int8", typeof(sbyte))]
     [InlineData("UInt8", typeof(byte))]
     [InlineData("Int16", typeof(short))]

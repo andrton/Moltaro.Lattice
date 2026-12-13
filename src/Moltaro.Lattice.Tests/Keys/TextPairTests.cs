@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Tests.Keys;
 
 public sealed class TextPairTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8")]
     [InlineData("Utf16")]
     public async Task Adjacent_texts_never_share_identity_by_concatenation_even_with_embedded_zeroes(string encoding)

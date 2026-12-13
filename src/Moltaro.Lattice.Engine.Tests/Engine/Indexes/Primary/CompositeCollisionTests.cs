@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 
 public sealed class CompositeCollisionTests
 {
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Distinct_composite_keys_with_the_same_primary_hash_still_resolve_independently()
     {
         const ulong seed = 0x7F39AB5D;

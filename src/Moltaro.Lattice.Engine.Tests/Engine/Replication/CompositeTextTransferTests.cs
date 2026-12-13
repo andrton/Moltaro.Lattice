@@ -13,7 +13,7 @@ public sealed class CompositeTextTransferTests
     // puts that difference beyond the first chunk in both encodings.
     private static readonly int[] Lengths = [0, 4, 65, 4097, 65_505];
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [MemberData(nameof(CompositeTransferTests.Cases), MemberType = typeof(CompositeTransferTests))]
     public async Task Load_and_forwarding_preserve_each_form_of_identity_indexed_and_unindexed_reference_text(string encoding, string storage)
     {

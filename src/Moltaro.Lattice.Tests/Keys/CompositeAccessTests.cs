@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Tests.Keys;
 
 public sealed class CompositeAccessTests
 {
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Declared_and_fitting_parts_address_the_same_entity_in_records_classes_and_borrowed_views()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Stock.Schema());
@@ -55,7 +55,7 @@ public sealed class CompositeAccessTests
 
     private static int Unexpected() => throw new InvalidOperationException("A viewer ran for an absent key.");
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8", "Plain")]
     [InlineData("Utf8", "Dictionary")]
     [InlineData("Utf16", "Plain")]
@@ -92,7 +92,7 @@ public sealed class CompositeAccessTests
         Assert.Equal(3, stocks.Get(PrimaryKey.Create("abc", 7, ""))!.Rank);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Invalid_keys_fail_at_the_call_across_both_sets_even_with_a_cancelled_token()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Stock.Schema());

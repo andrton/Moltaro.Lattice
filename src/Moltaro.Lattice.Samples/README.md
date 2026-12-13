@@ -24,7 +24,7 @@ samples or another order, so a sample is added or moved in both places at once.
 | 3 | [Basics/DynamicAccessSample.cs](Basics/DynamicAccessSample.cs) | The same operations by name, as records, without a .NET class; one entity type used both ways | BasicCrud | Runs to the end |
 | 4 | [Basics/ViewSample.cs](Basics/ViewSample.cs) | Reading one entity in place through a short synchronous viewer, by name, by a resolved field and through a generated view | DynamicAccess | Runs to the end |
 | 5 | [Basics/KeyTypesSample.cs](Basics/KeyTypesSample.cs) | The types a primary key may have, and which key values are accepted or refused | DynamicAccess | Runs to the end |
-| 6 | [Basics/CompositeKeySample.cs](Basics/CompositeKeySample.cs) | Looking up an order by warehouse and number, storing its key as a reference and reading an unnamed code of an open enum | KeyTypes | Stops at key creation |
+| 6 | [Basics/CompositeKeySample.cs](Basics/CompositeKeySample.cs) | Looking up an order by warehouse and number, storing its key as a reference and reading an unnamed code of an open enum | KeyTypes | Runs to the end |
 | 7 | [Basics/ClosedPropertiesSample.cs](Basics/ClosedPropertiesSample.cs) | An entity class that keeps its state behind its constructor and its methods | BasicCrud | Runs to the end |
 | 8 | [Schema/SchemaDeclarationsSample.cs](Schema/SchemaDeclarationsSample.cs) | Enum types, how text is compared and stored, stable identities, and the fingerprints of a schema | Schema | Runs to the end |
 | 9 | [Schema/DictionaryStringsSample.cs](Schema/DictionaryStringsSample.cs) | Text that repeats stored once for the whole database, and read back as it was written | DynamicAccess, SchemaDeclarations | Runs to the end |

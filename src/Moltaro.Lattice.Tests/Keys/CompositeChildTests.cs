@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Tests.Keys;
 
 public sealed class CompositeChildTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8", "Plain")]
     [InlineData("Utf8", "Dictionary")]
     [InlineData("Utf16", "Plain")]
@@ -57,7 +57,7 @@ public sealed class CompositeChildTests
         Assert.Empty(forwarded.Index("ByRank").Find(IndexKey.All));
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_unique_refusal_identifies_only_the_attempted_entity_in_declared_types_and_supplied_spelling(bool forwarded)

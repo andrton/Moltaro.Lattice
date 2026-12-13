@@ -9,7 +9,7 @@ public sealed class CompositeReferenceTests
 
     private static PrimaryKey Alias(string name = "ſOUTH") => PrimaryKey.Create(-1L, name, Owner, "X", (byte)5);
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8", "Plain")]
     [InlineData("Utf16", "Plain")]
     [InlineData("Utf8", "Dictionary")]
@@ -55,7 +55,7 @@ public sealed class CompositeReferenceTests
         Assert.Null(parcels.Get(1)!.Optional);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task The_index_orders_each_reference_as_one_field_and_enforces_uniqueness_only_when_present()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());
@@ -94,7 +94,7 @@ public sealed class CompositeReferenceTests
         Assert.Null(parcels.Get(0)!.Optional);
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Utf8", 63)]
     [InlineData("Utf8", 64)]
     [InlineData("Utf8", 65)]
@@ -122,7 +122,7 @@ public sealed class CompositeReferenceTests
         Assert.Equal(1, Assert.Single(index.Find(IndexKey.Equal(Place("", code: "")))).Id);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Collection_comparers_and_commands_use_each_target_field_and_keep_the_original_key_spelling()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema());
@@ -187,7 +187,7 @@ public sealed class CompositeReferenceTests
         Assert.True(parcels.Get(1)!.Transfers.ContainsKey(second));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_hashed_Map_and_Set_bind_all_parts_for_lookup_removal_and_insertion()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());
@@ -230,7 +230,7 @@ public sealed class CompositeReferenceTests
         Assert.Equal(9, copy.Seen.Count);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Wrong_shapes_fail_at_assignment_and_invalid_stored_content_fails_at_submission()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());
@@ -272,7 +272,7 @@ public sealed class CompositeReferenceTests
         Assert.Empty(parcels.Get(1)!.Stops);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_view_borrows_individual_parts_of_fields_and_collection_entries()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());

@@ -33,7 +33,7 @@ public sealed class CompositeTransferTests
         }
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task The_initial_load_and_a_forwarded_edit_preserve_all_parts_of_the_identity_and_reference(string encoding, string storage)
     {

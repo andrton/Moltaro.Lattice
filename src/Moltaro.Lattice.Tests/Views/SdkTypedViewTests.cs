@@ -448,7 +448,7 @@ public sealed class SdkTypedViewTests
         AssertNamedDiagnostic(rejected, "BagView");
         Assert.Contains("cannot declare a primary constructor", rejected.Output, StringComparison.Ordinal);
     }
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task With_or_without_a_schema_file_the_view_exposes_each_identity_field_and_borrows_a_whole_reference()
     {
         using var sdk = new SdkViewProject();
