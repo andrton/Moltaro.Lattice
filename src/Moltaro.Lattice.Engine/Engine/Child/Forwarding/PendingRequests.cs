@@ -59,32 +59,45 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     {
         // An inline callback before admission finds no link. Read the token
         // itself again under the lock before admitting the call.
-        call.WithdrawOn(token);
-        lock (_lock)
+        var admitted = false;
+        try
         {
-            var state = lifecycle.Read();
-            if (_ended || state.IsLost || state.RefusesReads || token.IsCancellationRequested)
+            call.WithdrawOn(token);
+            lock (_lock)
+            {
+                var state = lifecycle.Read();
+                if (_ended || state.IsLost || state.RefusesReads || token.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                // Timer setup counts against the interval. Until it succeeds
+                // the caller still owns the body, so publish no link to it.
+                call.QueuedAt = _time.GetTimestamp();
+                if (_last is null)
+                {
+                    _timer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Expire(), this);
+                    Arm(call);
+                    _first = call;
+                }
+                else
+                {
+                    call.Previous = _last;
+                    _last.Next = call;
+                }
+
+                _last = call;
+                _queued ??= call;
+                admitted = true;
+                return true;
+            }
+        }
+        finally
+        {
+            if (!admitted)
             {
                 call.Unregister();
-                return false;
             }
-
-            call.QueuedAt = _time.GetTimestamp();
-            call.Previous = _last;
-            if (_last is null)
-            {
-                _first = call;
-                _timer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Expire(), this);
-                Arm();
-            }
-            else
-            {
-                _last.Next = call;
-            }
-
-            _last = call;
-            _queued ??= call;
-            return true;
         }
     }
 
@@ -131,10 +144,14 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 refusal = call.QueueRefusal(lifecycle, ended: false, Expired(call, now));
                 if (refusal is null)
                 {
+                    // If the table cannot grow, shutdown must still find
+                    // this call in the queue and decide it there.
+                    var id = _lastId + 1;
+                    _unanswered.Add(id, call);
+                    _lastId = id;
+                    call.CorrelationId = id;
                     call.Unregister();
                     _queued = call.Next;
-                    call.CorrelationId = ++_lastId;
-                    _unanswered.Add(call.CorrelationId, call);
                     _sending = call;
                     return call;
                 }
@@ -315,7 +332,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 var now = _time.GetTimestamp();
                 if (!Expired(_first, now))
                 {
-                    Arm();
+                    Arm(_first);
                     return;
                 }
 
@@ -411,12 +428,12 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     // Under the lock. The timer can wake late or deliver a stale notification.
     // The timestamp of the current head remains authoritative.
-    private void Arm()
+    private void Arm(ForwardedCall? head)
     {
         var due = Timeout.InfiniteTimeSpan;
-        if (_first is not null)
+        if (head is not null)
         {
-            var remaining = interval - _time.GetElapsedTime(_first.QueuedAt);
+            var remaining = interval - _time.GetElapsedTime(head.QueuedAt);
             due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
@@ -444,7 +461,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             _first = call.Next;
             if (!_ended)
             {
-                Arm();
+                Arm(_first);
             }
         }
 
