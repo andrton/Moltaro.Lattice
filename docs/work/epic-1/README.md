@@ -261,7 +261,7 @@ Why this order:
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
-| [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | In progress after the [architectural review](../refactoring.md#after-s25k) |
+| [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |

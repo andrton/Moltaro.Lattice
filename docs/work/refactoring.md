@@ -27,13 +27,13 @@ lifecycle, status or maintenance. Keep the two lifetimes in forwarding.
 A decided request can release its key while a pending send still needs
 the encoded body.
 
-- **Taken in S25KR.** In `ChildWritePrecedenceTests.ExpectQueuedWriteAsync`
-  a real 30-second delivery timer can expire during a 60-second test hold
-  and hide a missing withdrawal. Use the same controlled clock in all eight
-  cases and advance it only for expiry. This is separate from the
+- **Done in S25KR, `cc2a3aa2`.** In `ChildWritePrecedenceTests.ExpectQueuedWriteAsync`
+  the real 30-second delivery timer could expire during a 60-second hold
+  and hide a missing withdrawal. All eight cases use a controlled clock
+  and advance it only for expiry. This is separate from the
   [407 ms failure](epic-1/sprints/s25k.md#queued-writes-under-ordering-stress).
-- **Taken in S25KR.** Remove the [second check of a delete key](#after-s25b).
-  Keep entity resolution before validation and admission after it.
+- **Done in S25KR, `cc2a3aa2`.** Removed the [second check of a delete key](#after-s25b).
+  Entity resolution still precedes validation, which precedes admission.
 
 ## After S25D
 
@@ -60,10 +60,10 @@ The finalizer, command results and child sender have distinct lifetimes.
 - **Done in [S25K](epic-1/sprints/s25k.md), `ea383b00`.** Normalize each
   key once on addition to `WriteBatch`. At commit, `EngineDatabase`
   takes the normalized key for a save or a delete as it does for an update.
-- **Taken in [S25KR](epic-1/sprints/s25kr.md).** In the core,
-  `WriteBatch.Delete` checks for null immediately before
-  `FieldValues.NormalizeKey` does the same. Keep the latter check
-  and its argument name `key` for both classes and records.
+- **Done in [S25KR](epic-1/sprints/s25kr.md), `cc2a3aa2`.** In the core,
+  `WriteBatch.Delete` checked for null immediately before
+  `FieldValues.NormalizeKey` did the same. The latter check remains
+  with its argument name `key` for both classes and records.
 
 ## After S25T
 
