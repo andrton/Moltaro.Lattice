@@ -57,7 +57,8 @@ internal sealed class UserDatabase : IDisposable
     // is true, the same users of a type that declares none, only users being written; with the Unique marks of the scalar form when
     // unique is true, so that ByLogin of User is unique; with the inputs of the engine given (exception X3)
     // or none.
-    public static UserDatabase Load(long? readMemoryLimit = null, TimeSpan? readTimeLimit = null, Uri? listenUri = null, bool dictionaryRegion = false, bool withoutIndexes = false, bool unique = false, EngineTestInputs? inputs = null)
+    public static UserDatabase Load(long? readMemoryLimit = null, TimeSpan? readTimeLimit = null, Uri? listenUri = null, bool dictionaryRegion = false, bool withoutIndexes = false, bool unique = false, EngineTestInputs? inputs = null,
+        long? pendingDeliveryByteLimit = null)
     {
         var json = FixtureVariants.WithClass(ReferenceFixture.ScalarSchemaJson(unique), "User", typeof(FixtureUser));
         var scalar = LatticeSchema.Compile(json);
@@ -75,6 +76,7 @@ internal sealed class UserDatabase : IDisposable
             ReadMemoryLimit = readMemoryLimit,
             ReadTimeLimit = readTimeLimit,
             ListenUri = listenUri,
+            PendingDeliveryByteLimit = pendingDeliveryByteLimit,
         };
         var database = inputs is null ? (EngineDatabase)LatticeDatabase.Create(options) : EngineDatabase.Create(options, inputs);
 

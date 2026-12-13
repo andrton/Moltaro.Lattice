@@ -34,6 +34,12 @@ internal static class FollowingChildrenScenario
 
     private const int Readers = 16;
 
+    // At the measured 179 bytes per transaction, 2.5 seconds at 635,376
+    // writes per second would retain about 271 MiB without acknowledgements.
+    // Allow 512 MiB for one such burst. This sizes the workload and makes
+    // no guarantee that a child can keep up under the default limit.
+    private const long PendingDeliveryByteLimit = 512L * 1024 * 1024;
+
     // The rounds: how many children, and whether they run in processes of their own (RemoteChild).
     private static readonly (int Children, bool Remote)[] Rounds =
     [
@@ -47,13 +53,14 @@ internal static class FollowingChildrenScenario
 
     public static IReadOnlyList<string> Run()
     {
-        using var users = UserDatabase.Load(listenUri: new Uri("lattice://127.0.0.1:0"));
+        using var users = UserDatabase.Load(listenUri: new Uri("lattice://127.0.0.1:0"),
+            pendingDeliveryByteLimit: PendingDeliveryByteLimit);
 
         var keys = users.Keys(ReadByKeyScenario.KeySeed, ReadSeries.Reads);
         var lines = new List<string>
         {
             users.Fixture,
-            $"{users.Loaded}; listening at {users.ListenUri}",
+            $"{users.Loaded}; listening at {users.ListenUri}; PendingDeliveryByteLimit {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes",
             "Series as in write-callers: callers that each await every write before the next, replacing users of their own; 16 readers through the class",
             "",
         };
