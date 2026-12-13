@@ -26,26 +26,26 @@ internal sealed class FailedReclamation : IDisposable
 
     internal EngineTestInputs Inputs(HeldPersistence? storage = null, ControlledTime? time = null,
         Action<ReadOnlyMemory<byte>>? send = null, Action? pressure = null, Action? suspended = null) => new()
-    {
-        Allocator = _allocator,
-        Persistence = storage,
-        PositionWaitTime = time,
-        BeforeChildSendAdmission = send,
-        AfterChildApplicationSuspended = suspended,
-        ObserveChildPressure = _ => pressure?.Invoke(),
-        BeforeMaintenanceWait = _ => _waiting.Hold(),
-        AfterMaintenanceMutation = () =>
         {
-            Interlocked.Increment(ref _attempts);
-            throw _cause;
-        },
-        BeforeFaultNotification = () =>
-        {
-            _notifiedUnderLock = _writes!.IsHeldByCurrentThread;
-            _notification.Hold();
-        },
-        BeforeCloseReadWait = () => _waitingForView.TrySetResult(),
-    };
+            Allocator = _allocator,
+            Persistence = storage,
+            PositionWaitTime = time,
+            BeforeChildSendAdmission = send,
+            AfterChildApplicationSuspended = suspended,
+            ObserveChildPressure = _ => pressure?.Invoke(),
+            BeforeMaintenanceWait = _ => _waiting.Hold(),
+            AfterMaintenanceMutation = () =>
+            {
+                Interlocked.Increment(ref _attempts);
+                throw _cause;
+            },
+            BeforeFaultNotification = () =>
+            {
+                _notifiedUnderLock = _writes!.IsHeldByCurrentThread;
+                _notification.Hold();
+            },
+            BeforeCloseReadWait = () => _waitingForView.TrySetResult(),
+        };
 
     internal async Task PrepareAsync(EngineDatabase master, EngineDatabase node)
     {
