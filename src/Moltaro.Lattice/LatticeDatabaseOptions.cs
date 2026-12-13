@@ -52,8 +52,8 @@ public sealed class LatticeDatabaseOptions
     /// message gives the reason the system reports, and the instance is closed.
     /// </para>
     /// <para>
-    /// The engine authenticates no peer at this address: whoever reaches it can load the whole
-    /// database. Keep it reachable only from the nodes of the database.
+    /// The engine does not authenticate peers. Anyone who can reach this address can load
+    /// the whole database and submit writes. Restrict access to the nodes of this database.
     /// </para>
     /// </remarks>
     public Uri? ListenUri { get; init; }
@@ -68,6 +68,8 @@ public sealed class LatticeDatabaseOptions
     /// refuses another form, and port 0, with <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
     /// The child connects to its master at this address over TCP, loads the whole database, as
     /// <see cref="ILatticeDatabase.OpenAsync"/> says, and then follows the writes of the master.
+    /// The child trusts this endpoint. Protect the address, name resolution and network path.
+    /// The engine provides no peer authentication or TLS.
     /// </remarks>
     public Uri? MasterUri { get; init; }
 

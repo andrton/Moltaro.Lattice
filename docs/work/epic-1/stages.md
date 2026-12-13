@@ -40,7 +40,7 @@ structure of secondary indexes with the fate of `Arc.Collections`, and the form 
 `IndexKey` and `IndexBound` if a measurement changes it, both in S14. The planner's pass
 over the open questions on the same day found none that the stage touches: Q31 and Q33
 are decided with S24; of Q35 the open points are 4 (S20), 5 (S37) and 7 (S18, S19); Q40
-is S26 to S36; Q52 is the owner's after S27.
+is S26 to S36; Q52 is the owner's after the first durable write measurements in S28.
 
 - [S13 · Text entries and Dictionary strings](sprints/s13.md)
 - [After S13 · Findings of the outside review](sprints/after-s13.md)
@@ -150,36 +150,44 @@ at xhigh, no breaker.
 - [S25F · Full index leaves](sprints/s25f.md)
 - [S25FR · Refactoring after S25F](sprints/s25fr.md)
 - [S25L · One lifecycle of the instance](sprints/s25l.md)
+- [S25C · Cancellation before dispatch](sprints/s25c.md)
+- [S25LR · Refactoring after S25L](sprints/s25lr.md)
+- [S25H · Context and secret retention](sprints/s25h.md)
+- [S25N · Bounded delivery](sprints/s25n.md)
+- [S25T · Forwarded write deadlines](sprints/s25t.md)
+- [S25B · Batch disposal](sprints/s25b.md)
+- [S25D · Local status](sprints/s25d.md)
 - [S25K · Composite primary keys and open enums](sprints/s25k.md)
-- [S25Q · Several values and several indexes in one search](sprints/s25q.md)
+- [S25KR · Refactoring after S25K](sprints/s25kr.md)
+- [S25W · Detect a silent master](sprints/s25w.md)
 
 ## Stage 6. Durability
 
-**The word for the durable store**, a note of the planner of 21 November 2026 until the
-contracts of the stage are written: the engine says "persistence" for what makes a write
-durable and "storage" for the form of the entities in memory, while the public contract
-says "storage" for the durable store of a provider: `LatticeDatabaseOptions` with its
-`StorageConnectionString`, and the documentation of `ILatticeSet`,
-`LatticeDatabaseStateEnum`, `LatticeErrorEnum` and `LatticePersistenceModeEnum`. The
-contract of the stage, before S26, changes it and lists it, or keeps it with its reason.
+For the trial, review and approve S25W separately, then the S26 retry
+contract, then the S27 provider and open contract. Treat each as a
+stage for approval. Keep the remaining S28–S32 contracts at planning
+depth until the S27 checkpoint. Each still needs review and owner
+approval before implementation.
+
+At S27, settle the public wording for the provider option replacing
+`StorageConnectionString`. Distinguish the storage of data in memory
+from persistence across restarts.
 
 - [S26 · Operation identity and safe retry](sprints/s26.md)
 - [S27 · Provider contract, PostgreSQL provider and Durable open](sprints/s27.md)
+- [S27R · Isolate write coordination](sprints/s27r.md)
 - [S28 · Durable commit](sprints/s28.md)
 - [S29 · Storage failures and the loss of leadership](sprints/s29.md)
 - [S30 · Saved base and background application](sprints/s30.md)
+- [S30L · Startup and child load](sprints/s30l.md)
 - [S31 · Journal limits, cleanup and receipt retirement](sprints/s31.md)
-- [S31S · SQL Server provider](sprints/s31s.md)
 - [S32 · Recovery under failure](sprints/s32.md)
-
-**Load speed**, the owner, 5 December 2026: once both providers exist, a sprint of its own
-after S31S makes the load of a master from storage and the load of a child faster
-([Q79](../open-questions.md)). Its brief is written with the contract of the stage.
 
 ## Stage 7. Replication to release level
 
 - [S33 · Bounded delivery and slow children](sprints/s33.md)
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
+- [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34A · Advisory locks](sprints/s34a.md)
 - [S35 · Cluster verification](sprints/s35.md)
 - [S36 · Restore and a new history](sprints/s36.md)

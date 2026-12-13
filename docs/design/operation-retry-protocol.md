@@ -136,14 +136,17 @@ as usual. Receipt retention is independent of saved-base advancement/log removal
 
 Restore from backup creates new history before serving, so pre-restore tokens cannot
 execute. MemoryOnly uses the same state machine in bounded process memory and a new
-history after restart; it makes no cross-restart result-recovery promise. Its bound is
-an option, by default the smaller of 32 MiB and 10% of the instance budget. When it is
-full, new admissions are refused; an unexpired outcome is never dropped to make room.
+history after restart; it makes no cross-restart result-recovery promise. The [retained results decision](../decisions/mutation-commands.md#operation-identity-and-retained-results-accepted-for-v1)
+puts these results in the instance budget with no separate MemoryOnly limit.
+A Durable receipt budget is optional and unset by default. Preserve all
+unexpired results. The [single-delete guarantee](../decisions/write-admission.md)
+also applies when memory is full. How a new retry identity gets receipt
+capacity in that case remains open.
 
 ## Capacity and failure invariants
 
-- Account for receipts, indexes and cleanup backlog in the durable receipt budget.
-  Refuse new admission before capacity runs out; never evict unexpired receipts.
+- Account for receipts, indexes and cleanup backlog in the durable receipt budget when set.
+  Check capacity before admission and never evict unexpired receipts.
 - Account separately for active coordination and retained input/preparation bytes.
   Failed admission releases reservations and changes no data.
 - Once admission storage is dispatched, accepted engine-owned completion/uncertainty

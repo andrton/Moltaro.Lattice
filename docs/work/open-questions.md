@@ -79,7 +79,7 @@ in the meantime.
 | **Found** | 17 November 2026, the study of Epic 1, sprint S09, part 2 |
 | **Question** | Writes are prepared one at a time under the lock of the writes, so several calling threads write less in total than one, and one write of a large entity holds the lock while it is encoded. The form that scales writers in established systems fixes the order first and lets each caller encode in parallel, which needs an arena that allocates on several threads. Does the write path need it? |
 | **Until answered** | Writes are prepared one at a time under the lock of the writes. The owner chose on 17 November 2026, through the planner's session, not to build the parallel form now |
-| **Decides** | The owner, on the planner's proposal, with the figures of S27 and with the measurement of S09, part 2 of what an entity of 32 MiB costs other writers. Measured on 17 November 2026: one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
+| **Decides** | The owner, on the planner's proposal, with the durable write figures of [S28](epic-1/sprints/s28.md) and with the measurement of S09, part 2 of what an entity of 32 MiB costs other writers. Measured on 17 November 2026: one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
 
 ### Q71. Should a write refused at a full budget wait for compaction after deletes?
 
@@ -124,7 +124,7 @@ in the meantime.
 | **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application, a partial measurement of load speed |
 | **Question** | One thread loaded 440,646 entities through the access by name, in write batches of 2,000, into a MemoryOnly master with 15 indexes. Most of the entities hold a list of about ten elements of 28 fields, with several Dictionary texts and a small Map in each element. Storing them took about 62 µs an entity, 27.3 s in all; the mapping of the application's objects to `LatticeRecord` is inside that figure and was not timed apart. Reading the serialized data into the application's objects took about 7 s, so storing was about three quarters of the load. The write lanes of the engine measure small entities. What does a write of a large nested entity cost, part by part: the record's mapping, the copy of values, collections and texts into the arena, the indexes? Which part is waste? The runs shared a loaded workstation, three runs each. |
 | **Until answered** | Nothing changes. The figure is a hint, not a measurement of the engine. |
-| **Decides** | The owner, 5 December 2026: loading is made faster once the storage providers exist, in a sprint of its own after S31S. It measures, part by part, the load of a master from each provider and the load of a child with such entities, then removes what is waste. The planner writes its brief with the contract of stage 6. Reads come first and writes must meet their targets (`AGENTS.md`, Quality Priorities). |
+| **Decides** | Start in [S27](epic-1/sprints/s27.md) with a PostgreSQL transfer and open baseline. The dedicated load sprint [S30L](epic-1/sprints/s30l.md) compares import, master reopen and child load after S30 provides the saved base. The owner raised startup again on 13 December 2026. Preserve read latency and write targets. |
 
 ### Q80. Two shifts the criterion of an ARM64 run cannot see
 
@@ -179,6 +179,16 @@ in the meantime.
 | **Question** | A well-formed lookup of 715,827,883 copies of U+0800 would require 2,147,483,649 UTF-8 bytes. No stored key could match it. Should a child support the full lookup range on the wire, or should the contract specify a common rule for both roles? |
 | **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
 | **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
+
+### Q89. Can a single delete always retain its receipt?
+
+| | |
+| --- | --- |
+| **Found** | Independent plan review, 13 December 2026. |
+| **Question** | [Q70](#q70-a-delete-refused-for-memory-when-the-budget-is-nearly-full) guarantees a single delete even with a full budget. [Retained results](../decisions/mutation-commands.md#operation-identity-and-retained-results-accepted-for-v1) count against MemoryOnly memory. Each distinct token deleting an absent key retains a new receipt and frees no entity. The reusable workspace for one delete cannot fund all those receipts. |
+| **Proposal to evaluate** | Separate reserving capacity for a new retry identity from executing a delete. Test whether a bounded, cancellable wait before admission can preserve both promises, including the case where no receipt can expire in time. Specify the outcome before admission, the fate of an unused token and the cost of each reservation. If a guarantee must change, bring the precise tradeoff to the owner. |
+| **Until answered** | No silent refusal of a single delete, eviction of a promised receipt or unchecked memory growth. No new limit assumed. |
+| **Decides** | The owner before approving [S26](epic-1/sprints/s26.md). Verify the forwarded path in [S33](epic-1/sprints/s33.md). |
 
 ## Answered
 
@@ -808,7 +818,7 @@ in the meantime.
 | --- | --- |
 | **Found** | 22 November 2026, the owner, in the planner's session |
 | **Question** | A read is coherent for one entity, and several reads are not a snapshot (principle 3). An application that reads a set of entities linked by references, not owned values, can therefore combine states of different positions, and with ranges it also meets phantoms. The case is rare. How does an application read such a set while nothing writes to it? |
-| **Answer** | Decided by the owner, 22 November 2026: the engine does not grow a snapshot of several reads or a transaction of an application; that would cost reads or memory in its core. The application solves the case itself, and the database gives it a synchronization object for it: advisory locks, as in PostgreSQL, exclusive and shared, arbitrated by the master and asked for from any node (the sprint after S34 in the document of Epic 1). Two ways exist without it: what must be read as a whole is one entity with owned values; or a root entity whose revision every writer of the set changes in the same write batch, which a reader reads before and after the set and reads again when it changed (possible from S17 on, the read stays local) |
+| **Answer** | Decided by the owner, 22 November 2026: the engine does not grow a snapshot of several reads or a transaction of an application; that would cost reads or memory in its core. The application solves the case itself, and the database gives it a synchronization object for it: advisory locks, as in PostgreSQL, exclusive and shared, arbitrated by the master and asked for from any node (S34A, after S25Q in Epic 1). Two ways exist without it: what must be read as a whole is one entity with owned values; or a root entity whose revision every writer of the set changes in the same write batch, which a reader reads before and after the set and reads again when it changed (possible from S17 on, the read stays local) |
 | **What the code does** | Nothing for it; each read is coherent by itself |
 | **Where the rule lives** | `AGENTS.md`, principle 3; `docs/decisions/document-model.md`, where it defers locks held by an application beyond v1 and says an advisory lock alone does not freeze a graph, which the decision record of the new sprint amends |
 

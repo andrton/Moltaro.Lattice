@@ -34,15 +34,17 @@ producing. Nobody checks their own work.
 
 ## Models and effort by role
 
-Use the assignments for the tool running the role. In Codex use
-`gpt-6.3-astra` at `high` for every role, including routine checks and
-technical writing. The reviewer and breaker remain independent.
+The table gives starting points. On 13 December 2026 the owner authorized
+the team lead to vary model and effort by role and evaluate the results.
+For the [three-sprint trial](#trial-for-s25w-s26-and-s27), start routine
+work at medium and keep critical decisions and independent checks of
+engine guarantees at high. The reviewer and breaker remain independent.
 
 | Role or work | Claude Code | OpenAI Codex |
 | --- | --- | --- |
 | Planner carrying out the agreed plan | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Planner designing a contract or deciding a guarantee | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `medium` |
 | Coordinator resolving a dispute, evaluating a failure or deciding acceptance or release | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Architect's review | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
@@ -54,14 +56,22 @@ technical writing. The reviewer and breaker remain independent.
 | Implementer following an approved procedure outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Refactoring implementer following an approved plan outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Refactoring of the engine core and independent review of any refactoring | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
+| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
+| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
 | Designing measurements, preparing variants and interpreting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 
 In Codex, set both the model ID and the effort explicitly when starting a role session
-or assigning a subagent. The owner selected one effort level for all Codex
-roles on 13 December 2026.
+or assigning a subagent where supported. Change one variable at a time.
+Compare on a bounded task with the same inputs and acceptance. Prefer
+ordinary work. At most one short duplicate probe per sprint, only to
+decide a role assignment. Never duplicate a full run for this purpose.
+Keep a line in the close record with role, model, effort, confirmed
+findings, rework and elapsed time. Include usage or cost only when
+available. A missed material case, unsupported conclusion or repeated
+correction returns the role to the stronger setting. Confirm any saving
+on a second comparable task before adopting it. A faster response alone
+is insufficient. Review the defaults at S27.
 
 Claude Code sessions and agents run at most at xhigh. The
 Claude Code rows at high began as a trial with S15, part 2 of Epic 1, and became the
@@ -71,7 +81,7 @@ durability. Review outside it moved to high, and the breaker to the engine core 
 on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
 usage limit is not retried in a loop. The coordinator tells the owner.
 
-Reserve Codex `xhigh` for a rare unresolved question with the owner's explicit approval.
+The team lead may use Codex `xhigh` for one unresolved question.
 Give the competing outcomes and the test or evidence that failed to distinguish
 them. Typical cases are a race in a breaker probe, a disputed guarantee or a
 performance cause that controls acceptance. Return to `high` after that question.
@@ -584,8 +594,7 @@ early is worth it, polishing tooling and chasing noise are not.
   premise of a test. The rule holds for a test outside the sprint's own work as well.
 - **No study of measurement noise unless a target depends on it.** Bands of a percentile
   across many conditions of the measurement machine are not measured for their own sake.
-- **Review by role.** In Codex every role runs at `high` by default. In Claude Code
-  review effort depends on the zone. The breaker works only on a guarantee of
+- **Review by role.** Use the current role assignments and record any trial. The breaker works only on a guarantee of
   the engine. See
   [the table](#models-and-effort-by-role) and [Review](#review).
 
@@ -604,15 +613,57 @@ early is worth it, polishing tooling and chasing noise are not.
   pull request and the merge of a closed sprint while no decision of the owner is open;
   nothing covers a release tag.
 
-A measured fall of performance is not by itself a reason to stop (the owner, 16 November
-2026). First the cause is found, with a control or a profile. Then it is compared with
-what established systems do for the same problem: is this what the problem costs
-everywhere, or is something done wrong here. Then alternatives are tried, each kept only
-if a figure justifies it. The owner is asked only when nothing helped, the fall cannot be
-put down to what the problem costs in the industry, and a requirement of the project is
-missed; the question then comes with the cause, the evidence, the alternatives tried with
-their figures and the requirement that is missed. A fall that has a known cause and stays
-within the requirements is reported at the close.
+For a performance loss, find the cause with a profile or control,
+compare with established implementations, and measure alternatives.
+Report an understood cost within the target. Escalate an unresolved
+miss with the evidence and the requirement at risk. The following trial
+limits investigation before that decision.
+
+### Trial for S25W, S26 and S27
+
+The owner asked for a shorter process on 13 December 2026. Apply these
+rules to the next three full sprints. At S27 close, compare the outcomes
+below with the cost and decide with the owner what to keep. Tests first,
+independent checks, failure handling and the release gates still apply.
+
+- **One result per sprint.** Name the user-visible outcome, the most likely
+  way it can fail and the check that decides it. Give the implementer only
+  that brief and its dependencies. One source of truth for each result.
+  Keep the close record short (aim for one screen) with changed guarantees,
+  test commits and totals, measurements, decisions and remaining risks.
+  Keep full logs and raw measurements outside Git. Reuse verified results for
+  identical inputs and binaries where the process does not require a fresh run.
+- **Decide which boundaries matter before coding.** For a proposed extreme,
+  give one valid input that reaches it or prove the existing bound excludes
+  it. Drop unreachable cases. For a reachable size, first test the arithmetic
+  and the actual growth or refusal path with a reduced fixture. Do not build
+  a multi-gigabyte fixture or a separate large-value path by default.
+  For an unsupported use outside the contract, state the refusal and test
+  it at the boundary. If today's contract admits it, keep the guarantee or
+  bring the owner a specific limit, cost and error before changing it.
+  Always cover corruption, overflow, data loss, duplicate execution, stale
+  success and memory ownership. Keep the required adjacent boundary cases.
+- **Investigate to decide.** Before running, state the baseline, cost, hypothesis,
+  distinguishing observation and stopping rule. Compare affected operations
+  with the exact parent and gauge. For cumulative drift keep one comparable
+  reference per workload across the trial. A new workload starts a new series.
+  Use the existing rotation and evidence rules. After one confirmation,
+  isolate the component with a profile, JIT listing or controlled input and
+  try at most two discriminating variants. Include the price of keeping the
+  guarantee and an established alternative when known. A full rerun needs
+  a changed input or a decision it can change.
+- **Stop with a decision.** A known cost within requirements is reported.
+  If attribution fails, record the strongest remaining hypothesis, contrary
+  evidence, one next check and the sprint or threshold that triggers it.
+  A missed acceptance, unexplained confirmed loss or a change of guarantee
+  goes to the owner for a disposition before closure. A failed test follows
+  the failure rule above. Keep the stricter read-scaling rule below.
+- **Review the trial.** Record the three results delivered, number of extra
+  measurement series and rented-machine minutes, material findings caught
+  independently and work added after the brief. If a repeat changed no
+  decision, name the duplicate check to remove. The trial ends after S27.
+
+### Read scaling
 
 Reads have to scale with the number of reading threads (the owner's answer to
 [Q42](open-questions.md), and his word of 21 November 2026). What is judged is the total:
@@ -620,7 +671,7 @@ when more threads read fewer entities a second in total than fewer threads did, 
 defect and the work on that path does not go on as if nothing had happened. A rate of
 each thread that is lower than the rate of one thread alone, while the total grows, is
 acceptable. Stopping is not the answer by itself: the cause is looked for first, by the
-three steps above, and how a read is protected is decided as that answer says. When three
+profile, comparison and alternatives above, and how a read is protected is decided as that answer says. When three
 or four rounds have found no cause, a separate agent is given the question, with
 everything that was tried and its figures, at the model and effort of
 [the table](#models-and-effort-by-role). Only when that agent has no idea either does the

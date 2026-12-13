@@ -283,10 +283,11 @@ holds reloads fully. An empty restarted child cannot serve data offline.
 ## Operations and milestone scope
 
 The environment supplies one master and its URL. Lattice does not elect a replacement
-or promote a child. One store has one master at a time, and the engine enforces it: a
-master takes the leadership of its store when it opens, a second master on the same
-store is refused while the first lives, and a master that lost the leadership commits
-nothing more. The replication port is
+or promote a child. The planned Durable provider contract requires exclusive
+leadership of a store. A second master must be refused while the first
+holds leadership. A master that loses leadership must commit nothing
+further. Today's MemoryOnly masters each own an independent database.
+The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
 nodes of the database. An application pod can embed a child; its open has a finite,
 configurable timeout. The engine reports ready only

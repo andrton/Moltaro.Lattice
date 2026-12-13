@@ -29,7 +29,7 @@ The scope is not decided in this document. The engine design was accepted on 14 
 | [Performance requirements](../../design/performance-requirements.md), [prototype evidence](../../design/prototype-evidence.md) | The targets, and what the experiments did and did not prove |
 
 **Included.** One database per instance; a master that is embedded or hosted; Durable
-persistence through a public provider contract, in PostgreSQL and in SQL Server, and
+persistence through a public provider contract with PostgreSQL, and
 explicit MemoryOnly; MemoryOnly children over TCP. The
 accepted schema and type model with owned trees, List, Map, Set, Binary and references by
 key. Typed access and access by name, owned copies and protected read-only views. Native
@@ -40,7 +40,8 @@ retry. Journal, saved base, recovery, restore into a new history. Session consis
 Explicit eager schema migration. Diagnostics. Every release check of the
 [verification table](../../design/milestone-1-engine-contract.md#verification-handoff-and-closure).
 
-**Outside this milestone.** A query language, its parser and planner; joins; automatic
+**Outside this milestone.** The [SQL Server provider](sprints/s31s.md) is
+deferred until after the first release. A query language, its parser and planner; joins; automatic
 index choice; indexes on collection members; snapshots across calls; external
 transactions; lazy conversion of mixed schemas; generic continuation by the last key;
 manual maintenance commands, CLI or GUI; a message broker. A partition layer and the
@@ -62,8 +63,9 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   `main` and merged back when the sprint closes, as [branches and releases](../branches.md)
   says; the light sprint S01 uses a light-track branch. One sprint runs at a time. `main` stays green after every merge: what is not implemented refuses and
   its tests are skipped.
-- Every document under **To read** is read at its baseline of 14 November 2026. If one
-  changes, the coordinator stops and has this plan corrected.
+- Use the accepted decisions and amendments at the sprint's starting
+  revision. If a guarantee changes, reconcile the affected plan before
+  starting work.
 - The briefs of S02 to S12 name their types and members exactly, under "Types and
   members"; the owner approves them with the plan, and the implementer of the sprint puts
   them into code as written. A later brief says what its contract must be able to do, and the
@@ -73,6 +75,8 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   approves it in two parts (the owner, 23 November 2026): S18 and S19 together, which add
   no type and no member, so that S18 does not wait; then S20, S21 and S22 together,
   written and checked as one, before S20. S23 to S25 add none.
+  During the trial, use [small approval units](stages.md#stage-6-durability)
+  for the upcoming contracts.
 - A feature is delivered for entity classes and for records by name in the same sprint.
 - From S12 on, a sprint that changes what is stored also delivers what a child needs:
   the transfer of the new structure in the initial load, its live application, and a
@@ -100,36 +104,30 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 
 ### Completing S25
 
-**Order approved by the owner on 12 December 2026.** The status table
-lists the work between S25L and S25K. Keep Epic 1 and its acceptance.
-Address the cancellation boundary before the structural work from the
-[architect's review](../refactoring.md#after-s25l). Keep changes of behavior
-out of S25LR. No new public contract is approved by this proposal.
+The corrections from S25C through S25D, the key format of S25K and
+the independent review and refactoring in S25KR are complete. The owner
+paused implementation there. The change of plan on 13 December covers
+priorities, evidence and the [process trial](../process.md#trial-for-s25w-s26-and-s27).
+It approves no new API and starts no product sprint.
 
-- S25C is the first correction. Its tests must demonstrate the failures on the
-  current parent. S25LR follows separately. S25H limits context and secret
-  retention. S25N and S25T bring the urgent MemoryOnly parts of S33 and S34
-  forward. S25B and S25D add explicit batch cleanup and local status.
-  Before each stage, complete and review its contract and obtain approval.
-  Reconcile the original briefs, X6 and status when the work lands. Keep the
-  original integration tests and acceptance of S33, S34 and S39.
-- S25K precedes the durable format because it changes key encoding. Keep S25Q
-  immediately after it, including Q82. Both require study and separate public
-  contract approval. Then proceed to S26 and PostgreSQL in S27–S31. Safe retry
-  remains a prerequisite for durable writes. Do not insert more query features
-  or a second round of memory optimization before persistence.
-- **Pause requested by the owner on 13 December 2026.** After S25K
-  merges, complete an independent architectural review of the merged
-  system. Record the disposition of each finding. Finish any accepted
-  standalone refactoring, then pause. S25Q remains next in the plan.
-  Wait for separate owner approval before starting it.
-- [Q79](../open-questions.md#q79-loading-large-nested-entities-is-slow)
-  remains a dedicated load sprint after S31S and before S32. Prepare its brief
-  with stage 6. Use a synthetic nested fixture. Time mapping, encoding, arena
-  and collections, indexes and provider I/O separately. Compare the same
-  data on a MemoryOnly master, both durable providers and a child, including
-  peak memory, time to Ready and read p99. The original observation includes
-  application mapping and is not an engine baseline.
+### Next three sprints
+
+| Order | What an application gains | Evidence needed to move on |
+| --- | --- | --- |
+| [S25W](sprints/s25w.md) | A child notices a silent master | Silent and half-delivered frames end in a bounded loss of connection. Local data stays readable. No ambiguous write becomes safe to repeat. |
+| [S26](sprints/s26.md) | A caller can resolve a lost answer | Repeating one identity after a lost reply gives the original result, including a no-op delete. A different request cannot reuse it. |
+| [S27](sprints/s27.md) | A Durable master can reopen a real PostgreSQL catalog | A new process recovers the same identity, history and schema. A concurrent master is refused. Report a first load measurement. |
+
+These are draft scopes. Review each public contract and obtain the owner's
+approval before implementation. At S27 stop to assess the process and
+the measured bottlenecks. The first acknowledged entity surviving restart
+belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
+coordinator's responsibilities before S28 changes the queue and measures
+a durable write. [S30L](sprints/s30l.md) owns the full startup
+measurement once the saved base exists. S32 checks recovery under failure,
+S34 checks reconnect, then S25Q adds both query features before final tests.
+Do not start a separate performance campaign for the two historical losses.
+
 - Before a measured change, pin the parent, candidate and second parent build,
   workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
   Compare reads, writes, allocations and retained memory on the paths affected.
@@ -154,12 +152,12 @@ S01 ground
                              └─ S19 maps, sets ── S20 partial updates
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
-                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25Q several values and indexes ── S26 operation identity
-                                             └─ S27 provider ── S28 durable commit
-                                                 └─ S29 storage failures ── S30 saved base
-                                                     └─ S31 journal limits ── S31S SQL Server provider ── S32 recovery
+                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
+                                             └─ S27 provider ── S27R coordinator ── S28 durable commit
+                                                 └─ S29 storage failures ── S30 saved base ── S30L startup
+                                                     └─ S31 journal limits ── S32 recovery
                                                          └─ S33 bounded delivery
-                                                             └─ S34 reconnect ── S34A advisory locks ── S35 cluster
+                                                             └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
                                                                  └─ S36 restore ── S37 ── S38
                                                                      └─ S39 ── S40 ── S41 ── S42
 ```
@@ -182,16 +180,12 @@ Why this order:
   second half of the epic.
 - **Operation identities before PostgreSQL.** The durable commit transaction is defined
   by the receipt protocol: admission first, then effects and outcome together.
-- **One provider builds the contract; the second proves it.** By the owner's decision of
-  27 November 2026 ([Q09.6](../../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider))
-  the engine reaches durable storage through a public provider contract and keeps the
-  format, the journal, coalescing, recovery and cleanup for itself.
-  - S27 to S31 build that contract and its conformance tests with PostgreSQL, the
-    production backend.
-  - S31S builds the SQL Server provider against the contract of S27 to S31, once.
-  - From S32 on, the shared tests of durable storage run with both providers, and S36
-    and S37, which extend the contract, extend both providers. Kills, restarts and the
-    backup with a server's own tools stay with PostgreSQL, the production backend.
+- **One provider for the first release.** [Q09.6](../../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)
+  keeps the contract public. Shared conformance tests use only the contract.
+  PostgreSQL runs them from S27. The engine owns formats, recovery and
+  cleanup policy. Deployment, driver and database-specific checks stay in
+  the provider. A later provider must run the same suite.
+
 - **Migration and diagnostics last among the features.** Migration needs the saved base
   and the reload of children; diagnostics report counters that exist only when their
   mechanisms do.
@@ -262,17 +256,19 @@ Why this order:
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
-| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
-| [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
-| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |
+| [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Draft, next |
+| [S26](sprints/s26.md) | Operation identity and safe retry | Full | Draft |
+| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Draft |
+| [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
 | [S30](sprints/s30.md) | Saved base and background application | Full | Not started |
+| [S30L](sprints/s30l.md) | Startup from a saved base and child load (Q79) | Full | Not started |
 | [S31](sprints/s31.md) | Journal limits, cleanup and receipt retirement | Full | Not started |
-| [S31S](sprints/s31s.md) | SQL Server provider | Full | Not started. The owner's decision of 27 November 2026 |
 | [S32](sprints/s32.md) | Recovery under failure | Full | Not started |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
+| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Not started |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
