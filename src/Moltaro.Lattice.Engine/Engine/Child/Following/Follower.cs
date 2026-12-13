@@ -352,7 +352,7 @@ internal sealed class Follower
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {
-            _pause = limit == LatticeLimitEnum.RootSlots ? LatticeStatusReasonEnum.RootSlots : LatticeStatusReasonEnum.Memory;
+            _pause = ApplicationPause(limit);
             _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
             cancellationToken.ThrowIfCancellationRequested();
             var ticket = _budget.BeginRetry();
@@ -367,8 +367,10 @@ internal sealed class Follower
                     _budget.EndRetry();
                 }
 
-                if (pressure is not null)
+                if (pressure is { } retryLimit)
                 {
+                    // The retry may have freed enough memory to reach a different limit.
+                    _pause = ApplicationPause(retryLimit);
                     await WaitForFreeAsync(ticket, ref pause, cancellationToken).ConfigureAwait(false);
                     pressure = _changes.Apply(sequence, effects, effectCount, ready: true, retry: true, cancellationToken);
                 }
@@ -386,6 +388,9 @@ internal sealed class Follower
 
         return true;
     }
+
+    private static LatticeStatusReasonEnum ApplicationPause(LatticeLimitEnum limit) =>
+        limit == LatticeLimitEnum.RootSlots ? LatticeStatusReasonEnum.RootSlots : LatticeStatusReasonEnum.Memory;
 
     // A reply may come between two frames of a transaction. It uses the same wait for a refused
     // frame, without advancing the transaction assembler or its count of received frames.

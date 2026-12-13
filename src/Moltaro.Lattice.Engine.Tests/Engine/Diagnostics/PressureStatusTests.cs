@@ -85,6 +85,68 @@ public sealed class PressureStatusTests
         }
     }
 
+    [Fact]
+    public async Task A_child_reports_the_limit_that_still_blocks_application_after_an_immediate_retry()
+    {
+        const int slots = RootSlotBudgetTests.PageSlots;
+        const long limit = 3L * InstanceBudget.Segment;
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await RootSlotBudgetTests.FillAsync(master, slots - 1);
+        var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var paused = new TaskCompletionSource<ChildPressureSample>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var retry = new HeldEngineCallback();
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, limit),
+            new EngineTestInputs
+            {
+                RootPageLimit = 1,
+                DisableBackgroundMaintenance = true,
+                ChildRetryPause = ReplicationNodes.BeyondTheBound,
+                AfterChildApplicationSuspended = () => suspended.TrySetResult(),
+                ObserveChildPressure = sample =>
+                {
+                    paused.TrySetResult(sample);
+                    retry.Hold();
+                },
+            });
+        var reserved = await MaintenanceStep.RunAfterAdmissionAsync(child, parts => parts.Roots.Add(1));
+        var prior = child.Position;
+        using var application = child.SuspendApplying();
+        var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(slots, 8));
+
+        // Leave receipt alone. Only the first application lacks its estimate.
+        await suspended.Task.WaitAsync(Bound);
+        using var held = child.HoldBudgetBacking(checked((int)(limit - child.Budget.Charged - 64)));
+        try
+        {
+            application.Dispose();
+            var refusal = await paused.Task.WaitAsync(Bound);
+            Assert.False(refusal.DuringReceive);
+            Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
+            Paused(child, prior, LatticeStatusReasonEnum.Memory);
+            held.Dispose();
+            Assert.False(retry.HasContinued);
+        }
+        finally
+        {
+            retry.Release();
+        }
+
+        // Memory returned before the retry ticket. Only returning the slot can
+        // wake the next attempt within the bound of the test.
+        await Eventually.HoldsAsync(() => child.GetLocalStatus().Reason == LatticeStatusReasonEnum.RootSlots,
+            "The child did not report the root slot shortage that now prevents application.");
+        Paused(child, prior, LatticeStatusReasonEnum.RootSlots);
+        await MaintenanceStep.RunAfterAdmissionAsync(child, parts =>
+        {
+            parts.Roots.Release(reserved);
+            return true;
+        });
+        await child.WaitForPositionAsync(written.Position, Bound);
+        Assert.Equal(LatticeStatusReasonEnum.None, child.GetLocalStatus().Reason);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get((long)slots));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
