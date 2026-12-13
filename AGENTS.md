@@ -381,8 +381,14 @@ dotnet run --project Moltaro.Lattice.Samples
   permission, by the coordinator of an epic. Do not create or move a release tag.
 - Commit messages carry no agent attribution: no `Co-Authored-By` line and no "generated
   with" line. This overrides the default of any tool.
-- Use the [role assignments](docs/work/process.md#models-and-effort-by-role) for agent
-  work. The [technical writer](docs/work/process.md#review) checks new or rewritten
+- In Codex use `gpt-6.3-astra`. Choose `medium` for routine coordination, CI checks,
+  technical writing and straightforward changes under an approved plan. Use `high`
+  for contracts, architecture, engine core changes, independent reviews, breaker
+  probes, complex failures, measurement design and decisions on acceptance or release.
+  Use `xhigh` only for a specific question with the owner's explicit approval.
+  Apply the [role assignments](docs/work/process.md#models-and-effort-by-role)
+  when starting each agent. Keep independent checks at every effort level.
+- The [technical writer](docs/work/process.md#review) checks new or rewritten
   user guides and samples independently of their author.
 - Planning an epic, coordinating its sprints or reviewing a sprint follows the
   [development process](docs/work/process.md). Read it before taking one of those roles.
