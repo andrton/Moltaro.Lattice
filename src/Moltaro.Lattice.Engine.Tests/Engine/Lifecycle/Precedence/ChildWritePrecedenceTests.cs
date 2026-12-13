@@ -509,7 +509,7 @@ public sealed class ChildWritePrecedenceTests
     private static async Task ExpectQueuedWriteAsync(EndEnum end, bool withdrawnFirst, bool expectsItsToken, bool expire = false)
     {
         using var held = new HeldEngineCallback();
-        var time = expire ? new ControlledTime() : null;
+        var time = new ControlledTime();
         // A stopped relay still leaves room in the socket buffers. The next
         // send can see a fault or a Closed frame and drain the queue while
         // notification is held. Park the sender so only the events ordered
@@ -550,7 +550,7 @@ public sealed class ChildWritePrecedenceTests
                 var cancelling = cancellation.CancelAsync();
                 await notification.ReachedAsync();
 
-                if (time is null)
+                if (!expire)
                 {
                     held.Release();
                 }

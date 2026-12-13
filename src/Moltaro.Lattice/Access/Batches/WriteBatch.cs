@@ -146,11 +146,8 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, LatticeRevision? expectedRevision) =>
         Add(kind, entityType, FieldValues.KeyOfValues(entityType, values), values, expectedRevision);
 
-    private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision)
-    {
-        ArgumentNullException.ThrowIfNull(key);
+    private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision) =>
         Add(WriteKindEnum.Delete, entityType, FieldValues.NormalizeKey(entityType, key), null, expectedRevision);
-    }
 
     // Checked before anything is kept, and encoded before the operation is kept: a refused operation leaves
     // the batch as it was. The refusals come in this order: the validation of the entity by the core,
