@@ -348,7 +348,9 @@ public interface ILatticeWriteBatch
     /// names no operation.
     /// </para>
     /// </remarks>
-    /// <param name="cancellationToken">Cancels the batch while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the batch until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <returns>
     /// The position that includes the whole batch and whether any operation changed the
     /// database. An update contributes a change if any of its commands changed the entity.
@@ -380,7 +382,9 @@ public interface ILatticeWriteBatch
     /// <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the batch while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the batch until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="InvalidOperationException">
     /// The batch is empty or has already been submitted.
     /// </exception>
