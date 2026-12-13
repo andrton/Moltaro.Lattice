@@ -87,7 +87,7 @@ join follows from these examples. A highly nonselective index can still produce 
 using an index is not a promise of constant latency.
 
 This decision does not add arbitrary executable .NET predicates, expression-tree
-translation, index intersection, computed keys, automatic indexes or a query optimizer.
+translation, computed keys, automatic indexes or a query optimizer.
 Those are not prerequisites for this access path. The physical index representation
 remains internal; selecting a declared schema index does not expose tree nodes or
 native addresses to application code.

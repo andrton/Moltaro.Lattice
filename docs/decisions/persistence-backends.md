@@ -37,17 +37,12 @@ production throughput or recovery behavior.
 
 ### A public provider contract and a second provider
 
-**Decided by the owner on 27 November 2026:** Durable storage is reached through a
-public provider contract in `Moltaro.Lattice`. A provider implements it in an assembly
-of its own, so that one can also be written outside this repository: for another SQL
-server, a memory-mapped file or any store that keeps the contract's guarantees. This
-repository ships two. `Moltaro.Lattice.PostgreSql` on Npgsql is the first backend and the
-production one. `Moltaro.Lattice.SqlServer` on Microsoft.Data.SqlClient is built once the
-PostgreSQL provider has its journal, base and cleanup. A later sprint that extends the
-contract extends both providers. In the owner's words, translated: "I would like storage
-of two kinds, Postgres and Microsoft SQL Server … there should be a public interface, so
-that even someone other than us can write their own storage provider … In production
-there will be only Postgres." He accepted the order proposed to him.
+**Release scope revised by the owner on 13 December 2026.** The public
+provider contract agreed on 27 November stays in `Moltaro.Lattice`.
+An external assembly can implement it. PostgreSQL on Npgsql is the only
+provider planned for the first release. SQL Server remains a later target
+with no release date. No first-release check depends on it. The same
+conformance suite must pass for each provider when it ships.
 
 The engine owns what makes the stored state correct: the encoded format, the coalescing
 of the journal into the base, the comparison of saved units, the order of recovery,

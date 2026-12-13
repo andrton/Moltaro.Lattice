@@ -68,8 +68,8 @@ public enum LatticeErrorEnum
     IndeterminateOutcome = 8,
 
     /// <summary>
-    /// The instance cannot serve the operation in its current state: it is not ready yet,
-    /// is reloading or has faulted.
+    /// The instance cannot serve the operation in its current state, for example
+    /// while opening or after a fault.
     /// </summary>
     /// <remarks>
     /// <para>

@@ -87,7 +87,7 @@ authorization of the copyright holder.
 
 ## Garnet — the epochs and the hash index of Tsavorite
 
-- **Where:** `src/Moltaro.Lattice.Engine`, the engine library, which is not packaged yet (its package comes with sprint S12 of Epic 1 and will carry this file): the protection of reads by epochs and what it retires (`Engine/Protection/EpochSlot.cs`, `ReadEpochs.cs`, `RetiredMemory.cs`) and the primary index (`Engine/Indexes/IndexTable.cs`, `IndexProbe.cs`, `OverflowBuckets.cs`, `PrimaryIndex.cs`), adapted from the code of these files; each names its source at its head
+- **Where:** `src/Moltaro.Lattice.Engine`, the engine library, whose package includes this notice, for the protection of reads by epochs and what it retires (`Engine/Protection/EpochSlot.cs`, `ReadEpochs.cs`, `RetiredMemory.cs`) and the primary index (`Storage/Hashing/IndexTable.cs`, `Storage/Hashing/IndexProbe.cs`, `Storage/Hashing/OverflowBuckets.cs`, `Engine/Indexes/PrimaryIndex.cs`), adapted from the code of these files; each names its source at its head
 - **Source:** <https://github.com/microsoft/garnet>, commit `3d104a76ec410499545bc7fb39d0e3168f8ee709`: `libs/storage/Tsavorite/cs/src/core/Epochs/LightEpoch.cs`; `libs/storage/Tsavorite/cs/src/core/Index/Tsavorite/HashBucket.cs`, `HashBucketEntry.cs` and `TsavoriteBase.cs`; `libs/storage/Tsavorite/cs/src/core/Index/Tsavorite/Implementation/SplitIndex.cs`; `libs/storage/Tsavorite/cs/src/core/Allocator/MallocFixedPageSize.cs`
 - **License:** MIT
 
@@ -149,7 +149,7 @@ SOFTWARE.
 
 ## crossbeam — the sequence lock of crossbeam-utils
 
-- **Where:** `src/Moltaro.Lattice.Engine`, the engine library, which is not packaged yet (its package comes with sprint S12 of Epic 1 and will carry this file): the stamp of a root entry, read in `Engine/Entities/EntityTable.cs` and written in `Engine/Entities/ChangePublisher.cs`, adapted from the protocol of this code; each names its source at its head
+- **Where:** `src/Moltaro.Lattice.Engine`, the engine library, whose package includes this notice, for the stamp of a root entry, read in `Engine/Entities/EntityTable.cs` and written in `Engine/Entities/ChangePublisher.cs`, adapted from the protocol of this code; each names its source at its head
 - **Source:** <https://github.com/crossbeam-rs/crossbeam>, commit `a28f40fdddb70bea8e5faf0efad9af0be4b9dbea`: `crossbeam-utils/src/atomic/seq_lock.rs`, with its optimistic read in `atomic_load` of `crossbeam-utils/src/atomic/atomic_cell.rs`
 - **License:** MIT or Apache-2.0, at the licensee's option; taken here under MIT
 

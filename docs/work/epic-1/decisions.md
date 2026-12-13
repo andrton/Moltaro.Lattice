@@ -8,6 +8,24 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## Release priorities, 13 December 2026
+
+The owner retained the public provider contract and selected PostgreSQL
+alone for the first release. [SQL Server](sprints/s31s.md) follows later.
+This supersedes the timing in O1. Carry its brief forward when closing the
+epic. The owner moved the whole of [S25Q](sprints/s25q.md), including index
+intersection, after recovery on PostgreSQL and child reconnection, before
+the final checks. The [next three scopes](README.md#next-three-sprints)
+are proposals for fulfilling that order. Public contract approval is separate.
+
+**First role comparison.** The owner authorized model and effort trials.
+Two independent reviewers used `gpt-6.3-astra` at medium and high on the
+same narrow S25W question with the same inputs. Both found that an early
+batch refusal could be omitted from the disconnect tests. The S25T rule
+confirmed the case and S25W now requires it. One shared finding, no
+unique finding, no comparable cost data. This supports a second routine
+trial, with no change to the critical review default.
+
 ## S25K key values and open enum codes
 
 On 13 December 2026 the owner approved the [S25K contract](sprints/s25k.md#approved-public-contract),
@@ -218,8 +236,8 @@ engine inside `Moltaro.Lattice` with `Arc.Collections` as its single dependency.
 *Changed by the owner on 27 November 2026:* a storage provider depends on the contract,
 not on the engine, and implements the public provider contract of
 [Q09.6](../../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider);
-`Moltaro.Lattice.SqlServer` is a second provider. Principle 11 says so. Shapes S27–S32,
-S31S, S36, S37.
+`Moltaro.Lattice.SqlServer` was planned as the second provider. See the
+[revised timing](#release-priorities-13-december-2026).
 
 **O2. The placeholder is frozen and leaves in S12.** Nothing new is implemented in it; a
 declaration it cannot honor is refused on write, as a unique index is today. In S12 the

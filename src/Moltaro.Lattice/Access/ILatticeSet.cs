@@ -112,6 +112,7 @@ public interface ILatticeSet
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>: this node did not reach the
     /// required position in time; nothing was read.
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> when the session belongs to another history.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// The database reports Closed when an uncancelled read begins. The failure comes through the returned task.

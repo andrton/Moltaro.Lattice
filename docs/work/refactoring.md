@@ -16,6 +16,14 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Coordinator before durable writes
+
+Replanned on 13 December 2026. U1 and U3 below move from the original
+S27 assignment to [S27R](epic-1/sprints/s27r.md), immediately after
+catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
+owns the queue cost, held-persistence fixture and group lifetime. This
+supersedes earlier placements where S27 included a write step.
+
 ## After S25KR
 
 Independent architectural review of `f412c712`, 13 December 2026.
@@ -816,9 +824,9 @@ and a write through a child 4.
 
 | # | Place | What is hard | The simpler form | Status |
 | --- | --- | --- | --- | --- |
-| U1 | `Engine/Writes/WriteCoordinator.cs` (1,591 lines) | Eight jobs in one type: admission, the order of one entity, the prepared queue and the group, the resolution of a write refused for memory, cancellation, the fan-out of a fault, the delivery of outcomes, list plumbing. One write runs through twelve methods that pass a mutable `ref Pass` whose fields are instructions for a later method (596–689, 754–794, 1131–1166, 1437–1472, 1528–1590) | The resolution of a refused write (883–1125, `_resolving`, the held list) as a type of its own. `Pass` declared at the top with, per field, who sets it and who uses it. A short method for the common path that reads straight through | joined (S27), beyond what A9 takes |
+| U1 | `Engine/Writes/WriteCoordinator.cs` (1,591 lines) | Eight jobs in one type: admission, the order of one entity, the prepared queue and the group, the resolution of a write refused for memory, cancellation, the fan-out of a fault, the delivery of outcomes, list plumbing. One write runs through twelve methods that pass a mutable `ref Pass` whose fields are instructions for a later method (596–689, 754–794, 1131–1166, 1437–1472, 1528–1590) | The resolution of a refused write (883–1125, `_resolving`, the held list) as a type of its own. `Pass` declared at the top with, per field, who sets it and who uses it. A short method for the common path that reads straight through | taken (S27R), beyond what A9 takes |
 | U2 | `Engine/Writes/PendingWrite.cs` 81–104; `WriteCoordinator.cs` 221–243, 429–498, 931–991 | Four intrusive lists through one record; `Next` serves three of them; one list has no name (`List`/`Unlist`/`Listed`); `Unlist` also starts another write's resolution | One small intrusive-queue type; a noun for the list of waiting writes; the side effect moved to the caller | done (b61c1d8) for the names and the side effect; the type of the queue is joined to A9 |
-| U3 | `WriteCoordinator.cs` 111–150, 883–1112; `PendingWrite.cs` 117–119, 212–222 | The states of the resolution: `Reading` means waiting for readers to leave; `PendingWrite.Execute` is one of two things by a flag | With U1: its own type, states named for what is waited for | joined (S27), beyond what A9 takes |
+| U3 | `WriteCoordinator.cs` 111–150, 883–1112; `PendingWrite.cs` 117–119, 212–222 | The states of the resolution: `Reading` means waiting for readers to leave; `PendingWrite.Execute` is one of two things by a flag | With U1: its own type, states named for what is waited for | taken (S27R), beyond what A9 takes |
 | U4 | `Engine/Entities/EntityTable.cs` (917 lines) | Eight jobs: the layout, the seeded hashes of keys, a facade over the primary index, the read by key, the step of an enumeration, the reader's half of the stamp protocol, the wire format of keys (310–413), helpers for stored keys | The wire format of keys to `Replication/Transactions`; the hashes to a type of their own; the enumeration step beside `EntityPass` | joined to A6: the form of a key on the wire needs the key type and the seeded hash, which live in `Engine`, and `Replication` depends on nothing there |
 | U5 | `EntityTable.cs` 16–52, 801–916; `Engine/Writes/WriteExecutor.cs` 16–21, 631–731 | The stamp protocol of an entry is explained as differences from another project's lock, and its reader and writer halves are in two files; "0 means in progress" is a constant of one used by the other | One small type that holds mark, stamp and validation, with a description of ten lines that stands alone; the attribution in one line | done (ae446eb); what differs from a sequence lock moved to `docs/design/arena-protocol.md`, "The stamp of a root entry" |
 | U6 | `Engine/EngineDatabase.cs` (1,090 lines) | Seven jobs; the length comes from six test hooks with about 100 lines of comment (311–441) and from a header of 127 lines that documents the whole engine | The test hooks in a partial file; the open of a child (801–955) into `Engine/Loading`; the header reduced to the map of the parts and the lock order, the rest moved to the types that own it | done (S14R, part 2): the test hooks in the partial file `EngineDatabase.TestAccess.cs`, the body of a child's load in `Engine/Child/Loading`, and the head reduced to the map of the parts and the lock order |
@@ -1573,7 +1581,7 @@ The P4s of the reviews of S17, gone through with it:
 - The claims of a unique index gathered and sorted in `ChangePublisher` and again in
   `UniqueClaims`: joined (S28), beside the cost of the first question already carried there.
 - `HeldPersistence` written twice, in the engine tests and in the measurement program:
-  joined (S27), the first sprint that changes `IPersistence`.
+  joined (S28), the first sprint that dispatches durable writes.
 - The test of a master that faults during a forwarded batch does not check that a later
   write is `Unavailable`: refused, since it follows from the master being faulted, which
   the test asserts, and `MasterFaultTests` states it for a write after the fault.

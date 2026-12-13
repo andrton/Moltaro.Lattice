@@ -121,11 +121,11 @@ These hold across the contract and the engine.
     several. No static mutable state, except where a comment says why.
 11. **Dependencies point one way.** The contract and the engine make the database, and a
     storage provider makes it durable. `Moltaro.Lattice`, the public contract, depends on
-    nothing outside .NET; it holds the public contract of a storage provider.
+    nothing outside .NET; the planned public storage provider contract belongs there.
     `Moltaro.Lattice.Engine` depends on the contract and on no package: its structures are
     its own. A storage provider is an assembly of its own that depends on the contract,
-    not on the engine, and owns its database driver: `Moltaro.Lattice.PostgreSql` the
-    PostgreSQL driver, `Moltaro.Lattice.SqlServer` the SQL Server driver. No other shipped
+    not on the engine, and owns its database driver. PostgreSQL is planned for
+    the first release and SQL Server for later. No other shipped
     assembly references a database driver. The engine owns what makes the stored state
     correct; a provider only stores it ([Q09.6](docs/decisions/persistence-backends.md)).
     Inside an assembly a folder is a namespace and one responsibility, and folders depend
@@ -282,13 +282,13 @@ Writing code:
 - A public behavior has a scenario test that reads like its use. A test name is a
   sentence stating the behavior.
 - Tests use the public API, with two exceptions. The internal switch that holds back a
-  child's replication, so that waiting can be tested deterministically. And the three
-  test projects of the engine — `Moltaro.Lattice.Engine.Tests`,
+  child's replication, so that waiting can be tested deterministically. And the
+  engine tests — `Moltaro.Lattice.Engine.Tests` and the planned projects
   `Moltaro.Lattice.PostgreSql.Tests` and `Moltaro.Lattice.Cluster.Tests` — which test
   mechanisms that have no public surface: layout, allocation, ownership, what the provider
   stores, failures injected into the engine or into a connection. Each such test states
   an invariant written in a decision record or in the engine contract, never how the code
-  happens to be built. Two programs that are never shipped, the node program of the
+  happens to be built. Two programs that are never shipped, the planned node program of the
   cluster tests and the measurement program, have the same access under the same
   condition. The tests of the engine also address the reference fixture inside the
   measurement program, to state that it does not change, and the harness of the memory
@@ -381,11 +381,10 @@ dotnet run --project Moltaro.Lattice.Samples
   permission, by the coordinator of an epic. Do not create or move a release tag.
 - Commit messages carry no agent attribution: no `Co-Authored-By` line and no "generated
   with" line. This overrides the default of any tool.
-- In Codex use `gpt-6.3-astra` at `high` for every role. Reserve `xhigh` for a
-  specific unresolved question with the owner's explicit approval. Return to
-  `high` once the question is settled. Apply the
-  [role assignments](docs/work/process.md#models-and-effort-by-role)
-  when starting each agent. Keep independent checks at both levels.
+- The team lead selects the model and reasoning effort for each role under
+  [the development process](docs/work/process.md#models-and-effort-by-role).
+  Keep review independent. An experiment changes neither the acceptance nor
+  the owner's authority over guarantees.
 - The [technical writer](docs/work/process.md#review) checks new or rewritten
   user guides and samples independently of their author.
 - Planning an epic, coordinating its sprints or reviewing a sprint follows the

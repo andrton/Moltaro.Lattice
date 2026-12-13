@@ -97,9 +97,9 @@ For milestone planning, start with the [planning handoff](docs/design/planning-h
 ## What it is, and what it is not
 
 Lattice is one database with one master. The master executes every write. A child is a
-full copy of the database in the memory of another process, kept current by the master;
-it answers reads from its own memory, without a call over the network. This is the
-design; what of it runs today is under [Status](#status).
+full copy of the database in its own memory. It applies changes from the master
+and can lag behind. It answers local reads without a network call.
+See [Status](#status) for what works today.
 
 An application uses a master and a child through the same interface. A write called on
 a child is sent to the master, executed there, and its result is returned to the caller.
@@ -197,7 +197,7 @@ with `InvalidSchema`.
 
 ### Keys with several fields
 
-List the field IDs in identity order. For example, `"PrimaryKey": [3, 1]`
+List the field IDs in the order you will pass their values. For example, `"PrimaryKey": [3, 1]`
 means that field 3 comes first in every lookup. Each field must be
 required, distinct and immutable. Choose Guid, String or a
 signed or unsigned integer of 8, 16, 32 or 64 bits. With one field
@@ -227,8 +227,13 @@ still fit in 65,536 bytes.
 
 Each String part follows its field's comparison. An integer argument
 may have a different width if the value fits. In ordinary .NET code
-`PrimaryKey.Equals` uses exact types and ordinal text. Use
-`Get<T>(index)` with the exact type to read a part. A reference holds
+`PrimaryKey.Equals` uses exact types and ordinal text. For example,
+`PrimaryKey.Create(1, "a")` and `PrimaryKey.Create(1L, "a")` can find
+the same entity under an Int64 and String key. A .NET `HashSet<PrimaryKey>`
+keeps both. Use the declared integer types and a consistent text form
+when building keys for your own collections.
+
+Use `Get<T>(index)` with the exact type to read a part. A reference holds
 the whole key and still counts as one field in an index search.
 Use `PrimaryKey` for a required composite reference in a class.
 For an optional reference use `PrimaryKey?` in a class and null in
@@ -265,7 +270,9 @@ await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOp
 });
 ```
 
-**With a .NET class.** The schema already knows the entity type of `User`, its key and
+### With a .NET class
+
+The schema already knows the entity type of `User`, its key and
 its fields:
 
 ```csharp
@@ -285,7 +292,9 @@ foreach (var item in users.Enumerate()) { }                       // enumerate
 bool deleted = (await users.DeleteAsync(1)).Changed;              // delete
 ```
 
-**By name, without a .NET class.** Every entity type is available as records:
+### By name, without a .NET class
+
+Every entity type is available as records:
 
 ```csharp
 var settings = database.Set("Setting");
@@ -313,7 +322,9 @@ Both ways work on the same data and follow the same rules.
 > deadlock because it waits for this reader to finish. For asynchronous work or
 > I/O, use an owned copy from `Get` or `GetAsync` instead.
 
-**Reading in place by name.** A short synchronous viewer can work directly with the
+### Reading in place by name
+
+A short synchronous viewer can work directly with the
 fields of one written state. Resolve a field once when the same field is read frequently.
 
 ```csharp
@@ -342,7 +353,9 @@ original state. A viewer delays reclamation of memory retired while it is active
 delay a write or a child's application under memory pressure, new reads once all
 protection slots are occupied, and closing. See the [view sample](src/Moltaro.Lattice.Samples/Basics/ViewSample.cs).
 
-**Reading in place through a class.** Reference the optional
+### Reading in place through a class
+
+Reference the optional
 `Moltaro.Lattice.Generators` build-time package, then declare a view for the entity
 class. The compiler generates properties for the view. A nested view declaration
 requires partial containing types.
@@ -367,7 +380,9 @@ property, supplies nullability for a borrowed field, or omits a CLR-only propert
 with `Ignore = true`. Nullable owned, List, Map and Set fields use
 `LatticeOptionalView<TView>`. Check `HasValue` before using `Value`.
 
-**Finding by index.** Each index belongs to one entity type. In the schema above,
+### Finding by index
+
+Each index belongs to one entity type. In the schema above,
 `Setting.BySectionAndName` orders settings by `Section` (field 2), then `Name` (field 3).
 
 Name the index to search. Lattice never falls back to scanning every entity.
@@ -398,7 +413,9 @@ var page = await bySectionAndName.FindAsync(range,
     new LatticeFindOptions { Session = settingsSession, Reverse = true, Limit = 20 });
 ```
 
-**Unique indexes.** Several entities can have the same indexed values unless the index says
+### Unique indexes
+
+Several entities can have the same indexed values unless the index says
 otherwise; an index over several fields compares them together, so the same login may
 belong to one account in each tenant, here with the fields `Email`, `Tenant` and `Login`,
 ids 5, 6 and 7, of an account:
@@ -422,7 +439,9 @@ one succeeds; a write of a value that another write still in progress takes or g
 waits for it. A batch is checked on the state it leaves, so it may exchange two values, or
 delete an entity and give its value to another.
 
-**Writing several entities together.** A single write is atomic for one
+### Writing several entities together
+
+A single write is atomic for one
 entity. Use a batch to add Ada and change the theme together. If the setting
 is missing, skip both changes.
 **We recommend `using var batch = database.CreateWriteBatch();`** so that an
@@ -478,7 +497,9 @@ precede this refusal. Earlier operations stay in the batch. You can retry
 the addition when space is available. `CommitAsync` checks capacity for
 execution separately.
 
-**Editing part of an entity.** Create an update for an existing key, give it commands in
+### Editing part of an entity
+
+Create an update for an existing key, give it commands in
 execution order and commit it once. Both the class set and the set by name take schema
 field names. For example, with the User schema above and an existing user with Id 1:
 
@@ -501,7 +522,9 @@ Assignment counts as a change even when the value compares equal. Removing an ab
 Map key or Set member and adding an existing Set member leave the revision as it was when
 the update has no other changes. A successful no-op still has a position.
 
-**Master and children.** A master and its read replicas can run in one process or in
+### Master and children
+
+A master and its read replicas can run in one process or in
 several. Application code uses both through the same interface: a write through a master
 is executed in place, a write through a child is sent to its master and executed there.
 
@@ -511,6 +534,9 @@ port: its handshake checks that a peer is compatible — the same database, hist
 and format — not who it is, and the engine adds no shared secret and no TLS of its own.
 Whoever reaches the port can load the whole database, and write to it as a child does. Keep
 it on a network, or behind rules, that only the master and its children reach.
+A child also trusts the endpoint at `MasterUri`. Control who can change
+that address and its name resolution. Use a trusted network or provide
+authenticated encryption at the deployment boundary.
 The decision and its reasons are in
 [Q15](docs/decisions/replication-and-hosting.md#q15-configured-master-and-child-connection).
 
@@ -666,7 +692,13 @@ for a local read after the master closes.
 ### Write outcomes
 
 Never retry a write blindly. The engine has no operation ID to recognize a
-resubmission, so a second call can apply the change twice.
+resubmission, so a second call can apply the change twice. Even a delete
+can be dangerous. If the first call found no entity and another caller
+then created one at that key, a second delete could remove it.
+
+Check `CommittedPosition` first when handling a failed write through a
+child. If present, keep that position for your next read. The master has
+already committed the write.
 
 | Outcome | What the application can do |
 | --- | --- |
@@ -700,7 +732,9 @@ the commit even if this wait fails. `SynchronizationTimeout` with a
 connection before it can confirm local application. The message explains
 what ended that wait when the cause is known.
 
-**Reading your own writes.** A child follows its master as it applies each change. Two rules make
+### Reading your own writes
+
+A child follows its master as it applies each change. Two rules make
 that safe to build on:
 
 - A write through a child completes successfully once the child has applied it, so
@@ -745,7 +779,9 @@ await child.WaitForPositionAsync(session);
 var copy = child.Set<User>().Get(forwardedUser.Id);
 ```
 
-**Instance memory.** `LatticeDatabaseOptions.MemoryLimit` covers the capacity the engine
+### Instance memory
+
+`LatticeDatabaseOptions.MemoryLimit` covers the capacity the engine
 owns for storage, preparing and publishing mutations, and active connections. It counts
 whole native segments, including free space and the reserve, and backing kept for readers
 or index growth. A write that cannot fit returns `WriteRejected` with `Limit` set to
@@ -756,7 +792,9 @@ generation and no new slot can be addressed, the limit is `RootSlots`. For a bat
 `OperationIndex` is null. Caller-owned data, managed enumeration workspace and the
 master's retained delivery history are outside `MemoryLimit`.
 
-**Closing a database.** By the time a master or child reports `Closed`, it has stopped
+### Closing a database
+
+By the time a master or child reports `Closed`, it has stopped
 admitting new reads and writes. A fresh uncancelled asynchronous read or write
 with valid arguments reports `ObjectDisposedException` through its task.
 This includes operations through sets obtained earlier, the first step of an
@@ -764,7 +802,9 @@ asynchronous enumeration and commits of prepared updates or batches. Await
 successful completion of `CloseAsync` to know that the instance has released
 its native memory.
 
-**With dependency injection.** The `Moltaro.Lattice.DependencyInjection` package registers
+### With dependency injection
+
+The `Moltaro.Lattice.DependencyInjection` package registers
 the database in the container as a singleton. A background service opens it when the
 application starts, before a web application accepts requests, and closes it when the
 application stops. Services take `ILatticeDatabase` from the container:
@@ -803,14 +843,18 @@ sealed class Report(
     [FromKeyedServices("settings")] ILatticeDatabase settings) { }
 ```
 
-**ASP.NET Core Identity.** *Contract only; the stores are not implemented yet.* The
+### ASP.NET Core Identity
+
+*Contract only; the stores are not implemented yet.* The
 `Moltaro.Lattice.AspNet.Identity` project keeps the users and roles of a standard ASP.NET
 Core Identity application in a Lattice database: `AddLatticeStores()` where the Entity
 Framework stores would be registered. The schema stays with the application.
 `LatticeIdentitySchema` provides a default declaration of the Identity data, which an
 application uses as it is or saves, extends for its own user class and its own entity
-types, and compiles itself; `LatticeIdentitySchema.Validate` tells whether a schema has
-what the stores need.
+types, and compiles itself. If the schema lacks a required field, index
+or entity type or declares one differently, `LatticeIdentitySchema.Validate`
+throws `LatticeException` with `InvalidSchema`. The message lists the
+differences.
 Without a container, or to control the moment yourself, create the database first and
 open it later: `LatticeDatabase.Create(options)`, then `await database.OpenAsync()`.
 
