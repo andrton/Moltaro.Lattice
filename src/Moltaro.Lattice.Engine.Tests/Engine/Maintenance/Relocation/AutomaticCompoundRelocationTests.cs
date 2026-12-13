@@ -380,7 +380,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
         {
             if (layout.EntityType.Name == type)
             {
-                var key = new RootReader(arena, layout, address).GetInteger(layout.EntityType.Key);
+                var key = new RootReader(arena, layout, address).GetInteger(layout.EntityType.PrimaryKey[0]);
                 var slot = Arena.BlockSizeFor((int)arena.Header(address).PayloadLength);
                 found.Add(new LocatedRoot(arena, layout, handle, address, address, key, slot, default));
             }

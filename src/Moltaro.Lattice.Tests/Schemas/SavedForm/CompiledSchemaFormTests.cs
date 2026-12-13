@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 namespace Moltaro.Lattice.Tests.Schemas.SavedForm;
 
 // The binary form of a compiled schema, as far as it is fixed from outside: the four bytes
-// MLSC, the format version 5 and the length of the body, each an Int32 in little-endian order,
+// MLSC, the format version 6 and the length of the body, each an Int32 in little-endian order,
 // then the body, then 32 bytes of digest, SHA-256 over every byte before it. The encoding of
-// the body is the format's own. A form of another format, the earlier format 4 included,
+// the body is the format's own. A form of another format, the earlier formats 4 and 5 included,
 // is not loaded: nothing was released, so such a schema is compiled again.
 public sealed class CompiledSchemaFormTests
 {
@@ -26,7 +26,7 @@ public sealed class CompiledSchemaFormTests
         var saved = Save(ValueSchema.Compile());
 
         Assert.Equal("MLSC"u8.ToArray(), saved[..4]);
-        Assert.Equal(5, BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(4)));
+        Assert.Equal(6, BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(4)));
 
         var bodyLength = BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(8));
         Assert.InRange(bodyLength, 1, int.MaxValue);
@@ -34,6 +34,55 @@ public sealed class CompiledSchemaFormTests
 
         // The digest covers everything before it, from the magic to the last byte of the body.
         Assert.Equal(SHA256.HashData(saved.AsSpan(..^DigestLength)), saved[^DigestLength..]);
+    }
+
+    [Fact]
+    public void A_valid_format_five_schema_with_one_Int64_key_and_an_intact_digest_requires_recompilation()
+    {
+        const string previous = "TUxTQwUAAAAwAAAAAQAAAAEAAAAAAAAAAAEAAAABAAAAAU4AAQAAAAEAAAABAAAAAklkCAAAAAAAAAAAaNlMlA0u8FTz+jkFaZidjPwzGQfDeJ25uIIlRK2Vmgs=";
+        var bytes = Convert.FromBase64String(previous);
+        Assert.Equal(SHA256.HashData(bytes.AsSpan(..^DigestLength)), bytes[^DigestLength..]);
+        using var input = new MemoryStream(bytes);
+        TestData.ExpectError(LatticeErrorEnum.InvalidSchema, () => LatticeSchema.Load(input));
+    }
+
+    [Fact]
+    public void The_open_mark_follows_Flags_and_the_key_count_precedes_ids_in_declaration_order()
+    {
+        var schema = LatticeSchema.Compile("""
+            {
+              "Enums": [ { "Id": 2, "Name": "Code", "Open": true, "Members": [ { "Name": "One", "Value": 1 } ] } ],
+              "EntityTypes": [
+                { "Id": 1, "Name": "Item",
+                  "Fields": [ { "Id": 3, "Name": "Id", "Type": "Int64" }, { "Id": 7, "Name": "Other", "Type": "Guid" } ],
+                  "PrimaryKey": [7,3] }
+              ]
+            }
+            """);
+        var bytes = Save(schema);
+        Assert.Equal(6, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)));
+        using var input = new BinaryReader(new MemoryStream(bytes, HeaderLength, bytes.Length - HeaderLength));
+        Assert.Equal(schema.Version, input.ReadInt32());
+        Assert.Equal((byte)schema.StringEncoding, input.ReadByte());
+        Assert.Equal(0, input.ReadInt32());
+        Assert.Equal(1, input.ReadInt32());
+        Assert.Equal(2, input.ReadInt32());
+        Assert.Equal("Code", input.ReadString());
+        Assert.Equal((byte)LatticeFieldTypeEnum.Int32, input.ReadByte());
+        Assert.Equal(0, input.ReadByte());
+        Assert.Equal(1, input.ReadByte());
+        Assert.Equal(1, input.ReadInt32());
+        Assert.Equal("One", input.ReadString());
+        Assert.Equal(1UL, input.ReadUInt64());
+        Assert.Equal(0UL, input.ReadUInt64());
+        Assert.Equal(schema.EnumTypes[0].Members[0].IsCanonical, input.ReadBoolean());
+        Assert.Equal(1, input.ReadInt32());
+        Assert.Equal(1, input.ReadInt32());
+        Assert.Equal("Item", input.ReadString());
+        Assert.False(input.ReadBoolean());
+        Assert.Equal(2, input.ReadInt32());
+        Assert.Equal(7, input.ReadInt32());
+        Assert.Equal(3, input.ReadInt32());
     }
 
     [Fact]

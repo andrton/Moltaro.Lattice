@@ -16,17 +16,18 @@ internal sealed class PackedMap<TKey, TValue> : PackedCollection
     private readonly int _valueOffset;
     private readonly int _valueWidth;
     private readonly byte _nullMask;
+    private readonly ReadOnlyMemory<StoredField> _keyParts;
+    private readonly ReadOnlyMemory<StoredField> _valueParts;
 
     public PackedMap(StructureLayout entry, MapForm form)
         : base(entry.Size)
     {
         _form = form;
-        ref readonly var key = ref entry.Place(0);
         ref readonly var value = ref entry.Place(1);
-        _keyOffset = key.Offset;
-        _keyWidth = key.Width;
-        _valueOffset = value.Offset;
-        _valueWidth = value.Width;
+        (_keyOffset, _keyWidth) = entry.PackedSlice(0);
+        (_valueOffset, _valueWidth) = entry.PackedSlice(1);
+        _keyParts = entry.PackedParts(0);
+        _valueParts = entry.PackedParts(1);
         _nullMask = value.IsNullable ? (byte)(1 << value.NullBit) : (byte)0;
     }
 
@@ -56,8 +57,8 @@ internal sealed class PackedMap<TKey, TValue> : PackedCollection
             entries.MoveNext();
             var (key, value) = entries.Current;
             var record = records.Slice(offset, Stride);
-            StoredScalars.WriteValue(record.Slice(_keyOffset, _keyWidth), key);
-            StoredScalars.WriteValue(record.Slice(_valueOffset, _valueWidth), value);
+            StoredReference.WritePacked(record.Slice(_keyOffset, _keyWidth), key, _keyParts);
+            StoredReference.WritePacked(record.Slice(_valueOffset, _valueWidth), value, _valueParts);
         }
     }
 
@@ -69,12 +70,12 @@ internal sealed class PackedMap<TKey, TValue> : PackedCollection
             var (key, value) = entries.Current;
             var record = records.Slice(offset, Stride);
             var valueBytes = record.Slice(_valueOffset, _valueWidth);
-            StoredScalars.WriteValue(record.Slice(_keyOffset, _keyWidth), key);
+            StoredReference.WritePacked(record.Slice(_keyOffset, _keyWidth), key, _keyParts);
 
             if (value is { } present)
             {
                 record[0] = 0;
-                StoredScalars.WriteValue(valueBytes, present);
+                StoredReference.WritePacked(valueBytes, present, _valueParts);
             }
             else
             {
@@ -98,8 +99,8 @@ internal sealed class PackedMap<TKey, TValue> : PackedCollection
         for (var offset = 0; offset < records.Length; offset += Stride)
         {
             var record = records.Slice(offset, Stride);
-            var key = StoredScalars.ReadValue<TKey>(record.Slice(_keyOffset, _keyWidth));
-            var value = StoredScalars.ReadValue<TValue>(record.Slice(_valueOffset, _valueWidth));
+            var key = StoredReference.ReadPacked<TKey>(record.Slice(_keyOffset, _keyWidth), _keyParts);
+            var value = StoredReference.ReadPacked<TValue>(record.Slice(_valueOffset, _valueWidth), _valueParts);
             result.TryAdd(key, value);
         }
     }
@@ -109,9 +110,9 @@ internal sealed class PackedMap<TKey, TValue> : PackedCollection
         for (var offset = 0; offset < records.Length; offset += Stride)
         {
             var record = records.Slice(offset, Stride);
-            var key = StoredScalars.ReadValue<TKey>(record.Slice(_keyOffset, _keyWidth));
+            var key = StoredReference.ReadPacked<TKey>(record.Slice(_keyOffset, _keyWidth), _keyParts);
             TValue? value = (record[0] & _nullMask) == 0
-                ? StoredScalars.ReadValue<TValue>(record.Slice(_valueOffset, _valueWidth))
+                ? StoredReference.ReadPacked<TValue>(record.Slice(_valueOffset, _valueWidth), _valueParts)
                 : null;
             result.TryAdd(key, value);
         }

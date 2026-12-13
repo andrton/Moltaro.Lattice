@@ -17,9 +17,12 @@ internal sealed class PackedNullableScalars<TValue> : PackedElements
     // Where the value begins in the record, after the bitmap.
     private readonly int _valueOffset;
 
-    public PackedNullableScalars(int stride, int nullByte, byte nullMask, int valueOffset)
+    private readonly ReadOnlyMemory<StoredField> _parts;
+
+    public PackedNullableScalars(int stride, int nullByte, byte nullMask, int valueOffset, ReadOnlyMemory<StoredField> parts)
         : base(stride)
     {
+        _parts = parts;
         _nullByte = nullByte;
         _nullMask = nullMask;
         _valueOffset = valueOffset;
@@ -38,7 +41,7 @@ internal sealed class PackedNullableScalars<TValue> : PackedElements
             if (elements[index] is { } value)
             {
                 record[.._valueOffset].Clear();
-                StoredScalars.WriteValue(record[_valueOffset..], value);
+                StoredReference.WritePacked(record[_valueOffset..], value, _parts);
             }
             else
             {
@@ -58,7 +61,7 @@ internal sealed class PackedNullableScalars<TValue> : PackedElements
         {
             var record = records.Slice(offset, Stride);
 
-            elements.Add((record[_nullByte] & _nullMask) != 0 ? null : StoredScalars.ReadValue<TValue>(record[_valueOffset..]));
+            elements.Add((record[_nullByte] & _nullMask) != 0 ? null : StoredReference.ReadPacked<TValue>(record[_valueOffset..], _parts));
         }
     }
 }

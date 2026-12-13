@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Schema;
@@ -23,12 +22,24 @@ internal static class UpdateOperands
             return length;
         }
 
+        if (value is PrimaryKey keyValue)
+        {
+            var parts = layout.ReferenceParts(position);
+            for (var index = 0; index < parts.Length; index++)
+            {
+                var size = keyValue.Part(index).Text is { } partText ? TextLength(partText) : parts[index].Width;
+                length = checked(length + size);
+            }
+
+            return length;
+        }
+
         if (declaration.Type == LatticeFieldTypeEnum.Owned)
         {
             var owned = (LatticeOwnedValue)value;
             foreach (var field in declaration.OwnedType!.FieldsByOrdinal)
             {
-                length += Length(layout, layout.ChildOf(position, field), owned.Values[field.Ordinal]);
+                length = checked(length + Length(layout, layout.ChildOf(position, field), owned.Values[field.Ordinal]));
             }
 
             return length;
@@ -40,7 +51,7 @@ internal static class UpdateOperands
             length += sizeof(uint);
             foreach (var (key, item) in map.Entries(value))
             {
-                length += Length(entry, 0, key) + Length(entry, 1, item);
+                length = checked(length + Length(entry, 0, key) + Length(entry, 1, item));
             }
 
             return length;
@@ -52,7 +63,7 @@ internal static class UpdateOperands
             length += sizeof(uint);
             foreach (var item in sequence.Elements(value))
             {
-                length += Length(entry, 0, item);
+                length = checked(length + Length(entry, 0, item));
             }
 
             return length;
@@ -60,11 +71,13 @@ internal static class UpdateOperands
 
         return length + (value switch
         {
-            string text => (long)sizeof(uint) + Encoding.UTF8.GetByteCount(text),
+            string text => TextLength(text),
             byte[] bytes => sizeof(uint) + (long)bytes.Length,
             _ => layout.Place(position).Width,
         });
     }
+
+    private static long TextLength(string text) => (long)sizeof(uint) + Encoding.UTF8.GetByteCount(text);
 
     public static void Write(IBufferWriter<byte> output, StructureLayout layout, int position, object? value)
     {
@@ -107,16 +120,28 @@ internal static class UpdateOperands
                 Write(output, entry, 0, item);
             }
         }
+        else if (value is PrimaryKey keyValue)
+        {
+            var parts = layout.ReferenceParts(position);
+            for (var index = 0; index < parts.Length; index++)
+            {
+                ref readonly var field = ref parts[index];
+                var part = keyValue.Part(index);
+                if (part.Text is { } partText)
+                {
+                    WriteText(output, partText);
+                    continue;
+                }
+
+                var bytesOfPart = output.GetSpan(field.Width)[..field.Width];
+                StoredScalars.WriteKeyPart(bytesOfPart, field.Type, part);
+                NativeOrder(bytesOfPart, field.Field.Declaration.Type);
+                output.Advance(field.Width);
+            }
+        }
         else if (value is string text)
         {
-            WriteUInt32(output, (uint)Encoding.UTF8.GetByteCount(text));
-            var left = text.AsSpan();
-            while (!left.IsEmpty)
-            {
-                Utf8.FromUtf16(left, output.GetSpan(4), out var read, out var written);
-                output.Advance(written);
-                left = left[read..];
-            }
+            WriteText(output, text);
         }
         else if (value is byte[] bytes)
         {
@@ -131,6 +156,12 @@ internal static class UpdateOperands
             NativeOrder(bytesOfScalar, declaration.ScalarType);
             output.Advance(width);
         }
+    }
+
+    private static void WriteText(IBufferWriter<byte> output, string text)
+    {
+        WriteUInt32(output, (uint)Encoding.UTF8.GetByteCount(text));
+        Protocol.WriteUtf8(output, text);
     }
 
     public static object? Read(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout layout, int position)
@@ -167,22 +198,30 @@ internal static class UpdateOperands
 
         ref readonly var field = ref layout.Place(position);
         object value;
-        if (declaration.ScalarType == LatticeFieldTypeEnum.String)
+        if (declaration.ScalarType == LatticeFieldTypeEnum.Reference)
         {
-            // A UTF-8 representation of a stored UTF-16 value can take
-            // three bytes per code unit. Check the schema's own bound below.
-            var bound = type.StringEncoding == LatticeStringEncodingEnum.Utf16
-                ? (uint)(ValueBlocks.MostValueBytes / 2 * 3)
-                : ValueBlocks.MostValueBytes;
-            var bytes = ReadBytes(ref input, bound);
-            try
+            var fields = layout.ReferenceParts(position);
+            var parts = new LatticeKeyPart[fields.Length];
+            Span<byte> scalar = stackalloc byte[16];
+            for (var index = 0; index < fields.Length; index++)
             {
-                value = Protocol.StrictUtf8.GetString(bytes);
+                ref readonly var part = ref fields[index];
+                if (part.Type == StoredTypeEnum.String)
+                {
+                    parts[index] = ReadText(ref input, type.StringEncoding);
+                    continue;
+                }
+
+                var bytes = scalar[..part.Width];
+                ReadFixed(ref input, bytes, part.Field.Declaration.Type);
+                parts[index] = StoredScalars.ReadKeyPart(bytes, part);
             }
-            catch (DecoderFallbackException)
-            {
-                throw Protocol.Invalid("An update operand holds malformed UTF-8.");
-            }
+
+            value = PrimaryKey.FromOwned(parts);
+        }
+        else if (declaration.ScalarType == LatticeFieldTypeEnum.String)
+        {
+            value = ReadText(ref input, type.StringEncoding);
         }
         else if (declaration.Type == LatticeFieldTypeEnum.Binary)
         {
@@ -192,13 +231,7 @@ internal static class UpdateOperands
         {
             Span<byte> scalar = stackalloc byte[16];
             var bytes = scalar[..field.Width];
-            if (!input.TryCopyTo(bytes) || (declaration.ScalarType == LatticeFieldTypeEnum.Boolean && bytes[0] > 1))
-            {
-                throw Protocol.Invalid("An update operand has invalid fixed-width bytes.");
-            }
-
-            input.Advance(bytes.Length);
-            NativeOrder(bytes, declaration.ScalarType);
+            ReadFixed(ref input, bytes, declaration.ScalarType);
             try
             {
                 value = StoredScalars.ReadBoxed(bytes, declaration.ScalarType);
@@ -211,6 +244,35 @@ internal static class UpdateOperands
 
         RecordValues.CheckCopiedLeaf(declaration, value, type, field.Field);
         return value;
+    }
+
+    private static void ReadFixed(ref SequenceReader<byte> input, scoped Span<byte> bytes, LatticeFieldTypeEnum type)
+    {
+        if (!input.TryCopyTo(bytes) || (type == LatticeFieldTypeEnum.Boolean && bytes[0] > 1))
+        {
+            throw Protocol.Invalid("An update operand has invalid fixed-width bytes.");
+        }
+
+        input.Advance(bytes.Length);
+        NativeOrder(bytes, type);
+    }
+
+    private static string ReadText(ref SequenceReader<byte> input, LatticeStringEncodingEnum encoding)
+    {
+        // A UTF-8 representation of a stored UTF-16 value can take
+        // three bytes per code unit. The schema bound is checked after decoding.
+        var bound = encoding == LatticeStringEncodingEnum.Utf16
+            ? (uint)(ValueBlocks.MostValueBytes / 2 * 3)
+            : ValueBlocks.MostValueBytes;
+        var bytes = ReadBytes(ref input, bound);
+        try
+        {
+            return Protocol.StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw Protocol.Invalid("An update operand holds malformed UTF-8.");
+        }
     }
 
     private static object ReadCollection(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout entry, LatticeValueDeclaration declaration)
@@ -268,6 +330,17 @@ internal static class UpdateOperands
             }
 
             return length;
+        }
+
+        if (declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+        {
+            var minimum = 0;
+            foreach (ref readonly var part in layout.ReferenceParts(position))
+            {
+                minimum += part.Type == StoredTypeEnum.String ? sizeof(uint) : part.Width;
+            }
+
+            return minimum;
         }
 
         return declaration.Type is LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Binary ||

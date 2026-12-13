@@ -20,6 +20,76 @@ internal static class FieldValues
     public static object Normalize(LatticeField field, object value, string parameterName) =>
         value.GetType() == field.Declaration.ValueType ? value : Converted(field, value, parameterName);
 
+    // A non-null composite reference for a record or class. A caller setting
+    // a record gets a shape error immediately, while malformed text is a write
+    // error. Keep the existing immutable value if every width already matches.
+    public static object? NormalizeReference(LatticeValueDeclaration declaration, object value, bool writing)
+    {
+        if (value is not PrimaryKey key || !TryBind(declaration.Target!, key, writing, normalize: true, out var converted))
+        {
+            return null;
+        }
+
+        return converted is null ? value : PrimaryKey.FromOwned(converted);
+    }
+
+    // A read borrows the caller's key, including any integers of another width. Only a value
+    // retained in its declared types needs a copy when a width changes.
+    private static bool TryBind(ReferenceTarget target, in PrimaryKey key, bool checkText, bool normalize, out LatticeKeyPart[]? converted)
+    {
+        converted = null;
+        var fields = target.PrimaryKey;
+        if (key.Count != fields.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var part = key.Part(index);
+            var field = fields[index].Declaration;
+            if (!part.TryFit(field.Type, out var bound))
+            {
+                return false;
+            }
+
+            if (checkText && bound.Text is { } text && !WellFormedText.IsWellFormed(text))
+            {
+                return false;
+            }
+
+            if (normalize && converted is null && !part.SameValue(bound))
+            {
+                converted = new LatticeKeyPart[fields.Count];
+                for (var previous = 0; previous < index; previous++)
+                {
+                    converted[previous] = key.Part(previous);
+                }
+            }
+
+            if (converted is not null)
+            {
+                converted[index] = bound;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool ValidLookup(ReferenceTarget target, in PrimaryKey key) =>
+        TryBind(target, key, checkText: true, normalize: false, out _);
+
+    public static void ValidateLookup(LatticeEntityType entityType, in PrimaryKey key)
+    {
+        if (!ValidLookup(entityType.Target, key))
+        {
+            throw InvalidKey(entityType);
+        }
+    }
+
+    public static ArgumentException InvalidKey(LatticeEntityType entityType) =>
+        new($"The key must match all {entityType.PrimaryKey.Count} fields of '{entityType.Name}' in primary key order.", "key");
+
     // A value of another type than that of the field, converted as a part of a search key is, or refused.
     private static object Converted(LatticeField field, object value, string parameterName) =>
         IndexValue.Of(value).TryConvertTo(field.Declaration.ScalarType, out var converted)
@@ -34,10 +104,38 @@ internal static class FieldValues
     public static ArgumentException CannotBeUsed(LatticeValueDeclaration declaration, string fieldName, object value, string parameterName) =>
         new($"Field '{fieldName}' is {declaration.Type}; the {value.GetType().Name} value '{value}' cannot be used for it.", parameterName);
 
+    // The full save already owns these values in their declared types.
+    public static object KeyOfValues(LatticeEntityType entityType, object?[] values)
+    {
+        var fields = entityType.PrimaryKey;
+        if (fields.Count == 1)
+        {
+            return values[fields[0].Ordinal]!;
+        }
+
+        var parts = new LatticeKeyPart[fields.Count];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            parts[index] = LatticeKeyPart.From(values[fields[index].Ordinal]!);
+        }
+
+        return PrimaryKey.FromOwned(parts);
+    }
+
     public static object NormalizeKey(LatticeEntityType entityType, object key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return NormalizeArgument(entityType.Key, key, nameof(key));
+        if (entityType.PrimaryKey.Count == 1)
+        {
+            return NormalizeArgument(entityType.PrimaryKey[0], key, nameof(key));
+        }
+
+        if (key is not PrimaryKey composite || !TryBind(entityType.Target, composite, checkText: true, normalize: true, out var converted))
+        {
+            throw InvalidKey(entityType);
+        }
+
+        return converted is null ? key : PrimaryKey.FromOwned(converted);
     }
 
     // A value given as an argument to look an entity up with by its primary key. Normalized as

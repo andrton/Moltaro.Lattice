@@ -271,6 +271,23 @@ a test has an unlimited one.
   `BatchInputCharge.PerMemberBytes` (1,280 bytes) for each member; and the lengths of what
   the unit holds of its input — the encoded root of a member of a batch, the encoded
   commands of a partial update and, on a child, the encoded request of a write it forwards.
+  On a 64-bit runtime, add the retained composite key's 144-byte box and,
+  above four parts, an array of 24 bytes plus 32 per part. Count
+  independently retained text by its UTF-16 size with header and
+  alignment, once for each part. This is a conservative estimate
+  even when two parts share the same string.
+
+  An ordinary local insert already holds the supplied strings among
+  its input values. Count only the box and any owned array there.
+  For a replacement or upsert also count each String part compared
+  without case. The write may have to keep the supplied spelling for
+  a unique refusal while placing the stored one in the root. This
+  estimate can refuse a write for memory even if the spelling turns
+  out to be identical. An ordinary local delete
+  borrows the immutable input, including a wide array. The fixed box
+  fits within the existing member estimate. This keeps the reserve
+  for one delete usable when the budget is full.
+
   Both constants are measured on the reference fixture and
   stated beside them: the base is the most a unit of one member costs beyond its member
   across both nodes, a batch of one member a child forwards, at most 2,964 bytes measured
@@ -288,7 +305,12 @@ a test has an unlimited one.
     nothing of their own: its encoded length is charged here. A batch committed on a child
     also reserves the encoded length of its request once it is encoded and before it is
     sent, since the request copies the roots of its members once more. This
-    charge follows the encoded body as for a single write;
+    charge follows the encoded body as for a single write. If any
+    member can claim a unique value, the child also reserves one
+    array of attempted keys, 24 bytes plus 8 per operation. It
+    reuses the normalized keys charged to the builder. For scalar
+    String keys that remain until reply, add their text here, since
+    the builder has no separate charge for them.
   - an ordinary write, at its first preparation inside the coordinator, until it ends;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
@@ -296,7 +318,9 @@ a test has an unlimited one.
     checked, until the write ends;
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
-    the estimate returns when the reply or failure is reported. The encoded
+    a write able to claim a unique value also keeps one attempted
+    key. The estimate includes its scalar box, text, or composite
+    key and returns when the reply or failure is reported. The encoded
     body stays charged until both the outcome and the send have settled.
     An early refusal can reach the caller while the sender still owns that
     body. A request the budget cannot hold is refused with `WriteRejected`

@@ -43,7 +43,7 @@ public sealed class ResidentRecordLayoutTests
         var seen = new HashSet<long>();
         master.ForEachLiveRoot((arena, stored, _, root) =>
         {
-            var key = new RootReader(arena, stored, root).GetInteger(stored.EntityType.Key);
+            var key = new RootReader(arena, stored, root).GetInteger(stored.EntityType.PrimaryKey[0]);
             Assert.True(seen.Add(key));
 
             var count = (int)key;

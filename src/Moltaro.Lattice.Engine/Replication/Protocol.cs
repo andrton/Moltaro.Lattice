@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Text;
+using System.Text.Unicode;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -63,19 +65,32 @@ internal static class Protocol
     // The format of what the bodies of a load and of the stream hold: the envelope of a root, the
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies
-    // (Replication.Forwarding). Another value is another format. 7 adds partial update commands,
+    // (Replication.Forwarding). Another value is another format. 8 carries ordered composite keys
+    // and references and the schema with open enums. 7 adds partial update commands,
     // sparse committed effects and correlated command outcomes. 6 carries Map and Set entries in the
     // root body and rebuilds their lookups on receipt. 5 adds to 4 the number of the member of a
     // write batch in the envelope of a root and the write batch a child forwards; 4 adds to 3 the identity of the unique index a refusal of a
     // forwarded write names; 3 adds to 2 the writes a child forwards on the connection, with their replies;
     // 2 is the format whose LoadEnd carries S and R and whose stream follows the load.
-    public const int WireFormat = 7;
+    public const int WireFormat = 8;
 
     // The bit of LayoutFormat that a node whose numbers are big-endian sets.
     public const int BigEndianLayout = 0x0001_0000;
 
     // Decodes received UTF-8 and refuses what is not well-formed, rather than replacing it.
     public static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    // A supplementary character needs four bytes. Requesting at least that much
+    // room lets every iteration finish at a character boundary and make progress.
+    public static void WriteUtf8(IBufferWriter<byte> output, ReadOnlySpan<char> text)
+    {
+        while (!text.IsEmpty)
+        {
+            Utf8.FromUtf16(text, output.GetSpan(4), out var read, out var written);
+            output.Advance(written);
+            text = text[read..];
+        }
+    }
 
     // The format of the bytes of a root as the sender stores them: the layout version
     // (Storage.Roots.RootLayout.Version) in the low 16 bits, and BigEndianLayout when the machine stores

@@ -49,9 +49,20 @@ entry. A List or Set entry has one member. A Map entry has a key and a value. A 
 packs a null bitmap, the fixed-width fields and a consecutive run
 of 16-byte descriptors, without padding. Owned values are flattened into the structure
 that contains them. Each group follows the order of the paths of the field identities.
-A Reference occupies the form of its target's key. A collection occupies one descriptor.
+A scalar Reference has the form of its target's key.
+A collection occupies one descriptor.
 The layout compiles a table of those places and each collection's entry layout. It is
 immutable and shared by all threads that read or write roots of that type.
+
+A composite reference has one addressable field. Its parts have
+storage positions in key order within each group. They cannot be named
+as paths through the reference. Every part shares the field's one
+presence bit if it has one. Each number and Guid occupies its declared
+width. Each String uses a 16-byte descriptor and the plain storage
+policy even when the target uses Dictionary storage. If the reference
+is indexed, each text part longer than 64 encoded bytes uses shared
+storage. The index copies shorter text and text of exactly 64 bytes.
+An entity's own key needs no extra stored fields.
 
 The bitmap uses the low bit of its first byte for the first nullable position. A set bit
 means null. A nullable owned value has its own presence bit and every field underneath
@@ -174,8 +185,9 @@ entries a List would use. Export substitutes the entries descriptor for the loca
 Lookup descriptor in the containing payload. Both stored export and write forwarding
 use an out-of-line descriptor for short packed entries of a hashed collection. The
 receiver rejects an inline descriptor for a hashed collection. Existing List bodies
-retain their byte layout. Wire format 7 adds sparse committed effects and preserves
-the whole-root layout version 2. Peers with older wire formats are refused at the
+retain their byte layout. Wire format 8 carries ordered key parts and keeps
+sparse committed effects and whole-root layout version 2.
+Peers with older wire formats are refused at the
 handshake. [Replication transport](milestone-1-engine-contract.md#replication-transport-and-initial-loading)
 
 The export writes the block payload when the walk enters it. The same walk visits a
@@ -622,6 +634,15 @@ same in every root of its lifetime, so it is skipped only once it has been retur
 returned entity is one written state, by the stamp of its entry. An insert, a replace, a
 delete or a growth never ends the pass, and a replace changes no entry of the index at all.
 
+The set of returned keys owns a composite key in primary-key order.
+It remembers fixed fields and the length and UTF-16 code units of
+each text. The hash identifies candidates. Compare every part to
+resolve a collision, including the field's own text rule. A single
+key can span arrays. Count the total in 64 bits, split only between
+parts and include the directory in the read budget. A new stage
+can overwrite an uncommitted key. No slot in this set retains a pointer
+to an arena block.
+
 ### The comparison of a key
 
 The equality, the hash and the order of values follow the rules the schema declares, in one
@@ -629,11 +650,12 @@ service across the indexes and direct lookups (`Storage/Values/ValueComparer.cs`
 primary index uses its equality and its hash, the secondary indexes its order, and nothing
 else in the engine compares a key with stored text.
 
-What equality is, for each type of a primary key:
+A composite identity hashes the parts in declaration order. On a
+collision check each stored field under read protection. Each part
+uses the same rules as a primary key of one field.
 
-- An integer and a Guid are held in the index as their value, and the equality and the hash
-  of that .NET value are the key's: two integers of the key type are one key when they are
-  the same number, two Guids when their 16 bytes are the same.
+- Integers compare by value within the declared range. Two Guids
+  are equal when their 16 bytes are the same.
 - A String follows the comparison its field declares, with the same result in a UTF-8 and in
   a UTF-16 database: Ordinal, the equality of the UTF-16 code units, or OrdinalIgnoreCase,
   by the case table of Lattice's own ([strings](../decisions/strings.md), Q04). The rule of

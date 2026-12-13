@@ -150,17 +150,17 @@ public sealed class IndexSeedTests
 
         foreach (var key in keys)
         {
-            Assert.Equal(key, records.Get(key)?[records.EntityType.Key.Name]);
+            Assert.Equal(key, records.Get(key)?[records.EntityType.PrimaryKey[0].Name]);
 
             if (key is string text && CaseRule.ToUpper(text) is var upper && upper != text)
             {
-                Assert.Equal(ignoresCase ? key : null, records.Get(upper)?[records.EntityType.Key.Name]);
+                Assert.Equal(ignoresCase ? key : null, records.Get(upper)?[records.EntityType.PrimaryKey[0].Name]);
             }
         }
 
         Assert.Null(records.Get(absent));
 
-        var enumerated = records.Enumerate().Select(record => record[records.EntityType.Key.Name]).ToList();
+        var enumerated = records.Enumerate().Select(record => record[records.EntityType.PrimaryKey[0].Name]).ToList();
 
         Assert.Equal(keys.Length, enumerated.Count);
         Assert.True(enumerated.ToHashSet().SetEquals(keys), $"An enumeration of {records.EntityType.Name} did not return every key once.");
@@ -174,7 +174,7 @@ public sealed class IndexSeedTests
         {
             var found = records.Get(keys[index]);
 
-            Assert.Equal(index % 5 == 0 ? null : keys[index], found?[records.EntityType.Key.Name]);
+            Assert.Equal(index % 5 == 0 ? null : keys[index], found?[records.EntityType.PrimaryKey[0].Name]);
         }
 
         Assert.Null(records.Get(absent));
@@ -207,7 +207,7 @@ public sealed class IndexSeedTests
     private static async Task<HashSet<object>> KeysOfAsync(EngineDatabase database, string entityType, bool withSession)
     {
         var records = database.Set(entityType);
-        var key = records.EntityType.Key.Name;
+        var key = records.EntityType.PrimaryKey[0].Name;
         var returned = withSession
             ? await records.EnumerateAsync(new LatticeSession()).Select(record => record[key]!).ToListAsync()
             : records.Enumerate().Select(record => record[key]!).ToList();

@@ -69,9 +69,12 @@ namespace Moltaro.Lattice.Access;
 /// writing an entity with another key addresses another entity.
 /// </para>
 /// <para>
-/// A primary key argument has the key type declared in the schema; an integer of another
-/// width is accepted when it fits. Any other key type is an <see cref="ArgumentException"/>,
-/// and so is a String key that is not well-formed text, with a surrogate without its pair.
+/// Supply a scalar for one key field or a <see cref="PrimaryKey"/> for several fields in
+/// schema order. Both may also be supplied as an <see cref="object"/>. Each integer must
+/// fit its field. A default composite key, wrong count or type, an out-of-range integer or
+/// malformed text gives <see cref="ArgumentException"/> at the call, even on an asynchronous
+/// lookup. Nothing is parsed. Saving an equal key preserves the stored spelling of every
+/// key field. A different key addresses a different entity.
 /// </para>
 /// <para>
 /// Cancellation takes effect only while an operation is waiting or has not started
@@ -108,8 +111,7 @@ namespace Moltaro.Lattice.Access;
 /// <see cref="LatticeFieldTypeEnum.Map"/> and <see cref="LatticeFieldTypeEnum.Set"/> state.
 /// When members of a Set are equal under its declaration, the first in the order the input
 /// collection gives them is kept, whatever comparer the input had. An integer
-/// that the enum type of its field does not declare — for a Flags type, a bit that no member
-/// declares — is refused in the same way. Which arrays
+/// that a closed enum does not allow is refused in the same way. Which arrays
 /// the runtime would read as other values, and that an array of a class derived from the
 /// declared element type is valid, is stated at <see cref="LatticeRecord.this[string]"/>,
 /// which refuses such arrays in the same way. Validation precedes the conditions of the

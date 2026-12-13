@@ -2,8 +2,8 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -33,10 +33,6 @@ namespace Moltaro.Lattice.Engine.Entities;
 // HashOf, KeysEqual and StoredWords.
 internal readonly struct PrimaryKeys
 {
-    // The most bytes of UTF-8 one character takes: a supplementary character, written from a pair of
-    // surrogates.
-    private const int MostBytesOfACharacter = 4;
-
     private readonly LatticeEntityType _entityType;
 
     // Whether an integer key is of an unsigned type, which the root stores as such.
@@ -52,17 +48,16 @@ internal readonly struct PrimaryKeys
     public PrimaryKeys(LatticeEntityType entityType, LatticeStringEncodingEnum stringEncoding, ulong seed)
     {
         _entityType = entityType;
-        KeyKind = KeyKindOf(entityType.Key);
-        _unsignedKey = entityType.Key.Declaration.Type
-            is LatticeFieldTypeEnum.UInt8 or LatticeFieldTypeEnum.UInt16 or LatticeFieldTypeEnum.UInt32 or LatticeFieldTypeEnum.UInt64;
+        KeyKind = entityType.PrimaryKey.Count == 1 ? KeyKindOf(entityType.PrimaryKey[0]) : KeyKindEnum.Composite;
+        _unsignedKey = IsUnsigned(entityType.PrimaryKey[0]);
         _stringEncoding = stringEncoding;
         _seed = seed;
     }
 
     public KeyKindEnum KeyKind { get; }
 
-    // The key field of the entity type.
-    public LatticeField Field => _entityType.Key;
+    // The key field for a scalar lookup.
+    public LatticeField Field => _entityType.PrimaryKey[0];
 
     // A fixed-width key read from the canonical bytes of a checked root, for child application
     // or for checking the root of a forwarded write against the request key.
@@ -75,7 +70,7 @@ internal readonly struct PrimaryKeys
 
         Debug.Assert(KeyKind == KeyKindEnum.Integer);
         var integer = _unsignedKey ? unchecked((long)StoredScalars.ReadUnsigned(bytes)) : StoredScalars.ReadInteger(bytes);
-        return EntityKey.OfInteger(_entityType.Key.Declaration.Type, integer);
+        return EntityKey.OfInteger(_entityType.PrimaryKey[0].Declaration.Type, integer);
     }
 
     // A key of the String key type from its text, hashed under the seed of this instance: for the loader
@@ -83,113 +78,169 @@ internal readonly struct PrimaryKeys
     // (Child.Loading.ReceivedChanges).
     public EntityKey KeyOfText(string text) => EntityKey.OfText(text, TextHash(text));
 
-    // The bytes a key of this entity type takes in a Delete of the replication stream
-    // (Replication.Transactions.TransactionFormat), in the form WriteKey writes and ReadKey reads: an
-    // integer key as the 64 bits of EntityKey.Integer, a Guid key as its 16 bytes in the order of
-    // Guid.TryWriteBytes, a String key as the length of its UTF-8 (UInt32) and that UTF-8; numbers
-    // little-endian. The text of a key is well-formed, as the core checked it, so it has its UTF-8.
-    public int KeyLength(in EntityKey key) => KeyKind switch
+    // A lookup key on the wire is the ordered sequence of its declared parts. Each
+    // uses the scalar form: eight little-endian bytes of integer bits, a Guid in
+    // TryWriteBytes order, or a UInt32 length and that many UTF-8 bytes.
+    public long KeyLength(in EntityKey key)
     {
-        KeyKindEnum.Integer => sizeof(long),
-        KeyKindEnum.Guid => 16,
-        _ => sizeof(uint) + Encoding.UTF8.GetByteCount(key.Text!),
+        if (KeyKind != KeyKindEnum.Composite)
+        {
+            return PartLength(Field.Declaration.Type, key.Text);
+        }
+
+        ref readonly var value = ref key.Composite;
+        var fields = _entityType.PrimaryKey;
+        var length = 0L;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            length = checked(length + PartLength(fields[index].Declaration.Type, value.Part(index).Text));
+        }
+
+        return length;
+    }
+
+    private static long PartLength(LatticeFieldTypeEnum type, string? text) => type switch
+    {
+        LatticeFieldTypeEnum.String => (long)sizeof(uint) + Encoding.UTF8.GetByteCount(text!),
+        LatticeFieldTypeEnum.Guid => 16,
+        _ => sizeof(long),
     };
 
-    // Writes the key into the output, KeyLength bytes. A lookup can use another
-    // spelling than the stored key, with a different encoded size. String keys
-    // are streamed into spans, each with room for one whole character.
+    // The lookup spelling may have a different encoded size than the stored one.
+    // KeyLength and WriteKey both use the supplied text, even for sparse effects.
     public void WriteKey(in EntityKey key, IBufferWriter<byte> output)
     {
         switch (KeyKind)
         {
             case KeyKindEnum.Integer:
-                BinaryPrimitives.WriteInt64LittleEndian(output.GetSpan(sizeof(long)), key.Integer);
-                output.Advance(sizeof(long));
-                break;
-
+                WriteInteger(output, key.Integer);
+                return;
             case KeyKindEnum.Guid:
-                key.Guid.TryWriteBytes(output.GetSpan(16));
-                output.Advance(16);
-                break;
+                WriteGuid(output, key.Guid);
+                return;
+            case KeyKindEnum.Text:
+                WriteText(output, key.Text!);
+                return;
+        }
 
-            default:
-                var text = key.Text!.AsSpan();
-
-                BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), (uint)Encoding.UTF8.GetByteCount(text));
-                output.Advance(sizeof(uint));
-
-                while (!text.IsEmpty)
-                {
-                    Utf8.FromUtf16(text, output.GetSpan(MostBytesOfACharacter), out var read, out var written);
-                    output.Advance(written);
-                    text = text[read..];
-                }
-
-                break;
+        ref readonly var value = ref key.Composite;
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var part = value.Part(index);
+            switch (fields[index].Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    WriteText(output, part.Text!);
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    WriteGuid(output, part.Get<Guid>());
+                    break;
+                default:
+                    WriteInteger(output, unchecked((long)part.Integer));
+                    break;
+            }
         }
     }
 
-    // Reads a key that WriteKey wrote from the input, hashed under the seed of this instance, with the
-    // input advanced past it. ValidationFailed for bytes that are not a key of this entity type: too few
-    // of them, an integer outside the key type, text that is not well-formed UTF-8.
-    // This reads a lookup argument. The value bound of a stored String applies
-    // where a root's contents are checked.
+    private static void WriteInteger(IBufferWriter<byte> output, long bits)
+    {
+        BinaryPrimitives.WriteInt64LittleEndian(output.GetSpan(sizeof(long)), bits);
+        output.Advance(sizeof(long));
+    }
+
+    private static void WriteGuid(IBufferWriter<byte> output, Guid guid)
+    {
+        guid.TryWriteBytes(output.GetSpan(16));
+        output.Advance(16);
+    }
+
+    private static void WriteText(IBufferWriter<byte> output, string text)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), (uint)Encoding.UTF8.GetByteCount(text));
+        output.Advance(sizeof(uint));
+        Protocol.WriteUtf8(output, text);
+    }
+
+    // Only the schema determines where the key ends. The stored text bound applies
+    // when the root is checked, not to an equivalent lookup spelling.
     public EntityKey ReadKey(ref SequenceReader<byte> input)
     {
         switch (KeyKind)
         {
             case KeyKindEnum.Integer:
-                if (!input.TryReadLittleEndian(out long integer))
-                {
-                    throw InvalidKey($"{input.Remaining} bytes are fewer than an integer key takes.");
-                }
-
-                var type = _entityType.Key.Declaration.Type;
-
-                // The value the 64 bits stand for: those of a UInt64 key read as unsigned, as EntityKey
-                // holds them (EntityKey.Integer).
-                Int128 value = type == LatticeFieldTypeEnum.UInt64 ? unchecked((ulong)integer) : integer;
-
-                if (!IntegerRange.Of(type).Contains(value))
-                {
-                    throw InvalidKey($"the integer {integer} is not a value of the key type {type}.");
-                }
-
-                return EntityKey.OfInteger(type, integer);
-
+                var type = Field.Declaration.Type;
+                return EntityKey.OfInteger(type, unchecked((long)ReadInteger(type, ref input)));
             case KeyKindEnum.Guid:
-                Span<byte> guid = stackalloc byte[16];
-
-                if (!input.TryCopyTo(guid))
-                {
-                    throw InvalidKey($"{input.Remaining} bytes are fewer than a Guid key takes.");
-                }
-
-                input.Advance(guid.Length);
-
-                return EntityKey.OfGuid(new Guid(guid));
-
-            default:
-                if (!input.TryReadLittleEndian(out int length) || length < 0 || length > input.Remaining)
-                {
-                    throw InvalidKey("the bytes do not hold the text they announce.");
-                }
-
-                string text;
-
-                try
-                {
-                    text = Protocol.StrictUtf8.GetString(input.UnreadSequence.Slice(0, length));
-                }
-                catch (DecoderFallbackException exception)
-                {
-                    throw InvalidKey($"its text is not well-formed UTF-8 ({exception.Message})");
-                }
-
-                input.Advance(length);
-
-                return KeyOfText(text);
+                return EntityKey.OfGuid(ReadGuid(ref input));
+            case KeyKindEnum.Text:
+                return KeyOfText(ReadText(ref input));
         }
+
+        var fields = _entityType.PrimaryKey;
+        var parts = new LatticeKeyPart[fields.Count];
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var fieldType = fields[index].Declaration.Type;
+            parts[index] = fieldType switch
+            {
+                LatticeFieldTypeEnum.String => ReadText(ref input),
+                LatticeFieldTypeEnum.Guid => ReadGuid(ref input),
+                _ => LatticeKeyPart.FromInteger(fieldType, ReadInteger(fieldType, ref input)),
+            };
+        }
+
+        var value = PrimaryKey.FromOwned(parts);
+        return EntityKey.OfComposite(value, HashOf(value));
+    }
+
+    private Int128 ReadInteger(LatticeFieldTypeEnum type, ref SequenceReader<byte> input)
+    {
+        if (!input.TryReadLittleEndian(out long integer))
+        {
+            throw InvalidKey($"{input.Remaining} bytes are fewer than an integer key takes.");
+        }
+
+        Int128 value = type == LatticeFieldTypeEnum.UInt64 ? unchecked((ulong)integer) : integer;
+        if (!IntegerRange.Of(type).Contains(value))
+        {
+            throw InvalidKey($"the integer {integer} is not a value of the key type {type}.");
+        }
+
+        return value;
+    }
+
+    private Guid ReadGuid(ref SequenceReader<byte> input)
+    {
+        Span<byte> guid = stackalloc byte[16];
+        if (!input.TryCopyTo(guid))
+        {
+            throw InvalidKey($"{input.Remaining} bytes are fewer than a Guid key takes.");
+        }
+
+        input.Advance(guid.Length);
+        return new Guid(guid);
+    }
+
+    private string ReadText(ref SequenceReader<byte> input)
+    {
+        if (!input.TryReadLittleEndian(out int length) || length < 0 || length > input.Remaining)
+        {
+            throw InvalidKey("the bytes do not hold the text they announce.");
+        }
+
+        string text;
+        try
+        {
+            text = Protocol.StrictUtf8.GetString(input.UnreadSequence.Slice(0, length));
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw InvalidKey($"its text is not well-formed UTF-8 ({exception.Message})");
+        }
+
+        input.Advance(length);
+        return text;
     }
 
     // Whether two keys of the entity type are one key, as the schema compares keys: an integer and a
@@ -200,8 +251,39 @@ internal readonly struct PrimaryKeys
     {
         KeyKindEnum.Integer => left.Integer == right.Integer,
         KeyKindEnum.Guid => left.Guid == right.Guid,
-        _ => _entityType.Key.Declaration.TextComparison!.Equals(left.Text, right.Text),
+        KeyKindEnum.Composite => _entityType.Target.Equals(left.Composite, right.Composite),
+        _ => _entityType.PrimaryKey[0].Declaration.TextComparison!.Equals(left.Text, right.Text),
     };
+
+    // A hash match is only a candidate. Compare every field of that same root,
+    // with the comparison and signedness of the individual key declaration.
+    public bool Matches(in RootReader stored, in PrimaryKey key)
+    {
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var field = fields[index];
+            var part = key.Part(index);
+            var same = field.Declaration.Type switch
+            {
+                LatticeFieldTypeEnum.String => ValueComparer.TextEquals(stored.ReadText(field), field.Declaration, part.Text),
+                LatticeFieldTypeEnum.Guid => stored.GetGuid(field) == part.Get<Guid>(),
+                _ => StoredInteger(stored, field) == unchecked((long)part.Integer),
+            };
+            if (!same)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsUnsigned(LatticeField field) => field.Declaration.Type
+        is LatticeFieldTypeEnum.UInt8 or LatticeFieldTypeEnum.UInt16 or LatticeFieldTypeEnum.UInt32 or LatticeFieldTypeEnum.UInt64;
+
+    private static long StoredInteger(in RootReader stored, LatticeField field) =>
+        IsUnsigned(field) ? unchecked((long)stored.GetUnsigned(field)) : stored.GetInteger(field);
 
     // The words of the integer or Guid key a root stores, as a place of the set of a walk holds them
     // (ReturnedKeys): the integer and 0, or the two halves of the Guid.
@@ -212,7 +294,7 @@ internal readonly struct PrimaryKeys
             return (StoredInteger(stored), 0);
         }
 
-        var guid = stored.GetGuid(_entityType.Key);
+        var guid = stored.GetGuid(_entityType.PrimaryKey[0]);
         ref var halves = ref Unsafe.As<Guid, long>(ref guid);
 
         return (halves, Unsafe.Add(ref halves, 1));
@@ -221,15 +303,131 @@ internal readonly struct PrimaryKeys
     // The integer key a root stores, as EntityKey.Integer holds it: read as the unsigned type it is
     // stored as when the key type is unsigned.
     public long StoredInteger(in RootReader stored) =>
-        _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.Key)) : stored.GetInteger(_entityType.Key);
+        _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.PrimaryKey[0])) : stored.GetInteger(_entityType.PrimaryKey[0]);
+
+    // A composite returned key occupies the same chunks as String keys.
+    // The schema supplies the order and types. Each text has a length in
+    // code units, each integer its full bits, and a Guid all sixteen bytes.
+    private const int LengthUnits = sizeof(int) / sizeof(char);
+    private const int GuidUnits = 16 / sizeof(char);
+    private const int IntegerUnits = sizeof(long) / sizeof(char);
+
+    public PartSizes ReturnedSize(in RootReader stored, int maxArrayLength)
+    {
+        if (KeyKind != KeyKindEnum.Composite)
+        {
+            return KeyKind == KeyKindEnum.Text ? new PartSizes(TextBound(stored, Field)) : default;
+        }
+
+        var count = new PartSizeCounter(maxArrayLength, ValueBlocks.MostValueBytes + LengthUnits, PartBuffer<char>.Prefix);
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            count.Add(PartBound(stored, fields[index]));
+        }
+
+        return count.Size;
+    }
+
+    private int PartBound(in RootReader stored, LatticeField field) => field.Declaration.Type switch
+    {
+        LatticeFieldTypeEnum.String => LengthUnits + TextBound(stored, field),
+        LatticeFieldTypeEnum.Guid => GuidUnits,
+        _ => IntegerUnits,
+    };
+
+    // Under read protection, into room already counted for the entire
+    // key. Decode straight into the chunk. A UTF-8 part can finish short
+    // of its bound, leaving more room for the next part.
+    public int CopyReturned(in RootReader stored, Array chunk, int start)
+    {
+        var buffer = new PartBuffer<char>(chunk, start);
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var field = fields[index];
+            var room = buffer.Room(PartBound(stored, field));
+            switch (field.Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    var length = room.Length == LengthUnits ? 0 : stored.ReadText(field).Read(room[LengthUnits..]);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room[..LengthUnits]), in length);
+                    buffer.Advance(LengthUnits + length);
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    var guid = stored.GetGuid(field);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room), in guid);
+                    buffer.Advance(room.Length);
+                    break;
+                default:
+                    var bits = StoredInteger(stored, field);
+                    MemoryMarshal.Write(MemoryMarshal.AsBytes(room), in bits);
+                    buffer.Advance(room.Length);
+                    break;
+            }
+        }
+
+        return buffer.Finish();
+    }
+
+    // Hash equality alone never suppresses a result. Read the stored
+    // root and the remembered parts under the same schema comparison.
+    public bool MatchesReturned(in RootReader stored, Array chunk, int start, int length)
+    {
+        var segments = chunk as char[][];
+        ReadOnlySpan<char> remaining = segments is null
+            ? ((char[])chunk).AsSpan(start, length)
+            : PartBuffer<char>.Used(segments[0]);
+        var segment = 0;
+        var fields = _entityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            if (remaining.IsEmpty)
+            {
+                remaining = PartBuffer<char>.Used(segments![++segment]);
+            }
+
+            var field = fields[index];
+            switch (field.Declaration.Type)
+            {
+                case LatticeFieldTypeEnum.String:
+                    var units = MemoryMarshal.Read<int>(MemoryMarshal.AsBytes(remaining[..LengthUnits]));
+                    if (!ValueComparer.TextEquals(stored.ReadText(field), field.Declaration, remaining.Slice(LengthUnits, units)))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[(LengthUnits + units)..];
+                    break;
+                case LatticeFieldTypeEnum.Guid:
+                    if (stored.GetGuid(field) != MemoryMarshal.Read<Guid>(MemoryMarshal.AsBytes(remaining[..GuidUnits])))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[GuidUnits..];
+                    break;
+                default:
+                    if (StoredInteger(stored, field) != MemoryMarshal.Read<long>(MemoryMarshal.AsBytes(remaining[..IntegerUnits])))
+                    {
+                        return false;
+                    }
+
+                    remaining = remaining[IntegerUnits..];
+                    break;
+            }
+        }
+
+        return true;
+    }
 
     // The code units the text of a String key that a root stores takes at most: its bytes in a UTF-8
     // database, where every byte is at most one code unit, and half its bytes in a UTF-16 one; at least
     // 2 for a text that is not empty, the room a read of stored text needs for a surrogate pair
     // (StoredTextReader.Read).
-    public int TextBound(in RootReader stored)
+    private int TextBound(in RootReader stored, LatticeField field)
     {
-        var bytes = stored.GetLength(_entityType.Key);
+        var bytes = stored.GetLength(field);
 
         if (bytes == 0)
         {
@@ -252,9 +450,9 @@ internal readonly struct PrimaryKeys
     // their keys (Writes.PendingWrite.SharesEntityWith).
     public uint HashOf(in EntityKey key)
     {
-        if (KeyKind == KeyKindEnum.Text)
+        if (KeyKind is KeyKindEnum.Text or KeyKindEnum.Composite)
         {
-            return key.TextHash;
+            return key.Hash;
         }
 
         if (KeyKind == KeyKindEnum.Integer)
@@ -262,11 +460,10 @@ internal readonly struct PrimaryKeys
             return IntegerHash(key.Integer);
         }
 
-        var guid = key.Guid;
-        ref var halves = ref Unsafe.As<Guid, long>(ref guid);
-
-        return GuidHash(halves, Unsafe.Add(ref halves, 1));
+        return ValueComparer.GuidHash(key.Guid, _seed);
     }
+
+    public uint HashOf(in PrimaryKey key) => ValueComparer.KeyHash(_entityType.PrimaryKey, key, _seed);
 
     // The hash of an integer key in the index, of its 64 bits as EntityKey.Integer holds them (HashOf).
     public uint IntegerHash(long integer) => ValueComparer.IntegerHash(integer, _seed);
@@ -276,7 +473,7 @@ internal readonly struct PrimaryKeys
 
     // The hash of a String key in the index, of the text a caller gave (HashOf); for Sets.KeyArgument,
     // which computes it before the read enters the protection of reads.
-    public uint TextHash(ReadOnlySpan<char> text) => ValueComparer.TextHash(_entityType.Key.Declaration, text, _seed);
+    public uint TextHash(ReadOnlySpan<char> text) => ValueComparer.TextHash(_entityType.PrimaryKey[0].Declaration, text, _seed);
 
     // The hash of the key a root stores, as HashOf hashes that key, without allocating: for the keys a
     // search through a secondary index remembers (Entities.WalkProgress), which meets its roots through
@@ -285,7 +482,7 @@ internal readonly struct PrimaryKeys
     // the protection of reads.
     public uint StoredHash(in RootReader stored)
     {
-        var field = _entityType.Key;
+        var field = _entityType.PrimaryKey[0];
 
         switch (KeyKind)
         {
@@ -293,10 +490,24 @@ internal readonly struct PrimaryKeys
                 return IntegerHash(StoredInteger(stored));
 
             case KeyKindEnum.Guid:
-                var guid = stored.GetGuid(field);
-                ref var halves = ref Unsafe.As<Guid, long>(ref guid);
+                return ValueComparer.GuidHash(stored.GetGuid(field), _seed);
 
-                return GuidHash(halves, Unsafe.Add(ref halves, 1));
+            case KeyKindEnum.Composite:
+                var hash = 0U;
+                var fields = _entityType.PrimaryKey;
+                for (var index = 0; index < fields.Count; index++)
+                {
+                    var current = fields[index];
+                    var next = current.Declaration.Type switch
+                    {
+                        LatticeFieldTypeEnum.String => ValueComparer.TextHash(current.Declaration, stored.ReadText(current), _seed),
+                        LatticeFieldTypeEnum.Guid => ValueComparer.GuidHash(stored.GetGuid(current), _seed),
+                        _ => IntegerHash(StoredInteger(stored, current)),
+                    };
+                    hash = ValueComparer.AppendHash(hash, next, _seed);
+                }
+
+                return hash;
 
             default:
                 return ValueComparer.TextHash(field.Declaration, stored.ReadText(field), _seed);

@@ -144,6 +144,7 @@ public sealed class DeclarationDepthFormTests
         writer.Write(1); // identity of N
         writer.Write("N");
         writer.Write((byte)0); // no class
+        writer.Write(1); // key field count
         writer.Write(1); // key field
         writer.Write(2); // fields
         writer.Write(1);

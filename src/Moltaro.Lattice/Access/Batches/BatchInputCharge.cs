@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Moltaro.Lattice.Access.Batches;
 
 // The one owner of the charge of a write batch under construction: the estimate of every member it
@@ -46,7 +48,50 @@ internal sealed class BatchInputCharge : IDisposable
 
     // The estimate of a single write: a write unit of one member, with the length its member adds, the
     // encoded commands of a partial update or 0.
-    public static long WriteBytes(long length) => UnitBytes(1) + length;
+    public static long WriteBytes(long length) => checked(UnitBytes(1) + length);
+
+    // PerMemberBytes covers the original fixed working keys. A composite
+    // retained as input also owns a box, an array for a wide key and any
+    // text it keeps alive. Count each text field conservatively, even when
+    // the caller happened to reuse a string. A local whole write already
+    // holds those strings among its values.
+    public static long CompositeBytes(object? key)
+    {
+        if (key is not PrimaryKey)
+        {
+            return 0;
+        }
+
+        ref readonly var value = ref Unsafe.Unbox<PrimaryKey>(key);
+        var bytes = CompositeStorageBytes(value);
+        for (var index = 0; index < value.Count; index++)
+        {
+            if (value.Part(index).Text is { } text)
+            {
+                bytes = checked(bytes + TextBytes(text));
+            }
+        }
+
+        return bytes;
+    }
+
+    public static long CompositeStorageBytes(in PrimaryKey value)
+    {
+        var bytes = BoxBytes<PrimaryKey>();
+        if (value.ArrayLength != 0)
+        {
+            bytes += (3L * IntPtr.Size) + ((long)Unsafe.SizeOf<LatticeKeyPart>() * value.ArrayLength);
+        }
+
+        return bytes;
+    }
+
+    public static long BoxBytes<T>() where T : struct => Align((2L * IntPtr.Size) + Unsafe.SizeOf<T>());
+
+    // A String holds a length, its UTF-16 code units and the terminator.
+    public static long TextBytes(string text) => Align((2L * IntPtr.Size) + sizeof(int) + ((text.Length + 1L) * sizeof(char)));
+
+    private static long Align(long bytes) => (bytes + IntPtr.Size - 1) & -IntPtr.Size;
 
     private readonly IWriteBatchExecutor _executor;
 

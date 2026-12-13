@@ -6,4 +6,5 @@ internal sealed record EnumTypeDraft(
     string? Name,
     LatticeFieldTypeEnum UnderlyingType,
     bool IsFlags,
+    bool IsOpen,
     IReadOnlyList<EnumMemberDraft> Members);

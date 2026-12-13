@@ -33,9 +33,9 @@ internal abstract class SequenceForm
     public abstract void Add(object collection, object? element);
 
     public static SequenceForm For(bool isSet, LatticeValueDeclaration element) =>
-        For(isSet, element.PositionType, element.TextComparison);
+        For(isSet, element.PositionType, element.KeyComparer);
 
-    internal static SequenceForm For(bool isSet, Type element, TextComparison? comparison)
+    internal static SequenceForm For(bool isSet, Type element, object? comparison)
     {
         var formType = typeof(SequenceForm<>).MakeGenericType(element);
         return (SequenceForm)Activator.CreateInstance(formType, isSet, comparison)!;

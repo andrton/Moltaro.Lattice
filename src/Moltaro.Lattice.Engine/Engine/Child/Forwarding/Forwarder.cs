@@ -98,7 +98,8 @@ internal sealed class Forwarder
         try
         {
             var sender = Begin(session, cancellationToken);
-            estimate = Reserve(table, update, session, cancellationToken);
+            var mayClaim = kind != WriteKindEnum.Delete && table.HasUniqueIndex;
+            estimate = Reserve(table, update, mayClaim ? key.AttemptBytes : 0, session, cancellationToken);
             var request = Request(table, kind, key, values, update, expectedRevision, session?.MinPosition);
             if (!_budget.TryReserve(request.BodyLength))
             {
@@ -106,8 +107,10 @@ internal sealed class Forwarder
             }
 
             estimate += request.BodyLength;
-            var call = new ForwardedCall(request, table.EntityType, sender, UpdateReplies.Of(update));
-            return QueueAsync(call, session, estimate, charge: null, cancellationToken);
+            var type = kind == WriteKindEnum.Delete ? null : table.EntityType;
+            var updates = UpdateReplies.Of(update);
+            var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates);
+            return QueueAsync(call, updates, session, estimate, charge: null, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -121,8 +124,8 @@ internal sealed class Forwarder
     // (docs/design/write-path.md, "A write batch"), with the roots the batch of the core encoded when they were
     // added. The members are not kept once the request is written, so their roots are held only until then.
     // Every refusal comes through the task.
-    public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, BatchInputCharge charge, LatticeSession? session,
-        CancellationToken cancellationToken)
+    public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, object?[]? attempted, BatchInputCharge charge,
+        LatticeSession? session, CancellationToken cancellationToken)
     {
         var estimate = 0L;
 
@@ -130,14 +133,17 @@ internal sealed class Forwarder
         {
             var sender = Begin(session, cancellationToken);
             var request = BatchRequest(members, session?.MinPosition);
-            if (!_budget.TryReserve(request.BodyLength))
+
+            var total = checked(request.BodyLength + AttemptBytes(attempted));
+            if (!_budget.TryReserve(total))
             {
                 throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), session, cancellationToken);
             }
 
-            estimate = request.BodyLength;
-            var call = new ForwardedCall(request, EntityTypesOf(members), sender, UpdateReplies.Of(members));
-            return QueueAsync(call, session, estimate, charge, cancellationToken);
+            estimate = total;
+            var updates = UpdateReplies.Of(members);
+            var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates);
+            return QueueAsync(call, updates, session, estimate, charge, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -146,13 +152,35 @@ internal sealed class Forwarder
         }
     }
 
+    // A batch already paid for its composite keys and fixed scalar boxes.
+    // The child's extra input is the attempt array and each scalar text it
+    // holds until the reply, when the encoded roots may already be gone.
+    private static long AttemptBytes(object?[]? attempted)
+    {
+        if (attempted is null)
+        {
+            return 0;
+        }
+
+        var bytes = MemoryBudget.ArrayBytes<object?>(attempted.Length);
+        foreach (var key in attempted)
+        {
+            if (key is string text)
+            {
+                bytes = checked(bytes + BatchInputCharge.TextBytes(text));
+            }
+        }
+
+        return bytes;
+    }
+
     // Reserves the estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write
     // through a child") and returns it; with nothing reserved when the budget cannot hold it, refused as
     // RefusalForMemory decides.
-    private long Reserve(EntityTable table, UpdateInput? update, LatticeSession? session, CancellationToken cancellationToken)
+    private long Reserve(EntityTable table, UpdateInput? update, long attempt, LatticeSession? session, CancellationToken cancellationToken)
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
-        var estimate = BatchInputCharge.WriteBytes(commands);
+        var estimate = BatchInputCharge.WriteBytes(checked(commands + attempt));
 
         if (!_budget.TryReserve(estimate))
         {
@@ -243,19 +271,28 @@ internal sealed class Forwarder
 
     // A refused call never entered the queue. Rank its token and the instance
     // as at entry, even if cancellation ran during registration.
-    private ValueTask<LatticeWriteResult> QueueAsync(ForwardedCall call, LatticeSession? session, long estimate,
-        BatchInputCharge? charge, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> QueueAsync(ForwardedCall call, UpdateReplies? updates, LatticeSession? session,
+        long estimate, BatchInputCharge? charge, CancellationToken cancellationToken)
     {
+        var outcome = call.Outcome;
         estimate -= call.Request.BodyLength;
-        _testInputs?.BeforeChildWriteAdmission?.Invoke(call.Sender, call);
-        if (!call.Sender.TryQueue(call, cancellationToken))
+        try
         {
-            throw RefusalAtCall(sender: null, session, cancellationToken)!;
+            _testInputs?.BeforeChildWriteAdmission?.Invoke(call.Sender, call);
+            if (!call.Sender.TryQueue(call, cancellationToken))
+            {
+                throw RefusalAtCall(sender: null, session, cancellationToken)!;
+            }
+        }
+        catch
+        {
+            call.Abandon();
+            throw;
         }
 
         // Admission transfers the body charge to the connection. It can outlive
         // this caller when a master refuses the request after its first frame.
-        return AwaitReplyAsync(call.Outcome, call.Updates, session, estimate, charge);
+        return AwaitReplyAsync(outcome, updates, session, estimate, charge);
     }
 
     // A continuation of the caller can keep the asynchronous state alive after
@@ -384,13 +421,16 @@ internal sealed class Forwarder
     }
 
     // The entity types of the members, in their order, in which a refusal of the batch names its unique index.
-    private static LatticeEntityType[] EntityTypesOf(BatchMember[] members)
+    private static LatticeEntityType?[] EntityTypesOf(BatchMember[] members)
     {
-        var entityTypes = new LatticeEntityType[members.Length];
+        var entityTypes = new LatticeEntityType?[members.Length];
 
         for (var place = 0; place < members.Length; place++)
         {
-            entityTypes[place] = members[place].Table.EntityType;
+            if (members[place].Kind != WriteKindEnum.Delete)
+            {
+                entityTypes[place] = members[place].Table.EntityType;
+            }
         }
 
         return entityTypes;

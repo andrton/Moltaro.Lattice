@@ -25,17 +25,20 @@ internal static class TransactionEncoder
     {
         var effects = 0L;
 
-        foreach (ref readonly var change in changes)
+        checked
         {
-            if (updates?.EffectOf(change.Member) is { } update)
+            foreach (ref readonly var change in changes)
             {
-                effects += TransactionFormat.UpdateEnvelopeSize + change.Table.Keys.KeyLength(change.Key) + update.CommandBytes;
-            }
-            else
-            {
-                effects += change.Kind == ChangeKindEnum.Delete
-                    ? TransactionFormat.DeleteEnvelopeSize + change.Table.Keys.KeyLength(change.Key)
-                    : TransactionFormat.WriteEnvelopeSize + RootLength(change, arena);
+                if (updates?.EffectOf(change.Member) is { } update)
+                {
+                    effects += TransactionFormat.UpdateEnvelopeSize + change.Table.Keys.KeyLength(change.Key) + update.CommandBytes;
+                }
+                else
+                {
+                    effects += change.Kind == ChangeKindEnum.Delete
+                        ? TransactionFormat.DeleteEnvelopeSize + change.Table.Keys.KeyLength(change.Key)
+                        : TransactionFormat.WriteEnvelopeSize + RootLength(change, arena);
+                }
             }
         }
 
@@ -72,7 +75,7 @@ internal static class TransactionEncoder
         }
 
         var table = change.Table;
-        var length = TransactionFormat.UpdateHeadSize + table.Keys.KeyLength(change.Key) + update.CommandBytes;
+        var length = checked(TransactionFormat.UpdateHeadSize + table.Keys.KeyLength(change.Key) + update.CommandBytes);
         TransactionFormat.WriteEnvelopeOfUpdate(bytes[header..], length, (uint)table.EntityType.Id, change.Member, update.BaseSequence);
         tail.Advance(start);
         table.Keys.WriteKey(change.Key, tail);
@@ -120,7 +123,7 @@ internal static class TransactionEncoder
 
     // The bytes of the root of the change with its envelope.
     private static long RootLength(in PreparedChange change, Arena arena) =>
-        RootEnvelope.Size + BlockExport.Length(arena, change.Table.Layout, change.Root);
+        checked(RootEnvelope.Size + BlockExport.Length(arena, change.Table.Layout, change.Root));
 
     // A transaction of a write that changed nothing.
     public static void Unchanged(DeliveryTail tail, ulong sequence)

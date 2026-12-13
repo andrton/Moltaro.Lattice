@@ -27,7 +27,7 @@ public sealed class ReferenceTests
 
         // The name it holds is the name of a declared entity type.
         Assert.True(schema.TryGetEntityType(owner.Declaration.ReferencedEntityTypeName!, out var group));
-        Assert.Equal(typeof(Guid), group.Key.Declaration.ValueType);
+        Assert.Equal(typeof(Guid), group.PrimaryKey[0].Declaration.ValueType);
     }
 
     [Theory]

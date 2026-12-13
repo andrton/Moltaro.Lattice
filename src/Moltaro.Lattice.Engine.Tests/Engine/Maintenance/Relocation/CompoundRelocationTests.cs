@@ -589,7 +589,7 @@ public sealed class CompoundRelocationTests
                 return;
             }
 
-            var keyOffset = layout.StoredFieldOf(layout.EntityType.Key).Offset;
+            var keyOffset = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset;
             if (MemoryMarshal.Read<long>(arena.Payload(root)[(keyOffset - BlockHeader.Size)..]) != TargetKey)
             {
                 return;
@@ -663,7 +663,7 @@ public sealed class CompoundRelocationTests
     {
         var type = chain.Layout.EntityType;
         var values = new object?[type.FieldsByOrdinal.Length];
-        values[type.Key.Ordinal] = TargetKey;
+        values[type.PrimaryKey[0].Ordinal] = TargetKey;
         values[type.GetField("Code").Ordinal] = code;
         values[type.GetField("Data").Ordinal] = Data();
         values[type.GetField("Label").Ordinal] = "tri";

@@ -18,8 +18,8 @@ namespace Moltaro.Lattice.Storage.Values;
 // bits and its day number; 8 for a Float64, its bits, and for a DateTimeOffset, a TimeOnly and a
 // TimeSpan, their UTC ticks, ticks since midnight and signed ticks; 16 for a Decimal, the four integers
 // of decimal.GetBits, and for a Guid, its bytes in the order of Guid.TryWriteBytes. Every number is in
-// the byte order of the machine, as everything in native memory is. Nothing here allocates, checks a
-// range or reads the schema: the callers have checked their values, and an integer is cut to the width
+// the byte order of the machine, as everything in native memory is. The caller supplies the type
+// and has checked the value. An integer is cut to the width
 // of its place, which the caller made wide enough for it. The generic and the boxed forms at the end serve
 // the values a record holds inside a List and an owned value, by the same writers and readers.
 internal static class StoredScalars
@@ -179,6 +179,34 @@ internal static class StoredScalars
     }
 
     public static Guid ReadGuid(ReadOnlySpan<byte> place) => new(place[..16]);
+
+    public static void WriteKeyPart(Span<byte> place, StoredTypeEnum type, in LatticeKeyPart part)
+    {
+        switch (type)
+        {
+            case StoredTypeEnum.Guid:
+                WriteGuid(place, part.Get<Guid>());
+                break;
+            case StoredTypeEnum.SignedInteger:
+                WriteInteger(place, (long)part.Integer);
+                break;
+            case StoredTypeEnum.UnsignedInteger:
+                WriteUnsigned(place, (ulong)part.Integer);
+                break;
+            default:
+                throw new UnreachableException();
+        }
+    }
+
+    // A fixed part of a primary key or a reference to it, at the exact
+    // declared width. Keep UInt64 values unsigned through the conversion.
+    public static LatticeKeyPart ReadKeyPart(ReadOnlySpan<byte> place, in StoredField field) => field.Type switch
+    {
+        StoredTypeEnum.Guid => ReadGuid(place),
+        StoredTypeEnum.SignedInteger => LatticeKeyPart.FromInteger(field.Field.Declaration.Type, ReadInteger(place)),
+        StoredTypeEnum.UnsignedInteger => LatticeKeyPart.FromInteger(field.Field.Declaration.Type, ReadUnsigned(place)),
+        _ => throw new UnreachableException(),
+    };
 
     // The stored instant, with offset zero.
     public static DateTimeOffset ReadDateTimeOffset(ReadOnlySpan<byte> place) => new(MemoryMarshal.Read<long>(place), TimeSpan.Zero);

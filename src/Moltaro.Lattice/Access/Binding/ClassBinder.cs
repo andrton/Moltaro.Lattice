@@ -155,11 +155,21 @@ internal sealed class ClassBinder
             LatticeFieldTypeEnum.Map => BindMap(type, declaration, shape.Key!, shape.Value!, place),
             LatticeFieldTypeEnum.Enum => BindEnum(type, declaration, shape.Enum, place),
             LatticeFieldTypeEnum.Binary => new Conversion(ReadAsTheyAre(type, static value => ((byte[])value).Clone(), place), Same),
+            LatticeFieldTypeEnum.Reference when declaration.ScalarType == LatticeFieldTypeEnum.Reference =>
+                new Conversion(BindReference(declaration, place), Same),
             LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Reference when declaration.ScalarType == LatticeFieldTypeEnum.String =>
                 new Conversion(BindText(place), Same),
             _ => new Conversion(Same, Same),
         };
     }
+
+    private Func<object, object> BindReference(LatticeValueDeclaration declaration, Place place)
+    {
+        var name = _entityType.Name;
+        return value => FieldValues.NormalizeReference(declaration, value, writing: true)
+            ?? throw ValidationFailed(name, place.Holds($"an invalid reference to '{declaration.ReferencedEntityTypeName}'"));
+    }
+
     // Text is taken as it is, after one pass that refuses text that is not well-formed, a surrogate
     // without its pair, at any depth: such text is never stored and never replaced by another
     // character (docs/decisions/strings.md, "Input validity and preservation"). A String, and the key of
@@ -332,9 +342,9 @@ internal sealed class ClassBinder
         }
 
         var fromRecord = SequenceMethod(nameof(SetOf), elementType)
-            .CreateDelegate<Func<object, int, Func<object, object>, TextComparison?, object>>();
+            .CreateDelegate<Func<object, int, Func<object, object>, object?, object>>();
         var form = declaration.Sequence!;
-        var comparison = declaration.Element!.TextComparison;
+        var comparison = declaration.Element!.KeyComparer;
 
         return new Conversion(toRecord, value => fromRecord(value, form.Count(value), element.FromRecord, comparison), update);
     }
@@ -342,7 +352,7 @@ internal sealed class ClassBinder
     private static UpdateValueBinding? BindUpdateSequence(LatticeValueDeclaration declaration, Type elementType, UpdateValueBinding? element) =>
         elementType == declaration.Element!.PositionType
             ? null
-            : new UpdateValueBinding(Element: element, Sequence: SequenceForm.For(declaration.Type == LatticeFieldTypeEnum.Set, elementType, declaration.Element.TextComparison));
+            : new UpdateValueBinding(Element: element, Sequence: SequenceForm.For(declaration.Type == LatticeFieldTypeEnum.Set, elementType, declaration.Element.KeyComparer));
 
     // An element that is a String or a Binary value is checked against the bound of one value before it is
     // taken.
@@ -408,7 +418,7 @@ internal sealed class ClassBinder
         return result;
     }
 
-    private static object SetOf<TElement>(object set, int count, Func<object, object> element, TextComparison? comparison)
+    private static object SetOf<TElement>(object set, int count, Func<object, object> element, object? comparison)
     {
         var result = new HashSet<TElement>(count, comparison as IEqualityComparer<TElement>);
         foreach (var value in (IEnumerable)set)
@@ -507,14 +517,14 @@ internal sealed class ClassBinder
         }
 
         var fromRecord = typeof(ClassBinder).GetMethod(nameof(MapOf), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(keyType, valueType).CreateDelegate<Func<object, Func<object, object>, Func<object, object>, TextComparison?, object>>();
-        var comparison = keyDeclaration.TextComparison;
+            .MakeGenericMethod(keyType, valueType).CreateDelegate<Func<object, Func<object, object>, Func<object, object>, object?, object>>();
+        var comparison = keyDeclaration.KeyComparer;
 
         var update = new UpdateValueBinding(Key: key.Update, Value: item.Update, Map: MapForm.For(keyType, valueType, comparison));
         return new Conversion(ToRecord, value => fromRecord(value, key.FromRecord, item.FromRecord, comparison), update);
     }
 
-    private static object MapOf<TKey, TValue>(object map, Func<object, object> key, Func<object, object> value, TextComparison? comparison)
+    private static object MapOf<TKey, TValue>(object map, Func<object, object> key, Func<object, object> value, object? comparison)
         where TKey : notnull
     {
         var source = (IDictionary)map;

@@ -191,6 +191,70 @@ compared or kept unique, and not changed by a rename. Each entity type also has 
 with a digest of itself: a file that was changed in any byte is refused when it is
 loaded.
 
+Regenerate previously saved schemas from the JSON descriptor. Format
+6 stores the complete key and enum policy. An older binary is refused
+with `InvalidSchema`.
+
+### Keys with several fields
+
+List the field IDs in identity order. For example, `"PrimaryKey": [3, 1]`
+means that field 3 comes first in every lookup. Each field must be
+required, distinct and immutable. Choose Guid, String or a
+signed or unsigned integer of 8, 16, 32 or 64 bits. With one field
+pass its value directly. With several, use `PrimaryKey.Create` for
+both records and classes. A class declares the individual fields as
+properties. Read the ordered declarations from
+`LatticeEntityType.PrimaryKey`. A wrong count, null part or value
+that does not fit is an argument error. Supply all parts in order.
+
+For a pair of UUIDs, choose the example that matches the schema.
+The first key uses two Guid fields. The second uses two String fields.
+
+```csharp
+var tenant = Guid.Parse("36ff6bb7-b032-49d5-9366-06e87d900fbb");
+var item = Guid.Parse("ab500801-91d1-4536-b5fa-38733d7daa21");
+var ids = PrimaryKey.Create(tenant, item);                               // Guid, Guid
+var labels = PrimaryKey.Create(tenant.ToString("D"), item.ToString("D")); // String, String
+```
+
+Pass the matching key to `Get`, `TryView`, `CreateUpdate` or
+`DeleteAsync`. No UUID parsing happens during lookup. A Guid uses
+16 bytes. Each D string takes 36 bytes in UTF-8 or 72 in UTF-16.
+The 64-byte threshold for copying text into a secondary index
+applies to each encoded part separately. Longer text works too.
+The fixed part of the entity, including its 32-byte header, must
+still fit in 65,536 bytes.
+
+Each String part follows its field's comparison. An integer argument
+may have a different width if the value fits. In ordinary .NET code
+`PrimaryKey.Equals` uses exact types and ordinal text. Use
+`Get<T>(index)` with the exact type to read a part. A reference holds
+the whole key and still counts as one field in an index search.
+Use `PrimaryKey` for a required composite reference in a class.
+For an optional reference use `PrimaryKey?` in a class and null in
+a record when it has no value. A reference records the identity
+even if its target is absent.
+
+The [order sample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Basics/CompositeKeySample.cs)
+writes order 17 and resolves it through a shipment. Its output is
+`East order 17 has state 9.` The status is an open enum code.
+
+### Open enums
+
+By default a plain enum accepts declared codes. A closed Flags
+type accepts combinations of permitted bits. A disallowed code or
+bit in a closed enum fails a write with `ValidationFailed`. Using
+it in an index search throws `ArgumentException`.
+
+If another system can send a new code before the application
+knows its name, set `"Open": true` on the enum declaration. Any
+value in the backing integer's range then works, including unknown
+bits in Flags. Include a default case when switching on an open
+enum. Indexes order codes numerically. A bound .NET enum still
+has to match the schema's declared names, values, backing type
+and Flags setting.
+Read `LatticeEnumType.IsOpen` to see which rule the schema uses.
+
 ## Using the database
 
 ```csharp
@@ -271,7 +335,9 @@ if (theme.Found)
 `ViewAsync` waits for the session before taking a view and advances it to the position
 of the answer. The callback can read scalars, nested fields, collections and the stored
 bytes of text or binary values. `GetPart` borrows a read-only span and `GetString`
-returns an owned string. A concurrent write can publish while the viewer reads its
+returns an owned string. For a composite reference check `IsNull`, then use
+`GetKeyPart(index)` to borrow one part at a time in primary-key order.
+The same callback lifetime applies. A concurrent write can publish while the viewer reads its
 original state. A viewer delays reclamation of memory retired while it is active, which can
 delay a write or a child's application under memory pressure, new reads once all
 protection slots are occupied, and closing. See the [view sample](src/Moltaro.Lattice.Samples/Basics/ViewSample.cs).
@@ -344,8 +410,11 @@ ids 5, 6 and 7, of an account:
 ]
 ```
 
-The master then refuses a write that would give a value a second owner, with
-`UniqueConstraintViolation` and the name of the index, and nothing is written. A value in
+The master refuses a write that would give a value a second owner.
+Nothing is written. `UniqueConstraintViolation` reports the index name,
+the complete `AttemptedKey` in its declared types with the attempted
+spelling, and the operation index for a batch. It does not disclose
+the current owner's key. A value in
 which any field is missing is not compared, so any number of entities may have no email.
 Values are compared as the index orders them: a text by the comparison of its field. Of
 writes of one value made at the same time, through the master or through a child, at most
@@ -773,6 +842,7 @@ path, from simple to complex.
 | | `LatticeDatabaseOptions` | Role, persistence mode, schema and addresses of one instance, its timeouts, its memory budget and the limits of a read |
 | | `ILatticeDatabase` | Access to sets and batches, state, `GetLocalStatus()`, the address a master listens at, open and close |
 | | `LatticeDatabaseStatus` | One immutable observation of this instance, including its connection, current reason for a pause or loss and any automatic maintenance failure |
+| | `PrimaryKey`, `LatticeKeyPart` | An immutable composite identity or reference and the value of one part |
 | | `LatticeRevision` | Opaque token of one entity state, used for conditional writes |
 | | `LatticePosition` | How far a database history has been applied. Returned by writes, GetAsync, ViewAsync and FindAsync |
 | | `LatticeSession` | Consistency context of related operations: the position they depend on |

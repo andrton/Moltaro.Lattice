@@ -76,13 +76,17 @@ public sealed class LatticeRecord
     /// any integer for a Decimal; an integer that a Float32 or a Float64 holds exactly; a Float32
     /// for a Float64; a Float64 for a Float32 when it converts back to itself, with NaN, an
     /// infinity and the sign of zero kept. Nothing else is converted, 42.0 for an integer field
-    /// included. For the types a primary key may have, the integers, String and Guid, this is the
-    /// rule of a key given to a read. A write refuses text that is not well-formed and an integer
-    /// that the enum type of an Enum field does not allow, not the setting of the value.
-    /// The element, key and value types of a collection are the declared ones and nothing is
-    /// converted: a <c>List&lt;int&gt;</c> is not accepted for a List of Int64, nor a Map with
-    /// <see cref="int"/> keys for a Map of Int64 keys. An element of a class derived from the
-    /// declared element type is of that type and is accepted, also in an array. An array whose
+    /// included. For a composite Reference supply a <see cref="PrimaryKey"/> in target key
+    /// order. Each integer is converted to the declared width if it fits. A wrong key shape,
+    /// type or range throws <see cref="ArgumentException"/> at assignment. The record
+    /// defers checks for malformed text and disallowed enum codes until the write.
+    /// A collection must have the declared element, key and value types. A List of Int64
+    /// rejects a <c>List&lt;int&gt;</c>, and a Map of Int64 keys rejects <see cref="int"/> keys.
+    /// For a composite Reference in any of these positions, assignment converts fitting
+    /// integer parts inside each <see cref="PrimaryKey"/> to their declared widths. Use
+    /// the declared .NET type of the part with <see cref="PrimaryKey.Get{T}(int)"/>.
+    /// A collection accepts an element of a class derived from its declared element
+    /// type, including when the collection is supplied as an array. An array whose
     /// elements the runtime would read as other values is refused, at any depth, although the
     /// runtime lets it pass for a sequence of the declared type: an array of integers or of an
     /// enum that stands for an array of another type of the same size, such as a

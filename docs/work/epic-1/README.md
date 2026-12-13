@@ -118,6 +118,11 @@ out of S25LR. No new public contract is approved by this proposal.
   contract approval. Then proceed to S26 and PostgreSQL in S27–S31. Safe retry
   remains a prerequisite for durable writes. Do not insert more query features
   or a second round of memory optimization before persistence.
+- **Pause requested by the owner on 13 December 2026.** After S25K
+  merges, complete an independent architectural review of the merged
+  system. Record the disposition of each finding. Finish any accepted
+  standalone refactoring, then pause. S25Q remains next in the plan.
+  Wait for separate owner approval before starting it.
 - [Q79](../open-questions.md#q79-loading-large-nested-entities-is-slow)
   remains a dedicated load sprint after S31S and before S32. Prepare its brief
   with stage 6. Use a synthetic nested fixture. Time mapping, encoding, arena
@@ -255,7 +260,7 @@ Why this order:
 | [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25t-forwarded-write-deadline), [record](sprints/s25t.md#record), [measurements](sprints/s25t.md#arm64-comparison) and [mixed-load follow-up in S33](sprints/s33.md) |
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
-| [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. [Contract approved](decisions.md#s25k-key-values-and-open-enum-codes) on 13 December 2026 |
+| [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |

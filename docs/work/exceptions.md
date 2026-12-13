@@ -19,19 +19,6 @@ Some exceptions are also named in `AGENTS.md`, next to their rule, so that nobod
 them for violations; this register gives each its reason and its bounds. A rule that is
 replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 
-## Approved, not in force yet
-
-### X7. Preparing a wide primary key
-
-| | |
-| --- | --- |
-| **Rule** | The contract must not force boxing, copying or an allocation per call on a read path |
-| **Departure** | Constructing a fresh `PrimaryKey` of five or more parts for each lookup can allocate one owned array per key |
-| **Why** | The same immutable key can serve a synchronous read, a deferred operation and a reference field. Borrowing the caller's buffer cannot provide that lifetime. A separate family of synchronous overloads would duplicate the lookup API |
-| **Kept small by** | No allocation or boxing to prepare two to four parts. No allocation or boxing for lookup with a prepared key of any width. Include preparation in fresh-key measurements and report reuse separately |
-| **Approved** | By the owner, 13 December 2026, for [S25K](epic-1/sprints/s25k.md#approved-public-contract) |
-| **Until** | Revisit if a workload needs allocation-free construction of changing keys wider than four parts |
-
 ## In force
 
 ### X1. The switch that holds back a child's replication
@@ -91,6 +78,30 @@ replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 | **Approved** | By the planner, 16 November 2026, with the brief of S08, part 1; reported to the owner at the close of that sprint. The waits of a write restated by the planner on the same day with the brief of S09 and again after its review, and by the coordinator on 17 November 2026 for the write path of S09, part 2; the resolution of a refused write is the planner's reading of decision O20, reported to the owner, as the amendment of Q14 in the decision on write admission says. The waits of the transport by the planner, 17 November 2026, in the brief of S10 (point 10 and the decisions after the study, point 5); the pauses by the coordinator at the review of S10; the waits of a stream by the coordinator at the review of S11, 18 November 2026; the wait of a forwarded write for its reply and the constant of a master's close by the planner, 18 November 2026, in the brief of S12 (the decisions after its study, points 4 and 10); the wait for a unique value by the planner, 22 November 2026, in the brief of S16; the wait of a read for the position of a batch by the planner, 22 November 2026, in the brief of S17. The four waits a protected viewer can hold were approved by the planner in S21 under the owner's lifetime decision of 23 November 2026 |
 | **Since** | Epic 1, sprint S08, part 1 |
 | **Until** | Permanent for the waits of reads and writes. Standalone child acknowledgments until S33. Idle stream waits, pauses between connection attempts and retries of a master's accept until S34 |
+
+### X7. Preparing a wide primary key
+
+| | |
+| --- | --- |
+| **Rule** | The contract must not force boxing, copying or an allocation per call on a read path |
+| **Departure** | Constructing a fresh `PrimaryKey` of five or more parts for each lookup can allocate one owned array per key |
+| **Why** | The same immutable key can serve a synchronous read, a deferred operation and a reference field. Borrowing the caller's buffer cannot provide that lifetime. A separate family of synchronous overloads would duplicate the lookup API |
+| **Kept small by** | No allocation or boxing to prepare two to four parts. No allocation or boxing for lookup with a prepared key of any width. Include preparation in fresh-key measurements and report reuse separately |
+| **Approved** | By the owner, 13 December 2026, for [S25K](epic-1/sprints/s25k.md#approved-public-contract) |
+| **Since** | Epic 1, sprint S25K |
+| **Until** | Revisit if a workload needs allocation-free construction of changing keys wider than four parts |
+
+### X8. Capturing a composite reference
+
+| | |
+| --- | --- |
+| **Rule** | The contract must not force boxing, copying or an allocation per call on a read path |
+| **Departure** | A fresh non-null composite reference in `IndexKey.Equal` or an `IndexBound` endpoint may need one box of the whole `PrimaryKey`, up to 144 managed bytes per argument |
+| **Why** | The argument can outlive its creation. Inlining four arbitrary parts in each slot would also widen every scalar search. See the [layout comparison](epic-1/sprints/s25k.md#secondary-search-argument-sizes) |
+| **Kept small by** | Use the existing object slot. No per-part boxes, no new box for typed null, an existing box, binding or reuse. Keep scalar search sizes and direct primary-key lookup guarantees |
+| **Approved** | By the owner, 13 December 2026, for [direct index access](../decisions/index-access.md) |
+| **Since** | Epic 1, sprint S25K |
+| **Until** | Revisit if changing composite references require allocation-free secondary search construction |
 
 ## Approved, not in force yet
 

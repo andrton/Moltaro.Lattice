@@ -64,7 +64,7 @@ public sealed class SchemaFormTests
         AssertField(group, "Name", LatticeFieldTypeEnum.String);
         AssertKey(role, "Id", LatticeFieldTypeEnum.Int64);
         AssertField(role, "Name", LatticeFieldTypeEnum.String);
-        Assert.Equal(LatticeFieldTypeEnum.String, setting.Key.Declaration.Type);
+        Assert.Equal(LatticeFieldTypeEnum.String, setting.PrimaryKey[0].Declaration.Type);
         AssertField(setting, "Section", LatticeFieldTypeEnum.String);
         AssertField(setting, "Name", LatticeFieldTypeEnum.String);
         AssertField(setting, "Value", LatticeFieldTypeEnum.String);
@@ -176,8 +176,8 @@ public sealed class SchemaFormTests
 
     private static void AssertKey(LatticeEntityType entityType, string name, LatticeFieldTypeEnum type)
     {
-        Assert.Equal(name, entityType.Key.Name);
-        Assert.Equal(type, entityType.Key.Declaration.Type);
+        Assert.Equal(name, entityType.PrimaryKey[0].Name);
+        Assert.Equal(type, entityType.PrimaryKey[0].Declaration.Type);
     }
 
     private static void AssertField(LatticeEntityType entityType, string name, LatticeFieldTypeEnum type) =>

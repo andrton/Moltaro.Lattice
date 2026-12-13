@@ -35,6 +35,14 @@ public class LatticeException : Exception
     public string? IndexName { get; init; }
 
     /// <summary>
+    /// For <see cref="LatticeErrorEnum.UniqueConstraintViolation"/>, the primary key of the
+    /// attempted write, including the failing member of a batch. It is the scalar or the full
+    /// <see cref="PrimaryKey"/> with the declared types and supplied text spelling. The
+    /// existing owner's key is never disclosed here. Null for other failures.
+    /// </summary>
+    public object? AttemptedKey { get; init; }
+
+    /// <summary>
     /// Set when a write batch was refused because of one of its operations: the number of
     /// that operation in the order the operations were added, starting at zero.
     /// </summary>

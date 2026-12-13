@@ -49,4 +49,8 @@ internal enum StoredTypeEnum : byte
     Map = 16,
 
     Set = 17,
+
+    // The logical reference has one null bit when nullable. Its parts share that bit
+    // and occupy the scalar places StructureLayout assigns in target key order.
+    CompositeReference = 18,
 }

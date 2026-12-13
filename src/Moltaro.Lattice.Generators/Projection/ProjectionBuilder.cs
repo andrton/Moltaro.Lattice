@@ -54,7 +54,10 @@ internal sealed class ProjectionBuilder(RoslynClassMetadata metadata, Dictionary
             if (project)
             {
                 var nullable = HasDistinctNullableForm(declaration.Type, property.Type) ? declaration.IsNullable : (bool?)null;
-                projected.Add(new ViewField(field.Name, path, property.Type, declaration.Type, declaration.IsNullable,
+                // Keep the declared kind for binding. Scalar references have
+                // the projection of their scalar, including String.
+                var projection = declaration.Type == LatticeFieldTypeEnum.Reference ? declaration.ScalarType : declaration.Type;
+                projected.Add(new ViewField(field.Name, path, property.Type, projection, declaration.IsNullable,
                     declaration.Type, nullable, children));
             }
         }
@@ -111,7 +114,7 @@ internal sealed class ProjectionBuilder(RoslynClassMetadata metadata, Dictionary
 
             var requiredKind = hint.Kind;
             if (kind is LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.Enum or LatticeFieldTypeEnum.List
-                or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set)
+                or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set or LatticeFieldTypeEnum.Reference)
             {
                 requiredKind ??= kind;
             }
@@ -171,6 +174,11 @@ internal sealed class ProjectionBuilder(RoslynClassMetadata metadata, Dictionary
         }
 
         var valueType = metadata.GenericArguments(type, typeof(Nullable<>))?[0] ?? type;
+        if (metadata.Matches(valueType, typeof(PrimaryKey)))
+        {
+            return LatticeFieldTypeEnum.Reference;
+        }
+
         if (metadata.IsEnum(valueType))
         {
             return LatticeFieldTypeEnum.Enum;

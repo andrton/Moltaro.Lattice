@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
@@ -143,6 +144,19 @@ internal struct IndexSearch
         Progress = null;
 
         throw state.ReadRefusal();
+    }
+
+    // Outside read protection. Check the joint peak before allocating
+    // either the returned key or the position that goes with it.
+    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName)
+    {
+        var progress = Progress!;
+        if (Limits.LimitsMemory)
+        {
+            CheckMemory(progress.BytesWithRoomFor(key, entry), cancellationToken, entityName, indexName);
+        }
+
+        progress.MakeRoom(key, entry);
     }
 
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more

@@ -81,7 +81,7 @@ internal static class StampSchema
     // The state with the number of the key, as a record.
     public static LatticeRecord RecordOf(LatticeEntityType entityType, int key, long number) => new(entityType)
     {
-        [entityType.Key.Name] = KeyOf(entityType, key),
+        [entityType.PrimaryKey[0].Name] = KeyOf(entityType, key),
         ["Number"] = number,
         ["Label"] = LabelOf(key, number),
         ["Text"] = TextOf(key, number),
@@ -112,7 +112,7 @@ internal static class StampSchema
             : Checked(
                 key,
                 KeyOf(record.EntityType, key),
-                record[record.EntityType.Key.Name],
+                record[record.EntityType.PrimaryKey[0].Name],
                 record.Get<long>("Number"),
                 record.Get<string>("Label"),
                 record.Get<string>("Text"),

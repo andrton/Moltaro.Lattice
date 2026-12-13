@@ -32,9 +32,9 @@ public sealed class ReceivedCollectionTests
     private const int Entries = Descriptor + 16;
 
     [Fact]
-    public void Wire_seven_keeps_the_root_layout_at_version_two()
+    public void Wire_eight_keeps_the_root_layout_at_version_two()
     {
-        Assert.Equal(7, Protocol.WireFormat);
+        Assert.Equal(8, Protocol.WireFormat);
         Assert.Equal(2u, RootLayout.Version);
     }
 
@@ -269,7 +269,7 @@ public sealed class ReceivedCollectionTests
         database.ForEachLiveRoot((arena, layout, _, root) =>
         {
             var reader = new RootReader(arena, layout, root);
-            if (reader.GetInteger(layout.EntityType.Key) != id)
+            if (reader.GetInteger(layout.EntityType.PrimaryKey[0]) != id)
             {
                 return;
             }

@@ -140,13 +140,24 @@ internal sealed class BlockImport : IDisposable
 
     // Only the fixed-width key bytes from the canonical scratch of the root checked last.
     // The caller reads them before the scratch is reused.
-    public ReadOnlySpan<byte> FixedKeyBytes(in ReceivedRoot root)
+    public ReadOnlySpan<byte> FixedKeyBytes(in ReceivedRoot root) =>
+        FixedBytes(root.Layout.StoredFieldOf(root.Layout.EntityType.PrimaryKey[0]));
+
+    private ReadOnlySpan<byte> FixedBytes(scoped in StoredField key)
     {
-        var layout = root.Layout;
-        ref readonly var key = ref layout.StoredFieldOf(layout.EntityType.Key);
         Debug.Assert(key.Type is StoredTypeEnum.SignedInteger or StoredTypeEnum.UnsignedInteger or StoredTypeEnum.Guid);
 
         return _payload.AsSpan(key.Offset - BlockHeader.Size, key.Width);
+    }
+
+    // The loader retains every part. A forwarded request can instead compare
+    // each part as it goes, without building a second copy of the key.
+    public LatticeKeyPart KeyPart(in ReceivedRoot root, LatticeField field)
+    {
+        ref readonly var stored = ref root.Layout.StoredFieldOf(field);
+        return stored.Type == StoredTypeEnum.String
+            ? TextKey(root, field)
+            : StoredScalars.ReadKeyPart(FixedBytes(stored), stored);
     }
 
     // A newer local root makes placement unnecessary. Every supplied entry still has to
@@ -187,10 +198,9 @@ internal sealed class BlockImport : IDisposable
     // well-formed, since every write checks its text (docs/decisions/strings.md, "Input validity and
     // preservation"), so such a root did not come from one. The text bytes of other fields are placed as
     // received.
-    public string TextKey(in ReceivedRoot root)
+    public string TextKey(in ReceivedRoot root, LatticeField field)
     {
         var layout = root.Layout;
-        var field = layout.EntityType.Key;
         ref readonly var stored = ref layout.StoredFieldOf(field);
         Debug.Assert(stored.Type == StoredTypeEnum.String);
         var descriptor = ValueBlocks.Read(_payload.AsSpan(stored.Offset - BlockHeader.Size));

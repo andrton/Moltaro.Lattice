@@ -858,12 +858,23 @@ internal sealed class ReceivedChanges
     // The key of a checked root, read where the root holds it and hashed under the seed of this instance.
     private EntityKey KeyOf(EntityTable table, in ReceivedRoot received)
     {
-        if (table.Keys.KeyKind == KeyKindEnum.Text)
+        switch (table.Keys.KeyKind)
         {
-            return table.Keys.KeyOfText(_import.TextKey(received));
-        }
+            case KeyKindEnum.Text:
+                return table.Keys.KeyOfText(_import.TextKey(received, table.Keys.Field));
+            case KeyKindEnum.Composite:
+                var fields = table.EntityType.PrimaryKey;
+                var parts = new LatticeKeyPart[fields.Count];
+                for (var index = 0; index < fields.Count; index++)
+                {
+                    parts[index] = _import.KeyPart(received, fields[index]);
+                }
 
-        return table.Keys.ReadFixedKey(_import.FixedKeyBytes(received));
+                var value = PrimaryKey.FromOwned(parts);
+                return EntityKey.OfComposite(value, table.Keys.HashOf(value));
+            default:
+                return table.Keys.ReadFixedKey(_import.FixedKeyBytes(received));
+        }
     }
 
     // The effect names its key (docs/design/milestone-1-engine-contract.md, "Applying what a child receives",

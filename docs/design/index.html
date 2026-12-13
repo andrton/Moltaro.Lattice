@@ -117,8 +117,12 @@ an <em>entity</em>, and a <em>record</em> when it is accessed by name without a 
 is a read replica.</p>
 <ul>
 <li><strong>Types:</strong> fixed-width numbers, Decimal, Boolean, String, Guid, temporal values,
-Binary and numeric enum/Flags. Null is allowed only where declared.</li>
-<li><strong>Keys:</strong> a primary key is an integer, a String or a Guid, never null.</li>
+Binary and numeric enum/Flags. Enums are closed by default. An open
+enum accepts every code in range. Null is allowed only where declared.</li>
+<li><strong>Keys:</strong> one or more required fields in identity order. Each is an
+integer, a String or a Guid. An entity stores those fields once.
+A reference carries the entire key. Each String part keeps its
+declared comparison.</li>
 <li><strong>Collections:</strong> List preserves order and duplicates. Map and Set enforce uniqueness
 without ordering guarantees. Owned complex values belong in List and Map values; Map
 keys and Set elements are simple values, not structures or collections.</li>
@@ -181,7 +185,7 @@ its own lookup from the entries it receives. <a href="arena-protocol.md#stored-s
 Unicode; malformed input is rejected before commit.</li>
 <li><strong>Plain by default.</strong> Fields explicitly marked Dictionary share equal original text
 through one dictionary per database. There is no automatic policy switching.</li>
-<li><strong>Stable text references.</strong> An index copies a text key of 64 bytes or less and
+<li><strong>Stable text references.</strong> A secondary index copies each text part of 64 bytes or less and
 shares the text entry of a longer one instead of copying it. An entry has one count of
 the blocks that refer to it; it is freed when the last of them is freed, after the
 readers that could reach it have left.</li>

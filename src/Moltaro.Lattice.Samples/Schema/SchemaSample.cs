@@ -27,7 +27,7 @@ internal static class SchemaSample
         foreach (var entityType in schema.EntityTypes)
         {
             var fields = string.Join(", ", entityType.Fields.Select(field => $"{field.Name}: {field.Declaration.Type}{(field.Declaration.IsNullable ? "?" : "")}"));
-            Console.WriteLine($"{entityType.Name} (key {entityType.Key.Name}, class {entityType.ClrTypeName ?? "none"}): {fields}");
+            Console.WriteLine($"{entityType.Name} (key {string.Join(", ", entityType.PrimaryKey.Select(field => field.Name))}, class {entityType.ClrTypeName ?? "none"}): {fields}");
         }
 
         Console.WriteLine();

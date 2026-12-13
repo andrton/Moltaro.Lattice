@@ -420,18 +420,27 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         var members = new BatchMember[operations.Count];
+        object?[]? attempted = null;
 
         for (var place = 0; place < members.Length; place++)
         {
             ref readonly var operation = ref operations.AsSpan()[place];
             var table = parts.Operations[operation.EntityType].Table;
 
-            var key = operation.Update is null ? KeyArgument.Of(table, operation.Key) : KeyArgument.OfNormalized(table, operation.Key);
+            // Reuse the builder's declared values. The child needs only a key
+            // that a unique refusal could name once it has sent the batch.
+            if (parts.Forwarder is not null && table.HasUniqueIndex && operation.Kind != WriteKindEnum.Delete)
+            {
+                attempted ??= new object?[members.Length];
+                attempted[place] = operation.Key;
+            }
+
+            var key = KeyArgument.OfNormalized(table, operation.Key);
             members[place] = new BatchMember(operation.Kind, table, key, operation.ExpectedRevision, operation.Root, operation.Update);
         }
 
         return parts.Forwarder is { } forwarder
-            ? forwarder.WriteBatchAsync(members, charge, session, cancellationToken)
+            ? forwarder.WriteBatchAsync(members, attempted, charge, session, cancellationToken)
             : parts.Coordinator.SubmitBatchAsync(members, session, cancellationToken);
     }
 

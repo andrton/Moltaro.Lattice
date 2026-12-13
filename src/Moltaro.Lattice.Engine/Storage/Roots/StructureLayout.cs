@@ -15,8 +15,9 @@ namespace Moltaro.Lattice.Storage.Roots;
 // The places table starts with the top-level members, indexed by ordinal for an entity or position
 // zero for an element of a List or Set, or zero and one for the key and value of a Map. Each owned
 // value's fields are in a run indexed by their ordinals (ChildOf). A collection place holds its
-// entry layout (ElementOf). The walk has a run of
-// descriptors in their own order so it can reach each owned block without searching the places.
+// entry layout (ElementOf). A composite reference shares its null bit with a run of scalar places
+// in the order of its target key. These have no paths of their own. A separate run of descriptors
+// lets the walk reach each owned block without searching the places.
 //
 // An entry layout determines the entries' form and maximum count. A packed record has
 // no descriptors. A record with descriptors must fit whole in a chunk with room for its inline
@@ -32,7 +33,8 @@ internal sealed class StructureLayout
 
     private readonly LatticeValueDeclaration[] _declarations;
 
-    // For an owned place, the position of the first field of its owned type; -1 for any other place.
+    // The first field of an owned value or first part of a composite reference.
+    // A hidden part points back to its reference. Other places have -1.
     private readonly int[] _children;
 
     private readonly LatticeField[][]? _rootPaths;
@@ -94,6 +96,14 @@ internal sealed class StructureLayout
         if (collection.Type != LatticeFieldTypeEnum.List)
         {
             MostElements = Math.Min(MostElements, CollectionLookup.MostEntries);
+            foreach (ref readonly var part in MemberParts)
+            {
+                if (part.Type == StoredTypeEnum.String)
+                {
+                    MemberHasText = true;
+                    break;
+                }
+            }
         }
     }
 
@@ -170,6 +180,38 @@ internal sealed class StructureLayout
     // The position of a field of the owned type of the owned place at the position.
     public int ChildOf(int position, LatticeField field) => _children[position] + field.Ordinal;
 
+    // A reference is addressed as a whole. Only its storage uses the individual key parts.
+    public ReadOnlySpan<StoredField> ReferenceParts(int position) =>
+        _places.AsSpan(_children[position], _declarations[position].Target!.PrimaryKey.Count);
+
+    public bool MemberHasText { get; }
+
+    // The physical fields of a Map key or Set member, in declaration order.
+    public ReadOnlySpan<StoredField> MemberParts => _places[0].Type == StoredTypeEnum.CompositeReference
+        ? ReferenceParts(0)
+        : _places.AsSpan(0, 1);
+
+    // In a packed collection, all fixed fields of a reference are consecutive
+    // in the same record. Its logical place has no byte width of its own.
+    public ReadOnlyMemory<StoredField> PackedParts(int position) =>
+        _places[position].Type == StoredTypeEnum.CompositeReference
+            ? _places.AsMemory(_children[position], _declarations[position].Target!.PrimaryKey.Count)
+            : default;
+
+    public (int Offset, int Width) PackedSlice(int position)
+    {
+        ref readonly var place = ref _places[position];
+        if (place.Type != StoredTypeEnum.CompositeReference)
+        {
+            return (place.Offset, place.Width);
+        }
+
+        var fields = ReferenceParts(position);
+        return (fields[0].Offset, fields[^1].Offset + fields[^1].Width - fields[0].Offset);
+    }
+
+    public int KeyPartPosition(int reference, int index) => _children[reference] + index;
+
     // A wire ordinal names a path only in the flattened root.
     public LatticeField[]? RootPath(uint position) =>
         position < (uint)_rootPaths!.Length ? _rootPaths[(int)position] : null;
@@ -180,7 +222,13 @@ internal sealed class StructureLayout
     // The place of the descriptor at the index, 0 to DescriptorCount less one, in the order of the descriptors.
     public ref readonly StoredField DescriptorField(int index) => ref _places[_descriptors[index]];
 
-    public int DescriptorPosition(int index) => _descriptors[index];
+    // Root edits address the entire reference. Each hidden text descriptor
+    // follows the assignment of that reference, including a clear to null.
+    public int RootDescriptorOwner(int index)
+    {
+        var position = _descriptors[index];
+        return position < _rootPaths!.Length ? position : _children[position];
+    }
 
     // The layout of the element of the descriptor at the index when it is a List; null otherwise.
     public StructureLayout? DescriptorElement(int index) => _elements[_descriptors[index]];
@@ -208,21 +256,21 @@ internal sealed class StructureLayout
     {
         var position = path[0].Ordinal;
 
-        if ((uint)position >= (uint)_places.Length || !ReferenceEquals(_places[position].Field, path[0]))
+        if ((uint)position >= (uint)_rootPaths!.Length || !ReferenceEquals(_places[position].Field, path[0]))
         {
             return -1;
         }
 
         for (var step = 1; step < path.Count; step++)
         {
-            if (_children[position] < 0)
+            if (_places[position].Type != StoredTypeEnum.Owned)
             {
                 return -1;
             }
 
             position = ChildOf(position, path[step]);
 
-            if ((uint)position >= (uint)_places.Length || !ReferenceEquals(_places[position].Field, path[step]))
+            if ((uint)position >= (uint)_rootPaths.Length || !ReferenceEquals(_places[position].Field, path[step]))
             {
                 return -1;
             }
@@ -297,6 +345,28 @@ internal sealed class StructureLayout
         // value lies above it.
         var inPathOrder = new List<(int Position, bool BeneathNullable)>();
 
+        // Add storage positions after the last addressable path. Each part takes at least one
+        // byte, so refuse an impossible expansion before materializing many copies of a wide key.
+        void AddReference(int position, ReferenceTarget target)
+        {
+            var limit = collection is null ? Arena.MaxBlockSize - start : ValueBlocks.ChunkPayload;
+            if (fields.Count - paths.Count > limit - target.PrimaryKey.Count)
+            {
+                throw new LatticeException(
+                    LatticeErrorEnum.InvalidSchema,
+                    $"The reference parts of {entityType.Name}.{fields[position].Field.Name} and its preceding fields exceed {limit} bytes.");
+            }
+
+            children[position] = fields.Count;
+            foreach (var part in target.PrimaryKey)
+            {
+                inPathOrder.Add((fields.Count, false));
+                parents.Add(position);
+                children.Add(position);
+                fields.Add((part, part.Declaration));
+            }
+        }
+
         void Order(int first, int count, bool beneathNullable)
         {
             foreach (var position in Enumerable.Range(first, count).OrderBy(position => fields[position].Field.Id))
@@ -309,6 +379,10 @@ internal sealed class StructureLayout
                 {
                     Order(children[position], declaration.OwnedType!.Fields.Count, beneathNullable || declaration.IsNullable);
                 }
+                else if (declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+                {
+                    AddReference(position, declaration.Target!);
+                }
             }
         }
 
@@ -319,6 +393,12 @@ internal sealed class StructureLayout
 
         foreach (var (position, beneathNullable) in inPathOrder)
         {
+            if (position >= paths.Count)
+            {
+                nullBits[position] = nullBits[parents[position]];
+                continue;
+            }
+
             nullBits[position] = fields[position].Declaration.IsNullable || beneathNullable ? nullableCount++ : StoredField.NoNullBit;
         }
 
@@ -341,14 +421,14 @@ internal sealed class StructureLayout
 
             collections |= IsCollection(type);
 
-            if (type == StoredTypeEnum.Owned)
+            if (type is StoredTypeEnum.Owned or StoredTypeEnum.CompositeReference)
             {
                 places[position] = new StoredField(field, declaration, type, 0, 0, nullBits[position], indexed: false);
             }
             else if (!IsDescriptor(type))
             {
                 places[position] = new StoredField(field, declaration, type, width, offset, nullBits[position], indexedPositions.Contains(position));
-                offset += width;
+                offset = checked(offset + width);
             }
         }
 
@@ -361,9 +441,12 @@ internal sealed class StructureLayout
 
             if (IsDescriptor(type))
             {
-                places[position] = new StoredField(field, declaration, type, width, offset, nullBits[position], indexedPositions.Contains(position));
+                // The reference determines placement. Its target's dictionary policy does not travel
+                // with the text, but an indexed reference shares each long part with its index.
+                var owner = position < paths.Count ? position : parents[position];
+                places[position] = new StoredField(field, fields[owner].Declaration, type, width, offset, nullBits[position], indexedPositions.Contains(owner));
                 descriptors.Add(position);
-                offset += width;
+                offset = checked(offset + width);
 
                 if (IsCollection(type))
                 {
@@ -393,6 +476,7 @@ internal sealed class StructureLayout
     private PackedElements PackedFor(LatticeValueDeclaration element) => element.ScalarType switch
     {
         LatticeFieldTypeEnum.Owned => new PackedOwnedValues(this),
+        LatticeFieldTypeEnum.Reference => ScalarsOf<PrimaryKey>(element),
         LatticeFieldTypeEnum.Boolean => ScalarsOf<bool>(element),
         LatticeFieldTypeEnum.Int8 => ScalarsOf<sbyte>(element),
         LatticeFieldTypeEnum.UInt8 => ScalarsOf<byte>(element),
@@ -427,12 +511,12 @@ internal sealed class StructureLayout
 
         if (!element.IsNullable)
         {
-            return new PackedScalars<TValue>(Size);
+            return new PackedScalars<TValue>(Size, PackedParts(0));
         }
 
         ref readonly var place = ref Place(0);
 
-        return new PackedNullableScalars<TValue>(Size, Start + (place.NullBit / 8), (byte)(1 << (place.NullBit % 8)), place.Offset);
+        return new PackedNullableScalars<TValue>(Size, Start + (place.NullBit / 8), (byte)(1 << (place.NullBit % 8)), PackedSlice(0).Offset, PackedParts(0));
     }
 
     private static bool IsDescriptor(StoredTypeEnum type) => type is StoredTypeEnum.String or StoredTypeEnum.Binary || IsCollection(type);
@@ -443,6 +527,7 @@ internal sealed class StructureLayout
     private static (StoredTypeEnum Type, int Width) TypeOf(LatticeValueDeclaration declaration) => declaration.ScalarType switch
     {
         LatticeFieldTypeEnum.Owned => (StoredTypeEnum.Owned, 0),
+        LatticeFieldTypeEnum.Reference => (StoredTypeEnum.CompositeReference, 0),
         LatticeFieldTypeEnum.List => (StoredTypeEnum.List, ValueBlocks.DescriptorSize),
         LatticeFieldTypeEnum.String => (StoredTypeEnum.String, ValueBlocks.DescriptorSize),
         LatticeFieldTypeEnum.Binary => (StoredTypeEnum.Binary, ValueBlocks.DescriptorSize),

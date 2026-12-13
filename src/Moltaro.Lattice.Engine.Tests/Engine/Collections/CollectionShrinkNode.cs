@@ -21,7 +21,7 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
         CollectionLookupShape? result = null;
         database.ForEachLiveRoot((arena, layout, handle, root) =>
         {
-            if (new RootReader(arena, layout, root).GetInteger(layout.EntityType.Key) != key)
+            if (new RootReader(arena, layout, root).GetInteger(layout.EntityType.PrimaryKey[0]) != key)
             {
                 return;
             }

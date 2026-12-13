@@ -22,12 +22,36 @@ public readonly ref struct LatticeValueView
     /// <summary>The schema's declaration of this value, including its type and nullability.</summary>
     public LatticeValueDeclaration Declaration { get; }
 
-    /// <summary>Whether the value is null.</summary>
+    /// <summary>Whether the value is null. For a composite Reference this applies to the whole key.</summary>
     public bool IsNull => _storage.IsNull(_row, _position);
 
     /// <summary>
+    /// Borrows one field of a present composite Reference in target primary key order.
+    /// Read it as a scalar or text within this viewer. The target need not exist.
+    /// </summary>
+    /// <param name="index">The zero-based position in the target key.</param>
+    /// <exception cref="InvalidOperationException">The value is null or is not a composite Reference.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The position is outside the key.</exception>
+    public LatticeValueView GetKeyPart(int index)
+    {
+        if (Declaration.ScalarType != LatticeFieldTypeEnum.Reference)
+        {
+            throw WrongKind("a composite reference");
+        }
+
+        RequireValue();
+        var fields = Declaration.Target!.PrimaryKey;
+        if ((uint)index >= (uint)fields.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        return new LatticeValueView(_storage, _row, _storage.KeyPartPosition(_row, _position, index), fields[index].Declaration);
+    }
+
+    /// <summary>
     /// Reads a fixed-width scalar without allocating, including the integer of an Enum or the
-    /// fixed-width key of a Reference.
+    /// fixed-width scalar key of a Reference. For a composite Reference use <see cref="GetKeyPart"/>.
     /// </summary>
     /// <typeparam name="TValue">The declaration's non-null CLR type.</typeparam>
     /// <returns>The scalar, by value.</returns>
@@ -36,7 +60,7 @@ public readonly ref struct LatticeValueView
     public TValue Get<TValue>()
     {
         if (Declaration.ScalarType is LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary or LatticeFieldTypeEnum.Owned
-            or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set)
+            or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set or LatticeFieldTypeEnum.Reference)
         {
             throw WrongKind("a fixed-width scalar");
         }

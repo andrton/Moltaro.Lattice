@@ -211,7 +211,7 @@ internal sealed class WriteExecutor
                     continue;
                 }
 
-                change.Root = Place(table, handle, member.Root, replaces: kind == ChangeKindEnum.Replace, out var rootSize, out _);
+                change.Root = Place(table, handle, member.Key, member.Root, replaces: kind == ChangeKindEnum.Replace, out var rootSize, out _);
 
                 if (change.Root.IsNull)
                 {
@@ -391,7 +391,7 @@ internal sealed class WriteExecutor
 
         if (write.Forwarded is { } forwarded)
         {
-            root = Place(table, handle, forwarded.Root, replaces: true, out size, out refusal);
+            root = Place(table, handle, write.Key, forwarded.Root, replaces: true, out size, out refusal);
         }
         else
         {
@@ -505,7 +505,7 @@ internal sealed class WriteExecutor
             long size;
 
             root = write.Forwarded is { } forwarded
-                ? Place(table, handle, forwarded.Root, replaces: false, out size, out refusal)
+                ? Place(table, handle, write.Key, forwarded.Root, replaces: false, out size, out refusal)
                 : RootValues.Place(_arena, table.Layout, handle, write.Values!, out size, out refusal);
 
             if (root.IsNull)
@@ -550,7 +550,8 @@ internal sealed class WriteExecutor
     // reaches zero (Storage.Text.TextTable.Release), and Encode adds that entry again and counts it. The
     // null address, with the refusal, when the arena has no room for the entity; then nothing of it is
     // left allocated.
-    private ArenaAddress Place(EntityTable table, RootHandle handle, in ReadOnlySequence<byte> bytes, bool replaces, out long size, out LatticeException? refusal)
+    private ArenaAddress Place(EntityTable table, RootHandle handle, in EntityKey key, in ReadOnlySequence<byte> bytes,
+        bool replaces, out long size, out LatticeException? refusal)
     {
         var layout = table.Layout;
         var import = _import ??= new BlockImport(_arena);
@@ -559,7 +560,7 @@ internal sealed class WriteExecutor
 
         refusal = null;
 
-        if (replaces && KeepsAnotherSpelling(table, handle, import, received))
+        if (replaces && KeepsAnotherSpelling(table, handle, key))
         {
             return Respell(table, handle, import.Place(received, handle, out _), out size, out refusal);
         }
@@ -574,21 +575,29 @@ internal sealed class WriteExecutor
         return root;
     }
 
-    // Whether the entity of the handle stores its String key, compared without case, in another spelling
-    // than the root received.
-    private bool KeepsAnotherSpelling(EntityTable table, RootHandle handle, BlockImport import, in ReceivedRoot received)
+    // A batch captured the key and its root together. A forwarded write
+    // checked their exact agreement before submission. Use that key directly
+    // so comparing spellings never decodes another copy of a long text.
+    private bool KeepsAnotherSpelling(EntityTable table, RootHandle handle, in EntityKey key)
     {
-        var key = table.EntityType.Key;
-
-        if (key.Declaration.TextComparison is not { IgnoresCase: true })
+        var fields = table.EntityType.PrimaryKey;
+        for (var index = 0; index < fields.Count; index++)
         {
-            return false;
+            var field = fields[index];
+            if (field.Declaration.TextComparison is not { IgnoresCase: true })
+            {
+                continue;
+            }
+
+            var stored = new RootReader(_arena, table.Layout, _roots.Entry(handle).Root);
+            var given = key.Text ?? key.Composite.Part(index).Text!;
+            if (!ValueComparer.SameText(stored.ReadText(field), given))
+            {
+                return true;
+            }
         }
 
-        var stored = new RootReader(_arena, table.Layout, _roots.Entry(handle).Root);
-        var given = import.TextKey(received);
-
-        return !ValueComparer.SameText(stored.ReadText(key), given);
+        return false;
     }
 
     // Writes the placed root again from its values with the key as the entity stores it, and frees the

@@ -40,9 +40,7 @@ internal sealed class RecordSet : ILatticeSet
     public bool TryGet<TKey>(TKey key, [MaybeNullWhen(false)] out LatticeRecord record, out LatticeRevision revision)
         where TKey : notnull
     {
-        var entityKey = KeyArgument.Of(_operations.Table, key);
-
-        record = _operations.TryRead<RecordCopy, LatticeRecord>(entityKey, new RecordCopy(EntityType), out revision, out _);
+        record = _operations.TryRead<TKey, RecordCopy, LatticeRecord>(key, new RecordCopy(EntityType), out revision);
 
         return record is not null;
     }
@@ -52,21 +50,21 @@ internal sealed class RecordSet : ILatticeSet
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        return _operations.ReadAsync<RecordCopy, LatticeRecord>(KeyArgument.Of(_operations.Table, key), new RecordCopy(EntityType), session, cancellationToken);
+        return _operations.ReadAsync<TKey, RecordCopy, LatticeRecord>(key, new RecordCopy(EntityType), session, cancellationToken);
     }
 
     public bool TryView<TKey, TResult>(TKey key, LatticeViewFunc<LatticeRecordView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        return _operations.TryView(KeyArgument.Of(_operations.Table, key), viewer, CallViewer, out result, out _);
+        return _operations.TryView(key, viewer, CallViewer, out result);
     }
 
     public bool TryView<TKey, TState, TResult>(TKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        return _operations.TryView(KeyArgument.Of(_operations.Table, key), state, viewer, out result, out _);
+        return _operations.TryView(key, state, viewer, out result);
     }
 
     public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TResult>(TKey key, LatticeSession session, LatticeViewFunc<LatticeRecordView, TResult> viewer, CancellationToken cancellationToken = default)
@@ -74,7 +72,7 @@ internal sealed class RecordSet : ILatticeSet
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(viewer);
-        return _operations.ViewAsync(KeyArgument.Of(_operations.Table, key), session, viewer, CallViewer<TResult>, cancellationToken);
+        return _operations.ViewAsync(key, session, viewer, CallViewer<TResult>, cancellationToken);
     }
 
     public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TState, TResult>(TKey key, LatticeSession session, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, CancellationToken cancellationToken = default)
@@ -82,7 +80,7 @@ internal sealed class RecordSet : ILatticeSet
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(viewer);
-        return _operations.ViewAsync(KeyArgument.Of(_operations.Table, key), session, state, viewer, cancellationToken);
+        return _operations.ViewAsync(key, session, state, viewer, cancellationToken);
     }
 
     private static TResult CallViewer<TResult>(scoped LatticeRecordView view, LatticeViewFunc<LatticeRecordView, TResult> viewer) =>

@@ -700,7 +700,7 @@ public sealed class FixedRootRelocationTests
 
             var payload = arena.Payload(address);
             Assert.Equal(SlotBytes, Arena.BlockSizeFor(payload.Length));
-            var offset = layout.StoredFieldOf(layout.EntityType.Key).Offset - BlockHeader.Size;
+            var offset = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset - BlockHeader.Size;
             locations.Add(new Location(MemoryMarshal.Read<long>(payload[offset..]), arena, layout, handle, address));
         });
         return locations;

@@ -20,20 +20,13 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // that the order compares the parts the key gives and then From. One rule more: a key of fewer parts than
 // its index stands before a separator under the edge below every identity (IndexOrder.Compare).
 //
-// It is made once for each step of a search, outside the protection of reads, and allocates nothing: the
-// values of the fixed-width parts are written into scratch the caller gives on its stack, after the null
-// bitmap, by the one writer of the stored form of a value, the one the root writer uses
-// (Storage.Values.StoredScalars), so that such a part compares with the part of an entry as two
-// stored values; a String part stays the text of the key, which the comparison reads against the
-// stored text a piece at a time. A String part compared Ordinal in a UTF-8 database is written into the
-// scratch as its UTF-8 bytes as well, when they fit TextBytesPerPart, so that the order compares it with
-// the bytes of the stored text (ValueComparer.CompareUtf8Ordinal); a longer text, or one that
-// is not well-formed, has no bytes and is compared decoded. A key has at most four values
-// (IndexKey.Equal) and one bound of a range after them, so ScratchBytes always holds them.
+// Made once for a round outside read protection. A scalar uses its own
+// fixed or text scratch slot. A composite field uses one null bit and
+// borrows the key already held by the bound, no matter how many parts
+// the field contributes to an entry. Comparisons consume one part at a
+// time. No scratch or allocation grows with the reference width.
 //
-// A readonly ref struct: it refers to the scratch and to the bound key, which it does not copy and which
-// its caller holds for the whole search (Sets.IndexMatches, Sets.SetIndex), and lives on the stack of the
-// step.
+// The caller keeps the bound and the scratch alive for the round.
 internal readonly ref struct SearchKey
 {
     // The most UTF-8 bytes of the text of one String part that a step writes into the scratch on its
@@ -53,9 +46,7 @@ internal readonly ref struct SearchKey
     // The places a key gives at most.
     private const int MostPlaces = 5;
 
-    // Where the stored bytes of the fixed-width parts begin in the scratch, after the null bitmap of one
-    // byte, which has the bit of part i at i: each part at its width, in the order of the index, so that
-    // a part lies at the offset its layout compiled (Storage.Ordered.EntryPart.FixedOffset).
+    // One 16-byte slot for each logical field after the null bitmap.
     private const int FixedStart = 1;
 
     // Where the lengths of the UTF-8 bytes of the String parts lie in the scratch, after the fixed parts:
@@ -69,39 +60,20 @@ internal readonly ref struct SearchKey
     // The length of a String part that has no UTF-8 bytes in the scratch.
     private const ushort NoTextBytes = ushort.MaxValue;
 
-    private readonly IndexLayout _layout;
-
-    // The key, bound: a value for each of its leading parts, where its caller holds it.
     private readonly ref readonly IndexKey _key;
 
-    // The text of the bound of a range at the place after the values of the key, when the key gives one
-    // and it is a String; null otherwise.
-    private readonly string? _nextText;
+    // The endpoint may hold either text or an already captured reference.
+    private readonly IndexValue _next;
 
     // The null bitmap, the stored bytes of the fixed-width parts and the bytes of the texts, in the scratch.
     private readonly ReadOnlySpan<byte> _scratch;
 
-    // The search key of the bound key, for the entries from the identity given on, whose fixed-width
-    // parts are written into the scratch, ScratchBytes at least. The key gives a value to every part of
-    // the index.
+    // A full key resumes at an identity in the run of equal entries.
     public SearchKey(IndexLayout layout, in IndexKey bound, RootHandle from, Span<byte> scratch)
+        : this(layout, bound, null, nullNext: false, KeyEdgeEnum.BeforeEvery, scratch)
     {
-        var parts = layout.Parts;
-
-        Debug.Assert(bound.Count == parts.Length && parts.Length <= MostPlaces, "A search key of a full key gives a value to every part of its index.");
-
-        _layout = layout;
-        _key = ref bound;
+        Debug.Assert(Parts == layout.Parts.Length);
         From = from;
-        Parts = parts.Length;
-        scratch[0] = 0;
-
-        for (var place = 0; place < parts.Length; place++)
-        {
-            Write(layout, parts[place], bound.ValueAt(place), place, scratch);
-        }
-
-        _scratch = scratch;
     }
 
     // The search key of the leading parts of the bound key, for the start or the end of a walk: its values,
@@ -111,41 +83,44 @@ internal readonly ref struct SearchKey
     // of the part of the range, since a null is in no range.
     public SearchKey(IndexLayout layout, in IndexKey bound, scoped in IndexBound? next, bool nullNext, KeyEdgeEnum edge, Span<byte> scratch)
     {
-        var parts = layout.Parts;
-        var count = bound.Count;
-
-        _layout = layout;
         _key = ref bound;
         From = edge == KeyEdgeEnum.BeforeEvery ? default : AfterEvery;
-        Parts = count + (next is not null || nullNext ? 1 : 0);
+        _next = next.GetValueOrDefault().Held;
+        var count = bound.Count;
+        var fields = count + (next is not null || nullNext ? 1 : 0);
+        Debug.Assert(fields <= layout.Index.Parts.Count && fields <= MostPlaces);
+
         scratch[0] = 0;
-
-        Debug.Assert(Parts <= parts.Length && Parts <= MostPlaces, "A search key gives at most a value to each part of its index, and at most five.");
-
-        for (var place = 0; place < count; place++)
+        var physical = 0;
+        for (var place = 0; place < fields; place++)
         {
-            Write(layout, parts[place], bound.ValueAt(place), place, scratch);
+            var value = place < count ? bound.ValueAt(place) : _next;
+            ref readonly var part = ref layout.Parts[physical];
+            if (value.IsNull)
+            {
+                scratch[0] |= (byte)(1 << place);
+            }
+
+            if (part.KeyPart >= 0)
+            {
+                physical += layout.Index.Parts[place].Field.Declaration.Target!.PrimaryKey.Count;
+            }
+            else
+            {
+                Write(layout, part, value, place, scratch);
+                physical++;
+            }
         }
 
-        if (next is { } given)
-        {
-            Write(layout, parts[count], given.Held, count, scratch);
-            _nextText = given.Held.Text;
-        }
-        else if (nullNext)
-        {
-            Write(layout, parts[count], default, count, scratch);
-        }
-
+        Parts = physical;
         _scratch = scratch;
     }
 
     // The same key with the scratch it wrote, from another identity.
     private SearchKey(scoped in SearchKey key, RootHandle from)
     {
-        _layout = key._layout;
         _key = ref key._key;
-        _nextText = key._nextText;
+        _next = key._next;
         _scratch = key._scratch;
         Parts = key.Parts;
         From = from;
@@ -159,31 +134,50 @@ internal readonly ref struct SearchKey
     // the edge before every entry of a key; AfterEvery for the edge after every one.
     public RootHandle From { get; }
 
-    // How many leading parts of the index the key gives: every part for a full key, fewer for the start or
-    // the end of a walk.
+    // Physical parts covered by the leading fields. An edge always falls
+    // between whole fields, never in the middle of a reference.
     public int Parts { get; }
 
     // The same key at the identity given.
     public SearchKey At(RootHandle identity) => new(this, identity);
 
-    // Whether the part at the place given, in the order of the index, is null in the key.
-    public bool IsNull(int place) => (_scratch[0] & (1 << place)) != 0;
+    public bool IsNull(in EntryPart part) => (_scratch[0] & (1 << part.FieldPosition)) != 0;
 
-    // The stored bytes of a fixed-width part of the index, where its layout placed them in the scratch
-    // (FixedStart).
-    public ReadOnlySpan<byte> FixedAt(in EntryPart part) => _scratch.Slice(FixedStart + part.FixedOffset, part.Width);
+    // The caller has validated each integer against the field. Write it
+    // in the declared width, regardless of the supplied integer type.
+    public ReadOnlySpan<byte> FixedAt(in EntryPart part, Span<byte> scratch)
+    {
+        if (part.KeyPart < 0)
+        {
+            return _scratch.Slice(FixedStart + (part.FieldPosition * 16), part.Width);
+        }
+
+        var bytes = scratch[..part.Width];
+        StoredScalars.WriteKeyPart(bytes, part.Type, ValueAt(part.FieldPosition).Composite.Part(part.KeyPart));
+        return bytes;
+    }
 
     // The number of a key of an index of one number, its one part, at FixedStart (IndexOrder).
     public long Number => MemoryMarshal.Read<long>(_scratch.Slice(FixedStart, sizeof(long)));
 
-    // The text of a String part that is not null, as the key holds it: a value of the key, or the bound of
-    // its range at the place after them.
-    public ReadOnlySpan<char> TextAt(int place) => place < _key.Count ? _key.ValueAt(place).Text : _nextText;
+    private IndexValue ValueAt(int field) => field < _key.Count ? _key.ValueAt(field) : _next;
 
-    // The UTF-8 bytes of a String part that is not null, when the scratch holds them (see the struct):
-    // false for a part compared without case, of a UTF-16 database, too long or not well-formed.
-    public bool TryTextBytes(int place, out ReadOnlySpan<byte> bytes)
+    public ReadOnlySpan<char> TextAt(in EntryPart part)
     {
+        var value = ValueAt(part.FieldPosition);
+        return part.KeyPart < 0 ? value.Text : value.Composite.Part(part.KeyPart).Text;
+    }
+
+    // Only a scalar text can have its UTF-8 bytes in the scratch.
+    public bool TryTextBytes(in EntryPart part, out ReadOnlySpan<byte> bytes)
+    {
+        if (part.KeyPart >= 0)
+        {
+            bytes = default;
+            return false;
+        }
+
+        var place = part.FieldPosition;
         var length = MemoryMarshal.Read<ushort>(_scratch[(TextLengthsStart + (place * sizeof(ushort)))..]);
 
         if (length == NoTextBytes)
@@ -198,15 +192,9 @@ internal readonly ref struct SearchKey
         return true;
     }
 
-    // Writes the value of the part at the place into the scratch: its null bit, the stored bytes of a
-    // fixed-width part, zero for a null one, and the UTF-8 bytes of a String part where it has them.
+    // Writes one scalar into the slot of its logical field.
     private static void Write(IndexLayout layout, in EntryPart part, in IndexValue value, int place, Span<byte> scratch)
     {
-        if (value.IsNull)
-        {
-            scratch[0] |= (byte)(1 << place);
-        }
-
         if (part.IsText)
         {
             WriteTextBytes(layout, part, value, place, scratch);
@@ -214,7 +202,7 @@ internal readonly ref struct SearchKey
             return;
         }
 
-        var at = scratch.Slice(FixedStart + part.FixedOffset, part.Width);
+        var at = scratch.Slice(FixedStart + (place * 16), part.Width);
 
         if (value.IsNull)
         {

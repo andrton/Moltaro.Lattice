@@ -6,12 +6,11 @@ internal sealed class SequenceForm<T> : SequenceForm
     private readonly bool _isSet;
     private readonly IEqualityComparer<T> _comparer;
 
-    // The text comparer is the comparison of a String element, or of the key of the target of
-    // a Reference element; any other element compares as .NET compares T by default.
-    public SequenceForm(bool isSet, IEqualityComparer<string>? textComparer)
+    // Strings and composite references carry the equality of their declaration.
+    public SequenceForm(bool isSet, IEqualityComparer<T>? comparer)
     {
         _isSet = isSet;
-        _comparer = textComparer as IEqualityComparer<T> ?? EqualityComparer<T>.Default;
+        _comparer = comparer ?? EqualityComparer<T>.Default;
     }
 
     public override Type ValueType => _isSet ? typeof(HashSet<T>) : typeof(List<T>);

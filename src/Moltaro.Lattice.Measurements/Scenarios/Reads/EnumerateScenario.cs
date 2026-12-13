@@ -75,7 +75,7 @@ internal static class EnumerateScenario
             var user = ownUsers[next++ % ownUsers.Length];
 
             users.Insert(user);
-            users.Delete((long)user[user.EntityType.Key.Name]!);
+            users.Delete((long)user[user.EntityType.PrimaryKey[0].Name]!);
         }
 
         List<string> lines =

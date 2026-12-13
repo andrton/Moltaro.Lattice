@@ -171,6 +171,15 @@ in the meantime.
 | **Until answered** | Keep the existing handling of preparation, storage and publication errors. No evidence that an ordinary storage failure leaves all writes blocked. |
 | **Decides** | The planner before [S28](epic-1/sprints/s28.md) introduces durable commit. |
 
+### Q88. How should a forwarded lookup handle more than Int32.MaxValue UTF-8 bytes in one part?
+
+| | |
+| --- | --- |
+| **Found** | 13 December 2026, [S25K](epic-1/sprints/s25k.md), tracing the scalar codec at `1929ab8e`. |
+| **Question** | A well-formed lookup of 715,827,883 copies of U+0800 would require 2,147,483,649 UTF-8 bytes. No stored key could match it. Should a child support the full lookup range on the wire, or should the contract specify a common rule for both roles? |
+| **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
+| **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
+
 ## Answered
 
 ### Q83. What ends a failed maintenance turn?

@@ -15,7 +15,8 @@ namespace Moltaro.Lattice.Schema;
 /// The field a part ends at, which for a plain part is the field itself, is one of three: a
 /// scalar that is not <see cref="LatticeFieldTypeEnum.Binary"/>, an
 /// <see cref="LatticeFieldTypeEnum.Enum"/>, a <see cref="LatticeFieldTypeEnum.Reference"/>. A
-/// Reference is compared as the key of its target, with the comparison of that key. A part
+/// Reference is one component ordered by its target's key fields in sequence,
+/// using each field's comparison. A part
 /// that ends at a Binary or an Owned field, a List, a Map or a Set is refused with
 /// <see cref="LatticeErrorEnum.InvalidSchema"/>, with the index and the field named: an owned
 /// value is indexed through a path to a field inside it.
@@ -37,7 +38,7 @@ public sealed class LatticeIndexPart
 {
     internal LatticeIndexPart(LatticeField[] path)
     {
-        Path = Array.AsReadOnly(path);
+        Path = new SchemaList<LatticeField>(path);
         Field = path[^1];
 
         // Every step but the last is an owned value, which is absent when it is nullable and

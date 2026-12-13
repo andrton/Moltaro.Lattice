@@ -32,9 +32,9 @@ public sealed class LatticeSchema
     {
         Version = version;
         StringEncoding = stringEncoding;
-        EnumTypes = Array.AsReadOnly(enumTypes);
-        OwnedTypes = Array.AsReadOnly(ownedTypes);
-        EntityTypes = Array.AsReadOnly(entityTypes);
+        EnumTypes = new SchemaList<LatticeEnumType>(enumTypes);
+        OwnedTypes = new SchemaList<LatticeOwnedType>(ownedTypes);
+        EntityTypes = new SchemaList<LatticeEntityType>(entityTypes);
         Fingerprint = fingerprint;
         _byName = entityTypes.ToDictionary(entityType => entityType.Name, StringComparer.Ordinal);
         _byClrTypeName = entityTypes
@@ -73,8 +73,8 @@ public sealed class LatticeSchema
     /// <remarks>
     /// <para>
     /// It covers the string encoding; for every enum type its identity, underlying type,
-    /// Flags mark and the set of its values; for every owned type its identity and its
-    /// fields; for every entity type its identity, its primary key, its fields and its
+    /// Flags and Open marks and the set of its values; for every owned type its identity and its
+    /// fields; for every entity type its identity, its ordered key fields, its fields and its
     /// indexes. Of a field it covers the identity, type, nullability, comparison, string
     /// storage and enum type, and in the same way the owned type of an owned value, the
     /// entity type a reference refers to, and the declarations of the element, the key and

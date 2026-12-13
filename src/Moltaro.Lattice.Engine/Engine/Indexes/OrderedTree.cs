@@ -162,7 +162,7 @@ internal sealed class OrderedTree
     // The same descent by a whole entry, its identity included: a fence of a leaf, at which a walk goes on
     // to the leaf beside, or the entry a walk stands after, in detached form (IndexLayout.Detach). Written
     // a second time, for the kind of its probe, as the binary search of a node is (EntriesBelow).
-    public TreePlace Seek(ReadOnlySpan<byte> entry, SeekSideEnum side)
+    public TreePlace Seek(ReadOnlySpan<byte> entry, SeekSideEnum side, ReadOnlySpan<byte[]> segments = default)
     {
         var address = LoadRoot();
 
@@ -178,7 +178,7 @@ internal sealed class OrderedTree
 
         while (!node.IsLeaf)
         {
-            var child = EntriesBelow(node, entry, equalBelow: !before);
+            var child = EntriesBelow(node, entry, equalBelow: !before, segments);
 
             // The fence on the side of the descent: the separator left of the child for a descent before
             // the probe, right of it for one at or after it.
@@ -196,7 +196,7 @@ internal sealed class OrderedTree
             node = NodeAt(node.ChildAt(child));
         }
 
-        var place = EntriesBelow(node, entry, equalBelow: false) - (before ? 1 : 0);
+        var place = EntriesBelow(node, entry, equalBelow: false, segments) - (before ? 1 : 0);
 
         return new TreePlace(node, place, fence, hasFence);
     }
@@ -1001,7 +1001,7 @@ internal sealed class OrderedTree
     }
 
     // The same search by an entry.
-    private int EntriesBelow(scoped in IndexNode node, ReadOnlySpan<byte> entry, bool equalBelow)
+    private int EntriesBelow(scoped in IndexNode node, ReadOnlySpan<byte> entry, bool equalBelow, ReadOnlySpan<byte[]> segments = default)
     {
         var least = equalBelow ? 0 : 1;
         var low = 0;
@@ -1011,7 +1011,7 @@ internal sealed class OrderedTree
         {
             var middle = (low + high) >>> 1;
 
-            if (_order.Compare(entry, node.EntryAt(middle)) >= least)
+            if (_order.Compare(entry, node.EntryAt(middle), segments) >= least)
             {
                 low = middle + 1;
             }

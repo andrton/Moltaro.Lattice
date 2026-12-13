@@ -25,13 +25,12 @@ namespace Moltaro.Lattice.Access;
 /// A record of another entity type is an <see cref="ArgumentException"/>.
 /// </para>
 /// <para>
-/// A primary key argument has the key type declared in the schema, or for an integer key an
-/// integer of another width whose value fits it: 5 given as an <see cref="int"/> and as a
-/// <see cref="long"/> address one entity. The key is passed in the type it is given in, as through
-/// a class, so that the call does not box it; a key held as an <see cref="object"/>, such as a
-/// value read from a record, is given as one, and the value it holds is the key. Nothing is
-/// parsed: a key of any other type, an integer that does not fit and a String key that is not
-/// well-formed text, with a surrogate without its pair, are an <see cref="ArgumentException"/>.
+/// Supply a scalar for one key field or a <see cref="PrimaryKey"/> for several fields in
+/// schema order. Both may also be supplied as an <see cref="object"/>. Each integer must
+/// fit its field. A default composite key, wrong count or type, an out-of-range integer or
+/// malformed text gives <see cref="ArgumentException"/> at the call, even on an asynchronous
+/// lookup. Nothing is parsed. Saving an equal key preserves the stored spelling of every
+/// key field. A different key addresses a different entity.
 /// </para>
 /// <para>
 /// Writes to one entity are executed in the order their calls were made: a call that is made

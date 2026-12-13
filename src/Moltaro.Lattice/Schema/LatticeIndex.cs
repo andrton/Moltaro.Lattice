@@ -27,7 +27,8 @@ namespace Moltaro.Lattice.Schema;
 /// its width (a Boolean 1 byte; an integer, and an Enum by its underlying type, its width; a
 /// Float32 and a DateOnly 4; a Float64, a DateTimeOffset, a TimeOnly and a TimeSpan 8; a
 /// Decimal and a Guid 16; a Reference as the key of its target), and each String part 65 bytes
-/// at the most. The widest entry of an index that has a String part may take 16,362 bytes, of
+/// at the most. A composite Reference uses these same widths for its parts and one
+/// null marker for the whole reference if nullable. The widest entry of an index that has a String part may take 16,362 bytes, of
 /// one that has none 16,364: a database whose schema declares a wider index does not open, and
 /// the open fails with <see cref="LatticeErrorEnum.InvalidSchema"/>, with the index named, as
 /// it does for an entity type whose fixed part does not fit one block. 251 String parts that
@@ -40,7 +41,7 @@ public sealed class LatticeIndex
     {
         Id = id;
         Name = name;
-        Parts = Array.AsReadOnly(parts);
+        Parts = new SchemaList<LatticeIndexPart>(parts);
         IsUnique = isUnique;
     }
 

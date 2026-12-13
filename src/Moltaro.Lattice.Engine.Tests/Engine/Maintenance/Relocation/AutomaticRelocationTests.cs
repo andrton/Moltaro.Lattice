@@ -1060,7 +1060,7 @@ public sealed class AutomaticRelocationTests
         node.ForEachLiveRoot((arena, layout, handle, address) =>
         {
             var payload = arena.Payload(address);
-            var offset = layout.StoredFieldOf(layout.EntityType.Key).Offset - BlockHeader.Size;
+            var offset = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset - BlockHeader.Size;
             roots.Add(new Location(layout.EntityType.Name, MemoryMarshal.Read<long>(payload[offset..]), arena, handle,
                 address, Arena.BlockSizeFor(payload.Length)));
         });

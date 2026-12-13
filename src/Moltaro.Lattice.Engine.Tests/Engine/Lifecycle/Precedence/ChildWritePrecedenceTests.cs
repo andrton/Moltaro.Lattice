@@ -510,9 +510,11 @@ public sealed class ChildWritePrecedenceTests
     {
         using var held = new HeldEngineCallback();
         var time = expire ? new ControlledTime() : null;
-        // Closed can stop the next send even while the follower holds the loss
-        // notification. Keep the sender from draining the queue before cancellation.
-        using var admission = expire || end == EndEnum.Lost ? new HeldEngineCallback() : null;
+        // A stopped relay still leaves room in the socket buffers. The next
+        // send can see a fault or a Closed frame and drain the queue while
+        // notification is held. Park the sender so only the events ordered
+        // by the test can decide the queued write.
+        using var admission = new HeldEngineCallback();
         var inputs = HoldEnd(end, held, time: time, admission: admission);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
@@ -524,10 +526,7 @@ public sealed class ChildWritePrecedenceTests
 
         var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
         await link.HeldAsync();
-        if (admission is not null)
-        {
-            await admission.ReachedAsync(taken);
-        }
+        await admission.ReachedAsync(taken);
 
         var queued = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
         var ending = Begin(end, master, child, publication);
@@ -559,7 +558,7 @@ public sealed class ChildWritePrecedenceTests
                 {
                     time.Advance(TimeSpan.FromSeconds(30));
                     Assert.Equal(1, time.DeliverDueTimers());
-                    Assert.False(admission!.HasContinued);
+                    Assert.False(admission.HasContinued);
                 }
 
                 outcome = await Record.ExceptionAsync(() => queued.WaitAsync(Bound));
@@ -573,14 +572,11 @@ public sealed class ChildWritePrecedenceTests
                 await cancelling.WaitAsync(Bound);
             }
 
-            if (end == EndEnum.Lost)
-            {
-                Assert.False(admission!.HasContinued);
-            }
+            Assert.False(admission.HasContinued);
         }
         finally
         {
-            admission?.Release();
+            admission.Release();
             notification?.Dispose();
             held.Release();
             publication?.Release();

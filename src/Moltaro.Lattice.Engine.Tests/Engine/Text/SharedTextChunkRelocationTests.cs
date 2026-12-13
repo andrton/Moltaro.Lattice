@@ -291,7 +291,7 @@ public sealed class SharedTextChunkRelocationTests
         byte[]? bytes = null;
         node.ForEachLiveRoot((arena, layout, _, root) =>
         {
-            if (layout.EntityType.Name != "Depot" || new RootReader(arena, layout, root).GetInteger(layout.EntityType.Key) != Target)
+            if (layout.EntityType.Name != "Depot" || new RootReader(arena, layout, root).GetInteger(layout.EntityType.PrimaryKey[0]) != Target)
             {
                 return;
             }

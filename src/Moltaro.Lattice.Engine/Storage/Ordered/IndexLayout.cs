@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Storage.Ordered;
 // - the identity of the entity: the RootHandle of its root entry, 8 bytes in the byte order of the
 //   machine. One root entry contributes one entry to each index, so an entry is unique by its key and
 //   its identity, and the entries of one key are a run ordered by identity;
-// - the null bitmap: one bit for each part that can be null, NullBitmapBytes bytes;
+// - the null bitmap: one bit per nullable field, shared by every part of a composite reference;
 // - the parts, in the order of the index. A part of a fixed-width type is the bytes its root stores
 //   for it, at the width the root gives it (RootLayout); a null part keeps its width and is zero. A
 //   String part is one head byte and what the head says: 0 to TextCopyLimit, a copy of that many bytes of
@@ -100,10 +100,10 @@ internal sealed class IndexLayout
     // The index the layout was compiled for.
     public LatticeIndex Index { get; }
 
-    // The parts of an entry, in the order of the index.
+    // The scalar parts of an entry in index order, expanding each composite reference in key order.
     public ReadOnlySpan<EntryPart> Parts => _parts;
 
-    // The bytes of the null bitmap of an entry: one bit for each part that can be null.
+    // The bytes of the null bitmap of an entry: one bit for each indexed field that can be null.
     public int NullBitmapBytes { get; }
 
     // The bytes of every entry of an index without a String part; 0 for an index with one.
@@ -144,36 +144,49 @@ internal sealed class IndexLayout
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(root);
 
-        var parts = new EntryPart[index.Parts.Count];
+        var count = index.Parts.Sum(part => part.Field.Declaration.Target?.PrimaryKey.Count ?? 1);
+        var parts = new EntryPart[count];
+        var next = 0;
         var nullable = 0;
         var fixedBytes = 0;
         var texts = 0;
 
-        for (var place = 0; place < parts.Length; place++)
+        void Add(in StoredField stored, int nullBit, int fieldPosition, int keyPart)
         {
-            // The place the path leads to, a field of the root or a field inside an owned value flattened into
-            // it, resolved once: an entry part is that place, whatever its depth, and beneath a nullable owned
-            // value it has a null bit of its own, set while the owned value is absent (StructureLayout).
-            var part = index.Parts[place];
-            ref readonly var stored = ref root.StoredFieldOf(part.Path);
-            var isText = stored.Type == StoredTypeEnum.String;
-            var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
-
-            parts[place] = new EntryPart(isText ? 0 : stored.Width, nullBit, isText ? 0 : fixedBytes, isText ? part.Field.Declaration.TextComparison : null, stored);
-
-            if (isText)
+            if (stored.Type == StoredTypeEnum.String)
             {
+                parts[next++] = new EntryPart(0, nullBit, fieldPosition, keyPart, stored.Field.Declaration.TextComparison, stored);
                 texts++;
             }
             else
             {
-                fixedBytes += stored.Width;
+                parts[next++] = new EntryPart(stored.Width, nullBit, fieldPosition, keyPart, null, stored);
+                fixedBytes = checked(fixedBytes + stored.Width);
             }
         }
 
-        var nullBitmapBytes = (nullable + 7) / 8;
-        var fixedEntryBytes = IdentityBytes + nullBitmapBytes + fixedBytes;
-        var widestEntryBytes = fixedEntryBytes + (texts * (1 + TextCopyLimit));
+        for (var fieldPosition = 0; fieldPosition < index.Parts.Count; fieldPosition++)
+        {
+            var part = index.Parts[fieldPosition];
+            // Nullability belongs to the field, including absence of a containing owned value.
+            var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
+            if (part.Field.Declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+            {
+                var fields = root.Structure.ReferenceParts(root.PositionOf(part.Path));
+                for (var keyPart = 0; keyPart < fields.Length; keyPart++)
+                {
+                    Add(fields[keyPart], nullBit, fieldPosition, keyPart);
+                }
+            }
+            else
+            {
+                Add(root.StoredFieldOf(part.Path), nullBit, fieldPosition, keyPart: -1);
+            }
+        }
+
+        var nullBitmapBytes = RootLayout.BitBytes(nullable);
+        var fixedEntryBytes = checked(IdentityBytes + nullBitmapBytes + fixedBytes);
+        var widestEntryBytes = checked(fixedEntryBytes + (texts * (1 + TextCopyLimit)));
         var offset = texts > 0 ? OffsetBytes : 0;
 
         // Four of the widest entries in a leaf, and four of the widest separators with their five children
@@ -259,84 +272,75 @@ internal sealed class IndexLayout
         return true;
     }
 
-    // The bytes the detached form of the entry of a node takes (Detach): its bytes, but that a String part
-    // which references a text entry takes the head and the length of the detached form and the bytes of
-    // the text. Inside the protection of reads.
-    public int DetachedBytes(ReadOnlySpan<byte> entry)
+    // A detached position owns its text. Measure complete parts in bytes
+    // under read protection, without relying on their sum fitting an int.
+    public PartSizes DetachedSize(ReadOnlySpan<byte> entry, int maxArrayLength)
     {
         if (!HasText)
         {
-            return FixedEntryBytes;
+            return new PartSizes(FixedEntryBytes);
         }
 
+        var count = new PartSizeCounter(maxArrayLength, DetachedTextStart + ValueBlocks.MostValueBytes, PartBuffer<byte>.Prefix);
         var offset = IdentityBytes + NullBitmapBytes;
-        var length = offset;
-
-        foreach (ref readonly var part in Parts)
-        {
-            if (!part.IsText)
-            {
-                offset += part.Width;
-                length += part.Width;
-
-                continue;
-            }
-
-            var bytes = TextPartBytes(entry[offset]);
-
-            length += entry[offset] == SharedTextHead ? DetachedTextStart + (int)SharedDescriptorOf(entry[offset..]).Length : bytes;
-            offset += bytes;
-        }
-
-        return length;
-    }
-
-    // Writes the detached form of the entry of a node into the destination, which has DetachedBytes, and
-    // returns its bytes: the entry as it lies, but that a String part which references a text entry holds a
-    // copy of that text, in the encoding of the database, under a head of its own, so that the form owns its
-    // bytes and points into nothing the engine may free. ReadText and TryTextBytes read such a part without
-    // the arena, so the order of the index compares a detached entry as any other. The form in which a
-    // search holds the entry it stands after between two steps; it is never stored in a node. Inside the
-    // protection of reads, where the text entry of a shared key stays allocated while the node is.
-    public int Detach(Arena arena, ReadOnlySpan<byte> entry, Span<byte> destination)
-    {
-        if (!HasText)
-        {
-            entry[..FixedEntryBytes].CopyTo(destination);
-
-            return FixedEntryBytes;
-        }
-
-        var offset = IdentityBytes + NullBitmapBytes;
-        var length = offset;
-
-        entry[..offset].CopyTo(destination);
+        count.Add(offset);
 
         foreach (ref readonly var part in Parts)
         {
             var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
+            count.Add(part.IsText && entry[offset] == SharedTextHead
+                ? DetachedTextStart + (int)SharedDescriptorOf(entry[offset..]).Length
+                : bytes);
+            offset += bytes;
+        }
 
+        return count.Size;
+    }
+
+    // Only shared text changes form. Copy it under read protection while
+    // the node still owns it, with the length and a detached head so the
+    // comparison can read it after the node is gone. Each part stays in
+    // one span, and the identity and null bitmap are in the first span.
+    public void Detach(Arena arena, ReadOnlySpan<byte> entry, Array storage, RootHandle identity)
+    {
+        if (!HasText)
+        {
+            var flat = (byte[])storage;
+            entry[..FixedEntryBytes].CopyTo(flat);
+            WriteIdentity(flat, identity);
+            return;
+        }
+
+        var buffer = new PartBuffer<byte>(storage, 0);
+        var offset = IdentityBytes + NullBitmapBytes;
+        var header = buffer.Room(offset);
+        entry[..offset].CopyTo(header);
+        WriteIdentity(header, identity);
+        buffer.Advance(offset);
+
+        foreach (ref readonly var part in Parts)
+        {
+            var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
             if (part.IsText && entry[offset] == SharedTextHead)
             {
                 var descriptor = SharedDescriptorOf(entry[offset..]);
-
                 var textLength = descriptor.Length;
-
-                destination[length] = DetachedTextHead;
-                MemoryMarshal.Write(destination[(length + 1)..], in textLength);
-                ValueBlocks.CopyTo(arena, ValueBlocks.ResolveText(arena, descriptor), default, destination.Slice(length + DetachedTextStart, (int)descriptor.Length));
-                length += DetachedTextStart + (int)descriptor.Length;
+                var room = buffer.Room(DetachedTextStart + (int)textLength);
+                room[0] = DetachedTextHead;
+                MemoryMarshal.Write(room[1..], in textLength);
+                ValueBlocks.CopyTo(arena, ValueBlocks.ResolveText(arena, descriptor), default, room[DetachedTextStart..]);
+                buffer.Advance(room.Length);
             }
             else
             {
-                entry.Slice(offset, bytes).CopyTo(destination[length..]);
-                length += bytes;
+                entry.Slice(offset, bytes).CopyTo(buffer.Room(bytes));
+                buffer.Advance(bytes);
             }
 
             offset += bytes;
         }
 
-        return length;
+        buffer.Finish();
     }
 
     // Writes the identity into an entry, at its start: for a search that stands after or at the entry it
@@ -458,22 +462,38 @@ internal sealed class IndexLayout
     // (Values.ValueBlocks.SlotBytesOf).
     public SharedKeys SharedKeysOf(ReadOnlySpan<byte> entry) => new(this, entry);
 
-    // For the tests of the engine (EngineDatabase.IndexNodes): the value of each part of an entry as a
-    // record of the entity type holds it (LatticeValueDeclaration.ValueType), into the array, which has a
-    // place for each part: null, a scalar boxed in its exact type, an Enum as the integer of its underlying
-    // type, or a new string read from the copy or from the text entry. Under the lock of the writes.
+    // For EngineDatabase.IndexNodes under the lock of the writes: one
+    // value per declared field, in the same form as a record. In particular
+    // the physical parts of a reference give just one value or one null.
     public void ReadValues(Arena arena, ReadOnlySpan<byte> entry, object?[] values)
     {
         var offset = IdentityBytes + NullBitmapBytes;
-
-        for (var place = 0; place < _parts.Length; place++)
+        LatticeKeyPart[]? parts = null;
+        foreach (ref readonly var part in Parts)
         {
-            ref readonly var part = ref _parts[place];
             var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
             var value = entry.Slice(offset, bytes);
-
-            values[place] = IsNull(entry, part) ? null : part.IsText ? TextOf(arena, value) : ScalarOf(part.Stored.Field, value);
             offset += bytes;
+
+            var field = part.FieldPosition;
+            if (IsNull(entry, part))
+            {
+                values[field] = null;
+            }
+            else if (part.KeyPart < 0)
+            {
+                values[field] = part.IsText ? TextOf(arena, value) : ScalarOf(part.Stored.Field, value);
+            }
+            else
+            {
+                parts ??= new LatticeKeyPart[Index.Parts[field].Field.Declaration.Target!.PrimaryKey.Count];
+                parts[part.KeyPart] = part.IsText ? TextOf(arena, value) : StoredScalars.ReadKeyPart(value, part.Stored);
+                if (part.KeyPart == parts.Length - 1)
+                {
+                    values[field] = PrimaryKey.FromOwned(parts);
+                    parts = null;
+                }
+            }
         }
     }
 

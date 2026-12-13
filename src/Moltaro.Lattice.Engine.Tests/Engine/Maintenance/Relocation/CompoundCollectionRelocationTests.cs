@@ -795,7 +795,7 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
         var roots = new List<Root>();
         node.ForEachLiveRoot((arena, layout, handle, address) =>
         {
-            if (layout.EntityType.Name == type && new RootReader(arena, layout, address).GetInteger(layout.EntityType.Key) == key)
+            if (layout.EntityType.Name == type && new RootReader(arena, layout, address).GetInteger(layout.EntityType.PrimaryKey[0]) == key)
             {
                 roots.Add(new Root(arena, layout, handle, address, key));
             }

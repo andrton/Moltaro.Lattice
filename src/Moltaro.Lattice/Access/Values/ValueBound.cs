@@ -35,21 +35,32 @@ internal static class ValueBound
     // above the bound: a field of an owned value, or a collection for an element.
     public static string Held { get; } = string.Create(CultureInfo.InvariantCulture, $"a value that takes more than the {Bytes:N0} bytes of its stored encoding that one value may take");
 
-    // Whether a value at a position of the declaration has the bound: a String, a Binary, and a Reference
-    // whose target has a String key, which holds a String value (LatticeValueDeclaration.ScalarType).
+    // String and Binary values are bounded, including each text part of a reference.
     public static bool Applies(LatticeValueDeclaration declaration) =>
-        declaration.ScalarType is LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary;
+        declaration.ScalarType is LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary or LatticeFieldTypeEnum.Reference;
 
-    // Whether a value at a position of the declaration is within the bound: a String or a Binary value of
-    // a position of that type, and the text of a Reference whose target has a String key, which is a String
-    // value (LatticeValueDeclaration.ScalarType). Any other value is not judged here, and the rest of the
-    // validation checks it.
+    // The limit applies separately to each text part, never to the sum of their
+    // lengths. Leave checks of the shape and the text itself to the caller.
     public static bool Holds(LatticeValueDeclaration declaration, object value, LatticeStringEncodingEnum encoding) => (declaration.ScalarType, value) switch
     {
         (LatticeFieldTypeEnum.String, string text) => HoldsText(text, encoding),
         (LatticeFieldTypeEnum.Binary, byte[] bytes) => bytes.Length <= Bytes,
+        (LatticeFieldTypeEnum.Reference, PrimaryKey key) => HoldsParts(key, encoding),
         _ => true,
     };
+
+    private static bool HoldsParts(in PrimaryKey key, LatticeStringEncodingEnum encoding)
+    {
+        for (var index = 0; index < key.Count; index++)
+        {
+            if (key.Part(index).Text is { } text && !HoldsText(text, encoding))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool HoldsText(string text, LatticeStringEncodingEnum encoding)
     {

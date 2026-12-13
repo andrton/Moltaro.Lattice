@@ -6,5 +6,5 @@ internal sealed record EntityTypeDraft(
     string? Name,
     string? ClrTypeName,
     IReadOnlyList<FieldDraft> Fields,
-    int KeyFieldId,
+    IReadOnlyList<int> KeyFieldIds,
     IReadOnlyList<IndexDraft> Indexes);

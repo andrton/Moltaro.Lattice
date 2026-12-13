@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using System.Text.Unicode;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Replication.Updates;
@@ -49,9 +48,6 @@ internal static class ForwardEncoding
     // the rest of a body holds at this size is refused before anything is taken for the members, so that what
     // the master takes for a batch grows with the bytes received, not with what a peer announces.
     public const int SmallestMember = 1 + sizeof(uint) + 1 + sizeof(uint);
-
-    // The most bytes of UTF-8 one character takes.
-    private const int MostBytesOfACharacter = 4;
 
     // The part of a request before its key.
     public static void WriteRequestHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision, LatticePosition? minimumPosition)
@@ -244,12 +240,7 @@ internal static class ForwardEncoding
         BinaryPrimitives.WriteUInt32LittleEndian(head[(1 + sizeof(int))..], (uint)Encoding.UTF8.GetByteCount(message));
         output.Advance(1 + sizeof(int) + sizeof(uint));
 
-        while (!message.IsEmpty)
-        {
-            Utf8.FromUtf16(message, output.GetSpan(MostBytesOfACharacter), out var read, out var written);
-            output.Advance(written);
-            message = message[read..];
-        }
+        Protocol.WriteUtf8(output, message);
 
         const int Most = 1 + sizeof(int) + 1 + sizeof(int) + 1 + (2 * sizeof(ulong)) + 1 + sizeof(int);
 
@@ -387,32 +378,15 @@ internal static class ForwardEncoding
         return bits;
     }
 
-    // The reply with the refusal naming its unique index by the name the entity type of the write gives
-    // the identity in the reply (see the class); the reply as it is when it names none. ValidationFailed
-    // when the entity type declares no unique index of that identity: no master sends one.
-    public static ForwardedReply NameIndex(in ForwardedReply reply, LatticeEntityType entityType)
+    // The name of the unique index a refusal identifies. An undeclared
+    // identity is invalid even if the request has already timed out.
+    public static string NameIndex(int id, LatticeEntityType entityType)
     {
-        if (reply.IndexId is not { } id)
-        {
-            return reply;
-        }
-
         foreach (var index in entityType.Indexes)
         {
             if (index.Id == id && index.IsUnique)
             {
-                var refusal = reply.Refusal!;
-
-                return reply with
-                {
-                    Refusal = new LatticeException(refusal.Error, refusal.Message)
-                    {
-                        Limit = refusal.Limit,
-                        OperationIndex = refusal.OperationIndex,
-                        CommittedPosition = refusal.CommittedPosition,
-                        IndexName = index.Name,
-                    },
-                };
+                return index.Name;
             }
         }
 

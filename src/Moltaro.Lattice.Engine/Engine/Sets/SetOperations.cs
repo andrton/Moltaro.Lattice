@@ -75,16 +75,34 @@ internal sealed class SetOperations : IUpdateExecutor
             : _forwarder.WriteAsync(Table, WriteKindEnum.Update, normalized, values: null, update, expectedRevision, session, cancellationToken);
     }
 
-    // A read by key: the copy inside the protection of reads, then the result built from it, outside
-    // the protection, only when the entity exists. Null when it does not. The token of an asynchronous
-    // read ends its wait for a slot of the protection (EntityTable.TryRead).
-    public TResult? TryRead<TCopy, TResult>(in EntityKey key, TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+    // Resolve the lookup shape before entering protection, binding a view or returning a task.
+    // The scalar path keeps its compact EntityKey. A composite read needs only the supplied
+    // immutable PrimaryKey, even when some integers were given at another width.
+    public TResult? TryRead<TKey, TCopy, TResult>(in TKey key, TCopy copy, out LatticeRevision revision)
+        where TKey : notnull
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class =>
+        Table.Keys.KeyKind == KeyKindEnum.Composite
+            ? Read<PrimaryKey, TCopy, TResult>(KeyArgument.Composite(Table, key), copy, out revision, out _)
+            : Read<EntityKey, TCopy, TResult>(KeyArgument.Of(Table, key), copy, out revision, out _);
+
+    public ValueTask<LatticeReadResult<TResult>> ReadAsync<TKey, TCopy, TResult>(in TKey key, TCopy copy, LatticeSession session, CancellationToken cancellationToken)
+        where TKey : notnull
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class =>
+        Table.Keys.KeyKind == KeyKindEnum.Composite
+            ? ReadAfterWaitAsync<PrimaryKey, TCopy, TResult>(KeyArgument.Composite(Table, key), copy, session, cancellationToken)
+            : ReadAfterWaitAsync<EntityKey, TCopy, TResult>(KeyArgument.Of(Table, key), copy, session, cancellationToken);
+
+    // Copy inside protection and build outside it only when the entity exists.
+    private TResult? Read<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+        where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            return Table.TryRead<TCopy, TResult>(key, ref copy, out revision, out sequence, cancellationToken) ? copy.Build() : null;
+            return Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision, out sequence, cancellationToken) ? copy.Build() : null;
         }
         finally
         {
@@ -94,13 +112,14 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // Waits first, reads second: the entity is not looked at before the position the session depends
     // on is published. The session moves to the position of the answer.
-    public async ValueTask<LatticeReadResult<TResult>> ReadAsync<TCopy, TResult>(EntityKey key, TCopy copy, LatticeSession session, CancellationToken cancellationToken)
+    private async ValueTask<LatticeReadResult<TResult>> ReadAfterWaitAsync<TLookup, TCopy, TResult>(TLookup key, TCopy copy, LatticeSession session, CancellationToken cancellationToken)
+        where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         await WaitAsync(session, cancellationToken).ConfigureAwait(false);
 
-        var result = TryRead<TCopy, TResult>(key, copy, out var revision, out var sequence, cancellationToken);
+        var result = Read<TLookup, TCopy, TResult>(key, copy, out var revision, out var sequence, cancellationToken);
         var position = _clock.At(sequence);
 
         session.Advance(position);
@@ -112,24 +131,43 @@ internal sealed class SetOperations : IUpdateExecutor
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
         where TEntity : class =>
         ViewBinding<TView, TEntity>.For(Table.EntityType, Table, static table => table.CheckViewAvailability());
-    public bool TryView<TState, TResult>(in EntityKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
-        [MaybeNullWhen(false)] out TResult result, out ulong sequence, CancellationToken cancellationToken = default) =>
-        Table.TryView(key, _views, state, viewer, out result, out sequence, cancellationToken);
 
-    public ValueTask<LatticeViewResult<TResult>> ViewAsync<TState, TResult>(EntityKey key, LatticeSession session,
-        TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, CancellationToken cancellationToken) =>
+    public bool TryView<TKey, TState, TResult>(in TKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
+        [MaybeNullWhen(false)] out TResult result)
+        where TKey : notnull =>
+        TryView(key, state, viewer, static (_, input) => input, out result);
+
+    public bool TryView<TKey, TInput, TState, TResult>(in TKey key, TInput input, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
+        Func<SetOperations, TInput, TState> prepare, [MaybeNullWhen(false)] out TResult result)
+        where TKey : notnull =>
+        Table.Keys.KeyKind == KeyKindEnum.Composite
+            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result, out _, default)
+            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result, out _, default);
+
+    public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TState, TResult>(in TKey key, LatticeSession session,
+        TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, CancellationToken cancellationToken)
+        where TKey : notnull =>
         ViewAsync(key, session, state, viewer, static (_, input) => input, cancellationToken);
+
+    public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TInput, TState, TResult>(in TKey key, LatticeSession session,
+        TInput input, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, Func<SetOperations, TInput, TState> prepare,
+        CancellationToken cancellationToken)
+        where TKey : notnull =>
+        Table.Keys.KeyKind == KeyKindEnum.Composite
+            ? ViewAfterWaitAsync(KeyArgument.Composite(Table, key), session, input, viewer, prepare, cancellationToken)
+            : ViewAfterWaitAsync(KeyArgument.Of(Table, key), session, input, viewer, prepare, cancellationToken);
 
     // The session wait and any schema binding take no epoch. The position of the answer
     // comes from the protected lookup, even if a publication advances the clock during the callback.
-    public async ValueTask<LatticeViewResult<TResult>> ViewAsync<TInput, TState, TResult>(EntityKey key, LatticeSession session,
+    private async ValueTask<LatticeViewResult<TResult>> ViewAfterWaitAsync<TLookup, TInput, TState, TResult>(TLookup key, LatticeSession session,
         TInput input, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, Func<SetOperations, TInput, TState> prepare,
         CancellationToken cancellationToken)
+        where TLookup : struct
     {
         await WaitAsync(session, cancellationToken).ConfigureAwait(false);
 
         var state = prepare(this, input);
-        var found = TryView(key, state, viewer, out var result, out var sequence, cancellationToken);
+        var found = Table.TryView(key, _views, state, viewer, out var result, out var sequence, cancellationToken);
         var position = _clock.At(sequence);
         session.Advance(position);
         return new LatticeViewResult<TResult>(found, result, position);

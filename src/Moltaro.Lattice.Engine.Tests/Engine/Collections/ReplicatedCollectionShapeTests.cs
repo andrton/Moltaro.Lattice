@@ -268,8 +268,8 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
             "SlotDirectory/MultipleChunks/RecordDirectory",
         ];
         // A wide Map value can also need multiple chunks before the hash
-        // threshold. A Set uses only one equality-bearing scalar or reference,
-        // too narrow for a compact block of entries to have multiple parts.
+        // threshold. The scalar members and single-field references in these
+        // Set cases are too narrow. CompositeMemberTransferTests covers wide references.
         string[] mapShapes =
         [
             .. memberShapes,

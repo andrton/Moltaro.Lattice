@@ -154,9 +154,9 @@ public static class LatticeIdentitySchema
 
     private static void Compare(LatticeEntityType required, LatticeEntityType actual, List<string> problems)
     {
-        if (actual.Key.Name != required.Key.Name)
+        if (actual.PrimaryKey.Count != 1 || actual.PrimaryKey[0].Name != required.PrimaryKey[0].Name)
         {
-            problems.Add($"the primary key of '{actual.Name}' must be '{required.Key.Name}'");
+            problems.Add($"the primary key of '{actual.Name}' must be '{required.PrimaryKey[0].Name}'");
         }
 
         foreach (var field in required.Fields)

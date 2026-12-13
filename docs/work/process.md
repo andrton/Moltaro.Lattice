@@ -34,15 +34,16 @@ producing. Nobody checks their own work.
 
 ## Models and effort by role
 
-Use the assignments for the tool running the role. In Codex the default is
-`gpt-6.3-astra` at `high`. Keep the reviewer and breaker independent. Use
-`medium` only for mechanical preparation under an already specified procedure.
-A decision about a guarantee, a measurement or a release stays at `high`.
+Use the assignments for the tool running the role. In Codex use
+`gpt-6.3-astra` at `high` for every role, including routine checks and
+technical writing. The reviewer and breaker remain independent.
 
 | Role or work | Claude Code | OpenAI Codex |
 | --- | --- | --- |
-| Planner | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Coordinator | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Planner carrying out the agreed plan | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Planner designing a contract or deciding a guarantee | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
+| Coordinator resolving a dispute, evaluating a failure or deciding acceptance or release | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Architect's review | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Independent reviewer of a sprint of the engine core | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
@@ -50,15 +51,19 @@ A decision about a guarantee, a measurement or a release stays at `high`.
 | Implementer of a critical sprint of the engine (concurrency, storage, the lifetime of memory, replication, durability) | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Study before a critical sprint | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Difficult performance investigation | Opus 5.5, xhigh, for read scaling only, after three or four rounds without a cause | `gpt-6.3-astra`, `high` |
-| Implementer of any other sprint of the full track | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Refactoring sprint: its implementer and its narrow reviewer | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Implementer following an approved procedure outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Refactoring implementer following an approved plan outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Refactoring of the engine core and independent review of any refactoring | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Preparing commands from an approved manifest or collecting listings for comparison | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
+| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Designing measurements, preparing variants and interpreting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 
 In Codex, set both the model ID and the effort explicitly when starting a role session
-or assigning a subagent. Claude Code sessions and agents run at most at xhigh. The
+or assigning a subagent. The owner selected one effort level for all Codex
+roles on 13 December 2026.
+
+Claude Code sessions and agents run at most at xhigh. The
 Claude Code rows at high began as a trial with S15, part 2 of Epic 1, and became the
 standing rule after S15 to S17 (the owner, 23 November 2026). The engine core is the
 work of a critical sprint: concurrency, storage, the lifetime of memory, replication,
@@ -66,10 +71,10 @@ durability. Review outside it moved to high, and the breaker to the engine core 
 on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
 usage limit is not retried in a loop. The coordinator tells the owner.
 
-Escalate one unresolved question to Codex `xhigh` only on the owner's word.
+Reserve Codex `xhigh` for a rare unresolved question with the owner's explicit approval.
 Give the competing outcomes and the test or evidence that failed to distinguish
 them. Typical cases are a race in a breaker probe, a disputed guarantee or a
-performance cause that controls acceptance. Resume the default after that question.
+performance cause that controls acceptance. Return to `high` after that question.
 Claude Fable still requires the owner's explicit instruction.
 
 ## New sessions at a sprint boundary
@@ -579,8 +584,9 @@ early is worth it, polishing tooling and chasing noise are not.
   premise of a test. The rule holds for a test outside the sprint's own work as well.
 - **No study of measurement noise unless a target depends on it.** Bands of a percentile
   across many conditions of the measurement machine are not measured for their own sake.
-- **Effort follows the zone.** Review outside the engine core runs at high, and the
-  breaker works only on a guarantee of the engine; see
+- **Review by role.** In Codex every role runs at `high` by default. In Claude Code
+  review effort depends on the zone. The breaker works only on a guarantee of
+  the engine. See
   [the table](#models-and-effort-by-role) and [Review](#review).
 
 ## When to stop and ask the owner

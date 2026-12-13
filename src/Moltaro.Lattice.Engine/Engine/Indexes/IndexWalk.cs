@@ -42,6 +42,8 @@ internal ref struct IndexWalk
     // The entry the walk goes on after, in detached form with the identity the step gave it, or empty.
     private readonly ReadOnlySpan<byte> _after;
 
+    private readonly ReadOnlySpan<byte[]> _afterSegments;
+
     // Where the walk stands in the tree once it has started.
     private TreePlace _place;
 
@@ -54,7 +56,7 @@ internal ref struct IndexWalk
     // the start; after the entry given, in detached form, for any other key, empty at the start. The scratch
     // is where the walk writes its search keys: one of SearchKey.ScratchBytes for a full key, which takes one
     // search key, two for any other.
-    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from, ReadOnlySpan<byte> after, Span<byte> scratch)
+    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from, ReadOnlySpan<byte> after, Span<byte> scratch, ReadOnlySpan<byte[]> afterSegments = default)
     {
         var layout = index.Layout;
         var first = scratch[..SearchKey.ScratchBytes];
@@ -62,6 +64,7 @@ internal ref struct IndexWalk
         _index = index;
         _reverse = reverse;
         _after = after;
+        _afterSegments = afterSegments;
         _place = default;
         _started = false;
         _done = false;
@@ -94,7 +97,7 @@ internal ref struct IndexWalk
 
     // Whether the key gives every part of the index and no range: a run of one key.
     public static bool IsFullKey(IndexLayout layout, in IndexKey bound) =>
-        bound.Count == layout.Parts.Length && bound.From is null && bound.To is null;
+        bound.Count == layout.Index.Parts.Count && bound.From is null && bound.To is null;
 
     // The next entry of the walk, true; false when the walk has no entry left. With an entry, whether the
     // walk shows that no entry of the search follows it.
@@ -113,7 +116,7 @@ internal ref struct IndexWalk
         if (!_started)
         {
             _started = true;
-            _place = _after.IsEmpty ? _index.Tree.Seek(_start, side) : _index.Tree.Seek(_after, side);
+            _place = _after.IsEmpty ? _index.Tree.Seek(_start, side) : _index.Tree.Seek(_after, side, _afterSegments);
         }
         else
         {
@@ -207,7 +210,7 @@ internal ref struct IndexWalk
             return new SearchKey(layout, bound, to, nullNext: false, to.IsInclusive ? KeyEdgeEnum.AfterEvery : KeyEdgeEnum.BeforeEvery, scratch);
         }
 
-        if (bound.From is not null && layout.Parts[bound.Count].NullBit != EntryPart.NoNullBit)
+        if (bound.From is not null && layout.Index.Parts[bound.Count].CanBeNull)
         {
             return new SearchKey(layout, bound, null, nullNext: true, KeyEdgeEnum.BeforeEvery, scratch);
         }

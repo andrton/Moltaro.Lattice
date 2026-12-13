@@ -19,7 +19,7 @@ internal static class UpdateCommands
         var length = (long)sizeof(uint);
         foreach (ref readonly var command in commands)
         {
-            length += Length(layout, command);
+            length = checked(length + Length(layout, command));
         }
 
         return length;
@@ -30,7 +30,7 @@ internal static class UpdateCommands
         var length = (long)sizeof(uint);
         foreach (ref readonly var resolved in commands)
         {
-            length += Length(layout, resolved.Command);
+            length = checked(length + Length(layout, resolved.Command));
         }
 
         return length;
@@ -130,7 +130,7 @@ internal static class UpdateCommands
         var ordinal = UpdateOperands.ReadUInt32(ref input);
         var structure = root.Structure;
         var path = structure.RootPath(ordinal);
-        if (path is null || ReferenceEquals(path[0], root.EntityType.Key))
+        if (path is null || root.EntityType.IsPrimaryKeyField(path[0]))
         {
             throw Protocol.Invalid($"The target {ordinal} cannot be updated.");
         }
@@ -188,7 +188,7 @@ internal static class UpdateCommands
         var target = command.Target >= 0 ? command.Target : structure.PositionOf(command.Path);
         if (command.Kind == UpdateCommandKindEnum.Assign)
         {
-            return length + UpdateOperands.Length(structure, target, command.First);
+            return checked(length + UpdateOperands.Length(structure, target, command.First));
         }
 
         if (command.Kind == UpdateCommandKindEnum.ListRemove)
@@ -197,8 +197,8 @@ internal static class UpdateCommands
         }
 
         var entry = structure.ElementOf(target);
-        length += UpdateOperands.Length(entry, 0, command.First);
-        return command.Kind == UpdateCommandKindEnum.MapSet ? length + UpdateOperands.Length(entry, 1, command.Second) : length;
+        length = checked(length + UpdateOperands.Length(entry, 0, command.First));
+        return command.Kind == UpdateCommandKindEnum.MapSet ? checked(length + UpdateOperands.Length(entry, 1, command.Second)) : length;
     }
 
     private static void Write(IBufferWriter<byte> output, StructureLayout structure, in UpdateCommand command, byte opcode)

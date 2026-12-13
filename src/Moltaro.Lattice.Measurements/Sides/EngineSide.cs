@@ -113,7 +113,7 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
     {
         foreach (var set in _sets.Values.OrderBy(set => set.EntityType.Id))
         {
-            var key = set.EntityType.Key.Name;
+            var key = set.EntityType.PrimaryKey[0].Name;
             var records = set.Enumerate().ToList();
 
             records.Sort((left, right) => CompareKeys(left[key], right[key]));

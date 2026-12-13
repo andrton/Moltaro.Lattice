@@ -10,6 +10,8 @@ internal interface IViewStorage
 {
     int ChildPosition(scoped in ViewRecord row, int owned, LatticeField field);
 
+    int KeyPartPosition(scoped in ViewRecord row, int reference, int index);
+
     bool IsNull(scoped in ViewRecord row, int position);
 
     TValue ReadScalar<TValue>(scoped in ViewRecord row, int position);
@@ -27,4 +29,6 @@ internal interface IViewStorage
     ViewPackedBlock ReadPackedListBlock(ViewCollection collection, int block);
 
     int FindEntry(scoped in ViewCollection collection, in IndexValue key);
+
+    int FindEntry(scoped in ViewCollection collection, in PrimaryKey key);
 }

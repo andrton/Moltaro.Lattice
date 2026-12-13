@@ -449,6 +449,78 @@ public sealed class SdkTypedViewTests
         Assert.Contains("cannot declare a primary constructor", rejected.Output, StringComparison.Ordinal);
     }
     [Fact]
+    public async Task With_or_without_a_schema_file_the_view_exposes_each_identity_field_and_borrows_a_whole_reference()
+    {
+        using var sdk = new SdkViewProject();
+        await PackViewPackagesAsync(sdk);
+        foreach (var schema in new[] { false, true })
+        {
+            var project = schema ? "Declared" : "Inferred";
+            sdk.Write(project, project + ".csproj", ConsumerProject(executable: true, analyzer: true, schema, packagedModel: false));
+            sdk.Write(project, "entry.schema.json", """
+                {
+                  "EntityTypes": [
+                    {
+                      "Id": 1, "Name": "Entry", "ClrType": "Entry",
+                      "Fields": [
+                        { "Id": 1, "Name": "Code", "Type": "String" },
+                        { "Id": 2, "Name": "Number", "Type": "Int64" },
+                        { "Id": 3, "Name": "Root", "Type": "Reference", "EntityType": "Entry" },
+                        { "Id": 4, "Name": "Parent", "Type": "Reference", "EntityType": "Entry", "Nullable": true }
+                      ], "PrimaryKey": [2,1]
+                    }
+                  ]
+                }
+                """);
+            sdk.Write(project, "Program.cs", """
+                using System;
+                using System.IO;
+                using Moltaro.Lattice;
+                using Moltaro.Lattice.Access;
+                using Moltaro.Lattice.Schema;
+
+                await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+                {
+                    Schema = LatticeSchema.Compile(File.ReadAllText("entry.schema.json")),
+                    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+                });
+                var entries = database.Set<Entry>();
+                var root = PrimaryKey.Create(1, "First");
+                var leaf = PrimaryKey.Create(2, "Second");
+                await entries.InsertAsync(new Entry { Code = "First", Number = 1, Root = root });
+                await entries.InsertAsync(new Entry { Code = "Second", Number = 2, Root = root, Parent = root });
+                if (!entries.TryView(root, static (EntryView view) => view.Parent.IsNull, out var missing) || !missing ||
+                    !entries.TryView(leaf, static (EntryView view) =>
+                    {
+                        LatticeValueView target = view.Root;
+                        LatticeValueView parent = view.Parent;
+                        return view.Number == 2 && view.Code.GetString() == "Second" &&
+                            target.GetKeyPart(0).Get<long>() == 1 && parent.GetKeyPart(1).GetString() == "First";
+                    }, out var correct) || !correct)
+                {
+                    throw new InvalidOperationException("The generated reference or identity differs from the stored key.");
+                }
+
+                public sealed class Entry
+                {
+                    public string Code { get; set; } = "";
+                    public long Number { get; set; }
+                    public PrimaryKey Root { get; set; }
+                    public PrimaryKey? Parent { get; set; }
+                }
+
+                [LatticeView(typeof(Entry))]
+                public readonly ref partial struct EntryView;
+                """);
+
+            var built = await sdk.BuildAsync(project);
+            Assert.True(built.ExitCode == 0, built.Output);
+            var ran = await sdk.RunAsync(project);
+            Assert.True(ran.ExitCode == 0, ran.Output);
+        }
+    }
+
+    [Fact]
     public async Task The_sdk_builds_and_runs_an_ordinary_consumer_without_the_analyzer()
     {
         using var sdk = new SdkViewProject();

@@ -365,7 +365,7 @@ public sealed class CollectionPressureTests
         var result = default(ArenaAddress);
         database.ForEachLiveRoot((arena, layout, _, root) =>
         {
-            if (layout.EntityType.Name == "Blob" && new RootReader(arena, layout, root).GetInteger(layout.EntityType.Key) == key)
+            if (layout.EntityType.Name == "Blob" && new RootReader(arena, layout, root).GetInteger(layout.EntityType.PrimaryKey[0]) == key)
             {
                 var field = layout.StoredFieldOf(layout.EntityType.GetField("Bytes")).Offset - BlockHeader.Size;
                 result = ValueBlocks.AddressOf(ResidentDescriptor.Read(arena.Payload(root)[field..]));

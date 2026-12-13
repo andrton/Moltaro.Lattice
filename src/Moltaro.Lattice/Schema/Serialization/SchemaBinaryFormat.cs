@@ -5,7 +5,7 @@ using Moltaro.Lattice.Schema.Compilation;
 
 namespace Moltaro.Lattice.Schema.Serialization;
 
-// Binary form of a compiled schema, format 5. The frame is fixed from outside, every integer
+// Binary form of a compiled schema, format 6. The frame is fixed from outside, every integer
 // of it little-endian:
 //   "MLSC", format version (Int32), length of the body (Int32, not negative), the body, and a
 //   digest: 32 bytes of SHA-256 over every byte before it, from the magic to the last byte of
@@ -15,9 +15,10 @@ namespace Moltaro.Lattice.Schema.Serialization;
 //   catalog version, string encoding (byte),
 //   owned type count, per owned type: id, name, has-class mark [, class name],
 //     field count, per field: id, name, declaration,
-//   enum type count, per enum type: id, name, underlying type (byte), Flags mark,
+//   enum type count, per enum type: id, name, underlying type (byte), Flags mark, Open mark,
 //     member count, per member: name, value (low 64 bits, then high 64 bits), canonical mark,
-//   entity type count, per entity type: id, name, has-class mark [, class name], key field id,
+//   entity type count, per entity type: id, name, has-class mark [, class name],
+//     key field count, then the field ids in key order,
 //     field count, per field: id, name, declaration,
 //     index count, per index: id, name, unique mark, part count,
 //       per part: step count, the field ids of the steps from the field of the entity type.
@@ -29,8 +30,8 @@ namespace Moltaro.Lattice.Schema.Serialization;
 //   A count and an id are 32-bit integers, a mark is one byte 0 or 1, a text is its length in
 //   bytes as a 7-bit encoded integer followed by that many bytes of well-formed UTF-8.
 //
-// Format 4, which had no digest, and every earlier format are refused like any other unknown
-// format: nothing was released, so such a schema is compiled again.
+// Format 5 had a single key field id and no Open mark. A schema saved in
+// that or any earlier format must be compiled again.
 //
 // Loaded bytes may be damaged, and every damage ends in InvalidSchema. Load goes through the
 // frame in its order and refuses at the first rule that does not hold:
@@ -57,7 +58,7 @@ namespace Moltaro.Lattice.Schema.Serialization;
 internal static class SchemaBinaryFormat
 {
     private const uint Magic = 0x43534C4D; // "MLSC" in little-endian byte order
-    private const int FormatVersion = 5;
+    private const int FormatVersion = 6;
 
     // Magic, format version and length of the body.
     private const int HeaderLength = 12;
@@ -206,6 +207,7 @@ internal static class SchemaBinaryFormat
             writer.Write(enumType.Name);
             writer.Write((byte)enumType.UnderlyingType);
             writer.Write(enumType.IsFlags);
+            writer.Write(enumType.IsOpen);
 
             writer.Write(enumType.Members.Count);
             foreach (var member in enumType.Members)
@@ -223,7 +225,12 @@ internal static class SchemaBinaryFormat
             writer.Write(entityType.Id);
             writer.Write(entityType.Name);
             WriteClass(writer, entityType.ClrTypeName);
-            writer.Write(entityType.Key.Id);
+            writer.Write(entityType.PrimaryKey.Count);
+            foreach (var part in entityType.PrimaryKey)
+            {
+                writer.Write(part.Id);
+            }
+
             WriteFields(writer, entityType.Fields);
 
             writer.Write(entityType.Indexes.Count);
@@ -314,9 +321,10 @@ internal static class SchemaBinaryFormat
         var name = ReadText(reader);
         var underlyingType = (LatticeFieldTypeEnum)reader.ReadByte();
         var isFlags = ReadMark(reader);
+        var isOpen = ReadMark(reader);
         var members = ReadList(reader, ReadEnumMember);
 
-        return new EnumTypeDraft(id, name, underlyingType, isFlags, members);
+        return new EnumTypeDraft(id, name, underlyingType, isFlags, isOpen, members);
     }
 
     private static EnumMemberDraft ReadEnumMember(BinaryReader reader)
@@ -334,11 +342,11 @@ internal static class SchemaBinaryFormat
         var id = reader.ReadInt32();
         var name = ReadText(reader);
         var clrTypeName = ReadMark(reader) ? ReadText(reader) : null;
-        var keyFieldId = reader.ReadInt32();
+        var keyFieldIds = ReadList(reader, part => part.ReadInt32());
         var fields = ReadList(reader, fieldReader => ReadField(fieldReader, name));
         var indexes = ReadList(reader, ReadIndex);
 
-        return new EntityTypeDraft(id, name, clrTypeName, fields, keyFieldId, indexes);
+        return new EntityTypeDraft(id, name, clrTypeName, fields, keyFieldIds, indexes);
     }
 
     // A field of the entity type or the owned type of the given name, which a message names.

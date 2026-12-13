@@ -113,7 +113,7 @@ internal sealed class ReceivedScratchFixture
         Assert.True(_table.TryFind(EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, key), out var handle, out var root));
         Assert.Equal(mutation, _roots.Entry(handle).LastMutationSequence);
         var reader = new RootReader(_arena, _layout, root);
-        Assert.Equal(key, reader.GetInteger(_layout.EntityType.Key));
+        Assert.Equal(key, reader.GetInteger(_layout.EntityType.PrimaryKey[0]));
         Assert.Equal(Name, reader.GetString(_layout.EntityType.GetField("Name")));
         Assert.Equal(key, reader.GetInteger(_layout.EntityType.GetField("Count")));
         Assert.True(reader.IsNull(_layout.EntityType.GetField("Data")));

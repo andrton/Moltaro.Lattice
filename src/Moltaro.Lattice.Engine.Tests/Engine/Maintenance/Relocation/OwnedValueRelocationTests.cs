@@ -336,7 +336,7 @@ public sealed class OwnedValueRelocationTests
         master.ForEachLiveRoot((arena, layout, handle, root) =>
         {
             var payload = arena.Payload(root);
-            var id = layout.StoredFieldOf(layout.EntityType.Key).Offset;
+            var id = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset;
             var key = MemoryMarshal.Read<long>(payload[(id - BlockHeader.Size)..]);
             var offset = layout.StoredFieldOf(layout.EntityType.GetField("Rows")).Offset;
             var descriptor = ResidentDescriptor.Read(payload[(offset - BlockHeader.Size)..]);
@@ -672,7 +672,7 @@ public sealed class OwnedValueRelocationTests
                 return;
             }
 
-            var keyOffset = layout.StoredFieldOf(layout.EntityType.Key).Offset - BlockHeader.Size;
+            var keyOffset = layout.StoredFieldOf(layout.EntityType.PrimaryKey[0]).Offset - BlockHeader.Size;
             var key = MemoryMarshal.Read<long>(arena.Payload(root)[keyOffset..]);
             var dataOffset = layout.StoredFieldOf(layout.EntityType.GetField("Data")).Offset;
             Assert.Equal(DataOffset, dataOffset);

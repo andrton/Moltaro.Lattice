@@ -78,7 +78,20 @@ internal readonly ref struct CollectionLookup : ICollectionSlots
     // that contains the original descriptor, including when the collection is inline.
     // Under root protection, the slots and entry keys use the same lookup payload.
     public static int Find(Arena arena, StructureLayout entry, in ValueDescriptor descriptor, ReadOnlySpan<byte> holder,
-        LatticeStringEncodingEnum encoding, in IndexValue key)
+        LatticeStringEncodingEnum encoding, in IndexValue key) =>
+        key.Type == LatticeFieldTypeEnum.Reference
+            ? Find(arena, entry, descriptor, holder, encoding, key.Composite)
+            : FindCore(arena, entry, descriptor, holder, encoding, key);
+
+    public static int Find(Arena arena, StructureLayout entry, in ValueDescriptor descriptor, ReadOnlySpan<byte> holder,
+        LatticeStringEncodingEnum encoding, in PrimaryKey key) =>
+        FindCore(arena, entry, descriptor, holder, encoding, key);
+
+    // The two public shapes borrow either a bound scalar (including null) or a
+    // validated composite. They use the same ordinal walk, without boxing either.
+    private static int FindCore<TProbe>(Arena arena, StructureLayout entry, in ValueDescriptor descriptor, ReadOnlySpan<byte> holder,
+        LatticeStringEncodingEnum encoding, in TProbe key)
+        where TProbe : struct
     {
         var lookupPayload = OpenPayload(arena, descriptor);
         var keys = new CollectionKeys(arena, entry, descriptor, holder, encoding, lookupPayload);
@@ -248,7 +261,8 @@ internal readonly ref struct CollectionLookup : ICollectionSlots
         return -1;
     }
 
-    private int Find(CollectionKeys keys, in IndexValue probe)
+    private int Find<TProbe>(CollectionKeys keys, in TProbe probe)
+        where TProbe : struct
     {
         Span<byte> bytes = stackalloc byte[16];
         var fixedProbe = bytes[..keys.Width];

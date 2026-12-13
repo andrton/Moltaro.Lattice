@@ -2,8 +2,8 @@ namespace Moltaro.Lattice.Schema;
 
 /// <summary>
 /// An enum type declared in the schema: named integer values that a field of type
-/// <see cref="LatticeFieldTypeEnum.Enum"/> holds. An ordinary enum type holds one declared
-/// value; a Flags enum type holds a combination of declared bits.
+/// <see cref="LatticeFieldTypeEnum.Enum"/> holds. An open enum also accepts values without names
+/// and flags with undeclared bits.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,18 +22,19 @@ public sealed class LatticeEnumType
 {
     private readonly IntegerRange _range;
 
-    // The bits a Flags value may have: those of its members. SchemaBuilder has checked that a
+    // The bits a closed Flags value may have: those of its members. SchemaBuilder has checked that a
     // member with several bits has only bits of members with one, so these are the declared
     // flags.
     private readonly UInt128 _flagBits;
 
-    internal LatticeEnumType(int id, string name, LatticeFieldTypeEnum underlyingType, bool isFlags, LatticeEnumMember[] members)
+    internal LatticeEnumType(int id, string name, LatticeFieldTypeEnum underlyingType, bool isFlags, bool isOpen, LatticeEnumMember[] members)
     {
         Id = id;
         Name = name;
         UnderlyingType = underlyingType;
         IsFlags = isFlags;
-        Members = Array.AsReadOnly(members);
+        IsOpen = isOpen;
+        Members = new SchemaList<LatticeEnumMember>(members);
         _range = IntegerRange.Of(underlyingType);
         Values = [.. members.Select(member => member.Value).Distinct().Order()];
 
@@ -57,12 +58,18 @@ public sealed class LatticeEnumType
     public LatticeFieldTypeEnum UnderlyingType { get; }
 
     /// <summary>
-    /// Whether the enum type is a set of flags: a value is then any combination of the
-    /// declared bits, zero included, instead of one declared value. In a Flags enum type
+    /// Whether the enum type is a set of flags. In a Flags enum type
     /// every member that names an independent flag has exactly one bit, and a member that
     /// names a combination contains only declared bits.
     /// </summary>
     public bool IsFlags { get; }
+
+    /// <summary>
+    /// Whether the descriptor sets <c>Open</c> to true. This allows every value of the
+    /// underlying integer, including zero and unknown bits. It leaves the declared members,
+    /// the rules for their definitions and the exact agreement with a bound .NET enum intact.
+    /// </summary>
+    public bool IsOpen { get; }
 
     /// <summary>
     /// The declared members, in declaration order. An enum type declares at least one member:
@@ -74,10 +81,9 @@ public sealed class LatticeEnumType
     internal Int128[] Values { get; }
 
     /// <summary>
-    /// Whether a value may be stored in a field of this enum type. For an ordinary enum type
-    /// it is a declared value. For a Flags enum type it is zero, the empty set, or any
-    /// combination of declared bits; a value with a bit that no member declares is not
-    /// valid, and no bit is removed to make it valid. A value outside the range of the
+    /// Whether a value may be stored in a field of this enum type. For an open type any
+    /// value in range is valid. A closed type accepts only declared values or, for Flags,
+    /// any combination of the declared bits including zero. A value outside the range of the
     /// underlying type is never valid.
     /// </summary>
     /// <param name="value">The value, as an integer of any width.</param>
@@ -89,6 +95,11 @@ public sealed class LatticeEnumType
         if (!_range.Contains(value))
         {
             return false;
+        }
+
+        if (IsOpen)
+        {
+            return true;
         }
 
         return IsFlags

@@ -98,9 +98,9 @@ internal readonly struct ClassField<TEntity>
     public static bool HasSlot(LatticeField field) =>
         field.Declaration.ScalarType is LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary;
 
-    // Whether the field is an owned value or a collection.
-    public static bool IsNested(LatticeField field) =>
-        field.Declaration.Type is LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set;
+    // A composite reference needs the same protected copy as a nested value.
+    public static bool IsNested(LatticeField field) => field.Declaration.ScalarType is
+        LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set or LatticeFieldTypeEnum.Reference;
 
     // Under the protection of the root: makes the value of a String or Binary field into its slot,
     // the string or the array that the returned object will hold. Null for a null value.

@@ -137,7 +137,7 @@ public sealed class SavedSchemaTests
 
         foreach (var entityType in schema.EntityTypes)
         {
-            yield return $"entity type {entityType.Id} {entityType.Name}: class {entityType.ClrTypeName}, key {entityType.Key.Id}";
+            yield return $"entity type {entityType.Id} {entityType.Name}: class {entityType.ClrTypeName}, key {entityType.PrimaryKey[0].Id}";
             foreach (var field in entityType.Fields)
             {
                 var declaration = field.Declaration;

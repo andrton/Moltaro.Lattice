@@ -31,6 +31,11 @@ namespace Moltaro.Lattice.Engine.Entities;
 // of a String key is two words: its hash and its length in code units, then where its text lies, plus
 // one, so that no place of a key is empty.
 //
+// Composite keys use the same two words as a String. The chunk holds every part
+// in schema order (PrimaryKeys.CopyReturned). A key too large for one array has
+// segments instead of a flat chunk, each holding whole parts. Its place records
+// length zero, since the used length of each segment is stored in that segment.
+//
 // The text. The code units of the keys one after the other in chunks, each key whole in one chunk:
 // the first of FirstChunk code units, each next one twice the last up to MostChunk, and one as long
 // as a key that does not fit that. A key that does not fit what is left of the last chunk begins a
@@ -41,9 +46,9 @@ namespace Moltaro.Lattice.Engine.Entities;
 // a long, and the places lie in pages of PagePlaces places, each its own array: at most 2^32 / 2^20 =
 // 4,096 pages of at most 2^21 words, far below Array.MaxLength, so no array is cut short by its
 // largest length and no arithmetic overflows (PlacesFor, PagesFor). A table of PagePlaces places or
-// fewer is one page of just its places. The text needs no such care: a chunk is one key's text at
-// most, which a value bounds to fewer than 2^28 code units, and its list grows by doubling far below
-// the largest length.
+// fewer is one page of just its places. The directory of chunks
+// grows by doubling up to Array.MaxLength. An uncommitted key can use one more
+// slot, reused if its build fails.
 //
 // Room is made outside the protection of reads. A step only asks whether a key has room (HasRoomFor);
 // when it has none, the step leaves the protection, the pass makes the room (MakeRoom), which doubles
@@ -113,8 +118,9 @@ internal sealed class ReturnedKeys
     // Whether the key whose words are all 0 has been returned; it has no place.
     private bool _holdsZero;
 
-    // The chunks of text, the first _chunkCount of them in use, and the code units used of the last.
-    private char[][] _chunks = [];
+    // The committed chunks, then at most one reservation for staging.
+    // _used is the end of the last committed flat chunk.
+    private Array?[] _chunks = [];
 
     private int _chunkCount;
 
@@ -123,7 +129,7 @@ internal sealed class ReturnedKeys
     // The bytes of the chunks and of their list.
     private long _textBytes;
 
-    // The key staged and not committed yet: its words and hash, and for a String key its length.
+    // The staged words and hash, and the used length of a flat key.
     private long _first;
 
     private long _second;
@@ -153,6 +159,10 @@ internal sealed class ReturnedKeys
         return count <= places / 4 * 3 ? places : 2 * places;
     }
 
+    // There is at most one slot per returned key and one for the key
+    // being staged. Even the last slot of the root table fits.
+    public static int NextDirectoryLength(int length) => (int)Math.Clamp(2L * length, 1, Array.MaxLength);
+
     // The pages that hold the places, a power of two of them, and the words of each page.
     public static (int Pages, int WordsPerPage) PagesFor(long places, int wordsPerPlace) =>
         places <= PagePlaces
@@ -171,9 +181,9 @@ internal sealed class ReturnedKeys
     // that led to the root. Inside the protection of reads, as the root reader is.
     public bool Contains(uint hash, in RootReader stored)
     {
-        if (_kind == KeyKindEnum.Text)
+        if (_kind is KeyKindEnum.Text or KeyKindEnum.Composite)
         {
-            return FindText(hash, stored);
+            return FindChunkKey(hash, stored);
         }
 
         var (first, second) = _keys.StoredWords(stored);
@@ -181,60 +191,56 @@ internal sealed class ReturnedKeys
         return first == 0 && second == 0 ? _holdsZero : Find(hash, first, second);
     }
 
-    // Whether the key the root stores, which this does not hold, can be staged without allocating: a
-    // place within three quarters of the places, and for a String key room in the last chunk for its
-    // text, whose bound it gives (PrimaryKeys.TextBound); the bound is 0 for any other key. Inside the
-    // protection of reads.
-    // Inlined into the step of a search, whose inline budget at full optimization left it out of line
-    // (JIT listing of EntityTable.Step).
+    // Whether the key can be staged without allocating. The size is in
+    // code units, zero for keys held entirely in the places.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool HasRoomFor(in RootReader stored, out int bound)
+    public bool HasRoomFor(in RootReader stored, out PartSizes size)
     {
-        bound = _kind == KeyKindEnum.Text ? _keys.TextBound(stored) : 0;
+        size = _keys.ReturnedSize(stored, Array.MaxLength);
 
-        return PlacesFor(_count + 1, _places) == _places && FitsLastChunk(bound);
+        return PlacesFor(_count + 1, _places) == _places && Fits(size);
     }
 
-    // The most bytes live at once while MakeRoom makes room for one more key whose text takes at most
-    // bound code units, at one of its moments (see the class). Allocates nothing.
-    public long BytesWithRoomFor(int bound)
+    public long BytesWithRoomFor(int bound) => BytesWithRoomFor(new PartSizes(bound));
+
+    public long BytesWithRoomFor(PartSizes size) => BytesWithRoomFor(size, out _);
+
+    // Count the peak of the three moments of MakeRoom and also what
+    // remains live for the subsequent growth of the detached position.
+    public long BytesWithRoomFor(PartSizes size, out long after)
     {
         var places = PlacesFor(_count + 1, _places);
         var held = _places == 0 ? 0 : PlaceBytes(_places, _wordsPerPlace);
         var grown = places == _places ? held : PlaceBytes(places, _wordsPerPlace);
 
         // The places double: the old ones beside the new, with the text.
-        var most = (places == _places ? 0 : held) + grown + _textBytes;
+        after = grown + _textBytes;
+        var most = (places == _places ? 0 : held) + after;
 
-        if (FitsLastChunk(bound))
+        if (Fits(size))
         {
             return most;
         }
 
-        var text = _textBytes;
-
         if (_chunkCount == _chunks.Length)
         {
-            // The list of chunks grows: the old list, which the text counts, beside the new one.
-            var list = (long)Math.Max(1, 2 * _chunks.Length) * sizeof(long);
-
-            most = Math.Max(most, grown + text + list);
-            text += list - ((long)_chunks.Length * sizeof(long));
+            // The old list, which the text counts, beside the new one.
+            var list = (long)NextDirectoryLength(_chunks.Length) * IntPtr.Size;
+            most = Math.Max(most, after + list);
+            after += list - ((long)_chunks.Length * IntPtr.Size);
         }
 
-        // The chunk is taken.
-        return Math.Max(most, grown + text + (2L * NextChunkLength(bound)));
+        // Replacing an uncommitted chunk holds both until the swap.
+        after += size.Segments == 0 ? 2L * NextChunkLength(size) : size.SegmentBytes<char>();
+        most = Math.Max(most, after);
+        after -= PendingBytes();
+
+        return most;
     }
 
-    // Makes room for one more key whose text takes at most bound code units: doubles the places,
-    // placing every key again by its hash, when one more key would take more than three quarters of
-    // them, and adds a chunk when the text does not fit the last one. Outside the protection of reads
-    // (see the class).
-    //
-    // The order is what BytesWithRoomFor counts: the old places are let go of before the list of chunks
-    // grows, and the old list before the chunk is taken (Grow, AddChunk), so no moment holds two of
-    // them. Another order changes what is live at once, and the count has to change with it.
-    public void MakeRoom(int bound)
+    // Outside read protection: grow the places, then the directory,
+    // then reserve the next chunk. BytesWithRoomFor counts this order.
+    public void MakeRoom(PartSizes size)
     {
         var places = PlacesFor(_count + 1, _places);
 
@@ -243,27 +249,40 @@ internal sealed class ReturnedKeys
             Grow(places);
         }
 
-        if (!FitsLastChunk(bound))
+        if (!Fits(size))
         {
-            AddChunk(NextChunkLength(bound));
+            AddChunk(size);
         }
     }
 
-    // Stages the key the root stores, which this does not hold and has room for, with the bound
-    // HasRoomFor gave: copies a String key's text into the last chunk. Allocates nothing. Inside the
-    // protection of reads.
-    public void Stage(uint hash, in RootReader stored, int bound)
+    // Inside read protection, write into existing room only. A chunk
+    // outside the committed range can be overwritten until Commit.
+    public void Stage(uint hash, in RootReader stored, PartSizes size)
     {
         _hash = hash;
 
-        if (_kind == KeyKindEnum.Text)
-        {
-            StageText(hash, stored, bound);
-        }
-        else
+        if (_kind is KeyKindEnum.Integer or KeyKindEnum.Guid)
         {
             (_first, _second) = _keys.StoredWords(stored);
+            return;
         }
+
+        var location = 0L;
+        _length = 0;
+        if (size.Length != 0)
+        {
+            var tail = FitsTail(size);
+            var index = tail ? _chunkCount - 1 : _chunkCount;
+            var start = tail ? _used : 0;
+            var chunk = _chunks[index]!;
+            _length = _kind == KeyKindEnum.Text
+                ? stored.ReadText(_key).Read(((char[])chunk).AsSpan(start, (int)size.Length))
+                : _keys.CopyReturned(stored, chunk, start);
+            location = ((long)index << 32) | (uint)start;
+        }
+
+        _first = (long)(((ulong)hash << 32) | (uint)_length);
+        _second = location + 1;
     }
 
     // Remembers the integer or Guid key of the words and the hash given, which this does not hold and has
@@ -278,9 +297,21 @@ internal sealed class ReturnedKeys
     // Remembers the key staged last; once for each Stage.
     public void Commit()
     {
-        if (_kind == KeyKindEnum.Text)
+        if (_kind is KeyKindEnum.Text or KeyKindEnum.Composite)
         {
-            _used += _length;
+            if (_length != 0 || _kind == KeyKindEnum.Composite)
+            {
+                var location = _second - 1;
+                _chunkCount = (int)(location >> 32) + 1;
+                _used = (int)(uint)location + _length;
+            }
+
+            // A smaller replacement may have fit the committed tail.
+            if (_chunkCount < _chunks.Length && _chunks[_chunkCount] is not null)
+            {
+                _textBytes -= PendingBytes();
+                _chunks[_chunkCount] = null;
+            }
         }
         else if (_first == 0 && _second == 0)
         {
@@ -342,9 +373,9 @@ internal sealed class ReturnedKeys
         }
     }
 
-    // Whether the String key the root stores has a place: one of the same hash whose text the
-    // comparison of the key field holds equal to the stored one.
-    private bool FindText(uint hash, in RootReader stored)
+    // Every collision needs a comparison of the actual key, even
+    // when the declared text comparisons admit different spellings.
+    private bool FindChunkKey(uint hash, in RootReader stored)
     {
         var mask = _places - 1;
 
@@ -364,26 +395,27 @@ internal sealed class ReturnedKeys
                 return false;
             }
 
-            if ((uint)((ulong)head >> 32) == hash && ValueComparer.TextEquals(stored.ReadText(_key), _key.Declaration, TextAt(head, location)))
+            if ((uint)((ulong)head >> 32) == hash && Matches(stored, head, location))
             {
                 return true;
             }
         }
     }
 
-    // The text of a place of a String key.
-    private ReadOnlySpan<char> TextAt(long head, long location)
+    private bool Matches(in RootReader stored, long head, long location)
     {
         var length = (int)(uint)head;
+        var at = location - 1;
+        var index = (int)(at >> 32);
+        var start = (int)(uint)at;
 
-        if (length == 0)
+        if (_kind == KeyKindEnum.Composite)
         {
-            return [];
+            return _keys.MatchesReturned(stored, _chunks[index]!, start, length);
         }
 
-        var at = location - 1;
-
-        return _chunks[(int)(at >> 32)].AsSpan((int)(uint)at, length);
+        ReadOnlySpan<char> text = length == 0 ? [] : ((char[])_chunks[index]!).AsSpan(start, length);
+        return ValueComparer.TextEquals(stored.ReadText(_key), _key.Declaration, text);
     }
 
     // Moves every key into new pages of the given places, by its hash.
@@ -445,56 +477,50 @@ internal sealed class ReturnedKeys
         }
     }
 
-    // Copies the text of the stored key into the last chunk after the code units in use, where room
-    // was made for its bound. One read takes the whole text, since the room is at least its bound
-    // (PrimaryKeys.TextBound).
-    private void StageText(uint hash, in RootReader stored, int bound)
-    {
-        var length = 0;
-        var location = 0L;
+    private bool FitsTail(PartSizes size) =>
+        size.Segments == 0 && _chunkCount > 0 && _chunks[_chunkCount - 1] is char[] tail && tail.Length - _used >= size.Length;
 
-        if (bound > 0)
+    private bool Fits(PartSizes size)
+    {
+        if (size.Length == 0 || FitsTail(size))
         {
-            length = stored.ReadText(_key).Read(_chunks[_chunkCount - 1].AsSpan(_used, bound));
-            location = ((long)(_chunkCount - 1) << 32) | (uint)_used;
+            return true;
         }
 
-        _length = length;
-        _first = (long)(((ulong)hash << 32) | (uint)length);
-        _second = location + 1;
+        return _chunkCount < _chunks.Length && PartBuffer<char>.Fits(_chunks[_chunkCount], size);
     }
 
-    private bool FitsLastChunk(int bound) => bound == 0 || (_chunkCount > 0 && _chunks[_chunkCount - 1].Length - _used >= bound);
+    private long PendingBytes() => _chunkCount < _chunks.Length && _chunks[_chunkCount] is { } pending
+        ? PartBuffer<char>.Bytes(pending)
+        : 0;
 
-    // The code units of the next chunk: twice the last, from FirstChunk up to MostChunk, and at least
-    // the bound of the key that needs it.
-    private int NextChunkLength(int bound)
+    // Twice the last, from FirstChunk up to MostChunk, and at least
+    // the bound of the key that needs it. Only for a contiguous key.
+    private int NextChunkLength(PartSizes size)
     {
         var length = FirstChunk;
 
         if (_chunkCount > 0)
         {
-            var last = _chunks[_chunkCount - 1].Length;
-
+            var last = _chunks[_chunkCount - 1] is char[] chunk ? chunk.Length : MostChunk;
             length = last >= MostChunk / 2 ? MostChunk : 2 * last;
         }
 
-        return Math.Max(length, bound);
+        return Math.Max(length, checked((int)size.Length));
     }
 
-    private void AddChunk(int length)
+    private void AddChunk(PartSizes size)
     {
         if (_chunkCount == _chunks.Length)
         {
-            var list = new char[Math.Max(1, 2 * _chunks.Length)][];
-
+            var list = new Array[NextDirectoryLength(_chunks.Length)];
             Array.Copy(_chunks, list, _chunkCount);
-            _textBytes += (long)(list.Length - _chunks.Length) * sizeof(long);
+            _textBytes += (long)(list.Length - _chunks.Length) * IntPtr.Size;
             _chunks = list;
         }
 
-        _chunks[_chunkCount++] = new char[length];
-        _textBytes += 2L * length;
-        _used = 0;
+        Array chunk = size.Segments == 0 ? new char[NextChunkLength(size)] : size.AllocateSegments<char>();
+        _textBytes += PartBuffer<char>.Bytes(chunk) - PendingBytes();
+        _chunks[_chunkCount] = chunk;
     }
 }
