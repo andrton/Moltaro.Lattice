@@ -131,6 +131,8 @@ internal sealed class WalkProgress
         return _staged.AsSpan(0, length);
     }
 
+    public void StageKey(uint hash, in RootReader stored, PartSizes size) => throw new NotSupportedException();
+
     // Stages the key of the entity the step is about to return, which the returned keys have room for, with
     // the bound HasRoomFor of the returned keys gave.
     public void StageKey(uint hash, in RootReader stored, int bound)

@@ -49,6 +49,9 @@ internal ref struct IndexWalk
 
     private bool _done;
 
+    public IndexWalk(SecondaryIndex index, in IndexKey bound, bool full, bool reverse, RootHandle from,
+        ReadOnlySpan<byte> after, Span<byte> scratch, ReadOnlySpan<byte[]> afterSegments) => throw new NotSupportedException();
+
     // The walk of the bound key over the index, in reverse when asked: after the identity given, for a key
     // that gives every part of the index and no range, which its search says it is (IsFullKey), default at
     // the start; after the entry given, in detached form, for any other key, empty at the start. The scratch

@@ -47,6 +47,34 @@ public sealed class ReturnedCompositeTests
         var places = ReturnedKeys.PlaceBytes(16, 2);
         Assert.Equal(places + IntPtr.Size + size.Segments * segmentBytes, returned.BytesWithRoomFor(size));
         Assert.Equal(0, returned.Bytes);
+
+        // A returned key can outgrow a legal array before its length
+        // overflows an int. Both limits are in code units, even for UTF-16.
+        var bytesPerUnit = encoding == "Utf16" ? 2 : 1;
+        foreach (var boundary in new[] { Array.MaxLength, int.MaxValue })
+        {
+            for (var delta = -1; delta <= 1; delta++)
+            {
+                var length = (long)boundary + delta;
+                var text = length - count * 2L;
+                for (var index = 0; index < count; index++)
+                {
+                    var units = text / count + (index < text % count ? 1 : 0);
+                    var bytes = checked((uint)(units * bytesPerUnit));
+                    Assert.InRange(bytes, 65U, (uint)ValueBlocks.MostValueBytes);
+                    var field = item.EntityType.PrimaryKey[index];
+                    var offset = item.Layout.StoredFieldOf(field).Offset - BlockHeader.Size;
+                    ResidentDescriptor.Write(copy.AsSpan(offset), new ValueDescriptor { Kind = DescriptorKindEnum.Text, Length = bytes });
+                }
+
+                var next = keys.ReturnedSize(new RootReader(item.Layout, copy), Array.MaxLength);
+                Assert.Equal(length, next.Length);
+                Assert.Equal(length <= Array.MaxLength ? 0 : 9, next.Segments);
+                var payload = length <= Array.MaxLength ? 2 * length : 9 * segmentBytes;
+                Assert.Equal(places + IntPtr.Size + payload, returned.BytesWithRoomFor(next));
+                Assert.Equal(0, returned.Bytes);
+            }
+        }
     }
 
     [Fact(Skip = TestSupport.CompositeKeys.Pending)]
@@ -68,6 +96,9 @@ public sealed class ReturnedCompositeTests
         var otherText = Write("t", ulong.MaxValue);
         var otherNumber = Write("s", 1);
         var otherOwner = Write("s", ulong.MaxValue, Guid.Parse("01000000-0000-0000-0000-000000000000"));
+        var otherFirst = Write("s", ulong.MaxValue, first: 'X');
+        var otherLast = Write("s", ulong.MaxValue, last: 'Y');
+        var otherSigned = Write("s", ulong.MaxValue, number: short.MinValue + 1);
         var hash = keys.StoredHash(item.Reader(kept));
         Assert.Equal(hash, keys.StoredHash(item.Reader(equal)));
 
@@ -95,6 +126,10 @@ public sealed class ReturnedCompositeTests
             Assert.False(returned.Contains(hash, item.Reader(address)));
         }
 
+        Assert.False(returned.Contains(hash, item.Reader(otherFirst)));
+        Assert.False(returned.Contains(hash, item.Reader(otherLast)));
+        Assert.False(returned.Contains(hash, item.Reader(otherSigned)));
+
         // The second committed key grows the directory to two slots.
         var both = held + IntPtr.Size + segments;
         Assert.Equal(both, returned.BytesWithRoomFor(size));
@@ -108,14 +143,14 @@ public sealed class ReturnedCompositeTests
         Assert.Equal(0, returned.Bytes);
         Assert.False(returned.Contains(hash, item.Reader(equal)));
 
-        ArenaAddress Write(string second, ulong unit, Guid owner = default)
+        ArenaAddress Write(string second, ulong unit, Guid owner = default, char first = 'x', char last = 'y', short number = short.MinValue)
         {
             var writer = item.Writer();
-            writer.SetString(item.Field("First"), new string('x', 95));
-            writer.SetInteger(item.Field("Number"), short.MinValue);
+            writer.SetString(item.Field("First"), new string(first, 95));
+            writer.SetInteger(item.Field("Number"), number);
             writer.SetString(item.Field("Second"), new string(second[0], 96));
             writer.SetGuid(item.Field("Owner"), owner);
-            writer.SetString(item.Field("Last"), new string('y', 97));
+            writer.SetString(item.Field("Last"), new string(last, 97));
             writer.SetUnsigned(item.Field("Unit"), unit);
             return writer.Complete();
         }
