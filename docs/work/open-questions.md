@@ -159,7 +159,7 @@ in the meantime.
 | --- | --- |
 | **Found** | 12 December 2026, review of `RetiredQueue.Enqueue`, `RetiredMemory` and `MemoryBudget` at `97cbaeb8`. |
 | **Question** | A full nonempty ring would overwrite its head in Release if a caller broke the space reservation. Check count addition, growth by doubling and wraparound near the representation limit without allocating giant arrays. Prove refusal before publication and that a violated reservation cannot overwrite a live slot. Check callers during publication and maintenance before adding a throwing guard. Recheck write cost on ARM64. |
-| **Until answered** | All inspected callers reserve space. No supported operation has demonstrated an overwrite. |
+| **Until answered** | Direct internal calls reproduced an overflowing reservation and an overwrite after deliberately bypassing reservation. No supported operation has demonstrated an overwrite. The planner took the [preflight arithmetic correction](epic-1/sprints/s25d.md#before-local-status--q84-reservation-arithmetic) on 13 December 2026. The response to a broken invariant after publication remains with Q83. |
 | **Decides** | The planner with Q83 before [S25D](epic-1/sprints/s25d.md). |
 
 ### Q85. Equality over a wide secondary index
