@@ -61,6 +61,23 @@ public sealed class CompositeMemberTransferTests
         Expect(master, first: 1);
         Expect(child, first: 1);
 
+        // A separate commit replaces the value of an existing entry. Its key
+        // must survive intact even when the packed key spans two chunks.
+        var replace = child.Set("Item").CreateUpdate(key);
+        var changed = replace.MapSet("Ranks", members[count], -1);
+        await replace.CommitAsync();
+        Assert.True(changed.Changed);
+        foreach (var node in new[] { master, child })
+        {
+            var ranks = node.Set("Item").Get(key)!.Get<Dictionary<PrimaryKey, int>>("Ranks")!;
+            Assert.Equal(count, ranks.Count);
+            Assert.Equal(members[count], Assert.Single(ranks, pair => pair.Value == -1).Key);
+            for (var i = 1; i < count; i++)
+            {
+                Assert.Equal(i, ranks[members[i]]);
+            }
+        }
+
         PrimaryKey Member(int number)
         {
             var parts = new LatticeKeyPart[width];
