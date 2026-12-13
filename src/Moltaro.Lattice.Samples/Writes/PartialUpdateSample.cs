@@ -39,7 +39,7 @@ internal static class PartialUpdateSample
         await profile.CommitAsync();
         Console.WriteLine($"Display name: {accounts.Get("ada")!["DisplayName"]}. Added vip: {added.Changed}.");
 
-        var onboarding = database.CreateWriteBatch();
+        using var onboarding = database.CreateWriteBatch();
         onboarding.Insert(Account(accounts, "grace", "Grace Hopper"));
         var tags = accounts.CreateUpdate("ada");
         var alreadyPresent = tags.SetAdd("Tags", "VIP");

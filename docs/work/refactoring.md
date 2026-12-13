@@ -16,6 +16,25 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25T
+
+Architect's review at `e6807ee4`, 13 December 2026. No separate
+refactoring sprint. The forwarding queue, reply decisions, cancellation
+registration and separate wait for local application still serve distinct
+purposes.
+
+- **Done in [S25B](epic-1/sprints/s25b.md#arm64-comparison), `f80ad3aa`.** `WriteBatch.Commit`
+  used to allocate an empty set for a builder that cannot be used again.
+  Submission and disposal now detach both the operations and the keys.
+  Both preserve the count. Only submission transfers the reservation.
+- **Joined to [S34](epic-1/sprints/s34.md).** When changing child connection
+  setup, construct `ChildSender` in `Follower` alongside its receiver.
+  `EngineDatabase` currently passes both the sender and its `PendingRequests`.
+  Building it with the follower's own queue removes the extra argument and
+  prevents mismatched queues. Keep attachment after catch-up and before
+  Ready, one deadline timer per connection and cleanup after both loops.
+  Check queuing, reply evidence, send completion and memory at open.
+
 ## After S25N
 
 Architect's review at `97cbaeb8`, 12 December 2026. No separate

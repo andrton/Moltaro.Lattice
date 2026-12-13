@@ -290,11 +290,15 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     ILatticeSet Set(string entityName);
 
     /// <summary>
-    /// Starts a write batch: several writes, possibly of different entity types, that the
-    /// database executes together or not at all. No data changes until the batch is submitted.
-    /// Adding an operation reserves memory on this instance and does not contact the master.
-    /// See <see cref="ILatticeWriteBatch"/>.
+    /// Starts a batch of writes that succeed or fail together. We recommend
+    /// <c>using var batch = database.CreateWriteBatch();</c> so an early return or an
+    /// exception releases the local memory reservation for an unsubmitted batch.
     /// </summary>
+    /// <remarks>
+    /// Adding an operation reserves memory on this instance without contacting the master.
+    /// Disposal never submits or cancels a write. Always await the commit and check its
+    /// outcome. See <see cref="ILatticeWriteBatch"/>.
+    /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
     /// </exception>

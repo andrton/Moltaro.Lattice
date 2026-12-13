@@ -114,8 +114,13 @@ as a whole, before anything is written.
   root when the application adds it, outside the writes lock. An update already holds
   a snapshot of each command. The batch checks the copied content and the layout at
   addition and consumes the update on success. A child encodes the commands when the
-  batch commits. The record of the batch releases its members when it records the
-  outcome.
+  batch commits.
+- **The builder owns its inputs until submission.** One caller builds the batch.
+  Both disposal and submission detach the operation array and discard the set of
+  keys used to detect duplicates. The count survives both paths. Disposal before
+  submission returns the local [reservation](storage-and-maintenance.md#the-memory-budget)
+  immediately. Submission transfers the operations and the reservation to the write.
+  Disposing the builder then has no effect on the write or its command results.
 - **Prepared as a forwarded write is.** Member by member, in their order, the key is looked
   up and the condition checked. The master places a complete root or prepares an
   edited root from the current one and the member's ordered commands. Then all the
@@ -542,8 +547,9 @@ when a later write asks it while it is prepared, its sorted claims
 write, at the outcome of its write (`PendingWrite.LetGoOfInputs`): when it serves the next
 write (`ResetAfterItsCall`), when a resolution on the thread of the call ends the write
 (`Resolve`), and before an outcome another thread decided is given (`GiveOutcome`), since
-the caller may keep the task, whose source is the record, long after. So the managed copy of
-a root lasts from its `Add` to the outcome of its batch.
+the caller may keep the task, whose source is the record, long after. An unsubmitted
+batch holds its copies until disposal or collection. On submission the builder
+keeps neither the operation array nor a replacement set of keys.
 
 ### Children
 

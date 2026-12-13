@@ -9,15 +9,16 @@ namespace Moltaro.Lattice.Access.Batches;
 // writes (IWriteBatchExecutor), so that later edits of the caller's object are not part of the
 // batch. The encoding is the caller's work, on its thread, outside every lock of the database.
 //
-// The commit hands the operations to the database (IWriteBatchExecutor.ExecuteAsync) and lets go of them,
-// so that a batch kept after its commit keeps no root alive.
+// One caller builds the batch. Disposal drops its inputs and returns the reservation unless
+// commit has already handed them to execution. Neither path keeps a root or a key in the
+// builder. See docs/design/write-path.md, "A write batch".
 //
 // Memory. Every member is charged to the budget of the instance by an estimate, its encoded length and
 // BatchInputCharge.PerMemberBytes, and the first one also by BatchInputCharge.PerBuilderBytes and by
 // BatchInputCharge.PerUnitBytes, the base of the write unit the batch becomes; the
 // estimate is reserved last, after every check of the addition and its snapshot, so a refusal for memory
-// comes after every other refusal and changes nothing. The one charge object returns the whole charge when
-// the execution of the batch ends, or when the batch is collected uncommitted.
+// comes after every other refusal and changes nothing. The charge's finalizer covers an
+// unsubmitted batch abandoned without disposal.
 internal sealed class WriteBatch : ILatticeWriteBatch
 {
     // The room of the operations when the first is added; it doubles when it is full.
@@ -29,7 +30,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     private readonly BatchInputCharge _charge;
 
-    // The operations in the order they were added: the first Count.
+    // While building, the first Count operations are in addition order.
     private WriteBatchOperation[] _operations = [];
 
     // For the tests of the engine: the whole array of the operations, beyond Count as well.
@@ -38,7 +39,8 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // The entities the batch already addresses, told apart as the schema compares their keys
     // (WriteBatchEntity). A key is normalized to the key type of its entity type before it is
     // added, so an integer key is one entity in whatever width it was given.
-    private HashSet<WriteBatchEntity> _identities = [];
+    // A null set marks the end of construction. Only submission transfers the charge.
+    private HashSet<WriteBatchEntity>? _identities = [];
     private bool _submitted;
     private bool _hasUpdates;
 
@@ -50,6 +52,23 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     }
 
     public int Count { get; private set; }
+
+    public void Dispose()
+    {
+        if (_identities is null)
+        {
+            return;
+        }
+
+        DetachInputs();
+        _charge.Dispose();
+    }
+
+    private void DetachInputs()
+    {
+        _operations = [];
+        _identities = null;
+    }
 
     public void Insert<TEntity>(TEntity entity)
         where TEntity : class =>
@@ -136,7 +155,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // Checked before anything is kept, and encoded before the operation is kept: a refused operation leaves
     // the batch as it was. The refusals come in this order: the validation of the entity by the core,
     // before Add (Save: a String or Binary value above its bound and every other check of the schema);
-    // then a batch already submitted, InvalidOperationException; then an operation for an entity the
+    // then a batch already submitted or disposed; then an operation for an entity the
     // batch already addresses; then, as the engine encodes the root (IWriteBatchExecutor.EncodeRoot), a
     // database that was closed, ObjectDisposedException, and a List above its bound; last the memory of
     // the instance for the estimate of the member (Reserve).
@@ -182,7 +201,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
             Array.Resize(ref _operations, Math.Max(FirstRoom, 2 * _operations.Length));
         }
 
-        _identities.EnsureCapacity(Count + 1);
+        _identities!.EnsureCapacity(Count + 1);
 
         var estimate = length + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.UnitBytes(1) : BatchInputCharge.PerMemberBytes);
         if (!_charge.TryAdd(estimate))
@@ -198,6 +217,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     private WriteBatchEntity CheckIdentity(LatticeEntityType entityType, object key)
     {
         ThrowIfSubmitted();
+        ObjectDisposedException.ThrowIf(_identities is null, this);
         var entity = new WriteBatchEntity(entityType, key);
         if (_identities.Contains(entity))
         {
@@ -210,7 +230,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     private void Keep(WriteBatchEntity entity, WriteBatchOperation operation)
     {
-        _identities.Add(entity);
+        _identities!.Add(entity);
         _operations[Count] = operation;
         Count++;
     }
@@ -231,17 +251,19 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     private ValueTask<LatticeWriteResult> Commit(LatticeSession? session, CancellationToken cancellationToken)
     {
         ThrowIfSubmitted();
+        if (_identities is null)
+        {
+            return ValueTask.FromException<LatticeWriteResult>(new ObjectDisposedException(nameof(WriteBatch)));
+        }
+
         if (Count == 0)
         {
             throw new InvalidOperationException("The batch is empty; there is nothing to commit.");
         }
 
         _submitted = true;
-
         var operations = new ArraySegment<WriteBatchOperation>(_operations, 0, Count);
-
-        _operations = [];
-        _identities = [];
+        DetachInputs();
 
         ValueTask<LatticeWriteResult> result;
         try
