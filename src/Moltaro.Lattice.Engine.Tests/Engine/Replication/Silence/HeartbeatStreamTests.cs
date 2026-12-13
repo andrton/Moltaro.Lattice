@@ -145,7 +145,11 @@ public sealed class HeartbeatStreamTests
     [InlineData("reply")]
     public async Task A_bad_or_misplaced_heartbeat_ends_the_link_without_confirming_a_write(string damage)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+        });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
             if (frame.Kind == FrameKindEnum.Transaction)

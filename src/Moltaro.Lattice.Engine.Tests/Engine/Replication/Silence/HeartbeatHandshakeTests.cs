@@ -100,7 +100,7 @@ public sealed class HeartbeatHandshakeTests
             Role = wrongRole ? LatticeRoleEnum.Master : LatticeRoleEnum.Child,
             HeartbeatIntervalMilliseconds = interval,
         }));
-        var refusal = Assert.Single(await peer.ReceiveUntilTheEndAsync());
+        var refusal = Assert.Single(await peer.ReceiveUntilTheEndAsync().WaitAsync(Bound));
         Assert.Equal(FrameKindEnum.Refuse, refusal.Kind);
         Assert.Equal(wrongRole ? RefuseReasonEnum.Role : RefuseReasonEnum.Format,
             FrameCodec.ReadRefuseBody(new ReadOnlySequence<byte>(refusal.Payload)));
@@ -126,7 +126,7 @@ public sealed class HeartbeatHandshakeTests
             await peer.SendAsync(Heartbeat(peer.NextStreamSequence));
         }
 
-        Assert.Empty(await peer.ReceiveUntilTheEndAsync());
+        Assert.Empty(await peer.ReceiveUntilTheEndAsync().WaitAsync(Bound));
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
@@ -137,7 +137,8 @@ public sealed class HeartbeatHandshakeTests
     [InlineData("before readiness")]
     public async Task A_bad_reply_or_a_premature_heartbeat_fails_the_open(string damage)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
+            new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
             if (frame.Kind == FrameKindEnum.HelloReply && damage == "old version")

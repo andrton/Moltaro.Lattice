@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -13,6 +14,84 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 public sealed class ReceiveDeadlineTests
 {
+    [Theory(Skip = Pending)]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task Short_reads_of_one_frame_never_give_its_last_byte_a_later_deadline(int ticks)
+    {
+        var time = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+        });
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
+        var connected = new TaskCompletionSource<Socket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var link = new LoopbackLink(relay.Address, (from, to, token) =>
+        {
+            to.NoDelay = true;
+            connected.SetResult(to);
+            return LoopbackLink.CopyAsync(from, to, token);
+        });
+
+        // The relay withholds the transaction. Send it through the last hop
+        // one byte at a time, waiting for each read so TCP cannot merge them.
+        // Advance only on the receiving thread, before it consumes that byte.
+        using var progress = new SemaphoreSlim(0);
+        var length = 0;
+        var received = 0;
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
+        {
+            SilenceTime = time,
+            BeforeChildReceiveCompletion = _ =>
+            {
+                var index = ++received;
+                if (index is 1 or 2)
+                {
+                    time.Advance(DefaultTimeout / 3);
+                }
+                else if (index == Volatile.Read(ref length))
+                {
+                    time.Advance(DefaultTimeout / 3 + TimeSpan.FromTicks(ticks));
+                }
+
+                progress.Release();
+                return ValueTask.CompletedTask;
+            },
+        });
+        await AwaitReceiveAsync(time);
+        var original = child.Position;
+        var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
+            "The transaction did not reach the relay.");
+        var bytes = TransactionPayload.SingleFrameAt(relay, later.Position).Bytes;
+        Volatile.Write(ref length, bytes.Length);
+        var socket = await connected.Task.WaitAsync(Bound);
+        using var deadline = new CancellationTokenSource(Bound);
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            await LoopbackLink.SendAsync(socket, bytes.AsMemory(index, 1), deadline.Token);
+            await progress.WaitAsync(deadline.Token);
+        }
+
+        Assert.Equal(bytes.Length, received);
+        Assert.Equal(DefaultTimeout.Ticks + ticks, time.GetTimestamp());
+        var waiting = child.WaitForPositionAsync(later.Position, Bound).AsTask();
+        if (ticks < 0)
+        {
+            await waiting.WaitAsync(Bound);
+            Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
+            Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+        }
+        else
+        {
+            await ExpectFailureAsync(waiting, LatticeErrorEnum.SynchronizationTimeout);
+            await ExpectLossAsync(child, time, original);
+            Assert.Null(child.Set<PieceSchema.Piece>().Get(1L));
+            Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > original.Sequence);
+        }
+    }
+
     [Theory(Skip = Pending)]
     [InlineData("silence")]
     [InlineData("partial frame")]
