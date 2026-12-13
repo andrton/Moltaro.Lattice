@@ -239,7 +239,15 @@ public sealed class CompositeReferenceTests
         await parcels.InsertAsync(new Parcel { Id = 1, Required = Place() });
         var record = records.Get(1)!;
         var command = records.CreateUpdate(1);
-        Assert.Throws<ArgumentException>(() => record["Required"] = null);
+        var before = database.Position;
+        record["Required"] = null;
+        Assert.Null(record["Required"]);
+        var missing = records.ReplaceAsync(record);
+        await TestData.ExpectValidationFailedAsync("Required", () => missing);
+        Assert.Equal(before, database.Position);
+        record = records.Get(1)!;
+        Assert.Equal(Place(), record["Required"]);
+
         Assert.Throws<ArgumentException>(() => command.Assign<PrimaryKey?>("Required", null));
         foreach (var bad in new[] { default(PrimaryKey), PrimaryKey.Create(1, "two"), PrimaryKey.Create(1, "A", Owner, "X", -1),
             PrimaryKey.Create(1, "A", "not a Guid", "X", 1) })
