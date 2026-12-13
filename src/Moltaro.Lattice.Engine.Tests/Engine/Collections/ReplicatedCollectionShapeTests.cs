@@ -116,6 +116,7 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
         var replacement = await mirror.ReplaceAsync(Record(mirror, inlineKey, 1, Replaced, replacedValues));
         Assert.Equal(replacement.Position, child.Position);
         ExpectBoth(master, child, profile, inlineKey, 1, Replaced, replacedValues, profile.ExpectedShape(entries, externalCount));
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         ExpectOwned();
 
         var update = mirror.CreateUpdate(externalKey);
@@ -126,12 +127,14 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
         Assert.All(commands, command => Assert.True(command.Changed));
         ExpectBoth(master, child, profile, externalKey, externalCount, Edited, profile.AfterEdit(externalCount, Initial, Edited),
             profile.ExpectedShape(entries, externalCount));
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         ExpectOwned();
 
         var removed = await mirror.DeleteAsync(inlineKey);
         Assert.Equal(removed.Position, child.Position);
         Assert.Null(source.Get(inlineKey));
         Assert.Null(mirror.Get(inlineKey));
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         ExpectOwned();
 
         void ExpectOwned()

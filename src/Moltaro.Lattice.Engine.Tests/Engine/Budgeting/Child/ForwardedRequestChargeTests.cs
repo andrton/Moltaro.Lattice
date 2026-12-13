@@ -9,13 +9,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Child;
 
-// The request of a write a child forwards holds the root of the write once more, or for a batch the roots
-// of its members, which its builder charged already: the child reserves the encoded length of the request
-// once it is encoded and before it is sent, beside the estimate of the unit, and releases it at the reply of
-// its master. A child whose budget leaves room for the estimate of a single write of a piece of 64 KiB, or
-// for the charge of a batch of that one piece, and 1 KiB more, refuses the write with WriteRejected and
-// Memory, sends no request (the relay between the nodes sees none) and keeps its master: with the room, the
-// same write succeeds and the child applies it.
+// The child charges the encoded request beside the write estimate or batch input.
+// The encoded body stays charged until both the send and the reply have settled.
+// Here the budget has room for the estimate or batch input of one 64 KiB piece
+// and 1 KiB more. The child refuses the write with WriteRejected and Memory,
+// sends no request through the relay and stays connected. With enough room
+// the same write succeeds and the child applies it.
 public sealed class ForwardedRequestChargeTests
 {
     private const long Limit = 16L * Segment;
