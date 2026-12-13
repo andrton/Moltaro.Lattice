@@ -13,7 +13,7 @@ public sealed class BatchOwnershipBudgetTests
     private const long Member = 1_280;
     private const long First = 640 + 2_048 + Member;
 
-    [Theory(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Theory]
     [InlineData(false, First - 1, 0, 0L)]
     [InlineData(false, First, 1, First)]
     [InlineData(false, First + 1, 1, First)]
@@ -90,7 +90,7 @@ public sealed class BatchOwnershipBudgetTests
         Assert.NotNull(pieces.Get(2L));
     }
 
-    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Fact]
     public async Task A_memory_refused_update_can_be_added_to_a_new_batch_after_abandoning_the_first()
     {
         await using var node = await OpenAsync(8L * Segment, new CountingNativeAllocator());
@@ -128,7 +128,7 @@ public sealed class BatchOwnershipBudgetTests
         GC.KeepAlive(batch);
     }
 
-    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Fact]
     public async Task A_batch_can_be_disposed_after_close_without_charging_the_closed_instance()
     {
         await using var node = await OpenAsync(8L * Segment, new CountingNativeAllocator());

@@ -24,7 +24,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class KeptBatchTests
 {
-    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Fact]
     public async Task A_disposed_batch_and_its_command_result_keep_no_root_key_or_copied_operand_alive()
     {
         await using var database = await EngineMaster.OpenAsync(UpdateSchema.Schema);

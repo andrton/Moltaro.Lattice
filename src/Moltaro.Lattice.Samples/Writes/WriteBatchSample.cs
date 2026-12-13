@@ -23,8 +23,9 @@ internal static class WriteBatchSample
         var users = database.Set<User>();
         var settings = database.Set("Setting");
 
-        // We recommend a using declaration. An early return or exception gives the local budget
-        // back immediately. Disposal neither submits a write nor cancels one.
+        // We recommend a using declaration. If we leave before committing, even on an
+        // exception, the local reservation is available again immediately. Disposal
+        // never submits or cancels a write. Always await the commit and check its outcome.
         async Task StartTeamAsync(string? leadId)
         {
             using var batch = database.CreateWriteBatch();
@@ -41,7 +42,7 @@ internal static class WriteBatchSample
         }
 
         await StartTeamAsync(leadId: null);
-        Console.WriteLine($"No lead chosen. Ada was saved: {users.Get(1) is not null}");
+        Console.WriteLine($"No lead chosen. Users saved: {users.Enumerate().Count()}");
         await StartTeamAsync(leadId: "1");
 
         // A change that depends on what was read: hand the lead over from Ada to Grace,

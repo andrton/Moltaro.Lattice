@@ -27,7 +27,7 @@ public sealed class ChildBatchChargeTests
     private const long MasterLimit = 64L * Segment;
     private const int Data = 200_000;
 
-    [Theory(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Disposal_leaves_the_pending_batch_charged_and_only_cancellation_before_take_withdraws_it(bool beforeTake)

@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites.Batches;
 // added.
 public sealed class WriteBatchTests
 {
-    [Theory(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Disposal_refuses_additions_at_the_call_and_both_commits_through_their_tasks(bool empty)
@@ -51,7 +51,7 @@ public sealed class WriteBatchTests
         Assert.Null(users.Get(2L));
     }
 
-    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [Fact]
     public async Task Abandoning_a_batch_leaves_its_update_consumed_and_its_command_without_a_result()
     {
         await using var database = await TestData.OpenMasterAsync();

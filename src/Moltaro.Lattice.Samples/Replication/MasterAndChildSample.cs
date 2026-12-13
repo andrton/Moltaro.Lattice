@@ -59,7 +59,7 @@ internal static class MasterAndChildSample
 
         // A write batch through the child is executed by the master as one write, at one position, and
         // completes when this child has applied all of it.
-        var batch = child.CreateWriteBatch();
+        using var batch = child.CreateWriteBatch();
         batch.Insert(new User { Id = 4, Name = "Alan", Department = "Research", Enabled = true });
         batch.Insert(new User { Id = 5, Name = "Edsger", Department = "Compilers", Enabled = true });
         await batch.CommitAsync();

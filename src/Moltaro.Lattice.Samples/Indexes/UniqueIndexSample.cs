@@ -78,7 +78,7 @@ internal static class UniqueIndexSample
         var grace = mailboxes.Get(2L)!;
         (ada["Address"], grace["Address"]) = (grace["Address"], ada["Address"]);
 
-        var swap = database.CreateWriteBatch();
+        using var swap = database.CreateWriteBatch();
         swap.Replace(ada);
         swap.Replace(grace);
         await swap.CommitAsync();
