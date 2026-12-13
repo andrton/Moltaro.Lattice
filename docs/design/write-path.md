@@ -594,6 +594,14 @@ failed the whole group does; every other write admitted, one that waits for anot
 among them, gets `Unavailable` once it has released what it held, its token being no
 condition beside the fault. Every later write is `Unavailable`, and a close works.
 
+A broken retirement reservation or unexpected failure inside automatic
+maintenance can also fault an instance. A pending storage call can
+finish later. Its completion must release the group's resources without
+publishing into a faulted instance. Already confirmed writes stand.
+A dispatched write that cannot publish has an indeterminate outcome.
+An admitted write that cannot reach storage is refused. See
+[reclamation and relocation](arena-protocol.md#reclamation-and-relocation).
+
 ### What the executor does
 
 A preparation (`WriteExecutor.TryPrepare`) runs in the hold of the lock that checks its

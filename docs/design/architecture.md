@@ -252,15 +252,16 @@ After a confirmed commit the child waits separately for local application.
 The next request carries its history and position to any child. That child waits for
 at least the supplied position, with a timeout, then executes the request. If the
 child does not apply a committed write in time, or closes, faults or loses its master
-before it has, the caller gets a timeout that carries the committed position: the write
-is not rolled back and must not be sent again.
+before it has, `SynchronizationTimeout` carries the committed position.
+The message explains how the wait ended. Never submit the write again.
 
 <!-- DIAGRAM:session -->
 
 Waiting does not freeze the database or chase a moving latest position. A later update
 may already be visible. Unconstrained reads can use intact local state during lag or
-disconnection. A ready child reports its applied position. Public diagnostics for
-master progress and pressure are planned.
+disconnection. On either role, `GetLocalStatus()` reports the local position
+while Ready. A child can report connection loss or pressure without knowing
+how far behind it is. This observation gives no guarantee for a later read.
 
 The master keeps one shared history until the remaining children confirm
 application. For each child, including one loading, `PendingDeliveryByteLimit`
@@ -288,8 +289,9 @@ configurable timeout. The engine reports ready only
 when its database state and indexes are complete; how a pod's probes use that is a
 hosting decision.
 
-- **Diagnostics:** DI services and host-mounted HTTP endpoints expose local status
-  and can forward master-status requests through a child.
+- **Diagnostics.** [Local status](storage-and-maintenance.md#status-observations-and-failures)
+  stays available through close. DI services, HTTP endpoints and forwarding a
+  master status request through a child are planned.
 - **Backup and restore:** infrastructure uses PostgreSQL mechanisms. Restore into a
   separate target, verify it, then activate a new history; children reload fully.
 - **Automatic maintenance:** MemoryOnly master and child run bounded compaction,

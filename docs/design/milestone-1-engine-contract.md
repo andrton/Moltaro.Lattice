@@ -863,10 +863,12 @@ left, and the sender has sent every reply recorded before it read the close
 (DeliverAsync). A request that did not enter the barrier was not executed, and none is
 executed after the drain. A reply the receiver records itself after the sender has sent
 its last one, the refusal of a request that came too late, is not sent; its request was
-not executed. The same holds for a master that faulted: its fault ended every write
-admitted with its reply recorded, IndeterminateOutcome for those the persistence step took
-and Unavailable for the others, and refuses every write after it before it is executed, so
-it sends Closed as well.
+not executed. An ordinary publication fault can still satisfy that proof.
+The master records an indeterminate outcome for the affected writes
+already dispatched and refuses those it will never dispatch. When a
+failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-and-relocation),
+the master ends replication without sending Closed. The child cannot infer
+nonexecution from the absence of a reply.
 
 **The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
@@ -1104,6 +1106,8 @@ The wait for the application ends otherwise: at the timeout, or at once when the
 lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
 since the write is committed and must not be repeated, and an application retries on
 Unavailable. The session moves to the committed position in each of these.
+The message distinguishes expiry from close, fault and link loss using the
+cause that ended the wait, even if the state changes before delivery.
 
 **The forwarding deadline.** Every call gets one interval of the child's
 `SlowPeerTimeout` from admission through validation of a complete reply.

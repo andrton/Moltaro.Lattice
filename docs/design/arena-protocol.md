@@ -760,10 +760,23 @@ and leaves that work for a later turn. Cursor allocation precedes any change
 to the FIFO head or its storage. A synchronous drain during ordinary
 publication or memory recovery also trims an eligible empty queue.
 
+Both retirement owners add counts in wide arithmetic and cap growth at
+the array limit. Refusal before changing the owner is ordinary pressure.
+Appending to a full ring after a pointer changed would overwrite a live
+entry. The check precedes the store. A broken reservation faults the
+instance because the replacement may already be visible while readers
+still hold the previous allocation.
+
+A failed wait before automatic work stops the worker. Service can continue
+when consistency is known. A failure inside a turn can interrupt a partial
+release even before relocation. Mark the instance Faulted under the writes
+lock. End waits and replication after leaving the lock. A retry of child
+application must see the fault before draining retired work.
+
 After admitted operations and protected readers have left, close takes the
-writes lock, attempts the final drain, clears retired state and disposes the
-arena. A failure in either retirement step still allows arena disposal. The
-shared close task reports the first failure.
+writes lock. It skips the final drain if the cursor is uncertain. It still
+clears retired state and disposes the arena. The shared close task reports
+the original worker failure after cleanup.
 
 The mover checks the live owner and each backlink it follows before publication.
 A release operation changes one root address, owning descriptor location, lookup

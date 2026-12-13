@@ -86,6 +86,7 @@ fails with `InvalidConfiguration`. Even a valid `Durable` configuration gives
 | Indexes | Every node maintains declared indexes, including paths into owned values. Searches support paging in either direction and return each entity at most once. | `IndexKey.Equal` matches up to four leading fields. A range can follow on the next field. |
 | Writes | Write whole entities, assign fields or edit collections, individually or in atomic batches. The master enforces unique indexes. | Operation IDs and safe retries are planned. [Check the outcome](#write-outcomes) before repeating a write. |
 | Children | A child loads the whole database over TCP while the master keeps writing, builds local indexes, applies changes at their committed positions and forwards writes. | Children can lag. Use a session for dependent reads. Automatic reconnection is planned. |
+| Inspection | [Local status](#checking-local-status) reports lifecycle, connection, progress, memory and queued writes on either role. | A child cannot request live master status yet. |
 | Memory | Each instance budgets storage, write preparation, publication and active connections. Bounded background work compacts storage, releases empty segments and shrinks collection lookups. | Earlier readers keep their storage until they finish. The master budgets delivery history separately. |
 
 The [engine design reference](docs/design/README.md),
@@ -543,6 +544,53 @@ day. Invalid values give `InvalidConfiguration`.
 
 </details>
 
+### Checking local status
+
+Call `GetLocalStatus()` on either role, even while opening or closing.
+For example, to find out why a child has stopped advancing, read its own
+view of the connection and the last position it applied.
+
+```csharp
+var status = child.GetLocalStatus();
+Console.WriteLine($"{status.ObservedAtUtc:u} {status.State} {status.Connection} {status.Reason}");
+if (status.Position is { } applied)
+{
+    Console.WriteLine($"Last applied position {applied}");
+}
+```
+
+The call reads local memory and sends no request. A connected child can
+lag, and a quiet connection tells you nothing about the master's health.
+The result stays fixed even as the instance changes. Counters can
+change independently during sampling. `ObservedAtUtc` tells you when
+sampling ended. A missing number or position means it was unavailable.
+Zero is a measurement.
+
+| Observation | What to check |
+| --- | --- |
+| `Connected` with `Memory` or `RootSlots` | The child is waiting for space to receive or apply a change. Check its budget and let long reads finish. The child resumes when space returns. |
+| `Ready` and `Disconnected` | `MasterClosed` means the child validated an orderly end of the stream. `ConnectionLost` reports transport loss. `Unknown` means there is no more specific cause. `WriteTimeout` means a forwarded write reached its deadline after the sender took it. Check [write outcomes](#write-outcomes) and replace the child. |
+| `Faulted` | The instance cannot serve further data operations. Inspect its status and close it. Resolve outstanding write outcomes before retrying. |
+
+Compare `MemoryUsedBytes` with `MemoryLimitBytes`. The charge includes
+reservations and can exceed the limit while a delete uses its reserve.
+On a Ready master, `PendingDeliveryBytes` counts the bytes of retained
+transactions once across children. It cannot tell you how far one child lags.
+
+`QueuedWrites` counts admitted, unfinished writes on a Ready master.
+On a Ready child it counts only writes still waiting for the sender.
+An active send and requests awaiting replies are excluded. A batch
+counts once.
+
+Check `MaintenanceFailure` separately. With `StoppedBeforeMutation`,
+service can continue, but space may run short. With `IntegrityUncertain`,
+the instance faults. Check `State` before interpreting a disconnection.
+The maintenance result survives close. Closing still cleans up before
+reporting the worker failure.
+
+See [MasterAndChildSample](src/Moltaro.Lattice.Samples/Replication/MasterAndChildSample.cs)
+for a local read after the master closes.
+
 ### Write outcomes
 
 Never retry a write blindly. The engine has no operation ID to recognize a
@@ -575,7 +623,10 @@ setting independently. A quiet connection stays open.
 After a confirmed commit, the child waits separately for local application.
 The session's `SynchronizationTimeout` takes precedence over the database
 setting, which defaults to 10 seconds. A supplied session advances to cover
-the commit even if this wait fails.
+the commit even if this wait fails. `SynchronizationTimeout` with a
+`CommittedPosition` also covers a child closing, faulting or losing its
+connection before it can confirm local application. The message explains
+what ended that wait when the cause is known.
 
 **Reading your own writes.** A child follows its master as it applies each change. Two rules make
 that safe to build on:
@@ -717,7 +768,8 @@ path, from simple to complex.
 | --- | --- | --- |
 | `Moltaro.Lattice` | `LatticeDatabase` | Entry point: `OpenAsync`, or `Create` and open later. It ships in the engine package `Moltaro.Lattice.Engine`; every other type of this namespace is in the core library |
 | | `LatticeDatabaseOptions` | Role, persistence mode, schema and addresses of one instance, its timeouts, its memory budget and the limits of a read |
-| | `ILatticeDatabase` | An open database: `Set<TEntity>()`, `Set(name)`, `CreateWriteBatch()`, state, the address a master listens at, close |
+| | `ILatticeDatabase` | Access to sets and batches, state, `GetLocalStatus()`, the address a master listens at, open and close |
+| | `LatticeDatabaseStatus` | One immutable observation of this instance, including its connection, current reason for a pause or loss and any automatic maintenance failure |
 | | `LatticeRevision` | Opaque token of one entity state, used for conditional writes |
 | | `LatticePosition` | How far a database history has been applied. Returned by writes, GetAsync, ViewAsync and FindAsync |
 | | `LatticeSession` | Consistency context of related operations: the position they depend on |
@@ -738,7 +790,7 @@ path, from simple to complex.
 | `Moltaro.Lattice.AspNet.Identity` | `AddLatticeStores`, `LatticeIdentitySchema` | Storage for ASP.NET Core Identity; contract only, not published yet |
 
 Durable persistence and automatic child reconnection are defined in the contract and await
-implementation. Safe write retries, schema migration and replication status are planned.
+implementation. Safe write retries, schema migration and remote status are planned.
 A query language is not planned for the first version.
 
 ## Repository layout
