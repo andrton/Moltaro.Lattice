@@ -154,7 +154,7 @@ S01 ground
                              └─ S19 maps, sets ── S20 partial updates
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
-                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25Q several values and indexes ── S26 operation identity
+                                         └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25Q several values and indexes ── S26 operation identity
                                              └─ S27 provider ── S28 durable commit
                                                  └─ S29 storage failures ── S30 saved base
                                                      └─ S31 journal limits ── S31S SQL Server provider ── S32 recovery
@@ -261,6 +261,7 @@ Why this order:
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
+| [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Not started |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Not started |

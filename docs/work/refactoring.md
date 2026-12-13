@@ -18,17 +18,22 @@ path says otherwise.
 
 ## After S25K
 
-- **For the architect, residual P3.** In `ChildWritePrecedenceTests.cs`
-  at `874a0d77`, `ExpectQueuedWriteAsync` uses `ControlledTime` only for
-  the expiry variants. In the others the real 30 s delivery timer can
-  fire before the 60 s holds end. An expiry could mask missing withdrawal.
-  Supply the same controlled clock to all eight cases and advance it
-  only for expiry. Keep every ordering check, assertion and outcome.
-  Verify all variants under ordering stress. The original failure took
-  407 ms, well before this timer could expire.
-- The [second null check on a batch delete](#after-s25b) also awaits
-  the architect. A change to behavior or to an assertion is outside
-  either refactoring.
+Independent architectural review of `af0547d0`, 13 December 2026.
+The planner and coordinator took both residual P3s for
+[S25KR](epic-1/sprints/s25kr.md). The review also covered the previous
+three sprints. It found no other worthwhile changes in schema binding,
+enum validation, key equality and storage, index walks, replication,
+lifecycle, status or maintenance. Keep the two lifetimes in forwarding.
+A decided request can release its key while a pending send still needs
+the encoded body.
+
+- **Done in S25KR, `cc2a3aa2`.** In `ChildWritePrecedenceTests.ExpectQueuedWriteAsync`
+  the real 30-second delivery timer could expire during a 60-second hold
+  and hide a missing withdrawal. All eight cases use a controlled clock
+  and advance it only for expiry. This is separate from the
+  [407 ms failure](epic-1/sprints/s25k.md#queued-writes-under-ordering-stress).
+- **Done in S25KR, `cc2a3aa2`.** Removed the [second check of a delete key](#after-s25b).
+  Entity resolution still precedes validation, which precedes admission.
 
 ## After S25D
 
@@ -55,13 +60,10 @@ The finalizer, command results and child sender have distinct lifetimes.
 - **Done in [S25K](epic-1/sprints/s25k.md), `ea383b00`.** Normalize each
   key once on addition to `WriteBatch`. At commit, `EngineDatabase`
   takes the normalized key for a save or a delete as it does for an update.
-- **For the architect after S25K, residual P3.** Complete the single
-  validation at addition. In `src/Moltaro.Lattice/Access` at `58391a7b`,
-  `Batches/WriteBatch.cs:151` checks a delete key for null directly
-  before `Values/FieldValues.cs:127` repeats the check. Both checks
-  predate S25K. Keep the one in `NormalizeKey`, including the argument
-  name `key`. Verify the same exception on both ways of adding a delete,
-  after resolving the entity type and before admitting the operation.
+- **Done in [S25KR](epic-1/sprints/s25kr.md), `cc2a3aa2`.** In the core,
+  `WriteBatch.Delete` checked for null immediately before
+  `FieldValues.NormalizeKey` did the same. The latter check remains
+  with its argument name `key` for both classes and records.
 
 ## After S25T
 
