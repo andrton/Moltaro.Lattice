@@ -4,19 +4,18 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access.Values;
 
-// One value of an index key or of a bound as a caller gave it, held without a box: the field type
-// whose .NET type the value has, its bits and, for text, the string, and for a null the type it was
-// given as (the remarks of IndexKey). It is what lets IndexKey and IndexBound be small values that a
-// caller makes without allocating.
+// One value of an index key or a bound. A scalar uses its type and bits or string.
+// A composite reference shares the object slot with text so that scalar searches
+// stay the same size. Capture keeps one box of the whole key (exception X8).
+// A null records the type it was given as (the remarks of IndexKey).
 //
 // A value of one of the .NET types of the scalar field types, or a Nullable of one, is taken apart by
 // its type in Of, and boxes nothing: the generic method is compiled for each value type it is called
 // with, and its tests of typeof(T) are decided when it is compiled, as for a primary key given to a set
 // (Engine.Sets.KeyArgument); a value of a value type is reached only through Unsafe.As, never tested
 // against null as an object, so a build whose code the JIT does not optimize boxes nothing either. A
-// value given as an object is unboxed, not boxed again. A value of any other type is kept as the object
-// it is, boxed if it is a value type: the cost of a value that is about to be refused, since no part of
-// an index has its type.
+// scalar given as an object is unboxed. A composite reference already given as an object keeps
+// that box. Any other type is held as an object and refused at binding.
 //
 // The bits are the .NET value as it lies in memory, written into the 16 bytes from _low on in the byte
 // order of the machine: one to eight bytes of a Boolean, an integer, a floating-point value, a DateOnly,
@@ -43,7 +42,7 @@ internal readonly struct IndexValue
 
     private readonly ulong _high;
 
-    // The string of a String, or the object of a type that no scalar field has; null otherwise.
+    // The string, boxed PrimaryKey or object of an unsupported type. Null otherwise.
     private readonly object? _reference;
 
     // The field type whose .NET type the value has; 0, which no field type has, for null and for an
@@ -93,7 +92,10 @@ internal readonly struct IndexValue
     };
 
     // The name of the .NET type of the value, for a message.
-    private string TypeName => _type == 0 ? _reference?.GetType().Name ?? "null" : FieldTypes.ValueType(_type).Name;
+    private string TypeName => _type == 0 ? _reference?.GetType().Name ?? "null" : NameOf(_type);
+
+    private static string NameOf(LatticeFieldTypeEnum type) =>
+        type == LatticeFieldTypeEnum.Reference ? nameof(PrimaryKey) : FieldTypes.ValueType(type).Name;
 
     // The value given, without a box when its type is one of the scalar field types or a Nullable of
     // one (see the struct).
@@ -188,12 +190,11 @@ internal readonly struct IndexValue
         return MemoryMarshal.Read<TValue>(MemoryMarshal.AsBytes(bits));
     }
 
-    // The value as an object, boxed when it is of a value type: for IndexBound.Value and for a message,
-    // never on the path of a search. Null for null.
+    // IndexBound.Value and messages need an object. Box a scalar value type here,
+    // and reuse the original box of a composite reference.
     public object? ToObject() => _type switch
     {
-        0 => _reference,
-        LatticeFieldTypeEnum.String => _reference,
+        0 or LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Reference => _reference,
         LatticeFieldTypeEnum.Boolean => As<bool>(),
         LatticeFieldTypeEnum.Int8 => As<sbyte>(),
         LatticeFieldTypeEnum.UInt8 => As<byte>(),
@@ -273,7 +274,7 @@ internal readonly struct IndexValue
                 return this;
             }
 
-            var givenAs = _typeOfNull == OtherType ? "a type no field has" : FieldTypes.ValueType(_typeOfNull).Name;
+            var givenAs = _typeOfNull == OtherType ? "a type no field has" : NameOf(_typeOfNull);
 
             throw new ArgumentException($"Field '{fieldName}' is {declaration.Type}; a null given as {givenAs} cannot be used for it.", parameterName);
         }
@@ -390,13 +391,18 @@ internal readonly struct IndexValue
         _ => Fixed(type, (ulong)value),
     };
 
-    // A value of a value type no scalar field has, boxed (see the struct). A box that is null is a Nullable
-    // without a value of such a type.
+    // Boxing a nullable without a value gives null. Keep its type for binding
+    // so a null PrimaryKey is accepted only for an optional composite reference.
     private static IndexValue OfOther<T>(T value)
     {
         object? held = value;
 
-        return held is null ? NullOf(OtherType) : OfObject(held);
+        if (held is not null)
+        {
+            return OfObject(held);
+        }
+
+        return NullOf(typeof(T) == typeof(PrimaryKey?) ? LatticeFieldTypeEnum.Reference : OtherType);
     }
 
     // A null given as a value of the field type given, or of OtherType.
@@ -423,6 +429,7 @@ internal readonly struct IndexValue
         DateOnly date => Fixed(LatticeFieldTypeEnum.DateOnly, date),
         TimeOnly time => Fixed(LatticeFieldTypeEnum.TimeOnly, time),
         TimeSpan span => Fixed(LatticeFieldTypeEnum.TimeSpan, span),
+        PrimaryKey => new IndexValue(LatticeFieldTypeEnum.Reference, 0, 0, value),
         _ => new IndexValue(0, 0, 0, value),
     };
 }

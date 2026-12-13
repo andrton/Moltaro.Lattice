@@ -113,7 +113,7 @@ public sealed class CompositeAllocationTests
         Assert.Equal(0, Measure(() => set.TryGet(miss, out _) ? 1 : 0, 0));
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(5)]
     [InlineData(17)]
     [InlineData(129)]

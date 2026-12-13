@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 [Collection<ManagedAllocationCollection>]
 public sealed class CompositeCaptureTests
 {
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Each_new_composite_search_argument_costs_at_most_one_box_of_the_whole_key()
     {
         var pair = PrimaryKey.Create(1U, "ſOUTH");
@@ -34,7 +34,7 @@ public sealed class CompositeCaptureTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Typed_nulls_existing_boxes_and_existing_bounds_cost_no_further_capture()
     {
         object first = PrimaryKey.Create(1U, "ſOUTH");

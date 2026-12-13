@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Tests.Keys;
 
 public sealed class PrimaryKeyTests
 {
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void The_default_key_is_empty_and_neither_it_nor_an_incomplete_key_can_supply_an_identity()
     {
         var empty = default(PrimaryKey);
@@ -30,7 +30,7 @@ public sealed class PrimaryKeyTests
         }
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Implicit_and_boxed_parts_preserve_the_exact_CLR_type_and_value()
     {
         var id = Guid.NewGuid();
@@ -59,7 +59,7 @@ public sealed class PrimaryKeyTests
         Assert.Throws<ArgumentOutOfRangeException>(() => boxed.Get<int>(10));
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
