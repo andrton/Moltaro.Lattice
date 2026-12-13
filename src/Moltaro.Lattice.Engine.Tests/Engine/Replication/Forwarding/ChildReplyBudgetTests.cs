@@ -21,6 +21,9 @@ public sealed class ChildReplyBudgetTests
     [InlineData(null, "duplicate")]
     [InlineData(1, "duplicate")]
     [InlineData(1, "close child")]
+    [InlineData(0, "deadline")]
+    [InlineData(1, "deadline")]
+    [InlineData(1, "late decision")]
     public async Task A_child_with_a_full_budget_preserves_the_reply_ahead_of_the_transaction_and_Closed(int? acceptedPieces, string end)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -50,6 +53,9 @@ public sealed class ChildReplyBudgetTests
         });
 
         var allocator = new CountingNativeAllocator();
+        var time = new ControlledTime();
+        var application = acceptedPieces is null && end == "commit" ? new ControlledTime() : null;
+        using var decision = new HeldEngineCallback();
         var pressure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var transaction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var child = await ReplicationNodes.OpenChildAsync(
@@ -57,6 +63,9 @@ public sealed class ChildReplyBudgetTests
             new EngineTestInputs
             {
                 Allocator = allocator,
+                DeliveryTime = time,
+                PositionWaitTime = application,
+                BeforeChildEvidenceDecision = end == "late decision" ? _ => decision.Hold() : null,
                 DisableBackgroundMaintenance = true,
                 ChildRetryPause = ReplicationNodes.BeyondTheBound,
                 ObserveChildPressure = _ => pressure.TrySetResult(),
@@ -64,6 +73,7 @@ public sealed class ChildReplyBudgetTests
             });
         receiving = child;
         var local = child.Set<PieceSchema.Piece>();
+        using var suspension = application is null ? null : child.SuspendApplying();
         var writing = local.InsertAsync(PieceSchema.Of(end == "duplicate" ? 1 : 2, 16)).AsTask();
         using var held = await filled.Task.WaitAsync(Bound);
         var position = master.Position;
@@ -83,6 +93,19 @@ public sealed class ChildReplyBudgetTests
             Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > initial.Position.Sequence);
             Assert.Equal(acceptedPieces.Value, child.InspectHeld().Arrays.Count(array => array.Owner == "MessageAssembler"));
         }
+        else if (end == "duplicate")
+        {
+            await ForwardingDeadline.ExpectFailureAsync(writing, LatticeErrorEnum.DuplicateKey);
+        }
+        else
+        {
+            // Pressure alone could mean the reply itself is stuck waiting for a copy.
+            // Only a confirmed commit can start the separate wait for application.
+            await Eventually.HoldsAsync(() => application!.ArmedTimers == 1,
+                "The child did not confirm the whole reply with its budget full.");
+            Assert.Equal(initial.Position, child.Position);
+            Assert.False(writing.IsCompleted);
+        }
 
         if (end == "close child")
         {
@@ -93,7 +116,44 @@ public sealed class ChildReplyBudgetTests
             return;
         }
 
+        var deadline = TimeSpan.FromSeconds(30);
+        time.Advance(deadline - ForwardingDeadline.Tick);
+        if (end is "deadline" or "late decision")
+        {
+            using (decision)
+            {
+                await Eventually.HoldsAsync(() => relay.ToChild.Any(frame => frame.Kind == FrameKindEnum.Closed),
+                    "The master did not send Closed behind the blocked reply.");
+                if (end == "late decision")
+                {
+                    held.Dispose();
+                    await decision.ReachedAsync(writing);
+                }
+
+                time.Advance(ForwardingDeadline.Tick);
+                Assert.Equal(1, time.DeliverDueTimers());
+                await ForwardingDeadline.ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
+                if (end == "late decision")
+                {
+                    Assert.False(decision.HasContinued);
+                    Assert.False(child.FollowingTask!.IsCompleted);
+                    Assert.Contains(child.InspectHeld().Arrays, array => array.Owner == "MessageAssembler");
+                }
+            }
+
+            await child.FollowingTask!.WaitAsync(Bound);
+            Assert.False(transaction.Task.IsCompleted);
+            Assert.Equal(initial.Position, child.Position);
+            Assert.Null(local.Get(2L));
+            Assert.Equal(0, time.LiveTimers);
+            held.Dispose();
+            await closing.WaitAsync(Bound);
+            Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "MessageAssembler");
+            return;
+        }
+
         held.Dispose();
+        suspension?.Dispose();
         await closing.WaitAsync(Bound);
         await child.FollowingTask!.WaitAsync(Bound);
         Assert.Contains(relay.ToChild, frame => frame.Kind == FrameKindEnum.Closed);

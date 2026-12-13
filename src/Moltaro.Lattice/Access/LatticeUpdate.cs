@@ -169,13 +169,18 @@ public sealed class LatticeUpdate
     /// A submission that passes the synchronous argument and builder checks consumes the
     /// update. Invalid copied content fails the returned task with
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> before checking cancellation, the
-    /// database state or write conditions. A child normally returns the result after applying
-    /// the position. If it closes after receiving the master's reply and before it has
-    /// confirmed the write as applied, the call reports
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position, and
-    /// the command outcomes are not available.
+    /// database state or write conditions. On a child, cancellation can withdraw the update until
+    /// the sender takes it. <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> bounds
+    /// the wait for the master's answer. Check an
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> before retrying. After a known
+    /// commit, failure to confirm local application gives
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
+    /// If you supplied a session, it advances even on this error. Command outcomes are
+    /// unavailable. Do not repeat the update.
     /// </remarks>
-    /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <returns>
     /// A result whose position includes the update and whose Changed is true if any
     /// command changed the entity. An unchanged update keeps the revision and has its
@@ -201,7 +206,9 @@ public sealed class LatticeUpdate
     /// session to the returned position. Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="ArgumentNullException">The session is null.</exception>
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(CancellationToken)"/>, or
@@ -218,7 +225,9 @@ public sealed class LatticeUpdate
     /// Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.RevisionConflict"/> for a missing entity or a different
     /// revision. Other errors are as for <see cref="CommitAsync(CancellationToken)"/>.
@@ -233,7 +242,9 @@ public sealed class LatticeUpdate
     /// </summary>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write before it starts executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="ArgumentNullException">The session is null.</exception>
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(LatticeRevision, CancellationToken)"/>, or

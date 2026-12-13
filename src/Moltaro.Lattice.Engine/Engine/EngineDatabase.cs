@@ -63,15 +63,16 @@ namespace Moltaro.Lattice.Engine;
 // starts and ends and its acknowledgments release the tail on a master, and under which a root is
 // placed and a transaction applied on a child, and under which a maintenance step runs. It is held
 // for synchronous work in memory only. The lock of the state is taken alone. No thread that holds a
-// lock takes the other one. The listener of a master
-// has a lock of its own for its connections; the follower of a child has one for its suspensions, its
-// sender one for its queue and the table of its pending requests one; each is taken alone as well. No
-// lock is held while bytes are sent or received.
+// lock takes the other one. The master listener's connection lock and the child follower's
+// suspension lock are each taken alone. One lock protects the child's queue and pending requests.
+// Returning a request body under that lock may take the budget's notification lock.
+// No lock is held while bytes are sent or received.
 // A read takes none: it enters the protection of reads, which is no lock and never waits for the publishing
 // thread, and nothing is taken inside it. What a read can reach lives at least as long as the read: a write
 // unlinks it and retires it, and the publishing thread frees it only once the reads that entered before have
 // left (RetiredMemory); the close frees the arena only after the reads and the operations counted by
-// CloseBarrier have ended. No code of the application runs, and nothing waits, while a read is inside.
+// CloseBarrier have ended. A protected view runs the application's callback inside that protection.
+// The callback must return promptly without waiting, performing I/O or calling any database.
 //
 internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExecutor
 {
@@ -871,11 +872,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // The writes of the child go to its master through the sender of its connection, made here beside
             // the forwarder Build made for a child, which the follower attaches it to once the child has
             // caught up; their replies come back to the table of the calls sent.
-            var pending = new PendingRequests(parts.Clock.History, _budget);
-            var sender = new ChildSender(master, pending, _lifecycle);
+            var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
+            var sender = new ChildSender(master, pending, _testInputs);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options.OpenTimeout, _testInputs?.BeforeChildTransactionFrame, _testInputs?.ObserveChildPressure,
-                _testInputs?.ChildRetryPause, _testInputs?.AfterMasterLost);
+                _options.OpenTimeout, _testInputs);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 

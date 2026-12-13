@@ -38,7 +38,7 @@ internal sealed class MasterLink : IDisposable
 {
     private readonly FrameConnection _connection;
 
-    // For the tests of the engine: the connection the frames are read from.
+    // The following child controls admission of each send on this connection.
     internal FrameConnection Connection => _connection;
 
     private readonly TimeSpan _openTimeout;
@@ -235,10 +235,6 @@ internal sealed class MasterLink : IDisposable
     // The same, for one frame of a forwarded write, the last one marked.
     public void AddRequest(ulong correlationId, bool last, ReadOnlySpan<byte> payload) =>
         _connection.Add(FrameKindEnum.WriteRequest, last ? Protocol.EndsABody : 0, correlationId, payload);
-
-    // Sends the frames added. The send waits until the master has taken the bytes, which it does as long
-    // as it serves the child; the token ends the wait, and so does the end of the connection.
-    public ValueTask SendAsync(CancellationToken cancellationToken) => _connection.SendAsync(cancellationToken);
 
     // Ends the connection in order. The master sees the child go, and holds nothing for it afterwards.
     public void Dispose() => _connection.Dispose();

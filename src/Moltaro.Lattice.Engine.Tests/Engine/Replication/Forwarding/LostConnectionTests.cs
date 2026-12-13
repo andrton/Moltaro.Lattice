@@ -8,9 +8,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // A write through a child whose connection to its master ends (docs/design/milestone-1-engine-contract.md,
-// "Replication transport and initial loading"): the child tells by what its socket accepted.
-// - The connection ends while the child sends the request, before its last frame was accepted: the write
-//   was not executed, Unavailable, and the master executes nothing. A link holds what the child sends
+// "Replication transport and initial loading"). Without a definitive reply the child needs proof
+// of non-execution, such as a timely Closed, to report Unavailable. The last byte may have reached
+// the master even if the socket never reports completion.
+// - The connection ends before the sender could submit the last byte. The child reports
+//   Unavailable and the master executes nothing. A link holds what the child sends
 //   once a write of 32 MiB has begun (HeldChildLink) and is cut. That a master drops a request whose last
 //   frame it did not receive is stated with a child made by hand (IncompleteRequestTests).
 // - The connection ends after the master received the whole request and before the reply: the outcome is

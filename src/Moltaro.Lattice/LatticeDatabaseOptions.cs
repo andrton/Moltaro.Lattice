@@ -124,13 +124,29 @@ public sealed class LatticeDatabaseOptions
     public long? PendingDeliveryByteLimit { get; init; }
 
     /// <summary>
-    /// How long a listening master allows a child to leave a change unconfirmed or
-    /// a pending send to make no progress. The default is 30 seconds.
+    /// How long a child allows for a write through it, and how long a listening master
+    /// allows for delivery to a child. Each uses its own setting, 30 seconds by default.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The master disconnects the child when either interval expires. The first runs
-    /// from publication of the oldest change the child has yet to confirm as applied.
+    /// A child gives each write, including a whole batch, one interval from queuing
+    /// through validation of the master's reply. Time in line, all sends and execution
+    /// on the master count. Progress and other traffic never extend it. At the deadline
+    /// the child removes an unsent queued write with <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// If the sender already took the write, the child disconnects. Notification may come later.
+    /// </para>
+    /// <para>
+    /// A refusal validated in time stands even if sending the rest of the request times out.
+    /// Without a definitive answer, possible delivery means
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. Check the outcome before trying
+    /// again. A confirmed commit has a separate wait for local application under
+    /// <see cref="SynchronizationTimeout"/>. Allow more time here if large writes routinely
+    /// need it. A longer interval also delays detecting a stalled write.
+    /// </para>
+    /// <para>
+    /// The master disconnects a child that leaves a change unconfirmed or a send
+    /// stalled for this long. The first interval starts at publication of the oldest
+    /// unconfirmed change. The second runs while a send makes no progress.
     /// Sending more bytes only restarts the second interval. An idle connection with
     /// no outstanding work can stay open. When closing, the master gives all connections
     /// together this long to finish before resetting those that remain.
@@ -152,7 +168,8 @@ public sealed class LatticeDatabaseOptions
     /// How long an operation may wait for this instance to reach a position: the position
     /// required by a <see cref="LatticeSession"/>, or, on a child, the position of a write
     /// it has just submitted. A session can set its own value. The wait is always finite.
-    /// The default of 10 seconds is provisional.
+    /// The default is 10 seconds. This wait is separate from the time allowed for a
+    /// forwarded write under <see cref="SlowPeerTimeout"/>.
     /// </summary>
     /// <remarks>
     /// When an operation takes a session that sets its own value, that value bounds the waits of

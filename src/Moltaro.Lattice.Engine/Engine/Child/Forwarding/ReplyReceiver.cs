@@ -1,0 +1,87 @@
+using System.Buffers;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Forwarding;
+using Moltaro.Lattice.Storage.Budgeting;
+
+namespace Moltaro.Lattice.Engine.Child.Forwarding;
+
+// Only the follower assembles and validates replies. Its buffers must remain
+// available even if a deadline ends every caller while a reply is being decoded.
+// PendingRequests decides whether a complete answer can still be accepted.
+internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingRequests pending)
+{
+    private readonly MessageAssembler _replies = new(budget);
+
+    public void ReportHeld(List<HeldArray> held) => _replies.ReportHeld(held);
+
+    public void Reset() => _replies.Reset();
+
+    // Whether a reply is being put together: its next frame is still to come.
+    public bool ReplyInProgress => _replies.InProgress;
+
+    // For the follower: a WriteReply frame (see the class), received when the child has applied the
+    // sequence given. A refusal leaves this frame to be tried again. A whole reply is decoded before
+    // the next receive because a reply of one frame borrows the connection buffer.
+    public LatticeLimitEnum? Receive(in ReceivedFrame frame, ulong applied)
+    {
+        var step = _replies.Accept(frame, long.MaxValue, out var correlationId, out var body);
+        if (step == MessageStepEnum.Refused)
+        {
+            return LatticeLimitEnum.Memory;
+        }
+
+        if (step == MessageStepEnum.Partial)
+        {
+            return null;
+        }
+
+        try
+        {
+            Answer(correlationId, body, applied);
+            return null;
+        }
+        finally
+        {
+            var charge = _replies.TakeCharge();
+            if (charge != 0)
+            {
+                budget.Release(charge);
+            }
+        }
+    }
+
+    // The call the whole reply answers gets it, read out of its pieces.
+    private void Answer(ulong correlationId, ReadOnlySequence<byte> body, ulong applied)
+    {
+        if (correlationId == 0)
+        {
+            throw Protocol.Invalid("The master sent a reply with the correlation id 0, which no request has.");
+        }
+
+        var call = pending.Find(correlationId);
+        if (call is null)
+        {
+            throw Protocol.Invalid($"The master replied to the request {correlationId}, which this child has not sent or has had its reply for.");
+        }
+
+        var reply = ForwardEncoding.ReadReply(body, call.Updates?.Count ?? 0, call.Updates?.OnlyUpdates ?? false);
+        if (reply.Result is { } result)
+        {
+            if (result.Position.History != history)
+            {
+                throw Protocol.Invalid($"The master replied with the position {result.Position}, of another history than this child's.");
+            }
+
+            if (result.Position.Sequence <= applied)
+            {
+                throw Protocol.Invalid($"The master replied with the position {result.Position}, which is not above the sequence {applied} this child has applied: the reply of a write comes before its transaction.");
+            }
+        }
+
+        // Before the call leaves the table: a refusal that names a unique index its entity type does not
+        // declare is not valid, and so is one of a batch that names a member beyond it, or no member for its
+        // unique index (ForwardedCall.Resolve); the call then ends with the connection, as every call without a
+        // reply.
+        pending.Answer(call, call.Resolve(reply));
+    }
+}

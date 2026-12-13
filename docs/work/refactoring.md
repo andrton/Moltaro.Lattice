@@ -16,6 +16,39 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25N
+
+Architect's review at `97cbaeb8`, 12 December 2026. No separate
+refactoring sprint. The cursor lock, retained history, reply order and
+withdrawal of queued writes each still serve a distinct purpose.
+
+- **Joined to [S33](epic-1/sprints/s33.md).** When changing capture
+  admission, remove the extra writes lock argument and field from
+  `Children/Capture`. Its only caller in `EngineDatabase` already passes
+  that lock to `DeliveryTail`. Use `Tail.Writes` as `ChildConnection` does.
+  Keep registration atomic, take the writes lock before the cursor lock
+  and reset revoked connections outside both. Check active captures,
+  concurrent writes during registration, delivery deadlines and release
+  of history. Compare write throughput, read p99 and retained capacity.
+- **Refused.** Keep both calls to `LoseMaster` in `Child/Following/Follower`.
+  On orderly close, block admission before ending unanswered requests as
+  unexecuted. Cleanup on every exit marks the loss after releasing transfer
+  storage. Avoiding the repeated wake would add state to the shutdown path.
+- **Refused.** A single deadline policy would blur what renews a wait.
+  A positive send can restart the master's progress interval. It cannot
+  renew the age of retained history, the shared shutdown deadline or the
+  proposed [forwarded write deadline](epic-1/sprints/s25t.md). In S25T,
+  hold the sender after the socket has accepted the last bytes. Race a
+  validated reply with expiry before the sender resumes. A send failure
+  at this point cannot prove that the master did nothing.
+
+The follow-up review through `9dfb08c4` found no separate refactoring
+work. **Refused.** Keep charge release in the child reply reader and
+master request receiver. A child borrows a complete one-frame reply or
+releases pieces after decoding. The master can instead transfer a request
+to the write path. Sharing the release branch alone leaves both ownership
+decisions with their callers.
+
 ## After S25H
 
 Architect's review at `2d168f6e`, 12 December 2026. No separate refactoring

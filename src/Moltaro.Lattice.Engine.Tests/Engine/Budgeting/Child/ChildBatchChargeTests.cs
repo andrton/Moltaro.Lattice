@@ -64,6 +64,7 @@ public sealed class ChildBatchChargeTests
         var written = await own.CommitAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(written.Position, child.Position);
         Assert.Equal(Data, child.Set<PieceSchema.Piece>().Get(2L)?.Data?.Length);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         ExpectAtRest(child, allocator);
     }
 

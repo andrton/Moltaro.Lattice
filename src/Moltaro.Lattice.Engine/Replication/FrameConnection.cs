@@ -34,8 +34,8 @@ namespace Moltaro.Lattice.Replication;
 // across I/O. Before each socket send a master checks its delivery claim (taking the writes lock
 // only for possible expiry), then the send and shutdown deadlines under the send timer's lock.
 //
-// The waits. The master bounds each pending send by SlowPeerTimeout. A child
-// relies on cancellation to end a blocked send (exception X6). A receive waits for
+// The waits. The master bounds each pending send by SlowPeerTimeout. A following
+// child cancels the link on expiry of a taken request. A receive waits for
 // the next whole frame at most for the time given, and fails with TimeoutException when it passes; null
 // waits until the peer sends, ends the connection, or the token ends the wait.
 //
@@ -147,6 +147,19 @@ internal sealed class FrameConnection : IDisposable
                 && unread - Protocol.HeaderSize >= BinaryPrimitives.ReadUInt32LittleEndian(_received.AsSpan(_start + 12));
         }
     }
+
+    // The following child admits each socket write separately. It is the only
+    // producer and does not add another frame until it has sent this memory.
+    public ReadOnlyMemory<byte> TakeOutgoing()
+    {
+        var bytes = _outgoing.WrittenMemory;
+        _outgoing.ResetWrittenCount();
+        return bytes;
+    }
+
+    public ValueTask<int> SendPartAsync(ReadOnlyMemory<byte> bytes,
+        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send, CancellationToken cancellationToken) =>
+        send is null ? _socket.SendAsync(bytes, SocketFlags.None, cancellationToken) : send(_socket, bytes, cancellationToken);
 
     // Sends every frame added since the last send. A failure of the socket passes through as the
     // socket reports it; the token ends the wait with OperationCanceledException.

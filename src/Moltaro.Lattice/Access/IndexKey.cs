@@ -3,8 +3,8 @@ using Moltaro.Lattice.Access.Values;
 namespace Moltaro.Lattice.Access;
 
 /// <summary>
-/// What to look for in an index: values for its leading fields, and optionally a range of
-/// values for the field after them.
+/// Values to match on up to four leading index fields and an optional range on
+/// the next field.
 /// </summary>
 /// <remarks>
 /// <para>

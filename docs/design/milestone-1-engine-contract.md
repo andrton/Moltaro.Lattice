@@ -783,12 +783,10 @@ refusal as a success, is recorded before the write leaves
 the master's write path and reaches the child before the transaction of that write. A
 master that closes ends each connection in order: its recorded replies, what it holds
 for that child, one frame Closed, the end of its sending side; then it waits for the
-child to end its side, within a bound. Closed says that every request of the connection
-not answered before it was not executed and will not be: a child that receives it ends
-such a request in Unavailable. A connection that ends without Closed leaves a request
-that was sent whole and not answered with an indeterminate outcome; an end in order of
-the connection alone says nothing about execution (decided at the review of S12 of
-Epic 1, 18 November 2026).
+child to end its side, within a bound. A valid Closed confirms that the
+master did not execute unanswered requests and never will. The child
+uses this evidence only before the [request's deadline](#a-write-through-a-child).
+An orderly end of the byte stream alone says nothing about execution.
 
 A successful reply for a request with updates includes a low-bit-first bitmap in
 original command order, including no-ops. The receiver checks its count, size and
@@ -876,8 +874,7 @@ when no change is pending. A positive socket send restarts that interval.
 It cannot extend the time to confirm application. Silence while the child
 owes no acknowledgement and there is nothing to send is allowed. Waiting
 for the next change, reply or incoming frame ends on connection loss or
-shutdown. A child waiting for the reply to its own write has no separate
-reply timeout yet (exception X6).
+shutdown. The child has its own [deadline for a forwarded write](#a-write-through-a-child).
 
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
@@ -1049,9 +1046,9 @@ End to end, across the two nodes:
    (Delivery.RecordedReplies) before its transaction is appended to the tail of the
    children.
 5. The sender of that connection sends the reply, then the transaction.
-6. On the child, the follower hands the reply to the table of the pending requests, which
-   completes the call (Following.Follower, PendingRequests), and applies the transaction
-   (Loading.ReceivedChanges).
+6. The child follower assembles and validates the reply (ReplyReceiver).
+   PendingRequests decides the outcome. The follower applies the
+   transaction in stream order (Loading.ReceivedChanges).
 7. WriteAsync waits until the clock of the child has the position of the write, moves the
    session to it, and returns (step 4 of a call).
 
@@ -1063,9 +1060,10 @@ A call, in its order:
    an empty one is bound, and one of another history, also one another database bound
    first, is HistoryMismatch, since no node can order a write after it ([session
    consistency](../decisions/session-consistency.md#facade-handoff)); the master checks it
-   again. So the session of a write the master committed always moves to its position
-   (step 4). A token cancelled already ends the call. The child does not wait for the
-   position of the session: the master orders the write after it ([session
+   again. For a confirmed commit the session advances to cover that position when
+   the local wait ends (step 4). A token cancelled already ends the call. The child
+   does not wait for the position of the session. The master orders the write after it
+   ([session
    consistency](../decisions/session-consistency.md#facade-handoff)).
 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
    expected revision, the position of the session, the key, and for an insert, a replace
@@ -1078,22 +1076,22 @@ A call, in its order:
    Under the lock the sender checks the connection, the lifecycle and the token again.
    A refusal leaves no registration and follows the precedence at the call.
 
-   The same lock orders withdrawal, take and shutdown. Each ForwardedCall holds its two
-   links so cancellation can remove it directly, even behind a blocked send. Removal
-   clears both links and unregisters without waiting for a callback. The call drops
-   its registration and the callback drops its reference to the call, so even a caller
-   keeping another registration on the same token cannot retain the request. Before sending, the
-   sender checks the token itself and then the lifecycle, so delayed notification cannot
-   let a cancelled write through. A call that stops here leaves the queue before it
-   completes and Forwarder returns the charge. Once taken for sending, the call waits
-   for the real outcome. The asynchronous wait holds the reply task and command outcomes
-   separately so a caller's continuation cannot keep the encoded request alive.
+   PendingRequests keeps one list in admission order. Taken calls
+   precede queued ones. A dictionary matches unanswered calls by id,
+   so even an out-of-order answer removes only its own entry. An
+   answered call still being sent keeps its place in deadline order.
+   The same lock orders withdrawal, expiry, take and shutdown. A queued
+   call can be unlinked directly even behind a blocked send. Removal
+   unregisters without waiting and detaches the callback from the call.
+   At take the sender checks the token itself, so delayed notification
+   cannot let a cancelled write through. After take cancellation no longer
+   withdraws the call. A completed caller holds no encoded request.
 4. The reply. A refusal of the master is thrown as the master gave it. A result is waited
    for until this child has applied its position, on the clock of the child, bounded by
    the SynchronizationTimeout of the session when it sets one, otherwise by the option;
-   then the session moves to the position, and the call returns. The reply comes before
-   the transaction of the write (Children.ChildConnection), so the wait begins before the
-   child can have applied it.
+   then the session moves to the position, and the call returns. The
+   reply precedes the transaction on the wire, but the follower may
+   already have applied the transaction when the caller resumes.
 
 A write batch is one call (WriteBatchAsync): its request carries its members in their
 order, each with the root the batch of the core encoded when it was added, after the head
@@ -1107,11 +1105,32 @@ lost its master, faulted or closed, in SynchronizationTimeout with the committed
 since the write is committed and must not be repeated, and an application retries on
 Unavailable. The session moves to the committed position in each of these.
 
-What the end of the connection does to a call is the sender's and the table's
-(ChildSender, PendingRequests): not sent whole, Unavailable; sent whole and not answered,
-IndeterminateOutcome, unless the master sent the frame Closed before the end, which ends
-every call it did not answer in Unavailable, not executed (Following.Follower, "The frame
-Closed").
+**The forwarding deadline.** Every call gets one interval of the child's
+`SlowPeerTimeout` from admission through validation of a complete reply.
+The whole batch shares it. Neither progress nor unrelated traffic renews it.
+Expiry is inclusive. Queue order is deadline order because all calls have
+the same allowance. One timer wakes the connection for the oldest call.
+The timer can run late, so the sender checks again at take, on every
+socket send attempt and at send completion. An expired queued call leaves
+with `Unavailable` unless a higher-priority condition decides it. Expiry
+after take ends the link. Further sends stop, even retries after a short
+send. Ending the link also interrupts the follower's waits for capacity
+and permission to apply.
+
+**Delivery evidence.** Admitting a send that includes the final byte makes
+delivery possible. Only a short count returned before the terminal decision
+can restore proof of incompleteness. Failure of the socket operation alone
+proves nothing. The child validates a reply outside the sender lock and
+decides under it against that call's own deadline. A timely refusal stands
+even if sending the remaining bytes stalls. The request remains charged
+while the sender owns it. Its deadline retires once both send and reply
+have settled. The caller can receive a terminal decision before a socket
+completion releases the buffers.
+
+**Loss, close and expiry.** For each unanswered call, proof the master could
+not execute it gives `Unavailable`. Otherwise the result is
+`IndeterminateOutcome`. Nothing is replayed. A confirmed answer stands.
+The separate wait for local application starts after a confirmed commit.
 
 ### Following the master
 
@@ -1137,8 +1156,8 @@ application. Retired memory is freed by the applying thread (ReceivedChanges.Pub
 
 **Replies.** The master answers a write the child forwarded with a WriteReply, which may come
 anywhere in its stream, also between the frames of a transaction; the follower hands each
-frame of one to the table of the pending requests (Forwarding.PendingRequests), which
-completes the call once the reply is whole, and goes on. It reads a reply of one frame
+frame to `Forwarding.ReplyReceiver`. Once a complete answer is validated,
+`PendingRequests` decides whether it is timely. The follower reads a reply of one frame
 in the charged receive buffer before the next receive. For a reply of several frames it
 charges each piece to the child. If a piece does not fit, the follower keeps the earlier
 pieces and pauses at that frame under the capacity rule below. The pieces are released
@@ -1170,36 +1189,31 @@ ended, the end of the master's stream, the frame Closed, a send of the sender th
 the close of the child — ends its connection. A Ready child continues serving reads at the
 last applied position. A faulted or closed child refuses reads. Nothing of a transaction
 it was putting together is applied. It marks itself without a master
-(Forwarding.Forwarder.LoseMaster), so that a write through it is Unavailable and a wait
-for a position it has not reached ends at once; it ends its side of the connection and the
-sender; and every write it had sent whole and that has no reply ends in
-IndeterminateOutcome (PendingRequests.Close): the master may have executed it. FollowAsync
-says beside its code why they come in this order.
+so new writes report `Unavailable` and a wait for a position it has not
+reached ends at once. The [forwarding rules](#a-write-through-a-child)
+decide outstanding calls separately. The follower releases the receive
+assembler after its last use.
 
 **The frame Closed.** A master that closes in order sends it after every reply it owes and
 every transaction of its tail: every request not answered before it was not executed and
-will not be (Children.ChildConnection). The child marks itself without a master, ends
-every write it sent and has no reply for in Unavailable, not executed
-(PendingRequests.EndNotExecuted), and stops following as above; it reads nothing after it,
-so a frame after Closed changes nothing. A Closed with a correlation id is a frame that is
-not valid, and one with a body the codec refuses (Replication.Protocol.MaxBodyOf), and one
-that arrives while a transaction or a reply is being put together, since a master sends it
-only after whole ones: the child stops following without it, and its writes sent whole
-stay IndeterminateOutcome. So does every other end of the connection: an end of the stream
-in order alone is no statement about what the master executed. A Closed before Ready fails
-the open.
+will not be (Children.ChildConnection). The child samples time once.
+For each unanswered request whose deadline has yet to pass, `Closed`
+proves non-execution. A late frame cannot resolve an uncertain outcome.
+The child stops following and reads no further frame. A nonzero correlation id,
+a body or an unfinished transaction or reply invalidates `Closed`.
+A `Closed` before Ready fails the open.
 
 **Suspension.** A test holds back the application with Suspend
 (EngineDatabase.SuspendApplying): a transaction that is complete waits, before it is
 applied, until no suspension is left. The lock that guards the suspensions is taken alone,
 for a few instructions.
 
-**The waits, and how each ends:** the next frame, before Ready within OpenTimeout, after it
-until the master sends one or ends the connection — an idle master is not a lost one —,
-and the close of the child ends it, and so does the end of the sender; a suspension, until
-it is disposed or the child closes; the paced wait for capacity, until the budget changes,
-the next attempt is due or the follower ends; at the end, the end of the sender, which the
-end of the connection brings at once. The sends are the sender's (Forwarding.ChildSender).
+**Waiting.** Before Ready, OpenTimeout bounds receipt of each frame.
+After Ready an idle connection has no deadline. The sender handles
+forwarded writes and acknowledgments. Ending either loop interrupts
+the other, including waits for permission to apply or for capacity.
+Resuming releases a suspension. Freeing memory or reaching the next
+retry also ends a wait for capacity.
 Every application passes the barrier of the close (ReceivedChanges.Apply), so that a close
 frees the arena only once no application is in progress; one after the close is refused,
 and the child stops.
@@ -1428,8 +1442,8 @@ or CatchingUp.
 | Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. With a session, the wait for its position follows the rows of a position wait, and this order follows it. Closed is no condition outside that wait: the close waits for the write. A fault ends every write admitted and not handed to storage with U |
 | Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
-| Write of a child, queued | Closed U not executed > Faulted U not executed > cancelled OCE > Lost U not executed. Whichever removes the call first, the cancellation callback, the sender taking the next call or shutdown, ranks the token and the word it reads there by this order |
-| Write of a child, taken by the sender | The token is no condition. When the connection ends: not sent whole, U not executed; sent whole and not answered, IO; after the master's frame Closed, U not executed |
+| Write of a child, queued | Closed U > Faulted U > cancelled OCE > Lost U > expiry U. Whoever removes it reads the lifecycle and token there. The master never executes it. |
+| Write of a child, taken by the sender | The token no longer decides. At expiry, close or loss, an unanswered call gives U with proof of non-execution (including timely `Closed`), otherwise IO. |
 | Write of a child, answered | A refusal by the master stays as it is. A committed write succeeds when its wait for the application ends in success, that is when this child applied it within its budget and still serves at that decision; any other end of that wait, Closed, Faulted, Lost or timed out, gives ST+C, without the bits of the commands of an update |
 | The public state, during a fault | Faulted from the moment the mark is set, on both roles, also before Ready; Closed over it |
 
@@ -1534,7 +1548,8 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
-| Slow-peer retention deadline / concurrent captures | `SlowPeerTimeout` defaults to 30 s / up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write on a child. |
+| Concurrent captures | Up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 
 An internal group or a batch of base application takes a transaction

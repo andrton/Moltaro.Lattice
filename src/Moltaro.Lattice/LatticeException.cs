@@ -21,10 +21,10 @@ public class LatticeException : Exception
     public LatticeErrorEnum Error { get; }
 
     /// <summary>
-    /// Set when a write through a child was committed by the master but the child did not
-    /// apply it in time: the position that includes the write. The write is not rolled back
-    /// and must not be submitted again as a new write. An operation that requires this
-    /// position, through a <see cref="LatticeSession"/>, sees the write.
+    /// The position of a write the master committed when the child could not confirm
+    /// local application. Do not repeat the write. If you supplied a session, it already
+    /// covers this position. Use it for later reads to see at least that position
+    /// or get an explicit error.
     /// </summary>
     public LatticePosition? CommittedPosition { get; init; }
 

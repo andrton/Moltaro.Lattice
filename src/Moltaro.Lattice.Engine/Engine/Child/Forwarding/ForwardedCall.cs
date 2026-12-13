@@ -4,12 +4,14 @@ using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // One write or write batch a child forwards to its master, from the call that made it to its reply
-// (Forwarder). The sender owns the two queue links under its lock. An inline cancellation
-// callback before admission and a delayed one after removal both find the call outside the queue.
+// (Forwarder). PendingRequests protects queue order, take, delivery evidence and
+// deadlines under one lock. A delayed cancellation can only withdraw a linked
+// call that still has no correlation id.
 // The outcome is set once. Its continuations always run asynchronously.
 //
 // The identity of a unique index a refusal names is that of the index within one entity type
@@ -47,8 +49,19 @@ internal sealed class ForwardedCall
         Updates = updates;
     }
 
-    // The request, complete.
-    public OutgoingMessage Request { get; }
+    // The encoded body stays charged until the last of the send and the reply
+    // has settled. Drop it then, even if a loop still holds the call on its stack.
+    public OutgoingMessage Request { get; private set; }
+
+    public long QueuedAt { get; set; }
+    public bool MayHaveArrived { get; set; }
+
+    public void ReleaseRequest(MemoryBudget budget)
+    {
+        var length = Request.BodyLength;
+        Request = null!;
+        budget.Release(length);
+    }
 
     public UpdateReplies? Updates { get; }
 
@@ -128,43 +141,54 @@ internal sealed class ForwardedCall
         return ForwardEncoding.NameIndex(reply, _memberTypes is { } types ? types[refusal.OperationIndex!.Value] : _entityType!);
     }
 
-    public void Answer(in ForwardedReply reply) => _outcome.TrySetResult(reply);
+    public void Answer(in ForwardedReply reply) => _outcome.SetResult(reply);
 
-    public void Fail(Exception failure) => _outcome.TrySetException(failure);
-
-    // Under the sender lock, immediately after removal. Read the token itself even
-    // when the sender arrived before the callback. A close or a fault outranks it,
-    // but losing the connection does not (milestone-1-engine-contract.md).
-    public bool EndIfStopped(InstanceLifecycle lifecycle, bool ended)
+    public void Fail(Exception failure)
     {
-        var cancelled = _token.IsCancellationRequested;
-        var state = lifecycle.Read();
-
-        if (state.IsClosed)
+        if (failure is OperationCanceledException)
         {
-            Fail(new LatticeException(LatticeErrorEnum.Unavailable, "This child was closed before it had sent the write to its master: the write was not executed."));
-        }
-        else if (state.IsFaulted)
-        {
-            Fail(new LatticeException(LatticeErrorEnum.Unavailable, "This child is Faulted: it did not send the write to its master, and the write was not executed."));
-        }
-        else if (cancelled)
-        {
-            _outcome.TrySetCanceled(_token);
-        }
-        else if (state.IsLost || ended)
-        {
-            Fail(NotExecuted());
+            _outcome.SetCanceled(_token);
         }
         else
         {
-            return false;
+            _outcome.SetException(failure);
         }
-
-        return true;
     }
 
-    // The end of the connection before the child had sent the whole write.
+    // Under the queue lock. A marked close or fault wins over cancellation,
+    // even when a delayed callback, loss or expiry triggered the decision.
+    public Exception? QueueRefusal(InstanceLifecycle lifecycle, bool ended, bool expired)
+    {
+        var cancelled = _token.IsCancellationRequested;
+        var state = lifecycle.Read();
+        if (state.IsClosed)
+        {
+            return new LatticeException(LatticeErrorEnum.Unavailable, "This child closed before sending the write. It was not executed.");
+        }
+
+        if (state.IsFaulted)
+        {
+            return new LatticeException(LatticeErrorEnum.Unavailable, "This child faulted before sending the write. It was not executed.");
+        }
+
+        if (cancelled)
+        {
+            return new OperationCanceledException(_token);
+        }
+
+        if (state.IsLost || ended)
+        {
+            return NotExecuted();
+        }
+
+        return expired
+            ? new LatticeException(LatticeErrorEnum.Unavailable, "The write expired in the child's queue. It was not executed.")
+            : null;
+    }
+
     public static LatticeException NotExecuted() =>
-        new(LatticeErrorEnum.Unavailable, "The connection of this child to its master ended before the child had sent the whole write: the write was not executed.");
+        new(LatticeErrorEnum.Unavailable, "The connection to the master ended. The write was not executed.");
+
+    public static LatticeException Unknown() =>
+        new(LatticeErrorEnum.IndeterminateOutcome, "The master may have received the write. Check its outcome before submitting another write.");
 }

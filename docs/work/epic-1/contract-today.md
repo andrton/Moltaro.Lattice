@@ -13,12 +13,21 @@ values and copy what is set into them. Sets by class and by name support reading
 enumeration, insertion, replacement, upsert, deletion and expected revisions for scalar
 and Enum fields, owned values, Lists, Maps, Sets and references. All declared key types,
 both text comparisons, both encodings, and Plain and Dictionary text storage are supported.
-Search through a declared secondary index
-by its full key, by its leading fields and with a range, in either direction and in pages
-with Offset and Limit, within the read limits, by class and by name, on a master and on a
-child (S15, part 1). A write batch across entity types, committed on a master or through a
-child (S17). Positions and sessions; a write through a
-child completes when that child has applied it; waiting for a position with a timeout.
+Both sets search declared secondary indexes on a master or child. `IndexKey.Equal`
+matches up to four leading fields, with an optional range on the next field.
+Searches support both directions and pages with Offset and Limit (S15, part 1).
+A write batch can span entity types (S17). Partial updates assign fields and edit
+Lists, Maps and Sets, alone or in a batch (S20). A write through a child succeeds
+once that child has applied it. Sessions carry positions between calls and waits
+for a position have a timeout.
+
+Both sets offer protected views, by name or through generated typed properties
+(S21–S22). The application reads one entity in place in a short synchronous callback.
+`ReadMemoryLimit` and `ReadTimeLimit` bound enumeration and index searches when set.
+The instance's `MemoryLimit` covers storage, write preparation, publication and
+active connections (S24). A write that cannot fit reports `WriteRejected` with
+`Memory` or `RootSlots` as the limit. The master accounts for retained delivery
+history separately (S25N).
 
 **How the engine does it.** Since S12 `LatticeDatabase` lives in the engine assembly and
 opens the engine; the placeholder is deleted. Mechanisms of `Moltaro.Lattice.Engine`: the
@@ -63,10 +72,8 @@ draws when it opens. Since S09, part 2 a write of the engine is prepared and pub
 under one lock of the writes, one write at a time, and handed to a storage step in
 groups of at most 32 writes or 8 MiB; in MemoryOnly that step completes at once and the
 call publishes in the same hold. Writes to one entity are executed in the order of their
-calls; a write is withdrawn by its token until it is dispatched; `MemoryLimit` is the
-limit of the arena, and a write is refused for memory only when it does not fit beside
-the stored data; a fault of a publication leaves the instance `Faulted`. The close of a
-database is one operation that every later call joins; the token of an asynchronous read
+calls. A token can withdraw a write until dispatch. A publication failure leaves the
+instance `Faulted`. Later close calls join the same operation. The token of an asynchronous read
 is honored in every wait of its step; a key is given by name without a box. From S10 a master of the engine listens on its `ListenUri` and a child of the engine
 connects over TCP, loads the schema and every entity with its revision, and becomes Ready;
 a frame carries a CRC32C and no address travels; `OpenTimeout` bounds reaching the master
@@ -78,11 +85,14 @@ Since [S25N](sprints/s25n.md) the master disconnects children that exceed
 the byte or time allowance. From S12 a child forwards its writes to its
 master on its one connection: the child validates and encodes the root, the master checks
 it as a child checks a root of a load and executes it, and the reply reaches the child
-before the transaction of that write; the call returns when the child has applied it. A
-master that closes ends its connections in order and says so with the frame `Closed`, so
-a write it did not execute ends in `Unavailable` and only a connection lost without that
-frame leaves a sent write `IndeterminateOutcome`. A wait for a position wakes only when a
-publication reaches it. A child that lost its master serves reads at its position and
+before the transaction of that write; the call returns when the child has applied it.
+Since [S25T](sprints/s25t.md), the child's `SlowPeerTimeout` bounds the
+time from queuing through the master's validated reply. Expiry before take
+removes the queued call. After take it ends the link. A timely `Closed` frame
+proves an unanswered write did not execute. If delivery was possible and the
+outcome remains unknown, the child reports `IndeterminateOutcome`.
+A confirmed commit has a separate synchronization wait.
+A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
@@ -106,12 +116,13 @@ its position; a batch committed through a child reaches the master as one reques
 S18, owned values and Lists live in the root's storage tree and references are keys. S19
 adds compact Map and Set storage through eight entries and a local hash lookup above eight.
 Placement checks collection uniqueness under the declaration, as does a child skipping a
-received state during catch-up. Wire format 6 carries the
-entries, and the receiving node builds its own lookup. The layout version stays at 2.
+received state during catch-up. Wire format 7 carries the entries, partial update
+commands, their effects and command outcomes. The receiving node builds its own
+lookup. The layout version stays at 2.
 Whole-entity operations support the collections through either API.
 
-**In the contract, not implemented.** Entry points refuse with `NotSupportedException`;
-tests are written and skipped; samples are written.
+**In the contract, not implemented.** The engine refuses Durable mode with
+`NotSupportedException`.
 
 | Feature | Contract | Tests waiting | Sprint |
 | --- | --- | --- | --- |
@@ -122,9 +133,6 @@ and tests in the sprint named.
 
 | Feature | Sprint |
 | --- | --- |
-| The memory budget as an option, the budgets of a read as options that are not set by default; resource errors. An entity, a batch and the queue of writes have no limit of their own (decisions O18, O19 and O20) | S08, S09, S17, S24 |
-| Explicit partial updates | S20 |
-| Protected read-only views | S21–S22 |
 | Operation identities, retained outcomes and safe retry | S26 |
 | The storage provider as an object of its own package | S27 |
 | Activation of a restored database | S36 |

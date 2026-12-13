@@ -319,19 +319,18 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// writes through earlier sets, and submissions of updates or batches prepared earlier.
     /// </para>
     /// <para>
-    /// An operation in flight on an instance that is being closed, which the close does not let
-    /// finish, ends in <see cref="LatticeErrorEnum.Unavailable"/>: a wait for a position, and on
-    /// a child a write its master has not taken. A started write of a master reaches its
-    /// outcome. An <see cref="OpenAsync"/> that still waits is cancelled, as it states.
+    /// A wait for a position interrupted by close ends in <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// A write the master has started reaches its outcome. A pending
+    /// <see cref="OpenAsync"/> is cancelled.
     /// </para>
     /// <para>
-    /// A child does not wait for its master when it closes. A write through it whose reply has
-    /// arrived and that it has not yet confirmed as applied when it closes ends in
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position. A write
-    /// it has sent whole and whose reply has not arrived ends in
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. A write it has not begun to send, or
-    /// has sent only in part, is one its master has not taken: it ends in
-    /// <see cref="LatticeErrorEnum.Unavailable"/> and was not executed.
+    /// A child closes without waiting for its master. A confirmed refusal stands. A
+    /// known commit whose application the child could not confirm gives
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
+    /// Otherwise, if the whole request could have reached the master, the call reports
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> even if the send never completed.
+    /// If the child knows the write could not execute, for example because it was still
+    /// queued, it reports <see cref="LatticeErrorEnum.Unavailable"/>.
     /// </para>
     /// <para>
     /// A master also stops accepting children and ends every connection to them, and its close

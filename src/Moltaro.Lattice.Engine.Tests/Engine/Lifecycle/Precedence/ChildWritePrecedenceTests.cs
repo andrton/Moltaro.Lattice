@@ -19,12 +19,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 //   child that closes in between reports Closed.
 // - On the master: a request the master cannot hold once it is Closed is answered as its close refuses a
 //   write, Unavailable, not as a refusal of memory.
-// - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
-//   end Unavailable, not executed. Whichever reaches the write first, its withdrawal by the token or the end
-//   of its queue, reads the state of the child and the token, so the order of the two does not decide.
-// - Taken by the sender: the token is no condition; the end of the connection decides. Not sent whole,
-//   Unavailable; sent whole and not answered, IndeterminateOutcome; after the frame Closed of the master,
-//   Unavailable, not executed.
+// - While queued, removal checks for close or fault, then cancellation on the token itself,
+//   then loss of the master, then expiry. Only cancellation returns a cancelled task.
+//   The others give Unavailable because the write could not execute.
+// - After take, cancellation has no effect. If the link ends before a definitive answer,
+//   proof of non-execution gives Unavailable. A provably incomplete request or a timely Closed
+//   supplies that proof. Possible delivery without such proof gives IndeterminateOutcome.
 // - Answered by the master: a refusal stays as it is. A committed write succeeds only if the child has
 //   applied it within its budget and still serves at the decision, otherwise SynchronizationTimeout with
 //   the committed position.
@@ -236,6 +236,12 @@ public sealed class ChildWritePrecedenceTests
     [InlineData(false)]
     public Task A_queued_write_ends_with_its_token_when_the_child_loses_its_master_whether_its_token_or_the_loss_reaches_it_first(bool withdrawnFirst) =>
         ExpectQueuedWriteAsync(EndEnum.Lost, withdrawnFirst, expectsItsToken: true);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Expiry_of_a_queued_write_observes_close_or_fault_before_the_cancelled_token(bool closing) =>
+        ExpectQueuedWriteAsync(closing ? EndEnum.Closed : EndEnum.Faulted, withdrawnFirst: false, expectsItsToken: false, expire: true);
 
     [Fact]
     public async Task A_write_the_sender_has_taken_whose_token_is_cancelled_reports_Unavailable_when_its_connection_is_cut()
@@ -484,9 +490,12 @@ public sealed class ChildWritePrecedenceTests
         Assert.Equal(LatticeErrorEnum.Unavailable, stopped.Error);
     }
 
-    private static EngineTestInputs HoldEnd(EndEnum end, HeldEngineCallback held, Action<ChildSender, ForwardedCall>? beforeAdmission = null) =>
+    private static EngineTestInputs HoldEnd(EndEnum end, HeldEngineCallback held, Action<ChildSender, ForwardedCall>? beforeAdmission = null,
+        ControlledTime? time = null, HeldEngineCallback? admission = null) =>
         new()
         {
+            BeforeChildSendAdmission = admission is null ? null : HeldChildLink.HoldAfterFirstSend(admission),
+            DeliveryTime = time,
             BeforeChildWriteAdmission = beforeAdmission,
             AfterCloseStatePublication = end == EndEnum.Closed ? held.Hold : null,
             BeforeFaultNotification = end == EndEnum.Faulted ? held.Hold : null,
@@ -497,10 +506,14 @@ public sealed class ChildWritePrecedenceTests
     // with a token, queued. The end given is brought about and held where the child has marked it; then
     // the token is cancelled and its withdrawal reaches the queued write first, or the token is cancelled
     // with its withdrawal held, and the end, let go, reaches the write first.
-    private static async Task ExpectQueuedWriteAsync(EndEnum end, bool withdrawnFirst, bool expectsItsToken)
+    private static async Task ExpectQueuedWriteAsync(EndEnum end, bool withdrawnFirst, bool expectsItsToken, bool expire = false)
     {
         using var held = new HeldEngineCallback();
-        var inputs = HoldEnd(end, held);
+        var time = expire ? new ControlledTime() : null;
+        // Closed can stop the next send even while the follower holds the loss
+        // notification. Keep the sender from draining the queue before cancellation.
+        using var admission = expire || end == EndEnum.Lost ? new HeldEngineCallback() : null;
+        var inputs = HoldEnd(end, held, time: time, admission: admission);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);
@@ -511,6 +524,11 @@ public sealed class ChildWritePrecedenceTests
 
         var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
         await link.HeldAsync();
+        if (admission is not null)
+        {
+            await admission.ReachedAsync(taken);
+        }
+
         var queued = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
         var ending = Begin(end, master, child, publication);
         HeldCancellation? notification = null;
@@ -533,16 +551,36 @@ public sealed class ChildWritePrecedenceTests
                 var cancelling = cancellation.CancelAsync();
                 await notification.ReachedAsync();
 
-                held.Release();
+                if (time is null)
+                {
+                    held.Release();
+                }
+                else
+                {
+                    time.Advance(TimeSpan.FromSeconds(30));
+                    Assert.Equal(1, time.DeliverDueTimers());
+                    Assert.False(admission!.HasContinued);
+                }
+
                 outcome = await Record.ExceptionAsync(() => queued.WaitAsync(Bound));
                 Assert.False(cancelling.IsCompleted);
+                if (expire)
+                {
+                    Assert.False(held.HasContinued);
+                }
 
                 notification.Release();
                 await cancelling.WaitAsync(Bound);
             }
+
+            if (end == EndEnum.Lost)
+            {
+                Assert.False(admission!.HasContinued);
+            }
         }
         finally
         {
+            admission?.Release();
             notification?.Dispose();
             held.Release();
             publication?.Release();

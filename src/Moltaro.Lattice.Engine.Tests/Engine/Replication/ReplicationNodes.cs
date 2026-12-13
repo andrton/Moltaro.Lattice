@@ -122,4 +122,20 @@ internal static class ReplicationNodes
         MemoryLimit = memoryLimit,
         SynchronizationTimeout = Bound,
     };
+
+    // For one child, after a transaction. The child can apply a forwarded
+    // write while the sender still owns its request. That sender can only
+    // acknowledge the transaction after releasing the request. Require a
+    // live cursor because disconnecting also releases the pending bytes.
+    public static Task WaitForAcknowledgementAsync(EngineDatabase master)
+    {
+        var delivery = master.Parts!.Delivery;
+        return Eventually.HoldsAsync(() =>
+        {
+            lock (delivery.Writes)
+            {
+                return delivery.CursorCount == 1 && delivery.PendingBytes == 0;
+            }
+        }, "The master did not receive the acknowledgement from its one child.");
+    }
 }

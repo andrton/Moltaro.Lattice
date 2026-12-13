@@ -30,12 +30,12 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
 /// completes successfully only after the master has published the change and, in Durable
-/// mode, the storage has acknowledged it. A write submitted through a child additionally
-/// waits until that child has applied it, so the child's next read sees it; it does not
-/// wait for other children. When the child closes, faults or loses its master during that
-/// wait, or the wait reaches its timeout, the call reports
-/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position: the
-/// write is committed and is not to be submitted again. A failed write changes nothing.
+/// mode, the storage has acknowledged it. A child uses <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>
+/// from queuing the write through validation of the master's reply. On expiry or
+/// disconnection it reports <see cref="LatticeErrorEnum.Unavailable"/> if it knows the
+/// write could not execute. If it might have executed and the outcome is unknown, it
+/// reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. Check before retrying.
+/// A confirmed refusal stands.
 /// </para>
 /// <para>
 /// An uncancelled write with valid arguments called after the database reaches
@@ -52,14 +52,16 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// A write that takes a <see cref="LatticeSession"/> is executed by the master after the
-/// position the session depends on, and moves the session forward to its own position.
+/// position the session depends on. On a confirmed commit the session advances to the
+/// write's position.
 /// </para>
 /// <para>
-/// When a write through a child is committed but the child does not apply it within the
-/// synchronization timeout, the write fails with
-/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> and
-/// <see cref="LatticeException.CommittedPosition"/> set. The write is not rolled back and
-/// must not be submitted again.
+/// After a confirmed commit the child waits separately for local application, so the
+/// next read sees the write or a later change. If the child cannot confirm application
+/// before the synchronization wait expires, or because it closes, faults or loses its
+/// master, the call reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
+/// <see cref="LatticeException.CommittedPosition"/> set. The session advances even in
+/// this case. Do not repeat the write.
 /// </para>
 /// <para>
 /// Do not change the entity, its collections or its byte arrays until the write completes:
@@ -74,8 +76,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// Cancellation takes effect only while an operation is waiting or has not started
 /// executing: an <see cref="OperationCanceledException"/> means that a write was not executed.
-/// Through a child, a write has started once the child begins to send it to its master: a
-/// cancellation after that does not withdraw it, and the call returns the real outcome.
+/// Through a child, cancellation withdraws a queued write only until the sender takes it.
+/// After that the caller waits for the outcome even if cancellation is requested.
 /// </para>
 /// <para>
 /// Every member throws <see cref="LatticeException"/> with
@@ -321,7 +323,9 @@ public interface ILatticeSet<TEntity>
 
     /// <summary>Creates a new entity. The primary key is taken from the entity.</summary>
     /// <param name="entity">The complete entity.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.DuplicateKey"/>: an entity with this key already exists.
     /// </exception>
@@ -333,7 +337,9 @@ public interface ILatticeSet<TEntity>
     /// </summary>
     /// <param name="entity">The complete entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.DuplicateKey"/>: an entity with this key already exists.
     /// </exception>
@@ -344,7 +350,9 @@ public interface ILatticeSet<TEntity>
     /// the new one.
     /// </summary>
     /// <param name="entity">The complete new state of the entity.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.NotFound"/>: no entity with this key exists.
     /// </exception>
@@ -356,7 +364,9 @@ public interface ILatticeSet<TEntity>
     /// </summary>
     /// <param name="entity">The complete new state of the entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.NotFound"/>: no entity with this key exists.
     /// </exception>
@@ -367,7 +377,9 @@ public interface ILatticeSet<TEntity>
     /// </summary>
     /// <param name="entity">The complete new state of the entity.</param>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
     /// no longer exists.
@@ -382,7 +394,9 @@ public interface ILatticeSet<TEntity>
     /// <param name="entity">The complete new state of the entity.</param>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
     /// no longer exists.
@@ -394,7 +408,9 @@ public interface ILatticeSet<TEntity>
     /// as a whole.
     /// </summary>
     /// <param name="entity">The complete entity.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -404,7 +420,9 @@ public interface ILatticeSet<TEntity>
     /// </summary>
     /// <param name="entity">The complete entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -413,7 +431,9 @@ public interface ILatticeSet<TEntity>
     /// </summary>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <returns>
     /// A result whose <see cref="LatticeWriteResult.Changed"/> is <see langword="true"/>
     /// when an entity was deleted and <see langword="false"/> when the key was already absent.
@@ -429,7 +449,9 @@ public interface ILatticeSet<TEntity>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <returns>
     /// A result whose <see cref="LatticeWriteResult.Changed"/> is <see langword="true"/>
     /// when an entity was deleted and <see langword="false"/> when the key was already absent.
@@ -443,7 +465,9 @@ public interface ILatticeSet<TEntity>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key.</param>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
     /// no longer exists.
@@ -460,7 +484,9 @@ public interface ILatticeSet<TEntity>
     /// <param name="key">The primary key.</param>
     /// <param name="expectedRevision">The revision read together with the entity.</param>
     /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the write while it has not started executing.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
     /// no longer exists.

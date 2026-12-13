@@ -1,193 +1,484 @@
-using System.Buffers;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
-// The writes a child has begun to send to its master and that have no reply yet, by their correlation id,
-// for one connection, and the receipt of their replies.
+// One ordered list for a connection. All calls get the same interval on
+// admission, so the oldest outstanding call has the earliest deadline.
+// Taken requests precede the queue. Their correlations can be answered in
+// any order. An early answer leaves the current send in the list until it
+// finishes. See "A write through a child" in milestone-1-engine-contract.md.
 //
-// A call enters when the sender takes it (ChildSender), before its first frame, so that a reply finds it
-// however soon it comes; it leaves when its reply arrives, or when the connection ends. A reply is checked
-// whole before it is used: a body that is not valid, the correlation id 0, which stays the load and the
-// stream, an id no request of the connection has, or one answered already, a position of another history
-// than the child's, and a success at a position not above the sequence the child has applied when the
-// reply arrives, are a frame of the master that is not valid (ValidationFailed), and the child ends its
-// connection. The last holds because a master sends the reply of a write before its transaction
-// (Children.ChildConnection). When the connection has ended, nothing more arrives: Close empties the table, every
-// call in it was sent whole and is not answered, and the table refuses every registration afterwards. The
-// frame Closed of a master that closed in order empties it before that, each call not executed
-// (EndNotExecuted; docs/design/milestone-1-engine-contract.md, "Following the master", "The frame Closed").
-//
-// Who calls what. The sender registers and removes, the receiver of the follower receives replies, and
-// the end of the following closes; the lock guards the table and is taken alone, for a few instructions.
-// Only the receiver uses the assembler of the replies.
-internal sealed class PendingRequests
+// The lock protects membership, the decision on each outcome, possible
+// delivery, timer changes and shutdown. It can take the budget's notification
+// lock when returning a body. The budget never calls back under that lock.
+// Publish outcomes and cancel the link outside the lock. Only the sender
+// releases its current request, even if a deadline ends the caller first.
+internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget budget, TimeSpan interval, EngineTestInputs? inputs)
 {
     private readonly Lock _lock = new();
+    private readonly Dictionary<ulong, ForwardedCall> _unanswered = [];
+    private readonly TimeProvider _time = inputs?.DeliveryTime ?? TimeProvider.System;
+    private readonly Action<ulong>? _beforeEvidenceDecision = inputs?.BeforeChildEvidenceDecision;
+    private ITimer? _timer;
+    private ForwardedCall? _first;
+    private ForwardedCall? _last;
+    private ForwardedCall? _queued;
+    private ForwardedCall? _sending;
+    private ulong _lastId;
+    private volatile bool _ended;
 
-    private readonly Dictionary<ulong, ForwardedCall> _calls = [];
+    public bool Ended => _ended;
 
-    private readonly MessageAssembler _replies;
+    // Set before the sender takes its first call. Before the loops start
+    // only queued calls can expire, and they never cancel the connection.
+    private CancellationTokenSource? _ending;
 
-    private readonly MemoryBudget _budget;
+    public void Start(CancellationTokenSource ending) => _ending = ending;
 
-    // The history of the child, which every position of a reply belongs to.
-    private readonly ulong _history;
-
-    private bool _closed;
-
-    // The pieces of a reply of several frames are charged to the budget of the child while it is put
-    // together and released once it is read (MessageAssembler).
-    public PendingRequests(ulong history, MemoryBudget budget)
+    internal int QueuedCount
     {
-        _history = history;
-        _budget = budget;
-        _replies = new MessageAssembler(budget);
+        get
+        {
+            lock (_lock)
+            {
+                var count = 0;
+                for (var call = _queued; call is not null; call = call.Next)
+                {
+                    count++;
+                }
+
+                return count;
+            }
+        }
     }
 
-    // Adds the pieces of the reply being put together.
-    public void ReportHeld(List<HeldArray> held) => _replies.ReportHeld(held);
-
-    // For the sender: the call it has taken waits for its reply. False once the connection has ended.
-    public bool TryRegister(ForwardedCall call)
+    public bool TryQueue(ForwardedCall call, CancellationToken token)
     {
+        // An inline callback before admission finds no link. Read the token
+        // itself again under the lock before admitting the call.
+        var admitted = false;
+        try
+        {
+            call.WithdrawOn(token);
+            lock (_lock)
+            {
+                var state = lifecycle.Read();
+                if (_ended || state.IsLost || state.RefusesReads || token.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                // Timer setup counts against the interval. Until it succeeds
+                // the caller still owns the body, so publish no link to it.
+                call.QueuedAt = _time.GetTimestamp();
+                if (_last is null)
+                {
+                    _timer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Expire(), this);
+                    Arm(call);
+                    _first = call;
+                }
+                else
+                {
+                    call.Previous = _last;
+                    _last.Next = call;
+                }
+
+                _last = call;
+                _queued ??= call;
+                admitted = true;
+                return true;
+            }
+        }
+        finally
+        {
+            if (!admitted)
+            {
+                call.Unregister();
+            }
+        }
+    }
+
+    public void Withdraw(ForwardedCall call)
+    {
+        Exception? refusal;
         lock (_lock)
         {
-            if (_closed)
+            // A delayed callback can still find the call linked after take.
+            if (call.CorrelationId != 0 || (call.Previous is null && _first != call))
+            {
+                return;
+            }
+
+            refusal = call.QueueRefusal(lifecycle, _ended, expired: false);
+            Remove(call);
+        }
+
+        call.Fail(refusal!);
+    }
+
+    public ForwardedCall? TakeNext()
+    {
+        ForwardedCall? failed;
+        while (true)
+        {
+            ForwardedCall call;
+            Exception? refusal;
+            lock (_lock)
+            {
+                if (_ended || _queued is null)
+                {
+                    return null;
+                }
+
+                var now = _time.GetTimestamp();
+                if (TakenExpired(now))
+                {
+                    failed = StopTaken();
+                    break;
+                }
+
+                call = _queued;
+                refusal = call.QueueRefusal(lifecycle, ended: false, Expired(call, now));
+                if (refusal is null)
+                {
+                    // If the table cannot grow, shutdown must still find
+                    // this call in the queue and decide it there.
+                    var id = _lastId + 1;
+                    _unanswered.Add(id, call);
+                    _lastId = id;
+                    call.CorrelationId = id;
+                    call.Unregister();
+                    _queued = call.Next;
+                    _sending = call;
+                    return call;
+                }
+
+                Remove(call);
+            }
+
+            call.Fail(refusal);
+        }
+
+        StopExpired(failed);
+        return null;
+    }
+
+    // Before every socket attempt, even a retry of the final byte. A lost
+    // completion or an exception after admission cannot disprove delivery.
+    public bool AdmitSend(bool final)
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended)
             {
                 return false;
             }
 
-            _calls.Add(call.CorrelationId, call);
+            if (!TakenExpired(_time.GetTimestamp()))
+            {
+                if (final)
+                {
+                    _sending!.MayHaveArrived = true;
+                }
 
-            return true;
+                return true;
+            }
+
+            failed = StopTaken();
         }
+
+        StopExpired(failed);
+        return false;
     }
 
-    // For the sender: a call whose request it did not send whole leaves the table; false when it is not
-    // there any more.
-    public bool TryRemove(ForwardedCall call)
+    public void SentOnlyPart()
     {
         lock (_lock)
         {
-            return _calls.Remove(call.CorrelationId);
+            if (!_ended)
+            {
+                _sending!.MayHaveArrived = false;
+            }
         }
     }
 
-    // Whether a reply is being put together: its next frame is still to come.
-    public bool ReplyInProgress => _replies.InProgress;
-
-    // For the follower: a WriteReply frame (see the class), received when the child has applied the
-    // sequence given. A refusal leaves this frame to be tried again. A whole reply is decoded before
-    // the next receive because a reply of one frame borrows the connection buffer.
-    public LatticeLimitEnum? Receive(in ReceivedFrame frame, ulong applied)
+    public void FinishSend()
     {
-        var step = _replies.Accept(frame, long.MaxValue, out var correlationId, out var body);
-        if (step == MessageStepEnum.Refused)
+        ForwardedCall? failed;
+        lock (_lock)
         {
-            return LatticeLimitEnum.Memory;
+            var call = _sending!;
+            _sending = null;
+            if (_ended)
+            {
+                call.ReleaseRequest(budget);
+                return;
+            }
+
+            // In particular, an early refusal cannot make a late final
+            // completion retire a deadline and let another write through.
+            if (!TakenExpired(_time.GetTimestamp()))
+            {
+                if (!_unanswered.ContainsKey(call.CorrelationId))
+                {
+                    Remove(call);
+                }
+
+                return;
+            }
+
+            failed = StopTaken();
         }
 
-        if (step == MessageStepEnum.Partial)
+        StopExpired(failed);
+    }
+
+    public ForwardedCall? Find(ulong id)
+    {
+        lock (_lock)
+        {
+            return _unanswered.GetValueOrDefault(id);
+        }
+    }
+
+    // Validate outside the lock. A later write can still have a timely reply
+    // at the instant we discover that the oldest write has expired.
+    public void Answer(ForwardedCall call, in ForwardedReply reply)
+    {
+        _beforeEvidenceDecision?.Invoke(call.CorrelationId);
+        bool accept;
+        bool stop;
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended)
+            {
+                throw new OperationCanceledException("The connection to the master has ended.");
+            }
+
+            var now = _time.GetTimestamp();
+            stop = TakenExpired(now);
+            accept = !Expired(call, now);
+            if (accept)
+            {
+                _unanswered.Remove(call.CorrelationId);
+                if (call != _sending)
+                {
+                    Remove(call);
+                }
+            }
+
+            failed = stop ? StopTaken() : null;
+        }
+
+        if (accept)
+        {
+            call.Answer(reply);
+        }
+
+        if (stop)
+        {
+            StopExpired(failed);
+        }
+    }
+
+    // One instant decides all the evidence in a valid Closed. Either loop
+    // can then drain the queue, checking cancellation at each removal.
+    public void Closed()
+    {
+        _beforeEvidenceDecision?.Invoke(0);
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            failed = StopTaken(_time.GetTimestamp());
+        }
+
+        FailTaken(failed);
+    }
+
+    public void End()
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            failed = StopTaken();
+        }
+
+        FailTaken(failed);
+        DrainQueue();
+    }
+
+    // After both loops, before disposing their shared cancellation source.
+    public ValueTask DisposeTimerAsync() => _timer?.DisposeAsync() ?? ValueTask.CompletedTask;
+
+    private void Expire()
+    {
+        ForwardedCall? failed;
+        while (true)
+        {
+            ForwardedCall call;
+            Exception? refusal;
+            lock (_lock)
+            {
+                if (_ended || _first is null)
+                {
+                    return;
+                }
+
+                var now = _time.GetTimestamp();
+                if (!Expired(_first, now))
+                {
+                    Arm(_first);
+                    return;
+                }
+
+                if (_first != _queued)
+                {
+                    failed = StopTaken();
+                    break;
+                }
+
+                call = _first;
+                refusal = call.QueueRefusal(lifecycle, ended: false, expired: true);
+                Remove(call);
+            }
+
+            call.Fail(refusal!);
+        }
+
+        StopExpired(failed);
+    }
+
+    private void StopExpired(ForwardedCall? failed)
+    {
+        FailTaken(failed);
+        DrainQueue();
+        _ending!.Cancel();
+    }
+
+    // Under the lock, freeze delivery evidence before any late send result.
+    // Reuse the links of unanswered calls for publication outside the lock.
+    private ForwardedCall? StopTaken(long? closedAt = null)
+    {
+        if (_ended)
         {
             return null;
         }
 
-        try
+        _ended = true;
+        _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        ForwardedCall? failed = null;
+        while (_first is { } call && call != _queued)
         {
-            Answer(correlationId, body, applied);
-            return null;
-        }
-        finally
-        {
-            var charge = _replies.TakeCharge();
-            if (charge != 0)
+            Remove(call);
+            if (_unanswered.Remove(call.CorrelationId))
             {
-                _budget.Release(charge);
+                if (closedAt is { } now && !Expired(call, now))
+                {
+                    call.MayHaveArrived = false;
+                }
+
+                call.Next = failed;
+                failed = call;
             }
+        }
+
+        return failed;
+    }
+
+    private static void FailTaken(ForwardedCall? failed)
+    {
+        while (failed is { } call)
+        {
+            failed = call.Next;
+            call.Next = null;
+            call.Fail(call.MayHaveArrived ? ForwardedCall.Unknown() : ForwardedCall.NotExecuted());
         }
     }
 
-    // The call the whole reply answers gets it, read out of its pieces.
-    private void Answer(ulong correlationId, ReadOnlySequence<byte> body, ulong applied)
+    private void DrainQueue()
     {
-        if (correlationId == 0)
+        while (true)
         {
-            throw Protocol.Invalid("The master sent a reply with the correlation id 0, which no request has.");
-        }
-
-        ForwardedCall? call;
-
-        lock (_lock)
-        {
-            _calls.TryGetValue(correlationId, out call);
-        }
-
-        if (call is null)
-        {
-            throw Protocol.Invalid($"The master replied to the request {correlationId}, which this child has not sent or has had its reply for.");
-        }
-
-        var reply = ForwardEncoding.ReadReply(body, call.Updates?.Count ?? 0, call.Updates?.OnlyUpdates ?? false);
-        if (reply.Result is { } result)
-        {
-            if (result.Position.History != _history)
+            ForwardedCall call;
+            Exception? refusal;
+            lock (_lock)
             {
-                throw Protocol.Invalid($"The master replied with the position {result.Position}, of another history than this child's.");
+                if (_queued is null)
+                {
+                    return;
+                }
+
+                call = _queued;
+                refusal = call.QueueRefusal(lifecycle, ended: true, expired: false);
+                Remove(call);
             }
 
-            if (result.Position.Sequence <= applied)
-            {
-                throw Protocol.Invalid($"The master replied with the position {result.Position}, which is not above the sequence {applied} this child has applied: the reply of a write comes before its transaction.");
-            }
+            call.Fail(refusal!);
         }
-
-        // Before the call leaves the table: a refusal that names a unique index its entity type does not
-        // declare is not valid, and so is one of a batch that names a member beyond it, or no member for its
-        // unique index (ForwardedCall.Resolve); the call then ends with the connection, as every call without a
-        // reply.
-        var answer = call.Resolve(reply);
-
-        lock (_lock)
-        {
-            _calls.Remove(correlationId);
-        }
-
-        call.Answer(answer);
     }
 
-    // At the end of the connection, once nothing more is sent or received on it: every call left was sent
-    // whole and has no reply, so the master may have executed it (IndeterminateOutcome); no call
-    // registers afterwards.
-    public void Close() => EndEvery(static () => new LatticeException(
-        LatticeErrorEnum.IndeterminateOutcome,
-        "The connection of this child to its master ended after the child had sent the whole write and before its reply arrived: the master may have executed it."));
+    private bool TakenExpired(long now) => _first != _queued && Expired(_first!, now);
 
-    // For the follower, at the frame Closed: the master closed in order, and no call left was executed or
-    // will be (Unavailable); no call registers afterwards.
-    public void EndNotExecuted() => EndEvery(static () => new LatticeException(
-        LatticeErrorEnum.Unavailable,
-        "The master of this child closed in order before it executed the write: the write was not executed."));
+    private bool Expired(ForwardedCall call, long now) => _time.GetElapsedTime(call.QueuedAt, now) >= interval;
 
-    // Ends every call left with a failure of its own, and refuses every registration from now on.
-    private void EndEvery(Func<LatticeException> failure)
+    // Under the lock. The timer can wake late or deliver a stale notification.
+    // The timestamp of the current head remains authoritative.
+    private void Arm(ForwardedCall? head)
     {
-        ForwardedCall[] left;
-
-        lock (_lock)
+        var due = Timeout.InfiniteTimeSpan;
+        if (head is not null)
         {
-            _closed = true;
-            left = [.. _calls.Values];
-            _calls.Clear();
+            var remaining = interval - _time.GetElapsedTime(head.QueuedAt);
+            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
-        _replies.Reset();
+        _timer!.Change(due, Timeout.InfiniteTimeSpan);
+    }
 
-        foreach (var call in left)
+    private void Remove(ForwardedCall call)
+    {
+        if (call.CorrelationId == 0)
         {
-            call.Fail(failure());
+            call.Unregister();
+        }
+
+        if (_queued == call)
+        {
+            _queued = call.Next;
+        }
+
+        if (call.Previous is { } previous)
+        {
+            previous.Next = call.Next;
+        }
+        else
+        {
+            _first = call.Next;
+            if (!_ended)
+            {
+                Arm(_first);
+            }
+        }
+
+        if (call.Next is { } next)
+        {
+            next.Previous = call.Previous;
+        }
+        else
+        {
+            _last = call.Previous;
+        }
+
+        call.Previous = null;
+        call.Next = null;
+        if (call != _sending)
+        {
+            call.ReleaseRequest(budget);
         }
     }
 }

@@ -144,6 +144,51 @@ in the meantime.
 | **Until answered** | The separators are written as S25F writes them. |
 | **Decides** | The planner, by a measurement of `index-search`, with `index-build` (ascending) and `index-writes`, placed with [S25Q](epic-1/sprints/s25q.md), which measures the searches anyway. |
 
+### Q83. What ends a failed maintenance turn?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `97cbaeb8`. `EngineDatabase.MaintainAsync` catches cancellation on close. An unexpected exception ends the worker. The instance can still report Ready until close observes the failed task. |
+| **Question** | Where can we prove that a failed turn left storage coherent? Inject a failure before a turn and during relocation on a master and a child. Keep normal budget refusals recoverable. If coherence is uncertain, test marking the fault before releasing the writes lock, waking waiters, settling writes by dispatch state, ending replication and preserving the original cause through cleanup. A notification alone does not mark a fault. |
+| **Until answered** | No automatic retry of a partially completed move. No ordinary load known to produce this exception. |
+| **Decides** | The owner with the planner before [S25D](epic-1/sprints/s25d.md). Decide whether a failed worker can leave an instance usable and how status reports it. |
+
+### Q84. What if a retirement reservation is wrong?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `RetiredQueue.Enqueue`, `RetiredMemory` and `MemoryBudget` at `97cbaeb8`. |
+| **Question** | A full nonempty ring would overwrite its head in Release if a caller broke the space reservation. Check count addition, growth by doubling and wraparound near the representation limit without allocating giant arrays. Prove refusal before publication and that a violated reservation cannot overwrite a live slot. Check callers during publication and maintenance before adding a throwing guard. Recheck write cost on ARM64. |
+| **Until answered** | All inspected callers reserve space. No supported operation has demonstrated an overwrite. |
+| **Decides** | The planner with Q83 before [S25D](epic-1/sprints/s25d.md). |
+
+### Q85. Equality over a wide secondary index
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of the schema and `IndexKey.Equal` at `97cbaeb8`. |
+| **Question** | The schema admits more fields than a full equality key can express. How should callers search all fields without adding allocation to the one-to-four-field path? Test typed and named searches, uniqueness, nullable fields, a range, and four, five and six fields. |
+| **Until answered** | Four leading equalities and an optional range on the next field. Equal inclusive bounds cannot stand for a null. This concerns secondary indexes, independent of composite primary keys. |
+| **Decides** | The owner with the public search contract of [S25Q](epic-1/sprints/s25q.md). |
+
+### Q86. How much may connections awaiting Hello hold?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `ChildListener.Serve` and `ChildConnection` at `97cbaeb8`. |
+| **Question** | The master reserves connection buffers before Hello and before capture admission. Measure peak and released charges while many handshakes are pending. Compare delaying large reservations until Hello with limiting concurrent handshakes. Check cancellation, refusal, close and a healthy child alongside stalled handshakes. |
+| **Until answered** | The instance budget and opening deadline apply. Neither a capture limit nor the retained history limit bounds the number of handshakes. Use a trusted network. |
+| **Decides** | The planner before [S33](epic-1/sprints/s33.md). A new public limit needs the owner's approval. |
+
+### Q87. Can a failure while notifying writers strand a close?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `WriteCoordinator.CarryOutDecisions` and `GiveOutcome` at `97cbaeb8`. |
+| **Question** | Can a production callback throw between deciding a group and releasing its last operation scope? Exercise the post-decision paths with several outstanding writes, close and a known commit. A test hook that throws there can interrupt completion but does not establish a production trigger. Trace actual throwing boundaries before adding recovery code. |
+| **Until answered** | Keep the existing handling of preparation, storage and publication errors. No evidence that an ordinary storage failure leaves all writes blocked. |
+| **Decides** | The planner before [S28](epic-1/sprints/s28.md) introduces durable commit. |
+
 ## Answered
 
 ### Q81. A child's charge at rest 224 bytes lower after it resumed, once on the windows check

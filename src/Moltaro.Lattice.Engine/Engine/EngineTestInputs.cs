@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Children;
@@ -44,8 +45,30 @@ internal sealed class EngineTestInputs
     // timer delivery, independently of the publishing thread. Null: TimeProvider.System.
     public TimeProvider? PositionWaitTime { get; init; }
 
-    // The clock of pending delivery, master sends and the shared shutdown deadline.
+    // The clock of pending delivery, master sends, shutdown and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
+
+    // Before either loop of the child starts, outside the state lock.
+    public Action? BeforeChildFollowing { get; init; }
+
+    // Outside all locks, just before deciding admission of each socket send on a
+    // following child, including the unsent suffix after a successful short count.
+    public Action<ReadOnlyMemory<byte>>? BeforeChildSendAdmission { get; init; }
+
+    // In place of a single admitted socket send. A test can send a prefix or
+    // withhold completion after the peer already received the bytes.
+    public Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? ChildSocketSend { get; init; }
+
+    // After validation and before deciding on a reply or Closed (id zero),
+    // outside all locks. The follower still owns its receive buffers.
+    public Action<ulong>? BeforeChildEvidenceDecision { get; init; }
+
+    // In the caller after a confirmed commit, before waiting for local application.
+    public Action? BeforeChildApplicationWait { get; init; }
+
+    // Outside the suspension lock, once the follower has registered a pending
+    // wait for permission to apply the complete transaction it received.
+    public Action? AfterChildApplicationSuspended { get; init; }
 
     // Outside all locks, after arming the deadline and before a master sends the given
     // bytes. A test can stall a send until the connection resets or its deadline expires.
@@ -109,10 +132,9 @@ internal sealed class EngineTestInputs
     // of the paced pauses of the transport, so that a test can tell a wake by a free from a retry.
     public TimeSpan? ChildRetryPause { get; init; }
 
-    // For a child, on the task of its follower: invoked at every end of the connection to the master,
-    // after the child is marked without a master and before the follower ends its side of the
-    // connection, so that its sender still holds the writes queued. A test holds it to make the loss
-    // of the master meet another condition at one decision.
+    // The follower has marked the child without a master and has yet to drain
+    // the queue. The sender can also drain it. A test that needs a write still
+    // queued holds the sender separately at BeforeChildSendAdmission.
     public Action? AfterMasterLost { get; init; }
 
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a

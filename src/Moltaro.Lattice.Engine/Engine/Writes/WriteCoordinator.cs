@@ -1250,8 +1250,8 @@ internal sealed class WriteCoordinator
 
             try
             {
-                // Finite: a read inside the protection waits for nothing and runs no code of the
-                // application, so it leaves within one step (exception X6).
+                // A protected view holds its read slot until the application callback returns.
+                // This wait has no timeout (exception X6) but honors the write's cancellation.
                 _epochs.WaitForReadsBefore(epoch, write.Token);
             }
             catch (OperationCanceledException exception)

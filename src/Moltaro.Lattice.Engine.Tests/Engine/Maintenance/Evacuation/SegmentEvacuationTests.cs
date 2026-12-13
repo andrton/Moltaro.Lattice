@@ -340,14 +340,7 @@ public sealed class SegmentEvacuationTests
     internal static async Task WaitForSeedAcknowledgementAsync(EngineDatabase master, EngineDatabase child)
     {
         await child.WaitForPositionAsync(master.Position, Bound);
-        var delivery = master.Parts!.Delivery;
-        await Eventually.HoldsAsync(() =>
-        {
-            lock (delivery.Writes)
-            {
-                return delivery.CursorCount == 1 && delivery.PendingBytes == 0;
-            }
-        }, "The master did not receive the seed acknowledgement from its child.");
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
     }
 
     internal static async Task InsertAsync(EngineDatabase master, int first, int count,
