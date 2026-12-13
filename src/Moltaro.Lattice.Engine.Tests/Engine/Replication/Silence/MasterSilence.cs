@@ -6,8 +6,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 internal static class MasterSilence
 {
-    internal const string Pending = "The ready stream does not yet support heartbeats or a complete-frame deadline.";
-
     internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
     internal static WireFrame Heartbeat(ulong sequence) =>

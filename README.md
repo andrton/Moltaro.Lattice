@@ -566,7 +566,8 @@ execution context. When `Validate` rejects a malformed `ListenUri` or
 printing the supplied address.
 
 A master and its children connect over TCP, in one process or in several. An address is
-`lattice://host:port`. With port 0
+`lattice://host:port`. Use matching builds on both ends. Nodes using the
+earlier frame protocol cannot connect to a node using version 2. With port 0
 the system chooses a free port, and the open master reports it in its `ListenUri` property,
 which is the address to give its children. A child that cannot reach its master, or
 receives nothing from it, for `OpenTimeout`, 30 seconds by default, fails its open with
@@ -577,6 +578,25 @@ If a child cannot hold its initial state, opening fails with `Unavailable`. An o
 child short of memory or usable root slots pauses at the next change. It serves local
 reads at its applied position and resumes in order when capacity returns on the same
 connection.
+
+**If the stream goes quiet.** Once open, a child waits up to 30 seconds
+by default for each complete frame from the master. An idle master sends
+a small heartbeat every 10 seconds, even when nobody writes. A heartbeat
+does not advance the child's position or extend a write deadline.
+
+If the wait expires, the child stays `Ready` and reports `Disconnected`
+with reason `MasterTimeout`. This can happen even when the master sent
+data, for example if the child was too busy to process it in time. Local
+reads still see the last fully applied state. Check any outstanding
+[write outcomes](#write-outcomes) and open a new child to resume replication.
+
+Change the child's `MasterSilenceTimeout` if you need to detect a stalled
+stream sooner or allow more time on busy nodes. A shorter interval can
+disconnect a healthy child. The heartbeat interval is one third of the
+timeout rounded down to whole milliseconds. Both roles validate the range
+from three milliseconds to one day inclusive. Only the child uses the
+setting. A partial frame does not restart the wait. Applying a change
+or waiting for local memory does not count against it.
 
 **If a child falls behind.** Suppose a child pauses for a long garbage collection
 while orders keep arriving. The master keeps accepting writes. It saves one copy
@@ -616,7 +636,7 @@ child you expect to keep.
   setting limits a stalled send and gives all connections together that
   long to finish when the master closes. The first deadline reached wins.
   Increase it for a long load under writes if the extra retention and longer
-  shutdown are acceptable. A quiet connection with no work stays open.
+  shutdown are acceptable. This limit also applies to a stalled heartbeat send.
 
 For example, on a master where a burst requires 40 MiB beyond the largest
 transaction and a load under writes takes 45 seconds, these settings allow
@@ -652,6 +672,10 @@ if (status.Position is { } applied)
 {
     Console.WriteLine($"Last applied position {applied}");
 }
+if (status.Reason == LatticeStatusReasonEnum.MasterTimeout)
+{
+    Console.WriteLine("The child timed out waiting for a complete frame. Reopen it to resume replication.");
+}
 ```
 
 The call reads local memory and sends no request. A connected child can
@@ -667,7 +691,9 @@ loop. It consumes CPU, allocates continuously and can slow ordinary reads.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child is waiting for space to receive or apply a change. Check its budget and let long reads finish. The child resumes when space returns. |
-| `Ready` and `Disconnected` | `MasterClosed` means the child validated an orderly end of the stream. `ConnectionLost` reports transport loss. `Unknown` means there is no more specific cause. `WriteTimeout` means a forwarded write reached its deadline after the sender took it. Check [write outcomes](#write-outcomes) and replace the child. |
+| `Ready` and `Disconnected` | `MasterClosed` means the child validated an orderly end of the stream. `ConnectionLost` reports transport loss. `Unknown` means there is no more specific cause. Check [write outcomes](#write-outcomes) and replace the child. |
+| `MasterTimeout` | The child could not receive a complete frame in time. Check the connection and the load on both nodes. |
+| `WriteTimeout` | A forwarded write reached its deadline after the sender took it. Check [write outcomes](#write-outcomes) before retrying. |
 | `Faulted` | The instance cannot serve further data operations. Inspect its status and close it. Resolve outstanding write outcomes before retrying. |
 
 Compare `MemoryUsedBytes` with `MemoryLimitBytes`. The charge includes
@@ -722,7 +748,8 @@ refusal while the child is still sending the rest of a large request.
 If a large batch routinely needs more time, increase the child's
 `SlowPeerTimeout` to a positive interval of at most one day. That also
 means waiting longer to detect a stalled write. The master uses its own
-setting independently. A quiet connection stays open.
+setting independently. A child's separate `MasterSilenceTimeout` can
+end the connection sooner if it cannot receive complete frames in time.
 
 After a confirmed commit, the child waits separately for local application.
 The session's `SynchronizationTimeout` takes precedence over the database

@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -136,29 +135,6 @@ public sealed class FrameCodecTests
     }
 
     [Fact]
-    public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
-    {
-        byte[] header =
-        [
-            0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x01, 0x00,                                             // the protocol version, 1
-            0x03, 0x00,                                             // the kind, Schema
-            0x00, 0x00, 0x00, 0x00,                                 // no flag
-            0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
-            0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,         // the correlation id
-            0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11,         // the stream sequence
-            0xAA, 0xBB, 0xCC,                                       // the payload
-        ];
-        var check = new byte[Protocol.CheckSize];
-        BinaryPrimitives.WriteUInt32LittleEndian(check, Crc32C.Of(header));
-        var output = new ArrayBufferWriter<byte>();
-
-        FrameCodec.Write(output, FrameKindEnum.Schema, 0x0102030405060708, 0x1112131415161718, [0xAA, 0xBB, 0xCC]);
-
-        Assert.Equal([.. header, .. check], output.WrittenSpan.ToArray());
-    }
-
-    [Fact]
     public void Check_of_a_frame_is_the_CRC32C_of_its_header_and_its_body_before_it()
     {
         // The check value of CRC-32C, which pins the variant of the reference.
@@ -170,38 +146,7 @@ public sealed class FrameCodecTests
     }
 
     [Fact]
-    public void Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
-    {
-        var fingerprint = LatticeSchema.Compile("""{ "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }""").Fingerprint;
-        var hello = new HelloBody(
-            Guid.Parse("00112233-4455-6677-8899-aabbccddeeff"),
-            0x0102030405060708,
-            fingerprint,
-            WireFormat: 0x01020304,
-            LayoutFormat: 0x05060708,
-            CaseTableVersion: 1,
-            LatticeRoleEnum.Child);
-        byte[] expected =
-        [
-            0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes
-            0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
-            0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,         // the history
-            .. Convert.FromHexString(fingerprint.ToString()),       // the 32 bytes of the fingerprint, in their order
-            0x04, 0x03, 0x02, 0x01,                                 // the wire format
-            0x08, 0x07, 0x06, 0x05,                                 // the layout format
-            0x01, 0x00, 0x00, 0x00,                                 // the version of the case table
-            0x01, 0x00, 0x00, 0x00,                                 // the role, Child
-        ];
-        var output = new ArrayBufferWriter<byte>();
-
-        FrameCodec.WriteHelloBody(output, in hello);
-
-        Assert.Equal(expected, output.WrittenSpan.ToArray());
-        Assert.Equal(hello, FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(expected)));
-    }
-
-    [Fact(Skip = MasterSilence.Pending)]
-    public void Version_two_Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
+    public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
     {
         byte[] header =
         [
@@ -223,8 +168,8 @@ public sealed class FrameCodecTests
         Assert.Equal([.. header, .. check], output.WrittenSpan.ToArray());
     }
 
-    [Fact(Skip = MasterSilence.Pending)]
-    public void Version_two_Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
+    [Fact]
+    public void Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
     {
         var fingerprint = LatticeSchema.Compile("""{ "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }""").Fingerprint;
         var hello = new HelloBody(

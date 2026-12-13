@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 public sealed class SilenceDuringWritesTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -127,7 +127,7 @@ public sealed class SilenceDuringWritesTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task One_loss_preserves_a_known_commit_a_possible_commit_an_incomplete_send_and_queued_cancellation()
     {
         var time = new ControlledTime();
@@ -204,7 +204,7 @@ public sealed class SilenceDuringWritesTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task An_early_batch_memory_refusal_survives_silence_while_sending_the_remaining_frames()
     {
         var time = new ControlledTime();
@@ -265,7 +265,7 @@ public sealed class SilenceDuringWritesTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_heartbeat_cannot_extend_a_write_deadline_or_overwrite_its_decided_loss_reason()
     {
         var time = new ControlledTime();

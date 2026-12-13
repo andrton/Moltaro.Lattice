@@ -17,7 +17,7 @@ public sealed class HeartbeatHandshakeTests
         Assert.Equal(13, (int)FrameKindEnum.Heartbeat);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Both_roles_refuse_invalid_silence_timeouts_at_validation_and_opening(bool child)
@@ -43,7 +43,7 @@ public sealed class HeartbeatHandshakeTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
     [InlineData(89_999, 2)]
@@ -84,7 +84,7 @@ public sealed class HeartbeatHandshakeTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(-1, false)]
     [InlineData(0, false)]
     [InlineData(28_800_001, false)]
@@ -107,7 +107,7 @@ public sealed class HeartbeatHandshakeTests
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("old version")]
     [InlineData("wrong direction")]
     public async Task The_master_rejects_an_old_header_or_a_heartbeat_from_a_child(string damage)
@@ -130,7 +130,7 @@ public sealed class HeartbeatHandshakeTests
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("reply interval")]
     [InlineData("old version")]
     [InlineData("before load end")]

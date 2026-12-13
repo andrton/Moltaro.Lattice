@@ -149,8 +149,8 @@ public sealed class LatticeDatabaseOptions
     /// The master disconnects a child that leaves a change unconfirmed or a send
     /// stalled for this long. The first interval starts at publication of the oldest
     /// unconfirmed change. The second runs while a send makes no progress.
-    /// Sending more bytes only restarts the second interval. An idle connection with
-    /// no outstanding work can stay open. When closing, the master gives all connections
+    /// Sending more bytes only restarts the second interval. This also applies
+    /// to a stalled heartbeat send. When closing, the master gives all connections
     /// together this long to finish before resetting those that remain.
     /// </para>
     /// <para>
@@ -181,7 +181,8 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// A shorter interval detects a stalled stream sooner but can disconnect a
-    /// healthy child if it is too busy to process incoming data in time. At expiry
+    /// healthy child if it is too busy to process incoming data in time. Scheduling
+    /// can delay detection. At expiry
     /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
     /// Local reads remain available at the last applied position and can be stale.
     /// Reopen the child to resume replication.
@@ -375,6 +376,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(SlowPeerTimeout))
         {
             throw Invalid($"{nameof(SlowPeerTimeout)} must be positive and at most one day.");
+        }
+
+        if (MasterSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(MasterSilenceTimeout))
+        {
+            throw Invalid($"{nameof(MasterSilenceTimeout)} must be at least three milliseconds and at most one day.");
         }
 
         if (MemoryLimit is { } memory && memory < ArenaSegmentSize)

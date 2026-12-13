@@ -17,6 +17,8 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // lock when returning a body. The budget never calls back under that lock.
 // Publish outcomes and cancel the link outside the lock. Only the sender
 // releases its current request, even if a deadline ends the caller first.
+// The receive clock is independent. It shares this lock so that observing
+// expiry, stopping admission and freezing delivery evidence are one decision.
 internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget budget, TimeSpan interval, EngineTestInputs? inputs)
 {
     private readonly Lock _lock = new();
@@ -24,6 +26,11 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     private readonly TimeProvider _time = inputs?.DeliveryTime ?? TimeProvider.System;
     private readonly Action<ulong>? _beforeEvidenceDecision = inputs?.BeforeChildEvidenceDecision;
     private ITimer? _timer;
+    private readonly TimeProvider _silenceTime = inputs?.SilenceTime ?? TimeProvider.System;
+    private readonly Action<CancellationToken>? _afterMasterTimeout = inputs?.AfterMasterTimeout;
+    private ITimer? _receiveTimer;
+    private TimeSpan _receiveTimeout;
+    private long? _receiveStarted;
     private ForwardedCall? _first;
     private ForwardedCall? _last;
     private ForwardedCall? _queued;
@@ -46,15 +53,115 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     // Either loop can end the link. A later cancellation or socket error during
     // teardown cannot replace the decision that caused it.
-    private int _endReason;
+    private volatile LatticeStatusReasonEnum _endReason;
 
-    public LatticeStatusReasonEnum EndReason => (LatticeStatusReasonEnum)Volatile.Read(ref _endReason);
+    public LatticeStatusReasonEnum EndReason => _endReason;
 
-    public void RecordLoss(Exception failure) =>
-        RecordEnd(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
+    public void RecordLoss(Exception failure)
+    {
+        lock (_lock)
+        {
+            RecordEnd(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
+        }
+    }
 
-    private void RecordEnd(LatticeStatusReasonEnum reason) =>
-        Interlocked.CompareExchange(ref _endReason, (int)reason, (int)LatticeStatusReasonEnum.None);
+    private void RecordEnd(LatticeStatusReasonEnum reason)
+    {
+        if (_endReason == LatticeStatusReasonEnum.None)
+        {
+            _endReason = reason;
+        }
+    }
+
+    // Called only for an unbuffered frame after the child becomes ready.
+    // The timer is reused and does not run during local application.
+    public void BeginReceive(TimeSpan timeout)
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended)
+            {
+                throw new OperationCanceledException("The connection to the master has ended.");
+            }
+
+            var start = _silenceTime.GetTimestamp();
+            _receiveTimer ??= PeerDeadline.CreateTimer(_silenceTime,
+                static state => ((PendingRequests)state!).CheckReceive(complete: false, timer: true), this);
+            _receiveTimeout = timeout;
+            _receiveStarted = start;
+            var remaining = timeout - _silenceTime.GetElapsedTime(start);
+            if (remaining > TimeSpan.Zero)
+            {
+                ArmReceive(remaining);
+                return;
+            }
+
+            failed = StopTaken(LatticeStatusReasonEnum.MasterTimeout);
+        }
+
+        StopReceive(failed);
+        throw new OperationCanceledException("The connection to the master has ended.");
+    }
+
+    public void Received(bool complete)
+    {
+        if (!CheckReceive(complete, timer: false))
+        {
+            throw new OperationCanceledException("The connection to the master has ended.");
+        }
+    }
+
+    // A queued notification from an earlier wait can arrive during this
+    // one. Check the current start, even when dispatch was delayed. A short
+    // socket read never changes the start or retires the timer.
+    private bool CheckReceive(bool complete, bool timer)
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended || _receiveStarted is not { } start)
+            {
+                return false;
+            }
+
+            var remaining = _receiveTimeout - _silenceTime.GetElapsedTime(start);
+            if (remaining > TimeSpan.Zero)
+            {
+                if (complete)
+                {
+                    _receiveStarted = null;
+                    _receiveTimer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                }
+                else if (timer)
+                {
+                    ArmReceive(remaining);
+                }
+
+                return true;
+            }
+
+            failed = StopTaken(LatticeStatusReasonEnum.MasterTimeout);
+        }
+
+        StopReceive(failed);
+        return false;
+    }
+
+    private void StopReceive(ForwardedCall? failed)
+    {
+        _afterMasterTimeout?.Invoke(_ending!.Token);
+        StopExpired(failed);
+    }
+
+    // System timers truncate sub-millisecond delays to zero. An early
+    // callback must not requeue itself immediately until time catches up.
+    // Only the notification is rounded, never the deadline.
+    private void ArmReceive(TimeSpan remaining)
+    {
+        var delay = remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining;
+        _receiveTimer!.Change(delay, Timeout.InfiniteTimeSpan);
+    }
 
     public bool TryQueue(ForwardedCall call, CancellationToken token)
     {
@@ -316,7 +423,18 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     }
 
     // After both loops, before disposing their shared cancellation source.
-    public ValueTask DisposeTimerAsync() => _timer?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public async ValueTask DisposeTimerAsync()
+    {
+        if (_timer is not null)
+        {
+            await _timer.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (_receiveTimer is not null)
+        {
+            await _receiveTimer.DisposeAsync().ConfigureAwait(false);
+        }
+    }
 
     private void Expire()
     {
@@ -372,9 +490,9 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             return null;
         }
 
-        RecordEnd(reason);
         _ended = true;
         _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _receiveTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         ForwardedCall? failed = null;
         while (_first is { } call && call != _queued)
         {
@@ -391,6 +509,9 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             }
         }
 
+        // The local status reader sees the reason without taking this lock.
+        // Publish it only after admission has stopped and evidence is frozen.
+        RecordEnd(reason);
         return failed;
     }
 

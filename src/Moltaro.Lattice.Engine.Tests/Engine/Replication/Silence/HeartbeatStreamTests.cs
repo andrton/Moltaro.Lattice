@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 public sealed class HeartbeatStreamTests
 {
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Idle_heartbeats_keep_a_child_connected_without_progress_or_extra_acknowledgements()
     {
         var sending = new ControlledTime();
@@ -59,7 +59,7 @@ public sealed class HeartbeatStreamTests
         Assert.Equal(0, receiving.LiveTimers);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_siblings_refusals_wake_the_sender_but_cannot_postpone_an_idle_heartbeat()
     {
         var sending = new ControlledTime();
@@ -97,7 +97,7 @@ public sealed class HeartbeatStreamTests
         Assert.Equal(original.Position, master.Position);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_transaction_resets_the_idle_interval_and_a_stalled_heartbeat_has_a_send_deadline()
     {
         var sending = new ControlledTime();
@@ -135,7 +135,7 @@ public sealed class HeartbeatStreamTests
         Assert.Equal(0, delivery.LiveTimers);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("body")]
     [InlineData("flags")]
     [InlineData("correlation")]

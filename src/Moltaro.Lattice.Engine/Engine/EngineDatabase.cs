@@ -785,7 +785,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 // A new identity of the database at every open, for the same reason; its children are
                 // told it in the handshake.
-                var hello = HelloCheck.Of(Guid.NewGuid(), parts.Clock.History, schema.Fingerprint, LatticeRoleEnum.Master);
+                var hello = HelloCheck.Of(Guid.NewGuid(), parts.Clock.History, schema.Fingerprint, LatticeRoleEnum.Master, 0);
                 var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
                 var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena);
                 var listener = Listen(listenUri, capture, forwarded);
@@ -869,7 +869,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint (Replication.HelloBody).
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child);
+            var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat);
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget, token).ConfigureAwait(false);
 
             lock (_stateLock)
@@ -912,7 +913,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
             var sender = new ChildSender(master, pending, _testInputs);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options.OpenTimeout, _testInputs);
+                _options, _testInputs);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 

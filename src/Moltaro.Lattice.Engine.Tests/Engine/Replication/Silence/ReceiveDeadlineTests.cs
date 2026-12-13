@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 public sealed class ReceiveDeadlineTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     public async Task Short_reads_of_one_frame_never_give_its_last_byte_a_later_deadline(int ticks)
@@ -92,7 +92,7 @@ public sealed class ReceiveDeadlineTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("silence")]
     [InlineData("partial frame")]
     [InlineData("partial transaction")]
@@ -187,7 +187,7 @@ public sealed class ReceiveDeadlineTests
         Assert.Equal(0, child.Budget.Charged);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -236,7 +236,7 @@ public sealed class ReceiveDeadlineTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Complete_fragments_keep_a_large_transaction_alive_for_many_receive_intervals()
     {
         var time = new ControlledTime();
@@ -268,7 +268,7 @@ public sealed class ReceiveDeadlineTests
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("memory")]
     [InlineData("suspension")]
     [InlineData("fault")]

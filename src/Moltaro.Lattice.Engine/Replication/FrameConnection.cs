@@ -35,7 +35,7 @@ namespace Moltaro.Lattice.Replication;
 // only for possible expiry), then the send and shutdown deadlines under the send timer's lock.
 //
 // The waits. The master bounds each pending send by SlowPeerTimeout. A following
-// child cancels the link on expiry of a taken request. A receive waits for
+// child cancels the link on expiry of a taken request or a whole-frame wait. A receive waits for
 // the next whole frame at most for the time given, and fails with TimeoutException when it passes; null
 // waits until the peer sends, ends the connection, or the token ends the wait.
 //
@@ -198,7 +198,13 @@ internal sealed class FrameConnection : IDisposable
     // whole frame came; LatticeException with ValidationFailed for a frame that is not valid
     // (FrameCodec.TryRead) or out of its order; TimeoutException when no whole frame came within the
     // timeout; OperationCanceledException for the token; a failure of the socket as the socket reports it.
-    public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken)
+    public ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken) =>
+        ReceiveAsync(timeout, null, null, cancellationToken);
+
+    // A following child decides its own deadline at each socket completion,
+    // including the last one even if the corresponding timer has yet to run.
+    public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, Action<bool>? received,
+        Func<CancellationToken, ValueTask>? beforeCompletion, CancellationToken cancellationToken)
     {
         if (TryTake(out var frame))
         {
@@ -223,9 +229,15 @@ internal sealed class FrameConnection : IDisposable
                     throw new IOException("The peer ended the connection.");
                 }
 
-                _end += read;
+                if (beforeCompletion is not null)
+                {
+                    await beforeCompletion(cancellationToken).ConfigureAwait(false);
+                }
 
-                if (TryTake(out frame))
+                _end += read;
+                var complete = TryTake(out frame);
+                received?.Invoke(complete);
+                if (complete)
                 {
                     return frame;
                 }

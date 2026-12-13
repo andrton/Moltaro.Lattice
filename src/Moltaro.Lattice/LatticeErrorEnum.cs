@@ -61,9 +61,11 @@ public enum LatticeErrorEnum
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/> during its publication, or during the
     /// publication of a write taken for storage together with it and before it: storage took the
     /// write, and the instance cannot show it. For a write through a child, the master may have received the
-    /// entire request even if the send reported an error. If the connection ends, the child
-    /// closes or <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> expires before the
-    /// child can establish the outcome, check what happened before submitting another write.
+    /// entire request even if the send reported an error. If the child closes or the
+    /// connection ends before the child can establish the outcome, check what happened
+    /// before submitting another write. This includes expiry of the receive deadline
+    /// <see cref="LatticeDatabaseOptions.MasterSilenceTimeout"/> or a dispatched
+    /// write's <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
     /// </remarks>
     IndeterminateOutcome = 8,
 
