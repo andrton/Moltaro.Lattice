@@ -23,6 +23,16 @@ The tradeoff is up to one more limit of ordinary data compared with the
 old rule. This changes replication only, including its integration in S33.
 The limits on write groups and base application still take a large item alone.
 
+## S25B write batch disposal
+
+On 13 December 2026 the owner approved the [S25B contract](sprints/s25b.md#goal-and-public-contract).
+Recommend `using` explicitly wherever a caller first learns to create a
+batch. It stays optional. `ILatticeWriteBatch` inherits `IDisposable` so
+an early exit returns the unsubmitted batch's reservation immediately.
+After submission the write keeps ownership until it releases the input.
+Disposal leaves the count, consumption of accepted updates and access
+to successful command results intact.
+
 ## S25T forwarded write deadline
 
 On 13 December 2026 the owner approved the [S25T public contract](sprints/s25t.md#goal-and-public-contract).
