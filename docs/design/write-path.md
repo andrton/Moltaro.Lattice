@@ -499,7 +499,10 @@ prepared and not published, is decided by the coordinator in the one try every p
 passes through (`TryPrepare`), since only it knows them. A value held by a published root
 of another entity whose prepared write keeps it, or that has none, refuses the write with
 `UniqueConstraintViolation` and the name of the index, of two indexes the one declared
-first (`Violation`). A write that waits for the write that claims or frees its value
+first (`Violation`). The caller receives the attempted primary key in the
+declared types, with the supplied spelling. The batch operation number
+selects the key of that member. Neither role discloses the other
+entity's key. A write that waits for the write that claims or frees its value
 ([two writes to one entity](#two-writes-to-one-entity)) gives back its root, its handle and
 what it reserved first. The prepared writes are looked at only while prepared memory is
 held, so in MemoryOnly an ordinary write looks at none; each search is linear in them
@@ -512,7 +515,9 @@ Its members are prepared by the path of a forwarded write, each root placed from
 the batch of the core encoded when the member was added, or the child sent
 (`WriteExecutor.TryPrepareBatch`); its entities are one set (`Entities.BatchEntities`), and
 a value it sets or frees is decided as for a single write, over the changes of all its
-members.
+members. The builder checks and normalizes each primary key once on
+addition. Duplicate detection uses the declared comparison of each
+part. Submission hashes the normalized keys for the table.
 
 ### The waits before the dispatch, and how each ends
 
@@ -639,12 +644,14 @@ coordinator decides whether the write is refused or waits.
 A write a child forwarded brings the root the child wrote, in the load format, instead of
 values (`ForwardedOrigin`). Its preparation places that root as a child places a root of its
 load (`Replication.Load.BlockImport`), for the lifetime it goes to; the receiver checked it
-as a child checks one, and that the key in it is the key of the request
+as a child checks one, including an exact match of every key part in
+the root with the corresponding part of the request
 (`Children.ChildConnection`), so the check that placing repeats cannot fail. Its last
 mutation is the sequence the write is published at, as for every write. One case writes the
-root again from its values: a replace through another spelling of a String key compared
-without case, which keeps the spelling the entity was created with, as `KeepStoredKey` does
-for a write of values.
+root again from its values. A replace with an equivalent spelling
+keeps the original spelling of each String key field, as
+`KeepStoredKey` does for a write of values. This rule leaves the
+attempted key of a unique refusal intact.
 
 A publication (`Publish`) of the writes of a group, in its order, after the persistence step,
 only installs what was prepared, as [above](#how-a-publication-is-made); after each write

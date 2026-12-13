@@ -53,6 +53,16 @@ null orders after every value of its part and equals another null, so a composit
 goes on to its next part. All of it is the one comparison service of the schema, which
 gains the order beside its equality.
 
+A Reference counts as one field when binding the prefix or range of a
+search. Compare its parts in primary-key order with the declarations
+of the target. For a nullable reference use one null marker for the
+whole value. Two nulls compare equal and the next field decides. For
+a present reference, copy or share each text part independently.
+Resolving the target is never part of comparison. A fresh composite
+reference supplied to a secondary search can cost one box of the
+immutable key ([X8](../work/exceptions.md#x8-capturing-a-composite-reference)).
+Reusing a key or bound adds no such box.
+
 The comparison is chosen once for an index, when its order is made from its layout. An
 index of one part that is never null and whose stored form is a signed integer of 8 bytes
 — an Int64 or an Enum over one, a DateTimeOffset as its UTC ticks, a TimeOnly or a
@@ -834,8 +844,9 @@ protection.
    makes the set and begins it with that key, so a search that takes the first of many
    entities and stops allocates no set and reads that entity once. The kept key counts
    against `ReadMemoryLimit` from the step that keeps it, as everything a search remembers
-   does. Three searches make the set at their first step instead: a search by a String key,
-   whose text would have to be copied out of the root inside the protection; `FindAsync`,
+   does. A String or composite primary key needs the set at the first
+   step, since it can need room for managed data outside protection.
+   The same applies to `FindAsync`,
    which counts its first entity as it adds it, with what the walk remembers; and a search by
    a range, which keeps the detached entry of its entity in the `WalkProgress` anyway.
 6. **The early end.** With the entity it returns, a step sees the end of the search when it
@@ -872,12 +883,21 @@ comes first there (the owner's decision of 21 November 2026). The default of a q
 last in both directions with an override for each key ([queries](../decisions/queries.md),
 Q07.3.2), is the query layer's to build over the two regions.
 
-What a walk allocates: the object of a lazy search, the entities it returns, and once it
-returns more than the entities of one step its `WalkProgress`, with the set of its keys,
-whose room grows as an enumeration's does, and two arrays of the detached entry; nothing
-for each entity beyond what it returns and that room (`WalkAllocationTests`). A lazy search
-by a full key that takes the first of many entities allocates its object, the entity and
-the key it keeps, 40 bytes.
+An ordinary lazy walk allocates the search object, the entities it returns
+and, when it needs to remember keys, its `WalkProgress`. The set grows
+as in an enumeration. A walk that needs a detached position keeps two
+byte arrays for it (`WalkAllocationTests`). A lazy full-key search over
+an integer or Guid primary key that stops at the first of many matches
+allocates the search, that entity and a 40-byte record of its key.
+
+A position may be larger than one managed array because it copies
+every shared text part. Count the aggregate in 64 bits. Only a position
+above `Array.MaxLength` needs a directory of segments. Keep each part
+whole. The current position stays valid while staging a different one,
+even when changing storage form. A failed build never publishes a staged
+position. Charge all simultaneously live buffers, directory references
+and held results before growth under `ReadMemoryLimit`. Resume with the
+same (key, identity) order through branches and leaves in both directions.
 
 ## A child
 

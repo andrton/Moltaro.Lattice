@@ -327,7 +327,8 @@ Decimal; and exactly representable integer-to-Float32/Float64. Extend it with ex
 Float32-to-Float64 widening and Float64-to-Float32 conversion only when the finite
 value round-trips exactly; NaN/infinity classes and zero sign are preserved. Continue
 to reject implicit Decimal/floating conversion and floating/Decimal-to-integer
-conversion, even for 42.0. Reject overflow and invalid enum/Flags bits. Unsupported
+conversion, even for 42.0. Reject overflow and unknown codes or bits
+for closed enums and Flags. Open declarations admit every in-range code. Unsupported
 combinations require an explicitly typed caller value. This closes the shared
 Q07.3.6 binding boundary without OQL or silent rounding. Null ordering and explicit
 primary-key tie-breaking stay unchanged.
@@ -664,7 +665,13 @@ entire snapshot or hold read locks over the network. R is read in a hold of the 
 the writes after the last root was copied, because a root can carry a sequence the
 published clock does not show yet; `LoadEnd` carries S, R and the number of roots sent.
 
-Wire format 7 keeps the existing frame envelope and whole-root layout version 2.
+Wire format 8 keeps the existing frame envelope and whole-root layout
+version 2. Lookup keys travel in schema order. Each integer uses eight
+bytes, a Guid uses its 16 bytes in .NET order, and a String carries
+UTF-8 byte count as UInt32 followed by those bytes. The reader
+accepts a count up to Int32.MaxValue per part. Numeric words are
+little-endian. Compute checked aggregate lengths with 64-bit arithmetic.
+An earlier format fails the handshake.
 Whole roots transfer Map and Set entries in the List encoding. The receiving node
 chooses the resident form by count and builds its own lookup with its local seed.
 Uniqueness is part of the transfer structure and is checked even if a newer local
@@ -1101,6 +1108,15 @@ that carries the position of the session (Replication.Forwarding.ForwardEncoding
 rest of the call is that of one write. The child applies the transaction of the batch at
 its one position (Loading.ReceivedChanges), so once its clock has that position every
 member is visible, and it acknowledges no part of it.
+
+On a unique violation the master identifies the index and, for a
+batch, the operation. There is no separate reply field for the key.
+The child validates both identifiers against the request, even
+when a timeout or cancellation can still settle the call.
+It keeps an attempted key only where a write can claim a unique value.
+Only the winner of the terminal decision may use that key for the
+exception, and it clears the call's reference before completion.
+The sender's ownership of the body is independent.
 
 The wait for the application ends otherwise: at the timeout, or at once when the child
 lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
@@ -1593,7 +1609,8 @@ own figure ([storage and maintenance](storage-and-maintenance.md#the-memory-budg
 each part). Every write unit — an ordinary write, a batch, a child transaction, a write a
 child forwards and the request it arrives as on the master — reserves one estimate by one
 rule: a base for the unit, a constant for each member, and the lengths of what the unit
-holds of its input. The input of a batch is charged when it is added: its encoded length
+holds of its input, including independently retained keys. The input
+of a batch is charged at addition. Count the encoded length, retained key
 and the member constant, and with the first member also the base and a constant for the
 builder; the reservation comes after every check of the addition and after the snapshot
 it builds. An ordinary write, a child transaction and a forwarded request reserve their

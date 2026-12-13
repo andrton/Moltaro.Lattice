@@ -55,8 +55,12 @@ an *entity*, and a *record* when it is accessed by name without a .NET class. A 
 is a read replica.
 
 - **Types:** fixed-width numbers, Decimal, Boolean, String, Guid, temporal values,
-  Binary and numeric enum/Flags. Null is allowed only where declared.
-- **Keys:** a primary key is an integer, a String or a Guid, never null.
+  Binary and numeric enum/Flags. Enums are closed by default. An open
+  enum accepts every code in range. Null is allowed only where declared.
+- **Keys:** one or more required fields in identity order. Each is an
+  integer, a String or a Guid. An entity stores those fields once.
+  A reference carries the entire key. Each String part keeps its
+  declared comparison.
 - **Collections:** List preserves order and duplicates. Map and Set enforce uniqueness
   without ordering guarantees. Owned complex values belong in List and Map values; Map
   keys and Set elements are simple values, not structures or collections.
@@ -84,7 +88,7 @@ its own lookup from the entries it receives. [Arena layout and transfer](arena-p
   Unicode; malformed input is rejected before commit.
 - **Plain by default.** Fields explicitly marked Dictionary share equal original text
   through one dictionary per database. There is no automatic policy switching.
-- **Stable text references.** An index copies a text key of 64 bytes or less and
+- **Stable text references.** A secondary index copies each text part of 64 bytes or less and
   shares the text entry of a longer one instead of copying it. An entry has one count of
   the blocks that refer to it; it is freed when the last of them is freed, after the
   readers that could reach it have left.
