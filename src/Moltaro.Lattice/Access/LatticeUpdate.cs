@@ -271,7 +271,7 @@ public sealed class LatticeUpdate
             UpdateCommandKindEnum.SetAdd or UpdateCommandKindEnum.SetRemove => LatticeFieldTypeEnum.Set,
             _ => LatticeFieldTypeEnum.List,
         };
-        if (type != required || type == LatticeFieldTypeEnum.Owned || EntityType.PrimaryKey.Contains(path[0]))
+        if (type != required || type == LatticeFieldTypeEnum.Owned || EntityType.IsPrimaryKeyField(path[0]))
         {
             throw new ArgumentException($"The command {kind} cannot address '{EntityType.Name}.{field}'.", nameof(field));
         }

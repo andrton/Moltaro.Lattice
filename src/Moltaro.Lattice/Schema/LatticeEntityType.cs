@@ -75,6 +75,22 @@ public sealed class LatticeEntityType
     /// </summary>
     public IReadOnlyList<LatticeField> PrimaryKey { get; }
 
+    // Update paths use the schema's field instances. Indexing avoids the
+    // 32-byte enumerator measured per Contains call on .NET 10 x64 Release.
+    internal bool IsPrimaryKeyField(LatticeField field)
+    {
+        var key = PrimaryKey;
+        for (var index = 0; index < key.Count; index++)
+        {
+            if (ReferenceEquals(key[index], field))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // An identity and a reference to it have the same declarations and equality.
     internal ReferenceTarget Target { get; }
 
