@@ -144,7 +144,7 @@ internal sealed class ViewEmitter(Compilation compilation, INamedTypeSymbol view
             : "public";
         var value = $"{_record}[{_handles}[{index}]]";
         var clrType = field.ClrType;
-        if (field.Kind == LatticeFieldTypeEnum.Binary || clrType.SpecialType == SpecialType.System_String)
+        if (field.Kind is LatticeFieldTypeEnum.Binary or LatticeFieldTypeEnum.Reference || clrType.SpecialType == SpecialType.System_String)
         {
             Line($"{modifiers} {Access}LatticeValueView {name} => {value};");
             return;
