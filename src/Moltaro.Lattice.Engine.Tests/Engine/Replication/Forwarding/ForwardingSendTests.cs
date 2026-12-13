@@ -24,6 +24,8 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        long body = 0;
         var shortSend = end == "short count after expiry";
         var seenReply = end == "reply before failure";
         var failSend = seenReply || end == "failure without reply";
@@ -33,6 +35,8 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
         {
             DeliveryTime = time,
+            AfterMasterLost = () => lost.TrySetResult(),
+            BeforeChildWriteAdmission = (_, call) => body = call.Request.BodyLength,
             ChildSocketSend = SendAsync,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
@@ -62,8 +66,8 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
                 Assert.Equal(1, time.DeliverDueTimers());
                 await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
                 Assert.False(child.FollowingTask!.IsCompleted);
-                Assert.Equal(2, child.InspectHeld().Arrays.Count(array => array.Owner == "FrameConnection"));
-                Assert.True(child.Budget.Charged >= idle.Charged);
+                await lost.Task.WaitAsync(Bound);
+                ExpectLiveRequest(child, idle.Charged, body);
             }
 
             Assert.False(held.HasContinued);
@@ -175,6 +179,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
     {
         var time = new ControlledTime();
         var allocator = new CountingNativeAllocator();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var lateCompletion = pause == "late final completion";
         using var held = new HeldEngineCallback();
         using var token = new CancellationTokenSource();
@@ -191,6 +196,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             DeliveryTime = time,
+            AfterMasterLost = () => lost.TrySetResult(),
             BeforeChildWriteAdmission = (queue, call) =>
             {
                 if (sender is null)
@@ -247,8 +253,9 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             Assert.Equal(0UL, next!.CorrelationId);
             if (!lateCompletion)
             {
+                await lost.Task.WaitAsync(Bound);
                 Assert.False(held.HasContinued);
-                Assert.True(child.Budget.Charged >= idle + body);
+                ExpectLiveRequest(child, idle, body);
             }
         }
 
@@ -291,6 +298,20 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
 
             return bytes.Length;
         }
+    }
+
+    // AfterMasterLost follows the release of the receiver's scratch. While the
+    // sender remains held, its encoded body must account for the entire excess
+    // over the current inventory, including both connection buffers.
+    private void ExpectLiveRequest(EngineDatabase child, long idle, long body)
+    {
+        var live = child.InspectHeld();
+        var inventory = Inventory(live) + live.Headroom;
+        output.WriteLine($"With the sender still held, idle {idle}, inventory and headroom {inventory}, removed {idle - inventory}, body {body}, charged {live.Charged}.");
+        Assert.Equal(2, live.Arrays.Count(array => array.Owner == "FrameConnection"));
+        Assert.DoesNotContain(live.Arrays, array => array.Owner == "BlockImport");
+        Assert.True(body > 0);
+        Assert.Equal(inventory + body, live.Charged);
     }
 
     // An Applied can share a send with the request.
