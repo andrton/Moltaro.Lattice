@@ -95,9 +95,24 @@ internal static class MasterAndChildSample
             Console.WriteLine($"Insert through the child refused: {exception.Message}");
         }
 
-        // When the master goes away, the child keeps serving what it has; writes are refused.
+        // Inspecting the child never contacts the master. A connected child can still lag.
+        var live = child.GetLocalStatus();
+        Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
+
+        // Closing the master and noticing the loss on this child are separate events.
+        // Wait here only to demonstrate a confirmed disconnection.
         await master.CloseAsync();
-        Console.WriteLine($"Child after the master closed still has {child.Set<User>().Enumerate().Count()} users");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var local = child.GetLocalStatus();
+        while (local.Connection != LatticeConnectionStateEnum.Disconnected)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(20), deadline.Token);
+            local = child.GetLocalStatus();
+        }
+
+        Console.WriteLine($"The child is {local.State} and {local.Connection} ({local.Reason}).");
+        Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
+        Console.WriteLine("Local reads can be out of date. Use a session when a read must include a particular write.");
 
         try
         {
