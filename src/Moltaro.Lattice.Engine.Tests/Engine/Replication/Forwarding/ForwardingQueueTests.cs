@@ -221,6 +221,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
     public async Task A_stalled_large_send_expires_with_its_followers_and_leaves_another_child_running()
     {
         var time = new ControlledTime();
+        using var admission = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
         ChildSender? sender = null;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -231,6 +232,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
             DeliveryTime = time,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
+            BeforeChildSendAdmission = HeldChildLink.HoldAfterFirstSend(admission),
             BeforeChildWriteAdmission = (queue, _) => sender = queue,
         });
         await link.HoldOnceAcknowledgedAsync();
@@ -239,24 +241,31 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         var pieces = child.Set<PieceSchema.Piece>();
         const int payload = 32 * 1024 * 1024;
         var sending = pieces.InsertAsync(PieceSchema.Of(1, 8, data: payload), token.Token).AsTask();
-        await link.HeldAsync();
-        await token.CancelAsync();
-        var batch = child.CreateWriteBatch();
-        batch.Insert(PieceSchema.Of(2, 8));
-        batch.Insert(PieceSchema.Of(3, 8));
-        var queued = batch.CommitAsync().AsTask();
-        time.Advance(Interval - Tick);
-        var later = pieces.InsertAsync(PieceSchema.Of(4, 8)).AsTask();
-        Assert.Equal(2, sender!.QueuedCount);
-        var stalled = child.Budget.Charged;
-        Assert.True(stalled > idle + payload);
-        Assert.Equal(0, time.DeliverDueTimers());
-        Assert.False(sending.IsCompleted);
-        time.Advance(Tick);
-        Assert.Equal(1, time.DeliverDueTimers());
-        await ExpectFailureAsync(sending, LatticeErrorEnum.Unavailable);
-        await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);
-        await ExpectFailureAsync(later, LatticeErrorEnum.Unavailable);
+        long stalled;
+        using (admission)
+        {
+            await link.HeldAsync();
+            await admission.ReachedAsync(sending);
+            await token.CancelAsync();
+            var batch = child.CreateWriteBatch();
+            batch.Insert(PieceSchema.Of(2, 8));
+            batch.Insert(PieceSchema.Of(3, 8));
+            var queued = batch.CommitAsync().AsTask();
+            time.Advance(Interval - Tick);
+            var later = pieces.InsertAsync(PieceSchema.Of(4, 8)).AsTask();
+            Assert.Equal(2, sender!.QueuedCount);
+            stalled = child.Budget.Charged;
+            Assert.True(stalled > idle + payload);
+            Assert.Equal(0, time.DeliverDueTimers());
+            Assert.False(sending.IsCompleted);
+            time.Advance(Tick);
+            Assert.Equal(1, time.DeliverDueTimers());
+            await ExpectFailureAsync(sending, LatticeErrorEnum.Unavailable);
+            await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);
+            await ExpectFailureAsync(later, LatticeErrorEnum.Unavailable);
+            Assert.False(admission.HasContinued);
+        }
+
         await child.FollowingTask!.WaitAsync(Bound);
         Assert.Equal(0, sender.QueuedCount);
         Assert.Equal(0, time.LiveTimers);

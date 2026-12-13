@@ -491,9 +491,10 @@ public sealed class ChildWritePrecedenceTests
     }
 
     private static EngineTestInputs HoldEnd(EndEnum end, HeldEngineCallback held, Action<ChildSender, ForwardedCall>? beforeAdmission = null,
-        ControlledTime? time = null) =>
+        ControlledTime? time = null, HeldEngineCallback? admission = null) =>
         new()
         {
+            BeforeChildSendAdmission = admission is null ? null : HeldChildLink.HoldAfterFirstSend(admission),
             DeliveryTime = time,
             BeforeChildWriteAdmission = beforeAdmission,
             AfterCloseStatePublication = end == EndEnum.Closed ? held.Hold : null,
@@ -509,7 +510,8 @@ public sealed class ChildWritePrecedenceTests
     {
         using var held = new HeldEngineCallback();
         var time = expire ? new ControlledTime() : null;
-        var inputs = HoldEnd(end, held, time: time);
+        using var admission = expire ? new HeldEngineCallback() : null;
+        var inputs = HoldEnd(end, held, time: time, admission: admission);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);
@@ -520,6 +522,11 @@ public sealed class ChildWritePrecedenceTests
 
         var taken = pieces.InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
         await link.HeldAsync();
+        if (admission is not null)
+        {
+            await admission.ReachedAsync(taken);
+        }
+
         var queued = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
         var ending = Begin(end, master, child, publication);
         HeldCancellation? notification = null;
@@ -550,6 +557,7 @@ public sealed class ChildWritePrecedenceTests
                 {
                     time.Advance(TimeSpan.FromSeconds(30));
                     Assert.Equal(1, time.DeliverDueTimers());
+                    Assert.False(admission!.HasContinued);
                 }
 
                 outcome = await Record.ExceptionAsync(() => queued.WaitAsync(Bound));
@@ -565,6 +573,7 @@ public sealed class ChildWritePrecedenceTests
         }
         finally
         {
+            admission?.Release();
             notification?.Dispose();
             held.Release();
             publication?.Release();

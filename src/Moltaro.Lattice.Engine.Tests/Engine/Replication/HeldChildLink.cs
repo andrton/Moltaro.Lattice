@@ -53,6 +53,25 @@ internal sealed class HeldChildLink : IAsyncDisposable
 
     public static HeldChildLink Start(Uri masterUri) => new(masterUri);
 
+    // A stopped reader still leaves room in the socket buffers. To expire a
+    // write by timer alone, let the sender submit request bytes once and then
+    // park it before its next admission can independently notice the deadline.
+    public static Action<ReadOnlyMemory<byte>> HoldAfterFirstSend(HeldEngineCallback held)
+    {
+        var started = false;
+        return bytes =>
+        {
+            if (started)
+            {
+                held.Hold();
+            }
+            else if (WireFrame.TryTake(bytes.Span, out var first) && first.Kind == FrameKindEnum.WriteRequest)
+            {
+                started = true;
+            }
+        };
+    }
+
     // From now on the link holds what the child sends.
     public void Hold() => _holding = true;
 
