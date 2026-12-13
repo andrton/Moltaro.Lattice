@@ -94,7 +94,7 @@ internal ref struct IndexWalk
 
     // Whether the key gives every part of the index and no range: a run of one key.
     public static bool IsFullKey(IndexLayout layout, in IndexKey bound) =>
-        bound.Count == layout.Parts.Length && bound.From is null && bound.To is null;
+        bound.Count == layout.Index.Parts.Count && bound.From is null && bound.To is null;
 
     // The next entry of the walk, true; false when the walk has no entry left. With an entry, whether the
     // walk shows that no entry of the search follows it.
@@ -207,7 +207,7 @@ internal ref struct IndexWalk
             return new SearchKey(layout, bound, to, nullNext: false, to.IsInclusive ? KeyEdgeEnum.AfterEvery : KeyEdgeEnum.BeforeEvery, scratch);
         }
 
-        if (bound.From is not null && layout.Parts[bound.Count].NullBit != EntryPart.NoNullBit)
+        if (bound.From is not null && layout.Index.Parts[bound.Count].CanBeNull)
         {
             return new SearchKey(layout, bound, null, nullNext: true, KeyEdgeEnum.BeforeEvery, scratch);
         }

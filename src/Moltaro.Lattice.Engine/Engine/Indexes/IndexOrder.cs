@@ -137,13 +137,11 @@ internal sealed class IndexOrder
     // place of the parts of an entry. Allocates nothing.
     public bool HasKey(in RootReader root, scoped in SearchKey key)
     {
-        var parts = _layout.Parts;
-
-        for (var place = 0; place < parts.Length; place++)
+        Span<byte> scratch = stackalloc byte[16];
+        foreach (ref readonly var part in _layout.Parts)
         {
-            ref readonly var part = ref parts[place];
             var rootNull = root.IsNull(part.Stored);
-            var keyNull = key.IsNull(place);
+            var keyNull = key.IsNull(part);
             int order;
 
             if (rootNull || keyNull)
@@ -152,11 +150,11 @@ internal sealed class IndexOrder
             }
             else if (part.IsText)
             {
-                order = CompareRootText(part, root, key, place);
+                order = CompareRootText(part, root, key);
             }
             else
             {
-                order = ValueComparer.CompareStored(part.Type, root.StoredBytes(part.Stored), key.FixedAt(part));
+                order = ValueComparer.CompareStored(part.Type, root.StoredBytes(part.Stored), key.FixedAt(part, scratch));
             }
 
             if (order != 0)
@@ -185,28 +183,28 @@ internal sealed class IndexOrder
     // The order of the String part of a search key at the place given against the part of an entry: of
     // their bytes when the key has them (SearchKey.TryTextBytes) and the text of the entry lies in one place,
     // and otherwise of the stored text against the given one, turned around for the key.
-    private int CompareText(in EntryPart part, scoped in SearchKey probe, int place, ReadOnlySpan<byte> entry)
+    private int CompareText(in EntryPart part, scoped in SearchKey probe, ReadOnlySpan<byte> entry)
     {
-        if (probe.TryTextBytes(place, out var given) && IndexLayout.TryTextBytes(_arena, entry, out var stored))
+        if (probe.TryTextBytes(part, out var given) && IndexLayout.TryTextBytes(_arena, entry, out var stored))
         {
             return ValueComparer.CompareUtf8Ordinal(given, stored);
         }
 
-        return -ValueComparer.CompareText(_layout.ReadText(_arena, entry), probe.TextAt(place), part.Comparison!);
+        return -ValueComparer.CompareText(_layout.ReadText(_arena, entry), probe.TextAt(part), part.Comparison!);
     }
 
     // The order of the String field of a root against the part of a search key at the place given, as
     // CompareText orders a part of an entry: the text the root stores is the text its entry holds.
-    private static int CompareRootText(in EntryPart part, in RootReader root, scoped in SearchKey key, int place)
+    private static int CompareRootText(in EntryPart part, in RootReader root, scoped in SearchKey key)
     {
         var descriptor = root.ReadDescriptor(part.Stored);
 
-        if (key.TryTextBytes(place, out var given) && !ValueBlocks.LiesInChunks(descriptor))
+        if (key.TryTextBytes(part, out var given) && !ValueBlocks.LiesInChunks(descriptor))
         {
             return ValueComparer.CompareUtf8Ordinal(root.TextBytes(descriptor), given);
         }
 
-        return ValueComparer.CompareText(root.ReadText(part.Stored), key.TextAt(place), part.Comparison!);
+        return ValueComparer.CompareText(root.ReadText(part.Stored), key.TextAt(part), part.Comparison!);
     }
 
     // Whether a String part is compared as bytes: Ordinal in a UTF-8 database (ValueComparer).
@@ -282,10 +280,11 @@ internal sealed class IndexOrder
         var parts = _layout.Parts;
         var offset = IndexLayout.IdentityBytes + _layout.NullBitmapBytes;
 
+        Span<byte> scratch = stackalloc byte[16];
         for (var place = 0; place < probe.Parts; place++)
         {
             ref readonly var part = ref parts[place];
-            var probeNull = probe.IsNull(place);
+            var probeNull = probe.IsNull(part);
             var entryNull = _layout.IsNull(entry, part);
             int order;
 
@@ -295,11 +294,11 @@ internal sealed class IndexOrder
             }
             else if (part.IsText)
             {
-                order = CompareText(part, probe, place, entry[offset..]);
+                order = CompareText(part, probe, entry[offset..]);
             }
             else
             {
-                order = ValueComparer.CompareStored(part.Type, probe.FixedAt(part), entry.Slice(offset, part.Width));
+                order = ValueComparer.CompareStored(part.Type, probe.FixedAt(part, scratch), entry.Slice(offset, part.Width));
             }
 
             if (order != 0)

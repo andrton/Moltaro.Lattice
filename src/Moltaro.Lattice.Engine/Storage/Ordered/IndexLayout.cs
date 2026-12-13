@@ -151,34 +151,36 @@ internal sealed class IndexLayout
         var fixedBytes = 0;
         var texts = 0;
 
-        void Add(in StoredField stored, int nullBit)
+        void Add(in StoredField stored, int nullBit, int fieldPosition, int keyPart)
         {
             if (stored.Type == StoredTypeEnum.String)
             {
-                parts[next++] = new EntryPart(0, nullBit, 0, stored.Field.Declaration.TextComparison, stored);
+                parts[next++] = new EntryPart(0, nullBit, fieldPosition, keyPart, stored.Field.Declaration.TextComparison, stored);
                 texts++;
             }
             else
             {
-                parts[next++] = new EntryPart(stored.Width, nullBit, fixedBytes, null, stored);
+                parts[next++] = new EntryPart(stored.Width, nullBit, fieldPosition, keyPart, null, stored);
                 fixedBytes = checked(fixedBytes + stored.Width);
             }
         }
 
-        foreach (var part in index.Parts)
+        for (var fieldPosition = 0; fieldPosition < index.Parts.Count; fieldPosition++)
         {
+            var part = index.Parts[fieldPosition];
             // Nullability belongs to the field, including absence of a containing owned value.
             var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
             if (part.Field.Declaration.ScalarType == LatticeFieldTypeEnum.Reference)
             {
-                foreach (ref readonly var stored in root.Structure.ReferenceParts(root.PositionOf(part.Path)))
+                var fields = root.Structure.ReferenceParts(root.PositionOf(part.Path));
+                for (var keyPart = 0; keyPart < fields.Length; keyPart++)
                 {
-                    Add(stored, nullBit);
+                    Add(fields[keyPart], nullBit, fieldPosition, keyPart);
                 }
             }
             else
             {
-                Add(root.StoredFieldOf(part.Path), nullBit);
+                Add(root.StoredFieldOf(part.Path), nullBit, fieldPosition, keyPart: -1);
             }
         }
 
@@ -469,22 +471,38 @@ internal sealed class IndexLayout
     // (Values.ValueBlocks.SlotBytesOf).
     public SharedKeys SharedKeysOf(ReadOnlySpan<byte> entry) => new(this, entry);
 
-    // For the tests of the engine (EngineDatabase.IndexNodes): the value of each part of an entry as a
-    // record of the entity type holds it (LatticeValueDeclaration.ValueType), into the array, which has a
-    // place for each part: null, a scalar boxed in its exact type, an Enum as the integer of its underlying
-    // type, or a new string read from the copy or from the text entry. Under the lock of the writes.
+    // For EngineDatabase.IndexNodes under the lock of the writes: one
+    // value per declared field, in the same form as a record. In particular
+    // the physical parts of a reference give just one value or one null.
     public void ReadValues(Arena arena, ReadOnlySpan<byte> entry, object?[] values)
     {
         var offset = IdentityBytes + NullBitmapBytes;
-
-        for (var place = 0; place < _parts.Length; place++)
+        LatticeKeyPart[]? parts = null;
+        foreach (ref readonly var part in Parts)
         {
-            ref readonly var part = ref _parts[place];
             var bytes = part.IsText ? TextPartBytes(entry[offset]) : part.Width;
             var value = entry.Slice(offset, bytes);
-
-            values[place] = IsNull(entry, part) ? null : part.IsText ? TextOf(arena, value) : ScalarOf(part.Stored.Field, value);
             offset += bytes;
+
+            var field = part.FieldPosition;
+            if (IsNull(entry, part))
+            {
+                values[field] = null;
+            }
+            else if (part.KeyPart < 0)
+            {
+                values[field] = part.IsText ? TextOf(arena, value) : ScalarOf(part.Stored.Field, value);
+            }
+            else
+            {
+                parts ??= new LatticeKeyPart[Index.Parts[field].Field.Declaration.Target!.PrimaryKey.Count];
+                parts[part.KeyPart] = part.IsText ? TextOf(arena, value) : StoredScalars.ReadKeyPart(value, part.Stored);
+                if (part.KeyPart == parts.Length - 1)
+                {
+                    values[field] = PrimaryKey.FromOwned(parts);
+                    parts = null;
+                }
+            }
         }
     }
 
