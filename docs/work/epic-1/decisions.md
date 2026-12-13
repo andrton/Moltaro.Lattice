@@ -8,6 +8,14 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## Planner continuity through S25
+
+On 13 December 2026 the owner asked the lead planner to remain in
+charge until all of S25 is complete. This overrides the normal planner
+rotation for the rest of S25. The other roles can change. Keep the
+[separate coordinator and independent checks](../process.md#new-sessions-at-a-sprint-boundary)
+and the existing approvals for changes to guarantees.
+
 ## Safe defaults and replication history
 
 On 12 December 2026 the owner approved safe operation without optional
