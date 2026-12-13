@@ -182,6 +182,7 @@ public sealed class SilenceDuringWritesTests
         await ExpectFailureAsync(incomplete, LatticeErrorEnum.Unavailable);
         await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);
         Assert.Equal(0, delivery.LiveTimers);
+        await Eventually.HoldsAsync(() => application.LiveTimers == 0, "The application wait retained its timer after loss.");
         Assert.Equal(0, application.ArmedTimers);
         Assert.Equal(original.Sequence + 2, master.Position.Sequence);
         Assert.Equal([1L, 2L, 3L], master.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order());
