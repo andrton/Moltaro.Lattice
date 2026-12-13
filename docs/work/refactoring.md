@@ -16,6 +16,24 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25KR
+
+Independent architectural review of `f412c712`, 13 December 2026.
+The eight queued cases, key check after type resolution, batch charge
+ownership, separate forwarding lifetimes, status and maintenance were
+sound. The planner and coordinator joined the sole P3 to the disconnect
+work in S34. No separate refactoring sprint.
+
+- **Joined to [S34](epic-1/sprints/s34.md).** In `ChildWritePrecedenceTests.cs`,
+  six cases before admission and three after the sender takes a write
+  leave a real 30-second delivery timer running during 60-second waits.
+  Expiry could produce the same `Unavailable` as a cut connection or
+  `IndeterminateOutcome` as a child close. The review identified this
+  risk by inspection. Freeze `DeliveryTime` with the existing `ControlledTime`
+  in those nine cases. Keep the real wait bounds, barriers and assertions.
+  Run all 19 test methods under ordering stress, including the eight
+  queued cases.
+
 ## After S25K
 
 Independent architectural review of `af0547d0`, 13 December 2026.
