@@ -561,10 +561,13 @@ if (status.Position is { } applied)
 
 The call reads local memory and sends no request. A connected child can
 lag, and a quiet connection tells you nothing about the master's health.
-The result stays fixed even as the instance changes. Counters can
-change independently during sampling. `ObservedAtUtc` tells you when
-sampling ended. A missing number or position means it was unavailable.
-Zero is a measurement.
+Counters can change independently during sampling. `ObservedAtUtc` tells
+you when sampling ended. A missing number or position means it was
+unavailable. Zero is a measurement.
+
+Each call creates a new immutable object. Check status on demand or use
+a timer with an interval that suits your application. Avoid a busy polling
+loop. It consumes CPU, allocates continuously and can slow ordinary reads.
 
 | Observation | What to check |
 | --- | --- |
