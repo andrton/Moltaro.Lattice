@@ -253,7 +253,7 @@ Why this order:
 | [S25H](sprints/s25h.md) | Opening context and error messages | Full, critical | Done on 12 December 2026. [Record](sprints/s25h.md#record) and [completed child opening control](sprints/s25n.md#child-opening-result) |
 | [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Done on 12 December 2026. [Record](sprints/s25n.md#record), [pull request fixes](sprints/s25n.md#pull-request-verification), [owner acceptance of write costs and three unexplained failures](decisions.md#s25n-close-and-residual-risks), [follow-up in S28, S33 and S35](sprints/s25n.md#follow-up) |
 | [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25t-forwarded-write-deadline), [record](sprints/s25t.md#record), [measurements](sprints/s25t.md#arm64-comparison) and [mixed-load follow-up in S33](sprints/s33.md) |
-| [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | [Contract approved](decisions.md#s25b-write-batch-disposal) on 13 December 2026 |
+| [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
 | [S25D](sprints/s25d.md) | Local status | Full | Not started. Contract pending |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |

@@ -23,11 +23,10 @@ refactoring sprint. The forwarding queue, reply decisions, cancellation
 registration and separate wait for local application still serve distinct
 purposes.
 
-- **Joined to [S25B](epic-1/sprints/s25b.md).** `WriteBatch.Commit`
-  allocates an empty identity set for a builder that cannot be used again.
-  Drop the set and detach the operation array together on submission and
-  disposal. Keep the count and the two ownership outcomes distinct. Check
-  snapshot lifetime, finalization, charge transfer and batch allocations.
+- **Done in [S25B](epic-1/sprints/s25b.md#arm64-comparison), `f80ad3aa`.** `WriteBatch.Commit`
+  used to allocate an empty set for a builder that cannot be used again.
+  Submission and disposal now detach both the operations and the keys.
+  Both preserve the count. Only submission transfers the reservation.
 - **Joined to [S34](epic-1/sprints/s34.md).** When changing child connection
   setup, construct `ChildSender` in `Follower` alongside its receiver.
   `EngineDatabase` currently passes both the sender and its `PendingRequests`.
