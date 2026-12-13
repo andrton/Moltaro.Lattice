@@ -10,6 +10,10 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
     private Action? _afterNextTimestamp = afterFirstTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private long _timestamp;
+    private int _armCount;
+
+    // Distinguish the next wait from an earlier one on the same connection.
+    public int ArmCount => Volatile.Read(ref _armCount);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
@@ -116,6 +120,11 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
                 }
 
                 _dueAt = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : Volatile.Read(ref owner._timestamp) + dueTime.Ticks;
+                if (Armed)
+                {
+                    Interlocked.Increment(ref owner._armCount);
+                }
+
                 return true;
             }
         }
