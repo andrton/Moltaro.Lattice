@@ -167,6 +167,34 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan SlowPeerTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// How long a ready child waits for the next complete frame from its master.
+    /// The default is 30 seconds. Only the child uses this setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The master sends a heartbeat when idle for one third of this interval,
+    /// rounded down to whole milliseconds. Each complete frame allows a fresh wait.
+    /// Partial bytes do not extend a wait. Time spent applying changes or waiting
+    /// for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
+    /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
+    /// session's <see cref="SynchronizationTimeout"/>.
+    /// </para>
+    /// <para>
+    /// A shorter interval detects a stalled stream sooner but can disconnect a
+    /// healthy child if it is too busy to process incoming data in time. At expiry
+    /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
+    /// Local reads remain available at the last applied position and can be stale.
+    /// Reopen the child to resume replication.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> and opening reject values below three milliseconds
+    /// or above one day with <see cref="LatticeErrorEnum.InvalidConfiguration"/>
+    /// on either role.
+    /// </para>
+    /// </remarks>
+    public TimeSpan MasterSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// How long an operation may wait for this instance to reach a position: the position
     /// required by a <see cref="LatticeSession"/>, or, on a child, the position of a write
     /// it has just submitted. A session can set its own value. The wait is always finite.

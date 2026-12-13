@@ -13,4 +13,5 @@ internal readonly record struct HelloBody(
     int WireFormat,
     int LayoutFormat,
     int CaseTableVersion,
-    LatticeRoleEnum Role);
+    LatticeRoleEnum Role,
+    int HeartbeatIntervalMilliseconds = 0);

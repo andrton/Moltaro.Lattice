@@ -96,6 +96,8 @@ internal static class MasterAndChildSample
         }
 
         // Inspecting the child never contacts the master. A connected child can still lag.
+        // After opening, the child allows 30 seconds by default to receive a whole frame
+        // (MasterSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
         var live = child.GetLocalStatus();
         Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
 
@@ -111,6 +113,11 @@ internal static class MasterAndChildSample
         }
 
         Console.WriteLine($"The child is {local.State} and {local.Connection} ({local.Reason}).");
+        if (local.Reason == LatticeStatusReasonEnum.MasterTimeout)
+        {
+            Console.WriteLine("The child timed out waiting for a complete frame. A busy child can miss data already sent.");
+        }
+
         if (local.State != LatticeDatabaseStateEnum.Ready)
         {
             Console.WriteLine("A faulted child cannot serve reads. Inspect its status and close it.");
@@ -119,6 +126,7 @@ internal static class MasterAndChildSample
 
         Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
         Console.WriteLine("Local reads can be out of date. Use a session when a read must include a particular write.");
+        Console.WriteLine("Reopen the child to receive new changes.");
 
         try
         {

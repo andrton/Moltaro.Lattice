@@ -49,6 +49,18 @@ internal sealed class EngineTestInputs
     // The clock of pending delivery, master sends, shutdown and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
+    // Independent of write and delivery deadlines. Controls idle sends on a
+    // master and complete-frame waits on a ready child. Null uses system time.
+    public TimeProvider? SilenceTime { get; init; }
+
+    // Outside locks, after a socket read on a ready child and before consuming
+    // the bytes. A test can delay the receive continuation past the deadline.
+    public Func<CancellationToken, ValueTask>? BeforeChildReceiveCompletion { get; init; }
+
+    // Outside locks, after freezing delivery evidence at receive expiry and
+    // before notifying callers or cancelling either loop.
+    public Action<CancellationToken>? AfterMasterTimeout { get; init; }
+
     // After the master builds its storage and before it publishes Ready, outside locks.
     public Action? BeforeMasterReady { get; init; }
 

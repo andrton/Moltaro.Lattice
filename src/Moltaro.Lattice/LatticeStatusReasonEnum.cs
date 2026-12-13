@@ -32,4 +32,12 @@ public enum LatticeStatusReasonEnum
 
     /// <summary>This instance can no longer guarantee coherent local state.</summary>
     Faulted = 7,
+
+    /// <summary>
+    /// A ready child could not obtain a complete frame within
+    /// <see cref="LatticeDatabaseOptions.MasterSilenceTimeout"/>. The master may
+    /// have sent data. The child stays ready for local reads but is disconnected.
+    /// Reopen it to resume replication.
+    /// </summary>
+    MasterTimeout = 8,
 }
