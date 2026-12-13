@@ -41,7 +41,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         };
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("before loops")]
     [InlineData("blocked Applied")]
     [InlineData("late take")]
@@ -151,7 +151,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_sent_batch_expires_from_queue_entry_and_leaves_no_pending_call()
     {
         var time = new ControlledTime();
@@ -217,7 +217,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         GC.KeepAlive(child);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_stalled_large_send_expires_with_its_followers_and_leaves_another_child_running()
     {
         var time = new ControlledTime();

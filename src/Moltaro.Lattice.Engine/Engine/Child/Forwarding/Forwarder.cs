@@ -33,15 +33,13 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // with the committed position, never as not executed, since the write must not be repeated. A write
 // batch is one call and one request, applied at its one position, and no part of it is acknowledged. A
 // write reserves the estimate of a write unit before its request is encoded and the encoded length of
-// the request before it is queued, released at the reply, as docs/design/storage-and-maintenance.md,
-// "The memory budget", says; a write the budget cannot hold is WriteRejected with Memory unless a
-// condition that outranks it holds (RefusalForMemory), and nothing is sent.
+// the request before it is queued. The estimate and batch input return at the reply.
+// PendingRequests keeps the encoded body charged while the sender still owns it.
+// A refusal before admission returns all reservations here or in the batch builder.
 //
-// The waits, and how each ends. The wait for the reply has no timeout and no token, once the sender has
-// taken the call, as a write of a master after its dispatch: it ends with the reply, with the end of the
-// connection, and with the close of the child, which ends the connection; a master that vanishes without
-// ending the connection keeps it waiting, since reconnection is not built yet (exception X6). The wait for
-// the application has the timeout of the call, and the loss of the master, a fault and the close end it.
+// The child's SlowPeerTimeout spans queuing, sending and the master's answer.
+// The separate wait for application uses the synchronization timeout of the
+// session or the child. Loss, a fault and close also end that wait.
 internal sealed class Forwarder
 {
     private readonly PositionClock _clock;
@@ -221,6 +219,7 @@ internal sealed class Forwarder
     // after it (RefusalForMemory).
     private Exception? RefusalAtCall(ChildSender? sender, LatticeSession? session, CancellationToken cancellationToken)
     {
+        var disconnected = sender is null || sender.Ended;
         var otherHistory = session?.MinPosition is { } position && position.History != _clock.History;
         var state = _lifecycle.Read();
 
@@ -239,7 +238,7 @@ internal sealed class Forwarder
             return PositionClock.OtherHistory();
         }
 
-        return sender is null || state.IsLost ? NoMaster() : null;
+        return disconnected || state.IsLost ? NoMaster() : null;
     }
 
     // A refused call never entered the queue. Rank its token and the instance
@@ -247,12 +246,15 @@ internal sealed class Forwarder
     private ValueTask<LatticeWriteResult> QueueAsync(ForwardedCall call, LatticeSession? session, long estimate,
         BatchInputCharge? charge, CancellationToken cancellationToken)
     {
+        estimate -= call.Request.BodyLength;
         _testInputs?.BeforeChildWriteAdmission?.Invoke(call.Sender, call);
         if (!call.Sender.TryQueue(call, cancellationToken))
         {
             throw RefusalAtCall(sender: null, session, cancellationToken)!;
         }
 
+        // Admission transfers the body charge to the connection. It can outlive
+        // this caller when a master refuses the request after its first frame.
         return AwaitReplyAsync(call.Outcome, call.Updates, session, estimate, charge);
     }
 
@@ -282,6 +284,7 @@ internal sealed class Forwarder
 
         try
         {
+            _testInputs?.BeforeChildApplicationWait?.Invoke();
             await WaitForApplicationAsync(result.Position, session?.SynchronizationTimeout ?? _synchronizationTimeout).ConfigureAwait(false);
         }
         finally

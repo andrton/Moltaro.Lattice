@@ -29,8 +29,8 @@ namespace Moltaro.Lattice.Engine.Child.Following;
 // A transaction is applied whole, in the order of the sequences, and nothing of one it was putting together
 // when it stopped is applied. Once Ready, a frame or a transaction the child cannot hold pauses the follower
 // at it on the live connection, and no later frame or acknowledgement passes it; reads continue at the
-// applied position. A child that stops following marks itself without a master, and every write it sent whole
-// and has no reply for ends in IndeterminateOutcome, or in Unavailable, not executed, after the frame Closed.
+// applied position. A child that stops following marks itself without a master, and the deadline and delivery
+// evidence of each forwarded write determine its outcome (Forwarding.PendingRequests).
 internal sealed class Follower
 {
     private readonly MasterLink _link;
@@ -38,6 +38,8 @@ internal sealed class Follower
     private readonly ChildSender _sender;
 
     private readonly PendingRequests _pending;
+
+    private readonly ReplyReceiver _replies;
 
     private readonly Forwarder _forwarder;
 
@@ -59,16 +61,7 @@ internal sealed class Follower
 
     private readonly MemoryBudget _budget;
 
-    // The hooks of the tests of the engine (EngineTestInputs): the observation of each attempt at a frame
-    // and of a pause, the pause between two attempts at memory, and the moment after the child is marked
-    // without a master; null for every other instance.
-    private readonly Action<ulong, int>? _beforeTransactionFrame;
-
-    private readonly Action<ChildPressureSample>? _observePressure;
-
-    private readonly TimeSpan? _retryPause;
-
-    private readonly Action? _afterMasterLost;
+    private readonly EngineTestInputs? _inputs;
 
     // Guards the count of the suspensions and the task their end completes.
     private readonly Lock _suspensions = new();
@@ -85,22 +78,19 @@ internal sealed class Follower
     // it sends, which are made beside the forwarder the sender serves (EngineDatabase), and which this
     // follower attaches, runs and ends.
     public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
-        ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, Action<ulong, int>? beforeTransactionFrame,
-        Action<ChildPressureSample>? observePressure, TimeSpan? retryPause, Action? afterMasterLost)
+        ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, EngineTestInputs? inputs)
     {
         _link = link;
         _forwarder = forwarder;
         _pending = pending;
+        _replies = new ReplyReceiver(clock.History, budget, pending);
         _sender = sender;
         _clock = clock;
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
         _openTimeout = openTimeout;
         _budget = budget;
-        _beforeTransactionFrame = beforeTransactionFrame;
-        _observePressure = observePressure;
-        _retryPause = retryPause;
-        _afterMasterLost = afterMasterLost;
+        _inputs = inputs;
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: what the
@@ -109,7 +99,7 @@ internal sealed class Follower
     {
         _changes.ReportHeld(held);
         _assembler.ReportHeld(held);
-        _pending.ReportHeld(held);
+        _replies.ReportHeld(held);
     }
 
     // Applies the transactions after S up to R, which LoadEnd announced
@@ -159,7 +149,8 @@ internal sealed class Follower
     {
         // The end of either side of the connection ends the other: the sender cancels it when it ends.
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(closing);
-        var sending = _sender.RunAsync(ending, ending.Token);
+        _inputs?.BeforeChildFollowing?.Invoke();
+        var sending = _sender.RunAsync(ending);
 
         try
         {
@@ -172,11 +163,7 @@ internal sealed class Follower
                 following = await ApplyNextAsync(timeout: null, acknowledges: true, ending.Token).ConfigureAwait(false);
             }
 
-            // The master closed in order (docs/design/milestone-1-engine-contract.md, "Following the master",
-            // "The frame Closed"). The child is marked without a master first, so that no write is queued once
-            // the writes it sent are ended as not executed.
-            _forwarder.LoseMaster();
-            _pending.EndNotExecuted();
+            _pending.Closed();
         }
         catch (Exception)
         {
@@ -185,22 +172,21 @@ internal sealed class Follower
         }
         finally
         {
+            _replies.Reset();
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
 
-            // For every end; after the frame Closed it changes nothing more. The child is marked before it
-            // ends its side of the connection, so that a master, whose close waits for that end, finds it
-            // marked.
+            // Mark the loss before ending our side, so a master waiting for
+            // this child to disconnect finds it marked.
             _forwarder.LoseMaster();
-            _afterMasterLost?.Invoke();
+            _inputs?.AfterMasterLost?.Invoke();
+            _pending.End();
             await ending.CancelAsync().ConfigureAwait(false);
             _link.Dispose();
 
-            // Only once the sender has ended does nothing more go out: every call left was sent whole and
-            // has no reply.
             await sending.ConfigureAwait(false);
+            await _pending.DisposeTimerAsync().ConfigureAwait(false);
             _link.ReleaseBacking();
-            _pending.Close();
         }
     }
 
@@ -253,6 +239,8 @@ internal sealed class Follower
 
         while (true)
         {
+            // A buffered frame needs no socket operation to observe cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
             if (acknowledges && !_link.HoldsFrame)
             {
                 Acknowledge();
@@ -267,7 +255,7 @@ internal sealed class Follower
                     throw Protocol.Invalid($"The master sent a Closed frame with the correlation id {frame.CorrelationId}; it has none.");
                 }
 
-                if (_assembler.InProgress || _pending.ReplyInProgress)
+                if (_assembler.InProgress || _replies.ReplyInProgress)
                 {
                     throw Protocol.Invalid("The master sent a Closed frame in the middle of a transaction or a reply; it sends it only after whole ones.");
                 }
@@ -293,7 +281,7 @@ internal sealed class Follower
             var framePause = default(RetryPause);
             while (refused is { } limit)
             {
-                _observePressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
+                _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
                 var ticket = _budget.BeginRetry();
                 try
                 {
@@ -345,7 +333,7 @@ internal sealed class Follower
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {
-            _observePressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
+            _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
             var ticket = _budget.BeginRetry();
             try
             {
@@ -388,10 +376,10 @@ internal sealed class Follower
             sequence = 0;
             effectCount = 0;
             effects = default;
-            return _pending.Receive(frame, _applied);
+            return _replies.Receive(frame, _applied);
         }
 
-        return _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _beforeTransactionFrame,
+        return _assembler.Accept(frame, out complete, out sequence, out effectCount, out effects, _inputs?.BeforeChildTransactionFrame,
             received, _applied + 1);
     }
 
@@ -399,7 +387,7 @@ internal sealed class Follower
     // input when it is given, otherwise the paced pause of the transport (Replication.RetryPause).
     private Task WaitForFreeAsync(long ticket, ref RetryPause pause, CancellationToken cancellationToken)
     {
-        var pace = _retryPause ?? pause.Next();
+        var pace = _inputs?.ChildRetryPause ?? pause.Next();
         return WaitForFreeAsync(_budget.WhenFreedAfter(ticket), pace, cancellationToken);
     }
 
@@ -427,7 +415,18 @@ internal sealed class Follower
             resumed = _resumed?.Task;
         }
 
-        return resumed is null ? Task.CompletedTask : resumed.WaitAsync(cancellationToken);
+        if (resumed is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var waiting = resumed.WaitAsync(cancellationToken);
+        if (!waiting.IsCompleted)
+        {
+            _inputs?.AfterChildApplicationSuspended?.Invoke();
+        }
+
+        return waiting;
     }
 
     // Tells the sender what the child has applied; the sender tells the master unless it has told it

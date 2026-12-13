@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 // nor another call losing the connection may make that commit uncertain.
 public sealed class ForwardingApplicationTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("already applied")]
     [InlineData("apply while waiting")]
     [InlineData("session timeout")]

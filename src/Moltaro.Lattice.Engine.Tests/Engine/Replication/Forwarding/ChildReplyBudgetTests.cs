@@ -21,9 +21,9 @@ public sealed class ChildReplyBudgetTests
     [InlineData(null, "duplicate")]
     [InlineData(1, "duplicate")]
     [InlineData(1, "close child")]
-    [InlineData(0, "deadline", Skip = ForwardingDeadline.Pending)]
-    [InlineData(1, "deadline", Skip = ForwardingDeadline.Pending)]
-    [InlineData(1, "late decision", Skip = ForwardingDeadline.Pending)]
+    [InlineData(0, "deadline")]
+    [InlineData(1, "deadline")]
+    [InlineData(1, "late decision")]
     public async Task A_child_with_a_full_budget_preserves_the_reply_ahead_of_the_transaction_and_Closed(int? acceptedPieces, string end)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);

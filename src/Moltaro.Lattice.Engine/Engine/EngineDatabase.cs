@@ -872,11 +872,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // The writes of the child go to its master through the sender of its connection, made here beside
             // the forwarder Build made for a child, which the follower attaches it to once the child has
             // caught up; their replies come back to the table of the calls sent.
-            var pending = new PendingRequests(parts.Clock.History, _budget);
-            var sender = new ChildSender(master, pending, _lifecycle);
+            var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
+            var sender = new ChildSender(master, pending, _testInputs);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options.OpenTimeout, _testInputs?.BeforeChildTransactionFrame, _testInputs?.ObserveChildPressure,
-                _testInputs?.ChildRetryPause, _testInputs?.AfterMasterLost);
+                _options.OpenTimeout, _testInputs);
 
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 

@@ -5,7 +5,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 // Move only the child's clock. Master delivery and local application have separate budgets.
 internal static class ForwardingDeadline
 {
-    internal const string Pending = "The child does not yet bound a forwarded write.";
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
     internal static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 

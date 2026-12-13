@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -238,7 +237,7 @@ public sealed class ChildWritePrecedenceTests
     public Task A_queued_write_ends_with_its_token_when_the_child_loses_its_master_whether_its_token_or_the_loss_reaches_it_first(bool withdrawnFirst) =>
         ExpectQueuedWriteAsync(EndEnum.Lost, withdrawnFirst, expectsItsToken: true);
 
-    [Theory(Skip = ForwardingDeadline.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public Task Expiry_of_a_queued_write_observes_close_or_fault_before_the_cancelled_token(bool closing) =>

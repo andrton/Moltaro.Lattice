@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 // A matching reply is required even if replication has already applied the write.
 public sealed class ForwardingEvidenceTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -49,7 +49,7 @@ public sealed class ForwardingEvidenceTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Closed_proves_non_execution_only_for_the_calls_still_in_time(bool sameDeadline)
@@ -105,7 +105,7 @@ public sealed class ForwardingEvidenceTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Reversed_refusals_end_the_matching_requests_and_retire_the_only_deadline()
     {
         var time = new ControlledTime();
@@ -143,7 +143,7 @@ public sealed class ForwardingEvidenceTests
         Assert.False(child.FollowingTask!.IsCompleted);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_later_refusal_stands_while_the_first_reply_is_missing_even_at_the_first_deadline(bool firstExpired)

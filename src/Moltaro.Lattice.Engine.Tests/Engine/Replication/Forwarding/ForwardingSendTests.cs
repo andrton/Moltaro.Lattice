@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 // successful short count observed before the outcome can exclude delivery.
 public sealed class ForwardingSendTests(ITestOutputHelper output)
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("lost completion")]
     [InlineData("short count after expiry")]
     [InlineData("reply before failure")]
@@ -98,7 +98,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task An_expired_link_admits_neither_the_last_byte_after_a_short_send_nor_a_younger_request(bool olderOutstanding)
@@ -168,7 +168,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("blocked remainder")]
     [InlineData("late final completion")]
     public async Task An_early_memory_refusal_stands_but_the_live_request_keeps_its_charge_and_deadline(string pause)
