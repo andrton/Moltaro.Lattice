@@ -42,6 +42,13 @@ withdrawal of queued writes each still serve a distinct purpose.
   validated reply with expiry before the sender resumes. A send failure
   at this point cannot prove that the master did nothing.
 
+The follow-up review through `9dfb08c4` found no separate refactoring
+work. **Refused.** Keep charge release in the child reply reader and
+master request receiver. A child borrows a complete one-frame reply or
+releases pieces after decoding. The master can instead transfer a request
+to the write path. Sharing the release branch alone leaves both ownership
+decisions with their callers.
+
 ## After S25H
 
 Architect's review at `2d168f6e`, 12 December 2026. No separate refactoring
