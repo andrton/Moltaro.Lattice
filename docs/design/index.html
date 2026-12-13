@@ -105,7 +105,8 @@ cannot reach the master cannot write, and goes on reading its own memory.</p>
 <p><strong>Local reads.</strong> How reads are protected while writes run: <a href="epoch-protection.md">epochs</a>. A ready child reads its own arena. PostgreSQL belongs to the Durable
 master; children never connect to it. An embedded MemoryOnly master also works without
 PostgreSQL or a child connection. Persistence mode is fixed when opening the instance:
-Durable is the default for a master, and a child is always MemoryOnly.</p>
+Durable is the default for a master, but the engine currently refuses it with
+<code>NotSupportedException</code>. Both roles require explicit MemoryOnly today.</p>
 <p><a id="document-and-schema-model"></a></p>
 <h2 id="objects-and-schema">Objects and schema</h2>
 <p>Each entity type has a declared schema and one immutable primary key. A root owns its
@@ -229,7 +230,7 @@ entity. Several reads, an enumeration or a graph walk do not create a shared sna
 </tr>
 <tr>
 <td>Declared secondary index</td>
-<td>A B+tree of the engine's own whose published nodes never change: a write copies the node it changes and publishes the copy by one store, a reader takes no lock (<a href="../decisions/index-structures.md">index structures</a>, <a href="ordered-index.md">how it works</a>); single or composite keys; built and kept on every node; searched by the full key or walked by leading fields and a range, in its order or its exact reverse and in pages, a step at a time and holding nothing between steps</td>
+<td>A B+tree of the engine's own whose published nodes never change: a write copies the node it changes and publishes the copy by one store, a reader takes no lock (<a href="../decisions/index-structures.md">index structures</a>, <a href="ordered-index.md">how it works</a>); single or composite keys; built and kept on every node; walked in index order or its exact reverse, one step at a time with no read protection held between steps</td>
 </tr>
 <tr>
 <td>Application-defined traversal</td>
@@ -237,9 +238,10 @@ entity. Several reads, an enumeration or a graph walk do not create a shared sna
 </tr>
 </tbody>
 </table>
-<p>The caller names the index. Equality on the full key, leading-key and range access in
-either direction, and Limit/Offset are built, on a master and on a child; a walk returns
-each entity at most once and remembers what it returned within the read limits. A
+<p>The caller names the index. <code>IndexKey.Equal</code> matches up to four leading fields,
+with an optional range on the next field. Master and child support Limit and
+Offset in either direction. A walk returns each entity at most once and remembers
+what it returned within the read limits. A
 named-index lookup never silently becomes a full scan. A value of a key or a bound is
 bound once to the type of its field by the allowlist of
 <a href="../decisions/queries.md">Q07.3.6</a>: the same number given in another type is accepted,
@@ -319,16 +321,21 @@ the batch as they were before and others as after
 (<a href="write-path.md#a-write-batch">write path</a>). Internal grouping of
 independent writes for PostgreSQL efficiency does not make those calls a shared transaction.</p>
 <h3 id="the-saved-base-advances-in-the-background">The saved base advances in the background</h3>
-<p>Foreground writes append compact logical changes. A worker <strong>inside the master process</strong>
+<p>In the planned Durable engine, foreground writes append compact logical changes. A worker <strong>inside the master process</strong>
 coalesces a bounded committed prefix into the saved base and commits its base cursor
 with those updates. Foreground success does not wait for this maintenance step.</p>
 <p>Recovery loads the independent binary base, replays the remaining journal and builds
 indexes. Native compaction does not relocate persisted units. Journal size/age triggers,
 and bounded workspaces keep retention down; a hard limit of the journal is an option that
 is not set by default.</p>
-<p>Operation IDs and retained outcomes support safe same-operation retry within the
-configurable <strong>15-minute default window</strong>. An unknown commit is not treated as rollback.
-If committed publication fails, the instance stops serving data until reopen/recovery.</p>
+<p>If committed publication fails, the instance stops serving data until reopen/recovery.</p>
+<p><strong>Write retries.</strong> Today, a lost reply can leave the outcome unknown. Reconcile
+the write before repeating it. A <code>SynchronizationTimeout</code> with <code>CommittedPosition</code>
+means the master committed the write but the child could not confirm local
+application. Do not repeat the write. Wait for that position before any read
+that depends on it. <a href="../work/epic-1/sprints/s26.md">S26</a> plans
+operation IDs and retained outcomes for safe retry of the same operation within
+a configurable window of <strong>15 minutes by default</strong>.</p>
 <h2 id="replica-lifecycle">Replica lifecycle</h2>
 <p>Initial loading and live updates come from master memory over the internal connection.
 Children that start together load in parallel; the configurable limit of loads at once

@@ -52,8 +52,8 @@ internal static class MasterAndChildSample
         var grace = await child.Set<User>().GetAsync(2, session);
         Console.WriteLine($"Child reads the master's write through the session: {grace.Entity}");
 
-        // The session travels as text, for example in a header, so that the next request
-        // can continue from it on any node.
+        // Keep the position in trusted storage between requests. If it travels in an HTTP
+        // header, protect it against tampering and reject malformed or unverified values.
         Console.WriteLine($"Session position as text: {session.MinPosition}");
         var nextRequest = new LatticeSession(LatticePosition.Parse(session.MinPosition!.Value.ToString()));
         var listed = new List<User>();

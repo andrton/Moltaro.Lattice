@@ -71,7 +71,8 @@ namespace Moltaro.Lattice.Engine;
 // thread, and nothing is taken inside it. What a read can reach lives at least as long as the read: a write
 // unlinks it and retires it, and the publishing thread frees it only once the reads that entered before have
 // left (RetiredMemory); the close frees the arena only after the reads and the operations counted by
-// CloseBarrier have ended. No code of the application runs, and nothing waits, while a read is inside.
+// CloseBarrier have ended. A protected view runs the application's callback inside that protection.
+// The callback must return promptly without waiting, performing I/O or calling any database.
 //
 internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExecutor
 {

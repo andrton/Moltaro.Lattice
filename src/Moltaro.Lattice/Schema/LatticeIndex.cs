@@ -8,8 +8,9 @@ namespace Moltaro.Lattice.Schema;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An index is ordered by its first field, then by its second, and so on. It supports
-/// equality on all of its fields, or on the leading ones followed by a range on the next.
+/// An index is ordered by its first field, then by its second, and so on.
+/// <c>IndexKey.Equal</c> matches up to four leading fields, even on a wider index.
+/// A search can also specify a range on the next field.
 /// An index on (Section, Name) therefore finds by Section, or by Section and Name, but
 /// not by Name alone.
 /// </para>

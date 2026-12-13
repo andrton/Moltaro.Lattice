@@ -71,42 +71,25 @@ For a larger example, start with the [schema](#schema) below. See also
 
 ## Status
 
-Early stage. The public contract is being shaped, and the native storage engine stands
-behind it: `LatticeDatabase` opens the engine, so the samples and tests in this
-repository run on it.
+The samples and tests run on the native engine. The public contract may still change.
 
-The engine is being built in steps. Today it works in MemoryOnly mode: it stores and
-reads entities of scalar and Enum fields by primary key, under every key type and both
-text comparisons, in UTF-8 and UTF-16. Each instance enforces one memory budget for
-its storage, write preparation and active connections. Every
-declared secondary index is kept with the data, and an application finds entities
-through an index by its full key, by its leading fields and a range on the next, in the
-order of the index or its reverse and in pages, each entity at most once. A child loads
-the whole database from its master over TCP while the master keeps writing, builds its
-own indexes, then follows its changes, and forwards its own writes to the master. A
-unique index gives a value to one entity only, whichever node submits the write. An entity
-may hold owned values, Lists, Maps, Sets and references at every permitted depth. Both
-record and class access read them as owned copies. A write can include them in a batch, and
-a child loads them, follows their changes and forwards writes that contain them. An index
-can address a field inside an owned value. The fixed part of an entity fits in one block,
-including the fields of its owned values. A record for a collection entry fits in one chunk.
-A database whose schema breaks either layout rule fails to open with `InvalidSchema`,
-which names the entity type. Partial updates assign named fields and edit Lists, Maps and
-Sets. The master executes them alone or in a write batch, also when a child submits them.
-Children apply the changed fields and collection entries at the committed position.
-Both by-name and generated typed views read one entity directly from its local arena
-inside a short synchronous callback. Master and child run bounded storage maintenance
-in the background. The worker can evacuate large blocks from a nearly empty segment
-into existing space in another active segment. Earlier readers retain their original
-storage until they leave. The arena reuses and returns empty segments, and collections
-can release persistently unused lookup capacity. PostgreSQL persistence is planned,
-and the contract may still change.
+**Select `MemoryOnly` explicitly.** The engine refuses the master's default
+`Durable` mode with `NotSupportedException`. Closing the master loses its data.
+PostgreSQL persistence is planned.
+
+| Area | Works today | Limits and plans |
+| --- | --- | --- |
+| Data | Classes and records support all key types, scalar and enum fields, owned values, Lists, Maps, Sets and references. Both text comparisons work in UTF-8 and UTF-16. | An entity's fixed part, including owned fields, must fit in one block and a collection entry record in one chunk. Otherwise opening fails with `InvalidSchema` naming the entity type. |
+| Reads | Primary key reads return owned copies. By-name and generated typed views read one state in place. | View callbacks must be short and synchronous. Several reads do not share a snapshot. |
+| Indexes | Every node maintains declared indexes, including paths into owned values. Searches support paging in either direction and return each entity at most once. | `IndexKey.Equal` matches up to four leading fields. A range can follow on the next field. |
+| Writes | Write whole entities, assign fields or edit collections, individually or in atomic batches. The master enforces unique indexes. | Operation IDs and safe retries are planned. [Check the outcome](#write-outcomes) before repeating a write. |
+| Children | A child loads the whole database over TCP while the master keeps writing, builds local indexes, applies changes at their committed positions and forwards writes. | Children can lag. Use a session for dependent reads. Automatic reconnection is planned. |
+| Memory | Each instance budgets storage, write preparation, publication and active connections. Bounded background work compacts storage, releases empty segments and shrinks collection lookups. | Earlier readers keep their storage until they finish. The master budgets delivery history separately. |
 
 The [engine design reference](docs/design/README.md),
 [accepted decisions](docs/decisions/README.md) and
 [prototype evidence](docs/design/prototype-evidence.md) are now maintained here.
 For milestone planning, start with the [planning handoff](docs/design/planning-handoff.md).
-Design acceptance and prototype results do not mean the production engine exists.
 
 ## What it is, and what it is not
 
@@ -257,6 +240,11 @@ foreach (var record in settings.Enumerate())
 
 Both ways work on the same data and follow the same rules.
 
+> **Keep view callbacks short and synchronous.** Do not wait, perform I/O or call
+> any database from the callback. Calling `Dispose()` on the same database would
+> deadlock because it waits for this reader to finish. For asynchronous work or
+> I/O, use an owned copy from `Get` or `GetAsync` instead.
+
 **Reading in place by name.** A short synchronous viewer can work directly with the
 fields of one written state. Resolve a field once when the same field is read frequently.
 
@@ -279,9 +267,8 @@ if (theme.Found)
 `ViewAsync` waits for the session before taking a view and advances it to the position
 of the answer. The callback can read scalars, nested fields, collections and the stored
 bytes of text or binary values. `GetPart` borrows a read-only span and `GetString`
-returns an owned string. The callback must finish promptly and avoid waiting, I/O and
-database calls. A concurrent write can publish while the viewer reads its original
-state. A viewer delays reclamation of memory retired while it is active, which can
+returns an owned string. A concurrent write can publish while the viewer reads its
+original state. A viewer delays reclamation of memory retired while it is active, which can
 delay a write or a child's application under memory pressure, new reads once all
 protection slots are occupied, and closing. See the [view sample](src/Moltaro.Lattice.Samples/Basics/ViewSample.cs).
 
@@ -313,16 +300,20 @@ with `Ignore = true`. Nullable owned, List, Map and Set fields use
 **Finding by index.** Each index belongs to one entity type. In the schema above,
 `Setting.BySectionAndName` orders settings by `Section` (field 2), then `Name` (field 3).
 
-The application names the index it searches; there is no query language, and nothing
-falls back to reading every entity. An index answers equality on all of its fields, or on
-the leading ones followed by a range on the next, in its order, where an entity without a
-value in a field comes after those with one, or in the exact reverse of it. A search is not
-a snapshot; it returns each entity at most once, also one deleted and created again while
-it runs, and every entity that keeps its indexed values for the whole search. A value is
-given in the type of its field, or as the same number in another type, such as an `int`
-for a `Decimal` field; a value that would have to be rounded is refused, and so is a
-floating-point or `Decimal` value for an integer field, 42.0 included, and a `Decimal`
-for a floating-point field or the reverse:
+Name the index to search. Lattice never falls back to scanning every entity.
+`IndexKey.Equal` matches one to four leading fields in index order. For a wider
+index, this matches a prefix. Add `Range` on the next field, or use
+`IndexKey.All.Range` for a range on the first field.
+
+The search follows index order, with missing values last, or its exact reverse.
+It returns each matching entity at most once, even across deletion and re-creation.
+An unpaged search includes every entity that matches and keeps its indexed values
+throughout the search. The result is not a snapshot.
+
+Use the field's type or an exact numeric equivalent, such as an `int` for a
+`Decimal` field. Lattice rejects conversions that require rounding. An integer
+field rejects floating-point and `Decimal` values, even 42.0. Floating-point
+and `Decimal` values cannot stand in for one another.
 
 ```csharp
 var bySectionAndName = settings.Index("BySectionAndName");
@@ -521,6 +512,9 @@ day. Invalid values give `InvalidConfiguration`.
 
 ### Write outcomes
 
+Never retry a write blindly. The engine has no operation ID to recognize a
+resubmission, so a second call can apply the change twice.
+
 | Outcome | What the application can do |
 | --- | --- |
 | Success | Use the returned position. `Changed` can be false even on success. |
@@ -545,6 +539,11 @@ that safe to build on:
   operation that takes a session first waits until the node that serves it has caught up,
   and fails with `SynchronizationTimeout` rather than answer from older data.
 
+Between HTTP requests, keep the position in trusted server-side storage or
+protect it against tampering before sending it to the client. Verify that
+protection on return. Reject malformed positions (`LatticePosition.TryParse`
+returns `false`) instead of starting a fresh session and losing the dependency.
+
 ```csharp
 var session = new LatticeSession();
 
@@ -556,7 +555,7 @@ await master.Set<User>().InsertAsync(forwardedUser, session);
 // ... and read on another: the read waits until that node has the write.
 var readResult = await child.Set<User>().GetAsync(forwardedUser.Id, session);
 
-// Between requests the session travels as text, for example in a header.
+// Use trusted position text to continue the session on the next request.
 string text = session.MinPosition!.Value.ToString();
 var nextRequest = new LatticeSession(LatticePosition.Parse(text));
 ```
@@ -657,9 +656,10 @@ path, from simple to complex.
   entity lets a later write detect intervening changes.
 - One master executes all writes. Children load the whole database from the master,
   apply its changes and serve reads locally; a child can lag behind its master.
-- Three identities are kept apart: a revision identifies one state of one entity, a
-  position says how far the whole database has been applied, and neither identifies a write.
-- A master is Durable by default or explicitly MemoryOnly. Children are always MemoryOnly.
+- A revision identifies one state of one entity. A position says how far a database
+  history has been applied. Operation IDs to identify submitted writes are planned.
+- Masters and children currently require explicit `MemoryOnly`. The engine refuses
+  the default `Durable` mode for a master.
 
 ## Public API
 

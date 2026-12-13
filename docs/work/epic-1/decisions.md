@@ -23,6 +23,17 @@ The tradeoff is up to one more limit of ordinary data compared with the
 old rule. This changes replication only, including its integration in S33.
 The limits on write groups and base application still take a large item alone.
 
+## S25T forwarded write deadline
+
+On 13 December 2026 the owner approved the [S25T public contract](sprints/s25t.md#goal-and-public-contract).
+Use the child's existing `SlowPeerTimeout`, 30 seconds by default, once
+from queuing through a validated answer. Expiry removes an unsent queued
+call or ends the link for a stalled call the sender took. Do not retry.
+An outcome already known stands. Without proof of non-execution, a
+possibly delivered write with no conclusive reply is indeterminate.
+A known commit keeps the separate wait for local application. This
+decision does not change idle connections or the master's retention limit.
+
 ## S25N close and residual risks
 
 On 12 December 2026 the owner accepted the [measured write cost](sprints/s25n.md#arm64-results)

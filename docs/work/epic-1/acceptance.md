@@ -49,6 +49,10 @@ with seed 42.
 | G6 | Burst | 10,000 changes/s offered for 30 s, then the ordinary profile restored within 60 s at 200 changes/s; every submitted operation resolved as completed, refused or uncertain; no accepted write lost | S41 | — |
 | G7 | Deployment profile | Every gate above holds with 5 children and with 10 | S40, S41 | S35 for correctness |
 
+Older measurement manifests refer to “Acceptance, rules for every measurement”
+in `docs/work/epic-1-core.md`. Those rules now live here in
+`docs/work/epic-1/acceptance.md`.
+
 Rules for every measurement:
 
 - Gates are judged on the reference machine, the owner's workstation. The master, every
