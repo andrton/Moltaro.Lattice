@@ -107,7 +107,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     public int ActiveCaptures => _captures;
 
     // The bytes of the transactions appended and not released (EngineCounters.PendingDeliveryBytes).
-    public long PendingBytes => _history?.PendingBytes ?? 0;
+    public long PendingBytes => Volatile.Read(ref _history)?.PendingBytes ?? 0;
 
     // The physical capacity of the tail: the arrays of the blocks it holds, the spare included. It is
     // reported beside the budget and not charged to it (docs/design/storage-and-maintenance.md,

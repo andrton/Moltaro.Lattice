@@ -175,9 +175,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
 
-    public LatticeDatabaseStatus GetLocalStatus() =>
-        throw new NotSupportedException("Local status is not implemented yet.");
-
     public LatticeSchema Schema
     {
         get
@@ -295,8 +292,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 return ValueTask.FromException(new InvalidOperationException("The database has already been opened."));
             }
 
-            _lifecycle.Enter(child ? LatticeDatabaseStateEnum.Connecting : LatticeDatabaseStateEnum.Loading);
             _budget.Open(MemoryLimitInForce());
+            _lifecycle.Enter(child ? LatticeDatabaseStateEnum.Connecting : LatticeDatabaseStateEnum.Loading);
 
             if (child)
             {
@@ -763,6 +760,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                     _listener = listener;
                 }
             }
+
+            _testInputs?.BeforeMasterReady?.Invoke();
         }
 
         lock (_stateLock)

@@ -28,6 +28,12 @@ internal sealed class InstanceLifecycle
 
     internal const int ClosedMark = 32;
 
+    internal const int MaintenanceStoppedMark = 64;
+
+    internal const int UncertainMaintenanceMark = 128;
+
+    internal const int UncertainRetirementMark = 256;
+
     // The object a read refused after the close is disposed of, for its message.
     private readonly object _owner;
 
@@ -43,7 +49,7 @@ internal sealed class InstanceLifecycle
 
     // The refusal of an operation of a database that faulted: Unavailable, for good.
     public static LatticeException FaultedRefusal() =>
-        new(LatticeErrorEnum.Unavailable, "The database is Faulted: a publication failed, and it serves nothing until a new instance is opened.");
+        new(LatticeErrorEnum.Unavailable, "The database is Faulted: it cannot guarantee coherent state and serves no data until a new instance is opened.");
 
     // The word as one moment: the phase and the marks read together.
     public LifecycleState Read() => new(Volatile.Read(ref _word.Value), _owner);
@@ -72,6 +78,20 @@ internal sealed class InstanceLifecycle
 
     // Sets Faulted. True when this call set it, false when it was already set.
     public bool TryFault() => TrySet(FaultedMark);
+
+    public void StopMaintenance() => TrySet(MaintenanceStoppedMark);
+
+    // One publication for the fault and the decision to abandon the reclamation cursor.
+    public void FaultStorage(bool maintenance)
+    {
+        var marks = FaultedMark | UncertainRetirementMark;
+        if (maintenance)
+        {
+            marks |= UncertainMaintenanceMark;
+        }
+
+        Interlocked.Or(ref _word.Value, marks);
+    }
 
     // For a child: sets Lost, when the connection to its master has ended for good.
     public void Lose() => TrySet(LostMark);

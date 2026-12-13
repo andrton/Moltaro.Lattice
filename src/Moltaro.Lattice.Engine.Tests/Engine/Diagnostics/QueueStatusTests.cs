@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 
 public sealed class QueueStatusTests
 {
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task The_master_counts_admitted_writes_once_until_decided_and_excludes_a_session_still_waiting()
     {
         var persistence = new HeldPersistence();
@@ -55,7 +55,7 @@ public sealed class QueueStatusTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Withdrawal_in_the_middle_and_expiry_before_take_leave_a_live_link_and_a_younger_batch()
     {
         using var held = new HeldEngineCallback();
@@ -97,7 +97,7 @@ public sealed class QueueStatusTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_send_awaiting_completion_stays_out_of_the_queue_through_close_or_a_link_deadline(bool close)

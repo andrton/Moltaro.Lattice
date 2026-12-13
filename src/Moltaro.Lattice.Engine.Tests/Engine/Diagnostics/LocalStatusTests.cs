@@ -24,7 +24,7 @@ public sealed class LocalStatusTests
         });
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task The_master_distinguishes_unavailable_measurements_from_zero_and_each_observation_stands_alone()
     {
         await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback),
@@ -58,7 +58,7 @@ public sealed class LocalStatusTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, ready.State);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task The_master_can_be_inspected_during_open_before_it_becomes_ready()
     {
         using var beforeReady = new HeldEngineCallback();
@@ -79,7 +79,7 @@ public sealed class LocalStatusTests
         await opening.WaitAsync(Bound);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task The_child_can_be_inspected_through_handshake_load_and_real_catch_up_while_a_writer_holds_the_lock()
     {
         using var handshake = new HeldMasterSend(FrameKindEnum.HelloReply);
@@ -150,7 +150,7 @@ public sealed class LocalStatusTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Continuous_observation_sees_compatible_states_during_publication_and_close()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -202,7 +202,7 @@ public sealed class LocalStatusTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void A_retained_observation_does_not_hold_the_database_or_its_inputs_alive()
     {
         var (status, database, input) = Observe();

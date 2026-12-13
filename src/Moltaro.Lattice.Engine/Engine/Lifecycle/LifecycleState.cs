@@ -26,6 +26,23 @@ internal readonly struct LifecycleState
 
     public bool IsFaulted => (_word & InstanceLifecycle.FaultedMark) != 0;
 
+    public bool RetirementUncertain => (_word & InstanceLifecycle.UncertainRetirementMark) != 0;
+
+    public LatticeMaintenanceFailureEnum MaintenanceFailure
+    {
+        get
+        {
+            if ((_word & InstanceLifecycle.UncertainMaintenanceMark) != 0)
+            {
+                return LatticeMaintenanceFailureEnum.IntegrityUncertain;
+            }
+
+            return (_word & InstanceLifecycle.MaintenanceStoppedMark) != 0
+                ? LatticeMaintenanceFailureEnum.StoppedBeforeMutation
+                : LatticeMaintenanceFailureEnum.None;
+        }
+    }
+
     // For a child: its connection to its master has ended for good.
     public bool IsLost => (_word & InstanceLifecycle.LostMark) != 0;
 

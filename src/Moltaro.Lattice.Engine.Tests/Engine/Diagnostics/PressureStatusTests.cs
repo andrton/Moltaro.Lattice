@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 
 public sealed class PressureStatusTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, false)]
@@ -85,7 +85,7 @@ public sealed class PressureStatusTests
         }
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_root_slot_pause_ends_on_progress_or_is_displaced_by_a_confirmed_loss(bool lose)

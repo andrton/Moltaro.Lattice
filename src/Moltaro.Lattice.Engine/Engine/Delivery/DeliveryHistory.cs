@@ -15,7 +15,11 @@ internal sealed class DeliveryHistory
     private int _start;
     private int _end;
 
-    public long PendingBytes { get; private set; }
+    // Only the publishing thread or a connection under Writes changes the count.
+    // Local inspection can read it without walking the history or taking that lock.
+    private long _pendingBytes;
+
+    public long PendingBytes => Volatile.Read(ref _pendingBytes);
 
     public ulong FirstSequence { get; private set; }
 
@@ -67,7 +71,7 @@ internal sealed class DeliveryHistory
         }
 
         _last!.Entries[_end++] = (length, timestamp);
-        PendingBytes += length;
+        Volatile.Write(ref _pendingBytes, _pendingBytes + length);
         _maxima.Append(length, sequence);
     }
 
@@ -75,7 +79,7 @@ internal sealed class DeliveryHistory
     {
         var length = _first!.Entries[_start++].Length;
         _maxima.Remove(FirstSequence++);
-        PendingBytes -= length;
+        Volatile.Write(ref _pendingBytes, _pendingBytes - length);
         if (_start == DeliveryPage.Size && _first.Next is not null)
         {
             _first = _first.Next;

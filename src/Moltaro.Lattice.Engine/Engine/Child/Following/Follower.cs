@@ -55,6 +55,14 @@ internal sealed class Follower
     // transactions.
     internal MasterLink Link => _link;
 
+    private volatile LatticeStatusReasonEnum _pause;
+
+    public int QueuedWrites => _pending.QueuedCount;
+
+    public LatticeStatusReasonEnum Pause => _pause;
+
+    public LatticeStatusReasonEnum Loss => _pending.EndReason;
+
     internal ReceivedChanges Changes => _changes;
 
     internal TransactionAssembler Assembler => _assembler;
@@ -165,13 +173,13 @@ internal sealed class Follower
 
             _pending.Closed();
         }
-        catch (Exception)
+        catch (Exception failure)
         {
-            // The child stops following, whatever ended it (docs/design/milestone-1-engine-contract.md,
-            // "Following the master", "Stopping"): it keeps what it applied.
+            _pending.RecordLoss(failure);
         }
         finally
         {
+            _pause = LatticeStatusReasonEnum.None;
             _replies.Reset();
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
@@ -281,6 +289,7 @@ internal sealed class Follower
             var framePause = default(RetryPause);
             while (refused is { } limit)
             {
+                _pause = LatticeStatusReasonEnum.Memory;
                 _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
                 var ticket = _budget.BeginRetry();
                 try
@@ -304,6 +313,11 @@ internal sealed class Follower
                 {
                     _budget.EndWait();
                 }
+            }
+
+            if (_pause != LatticeStatusReasonEnum.None)
+            {
+                _pause = LatticeStatusReasonEnum.None;
             }
 
             if (frame.Kind == FrameKindEnum.WriteReply)
@@ -333,6 +347,7 @@ internal sealed class Follower
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {
+            _pause = limit == LatticeLimitEnum.RootSlots ? LatticeStatusReasonEnum.RootSlots : LatticeStatusReasonEnum.Memory;
             _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
             var ticket = _budget.BeginRetry();
             try
@@ -358,6 +373,7 @@ internal sealed class Follower
             }
         }
 
+        _pause = LatticeStatusReasonEnum.None;
         _assembler.Reset();
         _applied = sequence;
         _clock.Wake();

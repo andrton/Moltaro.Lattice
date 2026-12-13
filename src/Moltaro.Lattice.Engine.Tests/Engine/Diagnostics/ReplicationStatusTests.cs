@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 
 public sealed class ReplicationStatusTests
 {
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Polling_adds_no_frames_and_one_batch_counts_once_until_both_children_acknowledge()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -45,7 +45,7 @@ public sealed class ReplicationStatusTests
         Assert.Equal(0L, master.GetLocalStatus().PendingDeliveryBytes);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("close")]
     [InlineData("loss")]
     [InlineData("timeout")]
