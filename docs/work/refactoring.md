@@ -16,6 +16,26 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25D
+
+Independent review of `1929ab8e`, 13 December 2026. No separate
+refactoring sprint. The lifecycle and status samples, pending
+persistence ownership, retirement queues and sender charge each
+keep their existing boundaries.
+
+- **Joined to [S25K](epic-1/sprints/s25k.md).** When reporting a
+  forwarded unique refusal, keep the index ID already known at
+  `WriteCoordinator.Violation` on the master request. Drop the
+  second array of member types in `RequestReceiver.SubmitBatch`
+  and the reverse lookup in `ForwardedOrigin`. Preserve the failing
+  member and index, the child's independent validation, reply order
+  and input release. Check forwarded batch allocation and following.
+- **Joined to [S25K](epic-1/sprints/s25k.md).** Share the UTF-8 output
+  loop of `PrimaryKeys`, `ForwardEncoding` and `UpdateOperands` beside
+  `Protocol.StrictUtf8`. Leave lengths and validation with each owner.
+  Preserve wire bytes across span boundaries, bounded working memory
+  and the scalar and following figures.
+
 ## After S25B
 
 Independent review of `e83cadfc`, 13 December 2026. No separate
