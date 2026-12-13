@@ -51,7 +51,7 @@ public sealed class KeptBatchTests
 
         var operations = ((WriteBatch)batch).OperationArray;
         Assert.True(MemoryMarshal.TryGetArray(operations[0].Root.First, out var root));
-        Assert.NotEmpty(root);
+        Assert.True(root.Count > 0);
         var input = operations[2].Update!;
         var copy = Assert.IsType<byte[]>(Assert.Single(input.Commands).First);
         Assert.NotSame(data, copy);
