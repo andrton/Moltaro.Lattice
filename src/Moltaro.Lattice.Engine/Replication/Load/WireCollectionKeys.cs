@@ -8,16 +8,19 @@ using Moltaro.Lattice.Storage.Values;
 namespace Moltaro.Lattice.Replication.Load;
 
 // Keys in checked slices, for the uniqueness check without native placement. A packed group
-// has no descriptors, and the key is read from the fixed places of its record. Other entries
-// already name the bytes of just the key. Comparisons use the stored-value rules.
+// has no descriptors, and the key is read from the fixed places of its record. In other
+// entries a scalar names its own bytes. Composite parts are read from the checked record
+// and its out-of-line stream. Comparisons use the stored-value rules.
 internal readonly ref struct WireCollectionKeys(
     StructureLayout element,
     LatticeStringEncodingEnum encoding,
     ulong seed,
     ReadOnlySpan<WireKey> positions,
-    bool packed) : ICollectionKeySource
+    bool packed,
+    ReadOnlySpan<WireKey> tails = default) : ICollectionKeySource
 {
     private readonly ReadOnlySpan<WireKey> _positions = positions;
+    private readonly ReadOnlySpan<WireKey> _tails = tails;
 
     private ref readonly StoredField Key => ref element.Place(0);
 
@@ -35,10 +38,25 @@ internal readonly ref struct WireCollectionKeys(
 
         if (Key.Type == StoredTypeEnum.String)
         {
-            var text = key.Bytes;
-            return text.IsSingleSegment
-                ? ValueComparer.TextHash(Declaration, new StoredTextReader(text.FirstSpan, encoding), seed)
-                : ValueComparer.TextHash(Declaration, Decode(text).AsSpan(), seed);
+            return TextHash(Declaration, key.Bytes);
+        }
+
+        if (Key.Type == StoredTypeEnum.CompositeReference)
+        {
+            var values = Tail(ordinal);
+            Span<byte> scratch = stackalloc byte[16];
+            var hash = 0U;
+            foreach (ref readonly var field in element.ReferenceParts(0))
+            {
+                var part = scratch[..field.Width];
+                key.Bytes.Slice(field.Offset, field.Width).CopyTo(part);
+                var next = field.Type == StoredTypeEnum.String
+                    ? TextHash(field.Field.Declaration, Text(ordinal, part, ref values))
+                    : ValueComparer.FixedHash(field.Type, part, seed);
+                hash = ValueComparer.AppendHash(hash, next, seed);
+            }
+
+            return hash;
         }
 
         Span<byte> bytes = stackalloc byte[Key.Width];
@@ -57,7 +75,31 @@ internal readonly ref struct WireCollectionKeys(
 
         if (Key.Type == StoredTypeEnum.String)
         {
-            return TextEqual(first.Bytes, second.Bytes);
+            return TextEqual(Declaration, first.Bytes, second.Bytes);
+        }
+
+        if (Key.Type == StoredTypeEnum.CompositeReference)
+        {
+            var leftValues = Tail(left);
+            var rightValues = Tail(right);
+            Span<byte> leftScratch = stackalloc byte[16];
+            Span<byte> rightScratch = stackalloc byte[16];
+            foreach (ref readonly var field in element.ReferenceParts(0))
+            {
+                var a = leftScratch[..field.Width];
+                var b = rightScratch[..field.Width];
+                first.Bytes.Slice(field.Offset, field.Width).CopyTo(a);
+                second.Bytes.Slice(field.Offset, field.Width).CopyTo(b);
+                var equal = field.Type == StoredTypeEnum.String
+                    ? TextEqual(field.Field.Declaration, Text(left, a, ref leftValues), Text(right, b, ref rightValues))
+                    : a.SequenceEqual(b);
+                if (!equal)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         Span<byte> leftBytes = stackalloc byte[Key.Width];
@@ -67,20 +109,30 @@ internal readonly ref struct WireCollectionKeys(
         return ValueComparer.CompareStored(Key.Type, leftBytes, rightBytes) == 0;
     }
 
-    private bool TextEqual(in ReadOnlySequence<byte> left, in ReadOnlySequence<byte> right)
+    private ReadOnlySequence<byte> Tail(int ordinal) => _tails.IsEmpty ? default : _tails[ordinal].Bytes;
+
+    private ReadOnlySequence<byte> Text(int ordinal, scoped ReadOnlySpan<byte> part, ref ReadOnlySequence<byte> values) =>
+        SkippedCollections.TakeBytes(ValueBlocks.Read(part), _positions[ordinal].Bytes, ref values);
+
+    private uint TextHash(LatticeValueDeclaration declaration, in ReadOnlySequence<byte> text) =>
+        text.IsSingleSegment
+            ? ValueComparer.TextHash(declaration, new StoredTextReader(text.FirstSpan, encoding), seed)
+            : ValueComparer.TextHash(declaration, Decode(text).AsSpan(), seed);
+
+    private bool TextEqual(LatticeValueDeclaration declaration, in ReadOnlySequence<byte> left, in ReadOnlySequence<byte> right)
     {
         if (left.IsSingleSegment)
         {
             var text = new StoredTextReader(left.FirstSpan, encoding);
             return right.IsSingleSegment
-                ? ValueComparer.CompareText(text, new StoredTextReader(right.FirstSpan, encoding), Declaration.TextComparison!) == 0
-                : ValueComparer.TextEquals(text, Declaration, Decode(right).AsSpan());
+                ? ValueComparer.CompareText(text, new StoredTextReader(right.FirstSpan, encoding), declaration.TextComparison!) == 0
+                : ValueComparer.TextEquals(text, declaration, Decode(right).AsSpan());
         }
 
         var leftText = Decode(left);
         return right.IsSingleSegment
-            ? ValueComparer.TextEquals(new StoredTextReader(right.FirstSpan, encoding), Declaration, leftText.AsSpan())
-            : Declaration.TextComparison!.Equals(leftText.AsSpan(), Decode(right).AsSpan());
+            ? ValueComparer.TextEquals(new StoredTextReader(right.FirstSpan, encoding), declaration, leftText.AsSpan())
+            : declaration.TextComparison!.Equals(leftText.AsSpan(), Decode(right).AsSpan());
     }
 
     // Like StoredTextReader, interpret UTF-8 with replacement and copy UTF-16 code units.
@@ -103,15 +155,28 @@ internal readonly ref struct WireCollectionKeys(
     {
         if (!packed)
         {
-            return _positions[ordinal];
+            var key = _positions[ordinal];
+            if (_tails.IsEmpty)
+            {
+                return key;
+            }
+
+            // Inline locations use the start of the block, not of this
+            // record. Keep the original block in _positions for Text.
+            var start = (ordinal % element.RecordsPerChunk) * element.Size;
+            return new WireKey(key.Bytes.Slice(start, element.Size), key.IsNull);
         }
 
         var perGroup = PackedPerGroup(element);
         var group = _positions[ordinal / perGroup].Bytes;
         var record = group.Slice((ordinal % perGroup) * element.Size, element.Size);
-        return IsNull(Key, record)
-            ? new WireKey(default, IsNull: true)
-            : new WireKey(record.Slice(Key.Offset, Key.Width), IsNull: false);
+        if (IsNull(Key, record))
+        {
+            return new WireKey(default, IsNull: true);
+        }
+
+        var bytes = Key.Type == StoredTypeEnum.CompositeReference ? record : record.Slice(Key.Offset, Key.Width);
+        return new WireKey(bytes, IsNull: false);
     }
 
     public static bool IsNull(in StoredField key, in ReadOnlySequence<byte> record)

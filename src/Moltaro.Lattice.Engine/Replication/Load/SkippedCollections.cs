@@ -31,13 +31,17 @@ internal readonly struct SkippedCollections(LatticeStringEncodingEnum encoding, 
             return;
         }
 
-        var keys = associative && count > 1 ? ArrayPool<WireKey>.Shared.Rent(count) : null;
+        // A composite with text borrows two starts per member: the record
+        // block and the first out-of-line byte. The number of parts never
+        // multiplies the rental. A fixed key needs only the record itself.
+        var tails = element.Place(0).Type == StoredTypeEnum.CompositeReference && element.MemberHasText ? count : 0;
+        var keys = associative && count > 1 ? ArrayPool<WireKey>.Shared.Rent(checked(count + tails)) : null;
         try
         {
             ScanRecords(element, count, keys, ref values);
             if (keys is not null)
             {
-                var source = new WireCollectionKeys(element, encoding, seed, keys.AsSpan(0, count), packed: false);
+                var source = new WireCollectionKeys(element, encoding, seed, keys.AsSpan(0, count), packed: false, keys.AsSpan(count, tails));
                 CheckUnique(place, element, count, ref source);
             }
         }
@@ -114,9 +118,22 @@ internal readonly struct SkippedCollections(LatticeStringEncodingEnum encoding, 
                 var nullKey = keys is not null && WireCollectionKeys.IsNull(key, recordBytes);
                 if (keys is not null)
                 {
-                    keys[ordinal] = key.Type == StoredTypeEnum.String || nullKey
-                        ? new WireKey(default, nullKey)
-                        : new WireKey(recordBytes.Slice(key.Offset, key.Width), IsNull: false);
+                    if (key.Type == StoredTypeEnum.CompositeReference)
+                    {
+                        keys[ordinal] = new WireKey(element.MemberHasText ? block : recordBytes, nullKey);
+                        if (element.MemberHasText)
+                        {
+                            // Key descriptors precede every descriptor of the
+                            // Map value, in the order of the target key.
+                            keys[count + ordinal] = new WireKey(values, IsNull: false);
+                        }
+                    }
+                    else
+                    {
+                        keys[ordinal] = key.Type == StoredTypeEnum.String || nullKey
+                            ? new WireKey(default, nullKey)
+                            : new WireKey(recordBytes.Slice(key.Offset, key.Width), IsNull: false);
+                    }
                 }
 
                 for (var index = 0; index < element.DescriptorCount; index++)
@@ -141,7 +158,7 @@ internal readonly struct SkippedCollections(LatticeStringEncodingEnum encoding, 
         }
     }
 
-    private static ReadOnlySequence<byte> TakeBytes(in ValueDescriptor descriptor, in ReadOnlySequence<byte> block, ref ReadOnlySequence<byte> values)
+    internal static ReadOnlySequence<byte> TakeBytes(in ValueDescriptor descriptor, in ReadOnlySequence<byte> block, ref ReadOnlySequence<byte> values)
     {
         if (descriptor.Kind == DescriptorKindEnum.Inline)
         {
