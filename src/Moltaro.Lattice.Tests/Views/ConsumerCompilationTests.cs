@@ -66,6 +66,7 @@ public sealed class ConsumerCompilationTests
     [InlineData("public static void UseState(ILatticeSet set, scoped LatticeRecordView state) => set.TryView(\"store\", state, static (_, saved) => 0, out int result);", "CS9244")]
     [InlineData("public static void ReturnViewAsync(ILatticeSet set, LatticeSession session) => _ = set.ViewAsync(\"store\", session, static view => view[\"Title\"].GetPart(0));", "CS9244")]
     [InlineData("public static LatticeValueView Escape(scoped LatticeRecordView view) => view[\"Nested\"].Owned[\"Items\"].List[0];", "CS8352")]
+    [InlineData("public static LatticeValueView Escape(scoped LatticeRecordView view) => view[\"Order\"].GetKeyPart(0);", "CS8352")]
     [InlineData("public static LatticeListView.Enumerator Escape(scoped LatticeRecordView view) => view[\"Items\"].List.GetEnumerator();", "CS8352")]
     [InlineData("public static LatticeValueView Escape(scoped LatticeRecordView view) => view[\"Items\"].List.GetEnumerator().Current;", "CS8352")]
     [InlineData("public static LatticeMapView.Enumerator Escape(scoped LatticeRecordView view) => view[\"Map\"].Map.GetEnumerator();", "CS8352")]

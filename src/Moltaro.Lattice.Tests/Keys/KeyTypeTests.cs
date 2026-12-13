@@ -74,6 +74,72 @@ public sealed class KeyTypeTests
         await @case.ExpectKeyArgumentsAsync(database);
     }
 
+    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [InlineData("Int8", typeof(sbyte))]
+    [InlineData("UInt8", typeof(byte))]
+    [InlineData("Int16", typeof(short))]
+    [InlineData("UInt16", typeof(ushort))]
+    [InlineData("Int32", typeof(int))]
+    [InlineData("UInt32", typeof(uint))]
+    [InlineData("Int64", typeof(long))]
+    [InlineData("UInt64", typeof(ulong))]
+    public async Task Each_integer_part_and_open_enum_accepts_exactly_its_range(string name, Type clr)
+    {
+        var type = IntegerTypes.Single(integer => integer.Type == clr);
+        var schema = LatticeSchema.Compile($$"""
+            {
+              "Enums": [ { "Id": 1, "Name": "Code", "UnderlyingType": "{{name}}", "Open": true,
+                "Members": [ { "Name": "One", "Value": 1 } ] } ],
+              "EntityTypes": [
+                { "Id": 1, "Name": "Entry",
+                  "Fields": [
+                    { "Id": 1, "Name": "Owner", "Type": "Guid" },
+                    { "Id": 2, "Name": "Part", "Type": "{{name}}" },
+                    { "Id": 3, "Name": "Value", "Type": "Enum", "Enum": "Code" }
+                  ],
+                  "PrimaryKey": [1,2], "Indexes": [ { "Id": 1, "Name": "ByValue", "Fields": [3] } ] }
+              ]
+            }
+            """);
+        await using var database = await TestData.OpenMasterAsync(schema: schema);
+        var entries = database.Set("Entry");
+        var index = entries.Index("ByValue");
+        var owner = Guid.NewGuid();
+        foreach (var value in new[] { type.Min - 1, type.Min, type.Min + 1, type.Max - 1, type.Max, type.Max + 1 })
+        {
+            Assert.Equal(type.Holds(value), schema.EnumTypes[0].IsValid(value));
+            if (type.Holds(value))
+            {
+                await entries.InsertAsync(new LatticeRecord(entries.EntityType)
+                {
+                    ["Owner"] = owner,
+                    ["Part"] = type.Of(value),
+                    ["Value"] = type.Of(value),
+                });
+            }
+
+            foreach (var supplied in IntegerTypes.Where(integer => integer.Holds(value)))
+            {
+                var argument = supplied.Of(value);
+                var key = PrimaryKey.Create(owner, LatticeKeyPart.From(argument));
+                if (type.Holds(value))
+                {
+                    Assert.Equal(type.Of(value), entries.Get(key)!["Part"]);
+                    Assert.Equal(type.Of(value), Assert.Single(index.Find(IndexKey.Equal(argument)))["Value"]);
+                }
+                else
+                {
+                    Assert.Throws<ArgumentException>(() => entries.Get(key));
+                    Assert.Throws<ArgumentException>(() => index.Find(IndexKey.Equal(argument)));
+                }
+            }
+        }
+
+        Assert.Null(entries.Get(PrimaryKey.Create(Guid.Empty, LatticeKeyPart.From(type.Of(type.Min)))));
+        Assert.Equal(new[] { type.Min, type.Min + 1, type.Max - 1, type.Max }.Select(type.Of),
+            index.Find(IndexKey.All).Select(record => record["Value"]));
+    }
+
     // An integer type of .NET: its range, and the value of the type for an Int128 inside it.
     private sealed record IntegerType(Type Type, Int128 Min, Int128 Max, Func<Int128, object> Of)
     {
