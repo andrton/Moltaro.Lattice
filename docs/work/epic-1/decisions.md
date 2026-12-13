@@ -24,7 +24,7 @@ alone for the first release. [SQL Server](sprints/s31s.md) follows later.
 This supersedes the timing in O1. Carry its brief forward when closing the
 epic. The owner moved the whole of [S25Q](sprints/s25q.md), including index
 intersection, after recovery on PostgreSQL and child reconnection, before
-the final checks. The [next three scopes](README.md#next-three-sprints)
+the final checks. The [three trial scopes](README.md#three-sprint-trial)
 were accepted by the owner. Public contract approval is separate.
 
 **First role comparison.** The owner authorized model and effort trials.

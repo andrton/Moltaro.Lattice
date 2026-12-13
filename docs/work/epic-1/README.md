@@ -106,10 +106,10 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 
 The corrections from S25C through S25D, the key format of S25K and
 the independent review and refactoring in S25KR are complete. The owner
-approved the revised plan on 13 December and started [S25W](sprints/s25w.md).
+approved the revised plan on 13 December. [S25W](sprints/s25w.md#record) is complete.
 The [process trial](../process.md#trial-for-s25w-s26-and-s27) runs through S27.
 
-### Next three sprints
+### Three-sprint trial
 
 | Order | What an application gains | Evidence needed to move on |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ Why this order:
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
-| [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | In progress |
+| [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full | Draft |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Draft |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
