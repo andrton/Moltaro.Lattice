@@ -203,6 +203,8 @@ internal sealed class FrameConnection : IDisposable
 
     // A following child decides its own deadline at each socket completion,
     // including the last one even if the corresponding timer has yet to run.
+    // The callback takes true when this read ends the wait, whether with
+    // a whole frame or with a validation error.
     public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, Action<bool>? received,
         Func<CancellationToken, ValueTask>? beforeCompletion, CancellationToken cancellationToken)
     {
@@ -235,7 +237,19 @@ internal sealed class FrameConnection : IDisposable
                 }
 
                 _end += read;
-                var complete = TryTake(out frame);
+                bool complete;
+                try
+                {
+                    complete = TryTake(out frame);
+                }
+                catch (LatticeException)
+                {
+                    // Invalid bytes end this wait too. Check for expiry before
+                    // reporting the protocol error, even if the timer ran late.
+                    received?.Invoke(true);
+                    throw;
+                }
+
                 received?.Invoke(complete);
                 if (complete)
                 {

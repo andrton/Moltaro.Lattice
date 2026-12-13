@@ -54,7 +54,7 @@ public sealed class ReceiveDeadlineTests
         }
     }
 
-    [Theory(Skip = "A malformed frame can bypass the receive deadline.")]
+    [Theory]
     [InlineData("checksum", -1)]
     [InlineData("checksum", 0)]
     [InlineData("sequence", -1)]

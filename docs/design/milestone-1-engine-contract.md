@@ -1258,8 +1258,10 @@ No receive traffic extends the separate deadline for a forwarded write.
 
 The timer and the completion of a socket read both check elapsed time
 under the pending request lock. A stale notification checks the current
-wait. Expiry is inclusive, even when the timer runs late. A delayed
-continuation can lose the connection with bytes already waiting.
+wait. Expiry is inclusive, even when the timer runs late. If a read
+reveals a malformed frame, expiry at that read takes precedence over
+the protocol error. Neither outcome confirms a forwarded write.
+A delayed continuation can lose the connection with bytes already waiting.
 The first decision of expiry stops sender take and socket admission
 and freezes delivery evidence before publishing `MasterTimeout`.
 Already admitted sends can still arrive. The sender checks its own

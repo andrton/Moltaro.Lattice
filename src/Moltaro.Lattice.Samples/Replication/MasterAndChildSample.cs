@@ -126,7 +126,8 @@ internal static class MasterAndChildSample
 
         Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
         Console.WriteLine("Local reads can be out of date. Use a session when a read must include a particular write.");
-        Console.WriteLine("Reopen the child to receive new changes.");
+        Console.WriteLine("If the master is still available, open a new child to resume replication.");
+        Console.WriteLine("Closing this in-memory master ended its history.");
 
         try
         {
