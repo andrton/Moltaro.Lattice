@@ -24,6 +24,35 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S25W
+
+Independent architectural review of `3df33918`, 13 December 2026.
+The handshake, heartbeat placement, shared delivery signal, expiry on
+malformed frames, pending lock, withdrawal, separate sender and answer
+lifetimes, status, timer shutdown and controlled asynchronous disposal
+were sound on inspection. The planner and coordinator joined both P3s
+to upcoming work. No separate refactoring sprint.
+
+- **Joined to [S26](epic-1/sprints/s26.md#handoff).** In the engine tests
+  under `Engine/Replication/Silence`, see `SilenceDuringWritesTests.cs`
+  (32, 139, 273) and `ReceiveDeadlineTests.cs` (207). During a 60-second
+  hold a live master can send a heartbeat at 10 seconds. It can decide
+  the timeout before the second write or the blocked third send, or
+  satisfy the next frame barrier before the injected frame arrives.
+  Freeze only the master's `SilenceTime` through the existing
+  `OpenMasterAsync` overload with a fresh `ControlledTime` per master.
+  Keep the bounds, independent child clocks and every assertion. Run
+  both classes under ordering stress and run `HeartbeatStreamTests`.
+- **Joined to [S34](epic-1/sprints/s34.md).** In `Follower.cs`, both
+  calls to `ApplyNextAsync` (136, 179) pair `timeout` and `acknowledges`
+  to express readiness. Pass one `bool ready` and derive
+  `TimeSpan? timeout = ready ? null : _openTimeout` inside the method
+  (249–364). Preserve acknowledgement boundaries, refusals before Ready
+  and pauses after Ready. Run `OpenTimeoutTests`, `ChildOpenBudgetTests`,
+  `HeartbeatHandshakeTests`, `ReceiveDeadlineTests`, `ChildReceiveBudgetTests`
+  and `ChildApplyBudgetTests`. Compare forwarding p99 and reads with
+  the parent and the gauge.
+
 ## After S25KR
 
 Independent architectural review of `f412c712`, 13 December 2026.
