@@ -188,6 +188,49 @@ public sealed class CompositeReferenceTests
     }
 
     [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    public async Task A_hashed_Map_and_Set_bind_all_parts_for_lookup_removal_and_insertion()
+    {
+        await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());
+        var parcels = database.Set<Parcel>();
+        var parcel = new Parcel { Id = 1, Required = Place() };
+        for (short i = 0; i < 9; i++)
+        {
+            var key = Place(number: i);
+            parcel.Seen.Add(key);
+            parcel.Transfers.Add(key, Place(number: (short)(i + 1)));
+        }
+
+        await parcels.InsertAsync(parcel);
+        var records = database.Set("Parcel");
+        for (var i = 0; i < 9; i++)
+        {
+            var alias = PrimaryKey.Create(i, "ſOUTH", Owner, "X", 5);
+            Assert.True(records.TryView(1, alias, static (view, key) =>
+            {
+                Assert.True(view["Seen"].Set.Contains(key));
+                Assert.True(view["Transfers"].Map.TryGetValue(key, out var transfer));
+                return transfer.GetKeyPart(0).Get<short>();
+            }, out var number));
+            Assert.Equal(i + 1, number);
+        }
+
+        var remove = PrimaryKey.Create(4L, "SOUTH", Owner, "X", 5);
+        var change = parcels.CreateUpdate(1);
+        change.SetRemove("Seen", remove);
+        change.MapRemove("Transfers", remove);
+        change.SetAdd("Seen", Alias());
+        change.MapSet("Transfers", Alias(), Place());
+        await change.CommitAsync();
+        var copy = parcels.Get(1)!;
+        Assert.DoesNotContain(Place(number: 4), copy.Seen);
+        Assert.DoesNotContain(Place(number: 4), copy.Transfers.Keys);
+        Assert.Contains(Place(), copy.Seen);
+        Assert.Equal(Place(), copy.Transfers[Place()]);
+        Assert.Equal(9, copy.Transfers.Count);
+        Assert.Equal(9, copy.Seen.Count);
+    }
+
+    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
     public async Task Wrong_shapes_fail_at_assignment_and_invalid_stored_content_fails_at_submission()
     {
         await using var database = await TestData.OpenMasterAsync(schema: Parcel.Schema());
