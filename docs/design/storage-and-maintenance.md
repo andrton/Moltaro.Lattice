@@ -339,6 +339,12 @@ a release that leaves it empty gives it back with its charge, so that one large 
 nothing behind it; so do a look and a maintenance step that find it holding only room made
 for a change that then handed nothing over, and so does the close.
 
+Both rings count the places already in use before adding a request. The retirement
+queue also counts reservations for unpublished changes. A total above
+`Array.MaxLength` gets the ordinary memory refusal before the change. Only the
+growth step can stop at that ceiling. The array store doubles from four until
+the request fits.
+
 Only what a read could reach waits. A read resolves a text ID only from a published root
 or entry of an index, and the texts they name are published first, so a leaf made on a
 page that had none, and its copies until a text of that page is published, are released
@@ -398,9 +404,10 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
 - *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
   estimate of one write, 3,328 bytes, and the growth of the queue of what is retired to the
   places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
-  has the most. The queue grows by doubling, once for each index, and while it grows the old
-  ring and the new are charged together, so it takes at most a ring of 2P − 2 places beside
-  one of P − 1; an empty queue grows to four places at once. 67 is one more than the most
+  has the most. While the queue grows to cover those reservations, the old
+  ring and the new are charged together. Above four places the estimate covers a ring
+  of 2P − 2 beside one of P − 1, with P and each capacity bounded by `Array.MaxLength`.
+  Up to four places it covers one ring of four. 67 is one more than the most
   levels an index can have, 66: an inner node is never merged and splits only after c + 1
   separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
   into one index. The reserve is 32,320 bytes for the reference fixture, whose User has

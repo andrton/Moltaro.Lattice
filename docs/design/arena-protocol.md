@@ -743,9 +743,11 @@ destination charge at most one 64 KiB slot. A prepared master write prevents
 relocation. Close joins the worker before its final cleanup.
 
 A preparation reserves places in the retirement queue before changing publication state
-(`RetiredMemory.Reserve`), so that retiring after the publication allocates nothing. The
-ring of the queue grows by doubling, charged before it is allocated; the entries move to
-the new ring in their FIFO order, and the ring it replaces is released at once, since only
+(`RetiredMemory.Reserve`), so that retiring after the publication allocates nothing.
+The ring starts at four places and doubles or grows directly to a larger request.
+The queue checks the total against the [array limit](storage-and-maintenance.md#the-memory-budget)
+and charges the growth before allocation. The entries move to the new ring in
+FIFO order, and the ring it replaces is released at once, since only
 the thread that holds the writes lock uses it (`RetiredQueue.EnsureRoom`). Withdrawing a
 reservation gives back its places only: the ring keeps its length. A growth the reserve
 for one delete paid for is given back once the queue is empty again
