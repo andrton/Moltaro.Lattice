@@ -8,6 +8,18 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S25D local status and maintenance failures
+
+On 13 December 2026 the owner approved the [local status contract](sprints/s25d.md#approved-public-contract)
+and the [failure boundary](sprints/s25d.md#failure-boundary-for-q83-and-q84).
+Inspect this instance without contacting the master. An unexpected
+maintenance failure stops the worker. Keep serving only if consistency
+is proven. When it cannot be proven, fault the instance and end its
+waits and replication. On a MemoryOnly master the data of that instance
+can be lost. Normal resource pressure is recoverable. A new status value
+does not retain an exception. Close still reports the original worker
+failure after cleanup.
+
 ## Planner continuity through S25
 
 On 13 December 2026 the owner asked the lead planner to remain in
