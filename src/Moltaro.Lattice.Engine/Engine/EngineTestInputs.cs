@@ -66,6 +66,10 @@ internal sealed class EngineTestInputs
     // In the caller after a confirmed commit, before waiting for local application.
     public Action? BeforeChildApplicationWait { get; init; }
 
+    // Outside the suspension lock, once the follower has registered a pending
+    // wait for permission to apply the complete transaction it received.
+    public Action? AfterChildApplicationSuspended { get; init; }
+
     // Outside all locks, after arming the deadline and before a master sends the given
     // bytes. A test can stall a send until the connection resets or its deadline expires.
     public Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? BeforeMasterSend { get; init; }

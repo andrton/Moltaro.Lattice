@@ -54,6 +54,7 @@ public sealed class ChildReplyBudgetTests
 
         var allocator = new CountingNativeAllocator();
         var time = new ControlledTime();
+        var application = acceptedPieces is null && end == "commit" ? new ControlledTime() : null;
         using var decision = new HeldEngineCallback();
         var pressure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var transaction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -63,6 +64,7 @@ public sealed class ChildReplyBudgetTests
             {
                 Allocator = allocator,
                 DeliveryTime = time,
+                PositionWaitTime = application,
                 BeforeChildEvidenceDecision = end == "late decision" ? _ => decision.Hold() : null,
                 DisableBackgroundMaintenance = true,
                 ChildRetryPause = ReplicationNodes.BeyondTheBound,
@@ -71,6 +73,7 @@ public sealed class ChildReplyBudgetTests
             });
         receiving = child;
         var local = child.Set<PieceSchema.Piece>();
+        using var suspension = application is null ? null : child.SuspendApplying();
         var writing = local.InsertAsync(PieceSchema.Of(end == "duplicate" ? 1 : 2, 16)).AsTask();
         using var held = await filled.Task.WaitAsync(Bound);
         var position = master.Position;
@@ -89,6 +92,19 @@ public sealed class ChildReplyBudgetTests
             Assert.Null(local.Get(2L));
             Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > initial.Position.Sequence);
             Assert.Equal(acceptedPieces.Value, child.InspectHeld().Arrays.Count(array => array.Owner == "MessageAssembler"));
+        }
+        else if (end == "duplicate")
+        {
+            await ForwardingDeadline.ExpectFailureAsync(writing, LatticeErrorEnum.DuplicateKey);
+        }
+        else
+        {
+            // Pressure alone could mean the reply itself is stuck waiting for a copy.
+            // Only a confirmed commit can start the separate wait for application.
+            await Eventually.HoldsAsync(() => application!.ArmedTimers == 1,
+                "The child did not confirm the whole reply with its budget full.");
+            Assert.Equal(initial.Position, child.Position);
+            Assert.False(writing.IsCompleted);
         }
 
         if (end == "close child")
@@ -137,6 +153,7 @@ public sealed class ChildReplyBudgetTests
         }
 
         held.Dispose();
+        suspension?.Dispose();
         await closing.WaitAsync(Bound);
         await child.FollowingTask!.WaitAsync(Bound);
         Assert.Contains(relay.ToChild, frame => frame.Kind == FrameKindEnum.Closed);

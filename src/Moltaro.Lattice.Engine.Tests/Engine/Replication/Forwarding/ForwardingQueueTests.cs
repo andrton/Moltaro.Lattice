@@ -152,6 +152,72 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
     }
 
     [Fact(Skip = Pending)]
+    public async Task A_sent_batch_expires_from_queue_entry_and_leaves_no_pending_call()
+    {
+        var time = new ControlledTime();
+        using var applied = new HeldEngineCallback();
+        using var token = new CancellationTokenSource();
+        ChildSender? sender = null;
+        WeakReference? watched = null;
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+            frame.Kind is FrameKindEnum.WriteReply or FrameKindEnum.Transaction ? [] : [frame]);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
+        {
+            DeliveryTime = time,
+            BeforeChildSendAdmission = bytes =>
+            {
+                if (WireFrame.TryTake(bytes.Span, out var first) && first.Kind == FrameKindEnum.Applied)
+                {
+                    applied.Hold();
+                }
+            },
+            BeforeChildWriteAdmission = (queue, call) =>
+            {
+                sender = queue;
+                watched = new WeakReference(call);
+            },
+        });
+
+        var batch = child.CreateWriteBatch();
+        batch.Insert(PieceSchema.Of(1, 8));
+        batch.Insert(PieceSchema.Of(2, 8));
+        Task writing;
+        using (applied)
+        {
+            await applied.ReachedAsync();
+            writing = batch.CommitAsync(token.Token).AsTask();
+            time.Advance(Interval / 2);
+            Assert.False(applied.HasContinued);
+            Assert.Equal(1, sender!.QueuedCount);
+        }
+
+        await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.WriteReply),
+            "The master did not answer the batch.");
+        Assert.Equal(0, sender.QueuedCount);
+        Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));
+        Assert.NotNull(master.Set<PieceSchema.Piece>().Get(2L));
+        time.Advance((Interval / 2) - Tick);
+        Assert.Equal(0, time.DeliverDueTimers());
+        Assert.False(writing.IsCompleted);
+        time.Advance(Tick);
+        Assert.Equal(1, time.DeliverDueTimers());
+        await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
+        await child.FollowingTask!.WaitAsync(Bound);
+        Assert.Equal(0, time.LiveTimers);
+
+        // A cleared payload would hide a call still registered by correlation id.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(watched!.IsAlive);
+        GC.KeepAlive(writing);
+        GC.KeepAlive(token);
+        GC.KeepAlive(sender);
+        GC.KeepAlive(child);
+    }
+
+    [Fact(Skip = Pending)]
     public async Task A_stalled_large_send_expires_with_its_followers_and_leaves_another_child_running()
     {
         var time = new ControlledTime();

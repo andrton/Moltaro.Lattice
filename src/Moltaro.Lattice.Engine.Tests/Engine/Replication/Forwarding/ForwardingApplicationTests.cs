@@ -22,6 +22,7 @@ public sealed class ForwardingApplicationTests
     {
         var forwarding = new ControlledTime();
         var local = new ControlledTime();
+        var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var beforeWait = new HeldEngineCallback();
         using var token = new CancellationTokenSource();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -31,6 +32,7 @@ public sealed class ForwardingApplicationTests
         {
             DeliveryTime = forwarding,
             PositionWaitTime = local,
+            AfterChildApplicationSuspended = () => parked.TrySetResult(),
             BeforeChildApplicationWait = end == "already applied" ? beforeWait.Hold : null,
         });
         using var suspension = child.SuspendApplying();
@@ -85,6 +87,8 @@ public sealed class ForwardingApplicationTests
             }
             else if (end == "another write expires")
             {
+                await parked.Task.WaitAsync(Bound);
+                Assert.Equal(original.Position, child.Position);
                 var later = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask();
                 await Eventually.HoldsAsync(() => relay.ToChild.Any(frame => frame.Kind == FrameKindEnum.WriteReply
                     && frame.CorrelationId == 2), "The second reply did not reach the suspended follower.");
