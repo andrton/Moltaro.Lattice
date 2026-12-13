@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Storage.Ordered;
 // - the identity of the entity: the RootHandle of its root entry, 8 bytes in the byte order of the
 //   machine. One root entry contributes one entry to each index, so an entry is unique by its key and
 //   its identity, and the entries of one key are a run ordered by identity;
-// - the null bitmap: one bit for each part that can be null, NullBitmapBytes bytes;
+// - the null bitmap: one bit per nullable field, shared by every part of a composite reference;
 // - the parts, in the order of the index. A part of a fixed-width type is the bytes its root stores
 //   for it, at the width the root gives it (RootLayout); a null part keeps its width and is zero. A
 //   String part is one head byte and what the head says: 0 to TextCopyLimit, a copy of that many bytes of
@@ -100,10 +100,10 @@ internal sealed class IndexLayout
     // The index the layout was compiled for.
     public LatticeIndex Index { get; }
 
-    // The parts of an entry, in the order of the index.
+    // The scalar parts of an entry in index order, expanding each composite reference in key order.
     public ReadOnlySpan<EntryPart> Parts => _parts;
 
-    // The bytes of the null bitmap of an entry: one bit for each part that can be null.
+    // The bytes of the null bitmap of an entry: one bit for each indexed field that can be null.
     public int NullBitmapBytes { get; }
 
     // The bytes of every entry of an index without a String part; 0 for an index with one.
@@ -144,36 +144,47 @@ internal sealed class IndexLayout
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(root);
 
-        var parts = new EntryPart[index.Parts.Count];
+        var count = index.Parts.Sum(part => part.Field.Declaration.Target?.PrimaryKey.Count ?? 1);
+        var parts = new EntryPart[count];
+        var next = 0;
         var nullable = 0;
         var fixedBytes = 0;
         var texts = 0;
 
-        for (var place = 0; place < parts.Length; place++)
+        void Add(in StoredField stored, int nullBit)
         {
-            // The place the path leads to, a field of the root or a field inside an owned value flattened into
-            // it, resolved once: an entry part is that place, whatever its depth, and beneath a nullable owned
-            // value it has a null bit of its own, set while the owned value is absent (StructureLayout).
-            var part = index.Parts[place];
-            ref readonly var stored = ref root.StoredFieldOf(part.Path);
-            var isText = stored.Type == StoredTypeEnum.String;
-            var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
-
-            parts[place] = new EntryPart(isText ? 0 : stored.Width, nullBit, isText ? 0 : fixedBytes, isText ? part.Field.Declaration.TextComparison : null, stored);
-
-            if (isText)
+            if (stored.Type == StoredTypeEnum.String)
             {
+                parts[next++] = new EntryPart(0, nullBit, 0, stored.Field.Declaration.TextComparison, stored);
                 texts++;
             }
             else
             {
-                fixedBytes += stored.Width;
+                parts[next++] = new EntryPart(stored.Width, nullBit, fixedBytes, null, stored);
+                fixedBytes = checked(fixedBytes + stored.Width);
             }
         }
 
-        var nullBitmapBytes = (nullable + 7) / 8;
-        var fixedEntryBytes = IdentityBytes + nullBitmapBytes + fixedBytes;
-        var widestEntryBytes = fixedEntryBytes + (texts * (1 + TextCopyLimit));
+        foreach (var part in index.Parts)
+        {
+            // Nullability belongs to the field, including absence of a containing owned value.
+            var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
+            if (part.Field.Declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+            {
+                foreach (ref readonly var stored in root.Structure.ReferenceParts(root.PositionOf(part.Path)))
+                {
+                    Add(stored, nullBit);
+                }
+            }
+            else
+            {
+                Add(root.StoredFieldOf(part.Path), nullBit);
+            }
+        }
+
+        var nullBitmapBytes = RootLayout.BitBytes(nullable);
+        var fixedEntryBytes = checked(IdentityBytes + nullBitmapBytes + fixedBytes);
+        var widestEntryBytes = checked(fixedEntryBytes + (texts * (1 + TextCopyLimit)));
         var offset = texts > 0 ? OffsetBytes : 0;
 
         // Four of the widest entries in a leaf, and four of the widest separators with their five children

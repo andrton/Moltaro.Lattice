@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.Storage.Values;
 
 // One place of a structure as its layout places it: a field of the entity type in the root block, a field
 // of an owned value flattened into the structure that holds it, or the one value of the record of an element
-// of a List (Roots.StructureLayout). It is the entry of a plain table that the layout compiles once and that
-// the writer and the reader of a root read for every value they touch. The table of the fields of an entity
+// of a List, or a part of a composite reference (Roots.StructureLayout). The layout compiles this table
+// once for the writer and reader of each value of a root. The table of the fields of an entity
 // type is indexed by LatticeField.Ordinal, so a field is found by one array index; the entry keeps the field
 // itself, so that a field of another entity type with the same position, even one with the same name and
 // identity, is told apart by reference.
@@ -36,19 +36,19 @@ internal readonly struct StoredField
     }
 
     // The field: of the entity type or of an owned type; for the place of an element that is not an owned
-    // value, the List that holds it, which names the place in a message.
+    // value, the List that holds it. A reference part names the key field of the target.
     public LatticeField Field { get; }
 
     public StoredTypeEnum Type { get; }
 
     // The bytes the place takes in its structure: the width of its type in the scalar catalog, the 16 bytes
-    // of the ValueDescriptor of a String, a Binary or a List value, or 0 for an owned value, whose fields
-    // have places of their own.
+    // of a ValueDescriptor, or 0 for an owned value or a composite reference whose fields have
+    // places of their own.
     public int Width { get; }
 
     // Where those bytes begin: in a root, counted from the start of the root block, its header included, as
     // RootLayout.FixedSize counts; in the record of an element, from the start of the record. 0 for an owned
-    // value.
+    // value or a composite reference.
     public int Offset { get; }
 
     // The position of the place's bit in the null bitmap of its structure, counted from the first bit of its

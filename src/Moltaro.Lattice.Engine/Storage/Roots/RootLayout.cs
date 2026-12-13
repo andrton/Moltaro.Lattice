@@ -175,7 +175,10 @@ internal sealed class RootLayout
     // itself gives its presence bit (StoredTypeEnum.Owned). Resolved once, by the layout of an index; an empty
     // path, a first step that is not a field of the entity type and a step that is not a field of the owned
     // type of the step before it are refused with ArgumentException.
-    internal ref readonly StoredField StoredFieldOf(IReadOnlyList<LatticeField> path)
+    internal ref readonly StoredField StoredFieldOf(IReadOnlyList<LatticeField> path) =>
+        ref Structure.Place(PositionOf(path));
+
+    internal int PositionOf(IReadOnlyList<LatticeField> path)
     {
         ArgumentNullException.ThrowIfNull(path);
 
@@ -191,7 +194,7 @@ internal sealed class RootLayout
             throw new ArgumentException($"The path {string.Join(".", path.Select(step => step.Name))} is not a path of the entity type {EntityType.Name}.", nameof(path));
         }
 
-        return ref Structure.Place(position);
+        return position;
     }
 
     // The payload of a root block written with this layout, after checking that the block is one:

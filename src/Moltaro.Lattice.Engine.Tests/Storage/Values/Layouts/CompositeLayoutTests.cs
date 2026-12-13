@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Storage.Values.Layouts;
 
 public sealed class CompositeLayoutTests
 {
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Int64", 16, 0)]
     [InlineData("String", 24, 1)]
     public void Identity_fields_are_stored_once_and_a_reference_uses_the_same_width_plus_one_bit_if_optional(
