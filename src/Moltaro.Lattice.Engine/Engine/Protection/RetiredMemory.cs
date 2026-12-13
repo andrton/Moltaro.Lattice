@@ -115,6 +115,10 @@ internal sealed class RetiredMemory
         _bytesPerLook = arena.SegmentSize;
     }
 
+    internal Action<RetiredKindEnum>? BeforeRetirement { get; init; }
+
+    internal Action? AfterMaintenanceMutation { get; init; }
+
     // The budget of the arena, which a retired table is released into when it is freed.
     public MemoryBudget Budget => _arena.Budget;
 
@@ -219,8 +223,8 @@ internal sealed class RetiredMemory
     // Retires a table of an index that a larger one replaced, with its bytes.
     public void RetireTable(object table, long bytes)
     {
-        IndexBytes += bytes;
         Add(RetiredKindEnum.IndexTable, table, default, default, bytes);
+        IndexBytes += bytes;
     }
 
     // Retires a node of the index of the layout that a write replaced: its block becomes retired in the
@@ -286,7 +290,7 @@ internal sealed class RetiredMemory
                 }
             }
 
-            if (StepHead(item))
+            if (StepHead(item, AfterMaintenanceMutation))
             {
                 FinishHead();
             }
@@ -315,7 +319,7 @@ internal sealed class RetiredMemory
 
     // One unit belongs to the head: open its cursor, inspect one part, release
     // one slot or handle, or drop one managed table. No later item can bypass it.
-    private bool StepHead(in RetiredItem item)
+    private bool StepHead(in RetiredItem item, Action? afterRelease = null)
     {
         if (!_headActive)
         {
@@ -348,7 +352,7 @@ internal sealed class RetiredMemory
             return true;
         }
 
-        if (!_rootWork!.Step())
+        if (!_rootWork!.Step(afterRelease))
         {
             return false;
         }
@@ -544,8 +548,10 @@ internal sealed class RetiredMemory
     // Retires a thing into the place its write reserved.
     private void Add(RetiredKindEnum kind, object? owner, ArenaAddress address, RootHandle handle, long bytes)
     {
-        _newest = _epochs.Current;
-        _items.Enqueue(new RetiredItem(kind, _newest, owner, address, handle, bytes));
+        BeforeRetirement?.Invoke(kind);
+        var epoch = _epochs.Current;
+        _items.Enqueue(new RetiredItem(kind, epoch, owner, address, handle, bytes));
+        _newest = epoch;
         _reserved--;
         _itemsSinceLook++;
         _bytesSinceLook += bytes;

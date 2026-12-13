@@ -4,8 +4,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 
 internal static class StatusChecks
 {
-    internal const string Pending = "Local status and failure containment are not implemented yet.";
-
     internal static void Inactive(ILatticeDatabase database, LatticeRoleEnum role, LatticeDatabaseStateEnum state,
         LatticeMaintenanceFailureEnum failure = LatticeMaintenanceFailureEnum.None)
     {

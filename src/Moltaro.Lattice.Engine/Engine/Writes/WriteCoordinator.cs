@@ -735,6 +735,12 @@ internal sealed class WriteCoordinator
         {
             preparation = TryPrepareTwice(write, ref hold, out prepared, out refusal);
         }
+        catch (RetirementInvariantException exception)
+        {
+            FaultPreparation(write, exception, ref hold);
+
+            return;
+        }
         catch (Exception exception)
         {
             DecideFailure(write, exception, ref hold);
@@ -765,7 +771,16 @@ internal sealed class WriteCoordinator
         // (docs/design/write-path.md, "The refusal").
         if (TryQueue(write, prepared!, ref hold))
         {
-            _changes.TopUp(prepared!.Changes);
+            try
+            {
+                _changes.TopUp(prepared!.Changes);
+            }
+            catch (RetirementInvariantException exception)
+            {
+                // Growing the pool can also replace a directory of the arena.
+                _prepared.Remove(write);
+                FaultPreparation(write, exception, ref hold);
+            }
         }
     }
 
@@ -1241,7 +1256,7 @@ internal sealed class WriteCoordinator
 
         lock (_writes)
         {
-            epoch = _retired.ReadsToWaitFor();
+            epoch = _lifecycle.Read().IsFaulted ? 0 : _retired.ReadsToWaitFor();
         }
 
         if (epoch != 0)
@@ -1252,7 +1267,7 @@ internal sealed class WriteCoordinator
             {
                 // A protected view holds its read slot until the application callback returns.
                 // This wait has no timeout (exception X6) but honors the write's cancellation.
-                _epochs.WaitForReadsBefore(epoch, write.Token);
+                _epochs.WaitForReadsBefore(epoch, stopOnFault: true, write.Token);
             }
             catch (OperationCanceledException exception)
             {
@@ -1337,6 +1352,10 @@ internal sealed class WriteCoordinator
             // count can bring it here.
             write.Token.ThrowIfCancellationRequested();
             DecideFailure(write, refusal!, ref hold);
+        }
+        catch (RetirementInvariantException exception)
+        {
+            FaultPreparation(write, exception, ref hold);
         }
         catch (Exception exception)
         {
@@ -1482,7 +1501,7 @@ internal sealed class WriteCoordinator
         }
         catch (Exception exception)
         {
-            FaultGroup(0, 0, exception, ref hold);
+            FaultGroup(0, exception, ref hold);
 
             return;
         }
@@ -1502,7 +1521,7 @@ internal sealed class WriteCoordinator
         }
         catch (Exception exception)
         {
-            FaultGroup(0, 0, exception, ref hold);
+            FaultGroup(0, exception, ref hold);
 
             return;
         }
@@ -1530,13 +1549,19 @@ internal sealed class WriteCoordinator
 
         lock (_writes)
         {
-            if (failure is null)
+            if (_lifecycle.Read().IsFaulted)
+            {
+                // The persistence step owned the group until now. Its callers stayed inside
+                // the close barrier. Even a successful return can no longer be published.
+                FailDispatched(0, failure, ref hold);
+            }
+            else if (failure is null)
             {
                 PublishGroup(outcome.FirstSequence, ref hold);
             }
             else
             {
-                FaultGroup(0, 0, failure, ref hold);
+                FaultGroup(0, failure, ref hold);
             }
 
             StartReadyAndCommit(ref hold);
@@ -1559,7 +1584,7 @@ internal sealed class WriteCoordinator
 
         if (failure is not null)
         {
-            FaultGroup(firstSequence, published, failure, ref hold);
+            FaultGroup(published, failure, ref hold);
         }
 
         _groupPending = false;
@@ -1572,16 +1597,48 @@ internal sealed class WriteCoordinator
         }
     }
 
-    // Under the lock: a failure of the persistence step of the group, or of the publication of its write at
-    // the index published (docs/design/write-path.md, "A fault"): the writes of the group from that index on are
-    // IndeterminateOutcome, and every other write admitted ends with Unavailable, once it has released
-    // what it held.
-    private void FaultGroup(ulong firstSequence, int published, Exception failure, ref Hold hold)
+    // Under the lock, for either role. Mark the fault before releasing the writes lock.
+    // The automatic turn runs the returned notification after releasing it.
+    public Action FaultMaintenance()
     {
-        _lifecycle.TryFault();
-        _groupPending = false;
+        var hold = default(Hold);
+        _lifecycle.FaultStorage(maintenance: true);
         hold.Faulted = true;
+        RejectUndispatched(ref hold);
+        StartReadyAndCommit(ref hold);
+        return () => CarryOutDecisions(ref hold);
+    }
 
+    // A replacement may already be visible, but this write never reached persistence.
+    private void FaultPreparation(PendingWrite write, RetirementInvariantException failure, ref Hold hold)
+    {
+        _lifecycle.FaultStorage(maintenance: false);
+        hold.Faulted = true;
+        DecideFailure(write, new LatticeException(LatticeErrorEnum.Unavailable,
+            "The database faulted while preparing the write. It was not dispatched.", failure), ref hold);
+        RejectUndispatched(ref hold);
+    }
+
+    // Under the lock: a failure of persistence or publication (docs/design/write-path.md, "A fault").
+    private void FaultGroup(int published, Exception failure, ref Hold hold)
+    {
+        if (failure is RetirementInvariantException)
+        {
+            _lifecycle.FaultStorage(maintenance: false);
+        }
+        else
+        {
+            _lifecycle.TryFault();
+        }
+
+        hold.Faulted = true;
+        FailDispatched(published, failure, ref hold);
+        RejectUndispatched(ref hold);
+    }
+
+    private void FailDispatched(int published, Exception? failure, ref Hold hold)
+    {
+        _groupPending = false;
         var writes = _group.Writes;
 
         for (var index = published; index < writes.Count; index++)
@@ -1590,13 +1647,23 @@ internal sealed class WriteCoordinator
 
             DecideFailure(write, new LatticeException(
                 LatticeErrorEnum.IndeterminateOutcome,
-                "The persistence step took the write, and the database faulted before it could show it: its publication, or that of a write before it in its group, failed, or the persistence step itself failed.",
+                "The persistence step took the write, and the database faulted before it could show the outcome.",
                 index == published ? failure : null), ref hold);
         }
+    }
 
+    // Nothing here was dispatched. If retirement is uncertain, abandon the prepared
+    // storage to the final disposal of the arena instead of walking it to give it back.
+    private void RejectUndispatched(ref Hold hold)
+    {
+        var abandon = _lifecycle.Read().RetirementUncertain;
         while (_prepared.TakeFirst() is { } prepared)
         {
-            _changes.Release(prepared.Prepared!.Changes);
+            if (!abandon)
+            {
+                _changes.Release(prepared.Prepared!.Changes);
+            }
+
             DecideFailure(prepared, InstanceLifecycle.FaultedRefusal(), ref hold);
         }
 
@@ -1610,7 +1677,13 @@ internal sealed class WriteCoordinator
         {
             var newer = waiter.Newer;
 
-            if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
+            // A dispatched group and a write waiting for reads may still be outside
+            // the lock. Refuse the writes behind them without waiting for their return.
+            if (waiter.State is PendingWriteStateEnum.Dispatched or PendingWriteStateEnum.WaitingForReads)
+            {
+                AdvanceChain(waiter, ref hold);
+            }
+            else if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
             {
                 DecideFailure(waiter, InstanceLifecycle.FaultedRefusal(), ref hold);
             }

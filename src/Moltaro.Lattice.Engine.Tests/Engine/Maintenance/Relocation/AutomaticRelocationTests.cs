@@ -5,7 +5,6 @@ using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
-using Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -74,7 +73,7 @@ public sealed class AutomaticRelocationTests
         ExpectNoSourceReport(samples[^1]);
     }
 
-    [Fact(Skip = StatusChecks.Pending)]
+    [Fact]
     public async Task A_broken_handoff_after_a_real_automatic_move_faults_the_instance_and_the_worker_stops()
     {
         var allocator = new CountingNativeAllocator();

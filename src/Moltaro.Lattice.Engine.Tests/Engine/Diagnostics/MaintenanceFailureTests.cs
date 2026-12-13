@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -11,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 
 public sealed class MaintenanceFailureTests
 {
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(LatticeRoleEnum.Master)]
     [InlineData(LatticeRoleEnum.Child)]
     public async Task A_stopped_worker_outside_the_step_preserves_service_and_close_reports_the_original_failure(LatticeRoleEnum role)
@@ -59,7 +61,7 @@ public sealed class MaintenanceFailureTests
         Inactive(node, role, LatticeDatabaseStateEnum.Closed, LatticeMaintenanceFailureEnum.StoppedBeforeMutation);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_master_fault_during_reclamation_settles_writes_by_dispatch_even_if_persistence_later_succeeds(bool forwarded)
@@ -100,7 +102,54 @@ public sealed class MaintenanceFailureTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
+    public async Task A_master_fault_ends_resolution_and_the_writes_behind_it_before_the_protected_view_returns()
+    {
+        const long limit = 12L * 1024 * 1024;
+        using var trial = new FailedReclamation();
+        var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            Schema = PieceSchema.Schema,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MemoryLimit = limit,
+        }, trial.Inputs());
+        try
+        {
+            await master.OpenAsync().AsTask().WaitAsync(Bound);
+            var pieces = master.Set<PieceSchema.Piece>();
+            await pieces.InsertAsync(PieceSchema.Of(7, 8));
+
+            // Keep the chunked deletion alive through both pressure attempts.
+            // The newer view in the trial also holds the following replacement.
+            using var older = await HeldRead.StartAsync(master, () => pieces.Get(7L)?.Id);
+            await trial.PrepareAsync(master, master);
+            await pieces.ReplaceAsync(PieceSchema.Of(7, 9));
+            using var held = master.HoldBudgetBacking(checked((int)(limit - master.Budget.Charged - 64)));
+            var waits = RefusedWriteWait.Begins(master);
+            var resolving = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
+            await RefusedWriteWait.ExpectWaitingAsync(waits, resolving);
+            var chained = pieces.UpsertAsync(PieceSchema.Of(2, 9)).AsTask();
+            var deferred = pieces.InsertAsync(PieceSchema.Of(3, 8)).AsTask();
+            Assert.Equal(3, master.GetLocalStatus().QueuedWrites);
+
+            // Reclamation can start on the deletion. The resolving write still
+            // needs the newer view to leave before it could safely try again.
+            Assert.Equal(7L, await older.ReleaseAsync());
+            Assert.False(resolving.IsCompleted);
+            await trial.FaultAsync(master, LatticeRoleEnum.Master);
+            await ExpectFailureAsync(resolving, LatticeErrorEnum.Unavailable);
+            await ExpectFailureAsync(chained, LatticeErrorEnum.Unavailable);
+            await ExpectFailureAsync(deferred, LatticeErrorEnum.Unavailable);
+            held.Dispose();
+            await trial.CloseAsync(master, LatticeRoleEnum.Master);
+        }
+        finally
+        {
+            await trial.FinishAsync(master);
+        }
+    }
+
+    [Fact]
     public async Task A_child_fault_ends_suspended_application_and_distinguishes_confirmed_possible_and_unsent_writes()
     {
         var storage = new HeldPersistence(holding: false);
@@ -159,7 +208,7 @@ public sealed class MaintenanceFailureTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_child_returning_from_a_pressure_pause_must_not_resume_uncertain_reclamation_or_apply_the_waiting_change()
     {
         const long limit = 12L * 1024 * 1024;
@@ -200,7 +249,7 @@ public sealed class MaintenanceFailureTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_deferred_cursor_recovers_and_close_cancellation_does_not_report_a_worker_failure()
     {
         var attempts = 0;

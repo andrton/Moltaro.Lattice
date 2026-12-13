@@ -116,6 +116,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // its open, made when the open begins.
     private ChildListener? _listener;
 
+    // An integrity fault stops the listener inside the operation barrier. Close
+    // joins that stop after the barrier drains, without starting an orderly finish.
+    private Task? _aborting;
+
     private MasterLink? _master;
 
     private TaskCompletionSource? _loaded;
@@ -135,13 +139,14 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     private Task? _maintaining;
 
-    // Cancelled when close begins: ends the open of a child and the maintenance wait.
+    // Close ends the open, following and the maintenance wait. An integrity fault
+    // on a following child also ends both loops, including suspended application.
     private readonly CancellationTokenSource _closing = new();
 
     // The memory budget of the instance, which every structure of its parts charges
     // (docs/design/storage-and-maintenance.md, "The memory budget"); its limit is set at the open, and the
     // close clears it.
-    private readonly MemoryBudget _budget = new();
+    private readonly MemoryBudget _budget;
 
     // An instance for the options, which Check has accepted, without opening it: LatticeDatabase.Create, and
     // the Create of the tests with their inputs.
@@ -149,6 +154,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         _options = options;
         _testInputs = testInputs;
+        _budget = new MemoryBudget { BeforeArrayRetirement = testInputs?.BeforeArrayRetirement };
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
         _epochs = new ReadEpochs(_lifecycle);
@@ -454,15 +460,15 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //    placement, which the barrier refuses.
     // 5. Close the child's barrier only now, so application of the master's changes can continue
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
-    // 6. The listener of a master stops (ChildListener.StopAsync): after step 5, because an open of a
-    //    master is an operation while it starts its listener, and because a connection sends its child
-    //    the replies of the admitted writes before it ends.
+    // 6. Join a listener already aborted by a storage fault, or stop it after step 5. The open of a
+    //    master is an operation while it starts its listener, and an orderly finish first sends
+    //    the child every reply of its admitted writes.
     // 7. The open of a child ends, then its following, then its connection to the master closes; the
     //    master is not waited for.
     // 8. The reads that entered before the mark leave: after the network, whose copies of roots read
     //    inside the protection and leave it once their connections end.
-    // 9. Under the lock of the writes the last drain frees what is retired, and the arena is freed: no
-    //    read and no write can reach it any more.
+    // 9. Under the lock of the writes drain retirements if safe, and free the entire arena.
+    //    No read and no write can reach it any more.
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step runs
     //     whatever became of the one before.
@@ -514,12 +520,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         if (_testInputs?.ObserveMaintenanceTurn is not { } observe)
         {
-            return TryRunMaintenanceStep(_runMaintenance);
+            return TryRunMaintenanceStep(_runMaintenance, automatic: true);
         }
 
         var started = Stopwatch.GetTimestamp();
         MaintenanceTurnSample sample = default;
-        var admitted = TryRunMaintenanceStep(parts => sample = _maintenance.Step(parts));
+        var admitted = TryRunMaintenanceStep(parts => sample = _maintenance.Step(parts), automatic: true);
         observe(sample with { Admitted = admitted, ElapsedTicks = Stopwatch.GetTimestamp() - started });
         return admitted;
     }
@@ -527,7 +533,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Counts the attempt before reaching the parts so that close cannot free them while it runs.
     // Runs the bounded action under the lock of the writes, without waiting for that lock.
     // Returns true once the action completes, false if it was skipped, and propagates its failure.
-    internal bool TryRunMaintenanceStep(Action<DatabaseParts> step)
+    internal bool TryRunMaintenanceStep(Action<DatabaseParts> step) => TryRunMaintenanceStep(step, automatic: false);
+
+    private bool TryRunMaintenanceStep(Action<DatabaseParts> step, bool automatic)
     {
         if (!_barrier.TryEnter(out var scope))
         {
@@ -549,6 +557,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 return false;
             }
 
+            Action? notify = null;
             try
             {
                 // Again under the lock of the writes, under which a fault is marked on both roles.
@@ -561,9 +570,17 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
                 return true;
             }
+            catch when (automatic)
+            {
+                // Even a turn that never moved a block can have changed text storage
+                // or freed part of a root. No later holder can resume its work.
+                notify = parts.Coordinator.FaultMaintenance();
+                throw;
+            }
             finally
             {
                 parts.Writes.Exit();
+                notify?.Invoke();
             }
         }
     }
@@ -609,7 +626,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             if (listener is not null)
             {
-                await listener.StopAsync().ConfigureAwait(false);
+                await (_aborting ?? listener.StopAsync()).ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -650,7 +667,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             if (_epochs.HasReadsBefore(mark))
             {
                 _testInputs?.BeforeCloseReadWait?.Invoke();
-                await Task.Run(() => _epochs.WaitForReadsBefore(mark, CancellationToken.None)).ConfigureAwait(false);
+                await Task.Run(() => _epochs.WaitForReadsBefore(mark, stopOnFault: false, CancellationToken.None)).ConfigureAwait(false);
             }
 
             // The parts are set only when the open published them; an open that the close overtook
@@ -670,7 +687,15 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                     // Once the reads have left, a failure in one retirement step cannot keep the arena alive.
                     try
                     {
-                        parts.Retired.DrainAtClose(_testInputs?.BeforeCloseRetiredTrim);
+                        if (_lifecycle.Read().RetirementUncertain)
+                        {
+                            // Drop managed arrays, but never follow a suspect cursor into native memory.
+                            _budget.ReleaseAllAfterReads();
+                        }
+                        else
+                        {
+                            parts.Retired.DrainAtClose(_testInputs?.BeforeCloseRetiredTrim);
+                        }
                     }
                     catch (Exception exception)
                     {
@@ -702,6 +727,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             _parts = null;
             _listener = null;
+            _aborting = null;
             _master = null;
             _follower = null;
             _following = null;
@@ -913,11 +939,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     private async Task MaintainAsync(CancellationToken cancellationToken)
     {
-        // A missed tick can coalesce while a turn runs. Disposing wakes a parked wait on close.
-        using var cadence = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
-        using var wakeOnClose = cancellationToken.UnsafeRegister(static timer => ((PeriodicTimer)timer!).Dispose(), cadence);
         try
         {
+            // A missed tick can coalesce while a turn runs. Disposing wakes a parked wait on close.
+            using var cadence = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
+            using var wakeOnClose = cancellationToken.UnsafeRegister(static timer => ((PeriodicTimer)timer!).Dispose(), cadence);
             while (State == LatticeDatabaseStateEnum.Ready)
             {
                 _testInputs?.BeforeMaintenanceWait?.Invoke(cancellationToken);
@@ -929,8 +955,20 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 TryRunMaintenanceTurn();
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested
+            && _lifecycle.Read().MaintenanceFailure != LatticeMaintenanceFailureEnum.IntegrityUncertain)
         {
+        }
+        catch
+        {
+            // A failure inside the mutation was already marked under the lock. A
+            // failure outside it only stops this worker. Close observes the task.
+            if (_lifecycle.Read().MaintenanceFailure == LatticeMaintenanceFailureEnum.None)
+            {
+                _lifecycle.StopMaintenance();
+            }
+
+            throw;
         }
     }
 
@@ -957,7 +995,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //
     // What is live on a child. Its writes go to its master through the forwarder made here
     // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
-    // write, and only its counters are read; what the child applies takes the lock of the writes itself
+    // write but shares the fault path of an automatic turn. Application takes the writes lock itself
     // (Child.Loading.ReceivedChanges).
     private DatabaseParts Build(LatticeSchema schema, ulong history, bool child)
     {
@@ -980,7 +1018,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         try
         {
             var roots = new RootTable(_budget, _testInputs?.RootPageLimit);
-            var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim);
+            var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim)
+            {
+                BeforeRetirement = _testInputs?.BeforeRetirement,
+                AfterMaintenanceMutation = _testInputs?.AfterMaintenanceMutation,
+            };
             var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime);
             var delivery = !child && _options.ListenUri is not null
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
@@ -1059,7 +1101,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // A publication failed (docs/design/write-path.md, "A fault"; on a child Child.Loading.ReceivedChanges):
+    // A publication or storage mutation failed (docs/design/write-path.md, "A fault"):
     // the rest of the fault, after the lock of the writes under which the mark was set in the lifecycle,
     // on a master by the write coordinator and on a child by ReceivedChanges. Writes, reads and State saw
     // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
@@ -1079,6 +1121,17 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         parts.Clock.WakeAll();
+
+        if (_lifecycle.Read().RetirementUncertain)
+        {
+            // Never promise a child that every missing reply means non-execution.
+            _aborting = _listener?.StopAsync(abort: true);
+            if (_follower is { } follower)
+            {
+                follower.EndRequests();
+                _closing.Cancel();
+            }
+        }
     }
 
     // 64 bits from the random source of the system (RandomNumberGenerator).

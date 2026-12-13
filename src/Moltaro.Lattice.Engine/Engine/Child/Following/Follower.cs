@@ -59,6 +59,10 @@ internal sealed class Follower
 
     public int QueuedWrites => _pending.QueuedCount;
 
+    // An independent storage fault can find both loops paused. Decide the
+    // outstanding writes before waiting for either loop to return.
+    public void EndRequests() => _pending.End();
+
     public LatticeStatusReasonEnum Pause => _pause;
 
     public LatticeStatusReasonEnum Loss => _pending.EndReason;
@@ -291,6 +295,7 @@ internal sealed class Follower
             {
                 _pause = LatticeStatusReasonEnum.Memory;
                 _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
+                cancellationToken.ThrowIfCancellationRequested();
                 var ticket = _budget.BeginRetry();
                 try
                 {
@@ -349,6 +354,7 @@ internal sealed class Follower
         {
             _pause = limit == LatticeLimitEnum.RootSlots ? LatticeStatusReasonEnum.RootSlots : LatticeStatusReasonEnum.Memory;
             _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
+            cancellationToken.ThrowIfCancellationRequested();
             var ticket = _budget.BeginRetry();
             try
             {

@@ -310,8 +310,11 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             return;
         }
 
+        BeforeArrayRetirement?.Invoke(typeof(T));
         _afterReads.Enqueue(new ReplacedArray(replaced, typeof(T), replaced.Length, ArrayBytes<T>(replaced.Length), Epoch: 0));
     }
+
+    internal Action<Type>? BeforeArrayRetirement { get; init; }
 
     // For the retirement, under the lock of the writes: whether arrays wait for the reads.
     public bool HasAfterReads => _afterReads.Count != 0;

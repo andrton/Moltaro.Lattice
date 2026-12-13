@@ -176,7 +176,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         ForwardedCall? failed;
         lock (_lock)
         {
-            if (_ended)
+            if (_ended || lifecycle.Read().IsFaulted)
             {
                 return false;
             }

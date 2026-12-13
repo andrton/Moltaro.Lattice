@@ -41,7 +41,13 @@ internal sealed class RetiredQueue<T>
     // Under the room made: adds the item at the tail without allocating.
     public void Enqueue(T item)
     {
-        System.Diagnostics.Debug.Assert(Count < _ring.Length, "An item is enqueued only into the room made for it.");
+        // A full ring wraps onto its live head. The replacement can already
+        // be visible, so this cannot be handled as a refusal for capacity.
+        if (Count >= _ring.Length)
+        {
+            throw new RetirementInvariantException();
+        }
+
         _ring[RingIndex(_head, Count, _ring.Length)] = item;
         Count++;
     }

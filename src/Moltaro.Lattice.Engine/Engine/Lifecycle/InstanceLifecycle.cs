@@ -5,8 +5,9 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // conditions that hold at once are ranked by the stage of the operation and not by which mark another
 // field happened to show first.
 //
-// It is one int word: the phase (Created, Connecting, Loading, CatchingUp, Ready) and three end marks,
-// Faulted, Lost and Closed. Every read loads it, so it lies alone on its cache lines (LifecycleLine).
+// One int holds the phase (Created, Connecting, Loading, CatchingUp, Ready), the end marks
+// (Faulted, Lost and Closed) and the maintenance and retirement failure marks. Every read
+// loads it, so it lies alone on its cache lines (LifecycleLine).
 // - Every change is one interlocked operation on the word, so a reader sees the phase and the marks of
 //   one moment.
 // - The phase moves on under the lock of the state of the database; an end mark may be set from any

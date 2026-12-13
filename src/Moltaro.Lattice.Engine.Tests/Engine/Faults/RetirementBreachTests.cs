@@ -10,7 +10,6 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Roots;
-using static Moltaro.Lattice.Engine.Tests.Engine.Diagnostics.StatusChecks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Faults;
@@ -19,7 +18,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Faults;
 // scenarios inject the same failure when an actual replacement hands off its old owner.
 public sealed class RetirementBreachTests
 {
-    [Fact(Skip = Pending)]
+    [Fact]
     public void An_extra_table_cannot_overwrite_the_head_of_a_full_wrapped_retirement_queue()
     {
         var budget = new MemoryBudget(InstanceBudget.Segment);
@@ -44,7 +43,7 @@ public sealed class RetirementBreachTests
         Assert.Equal(0, retired.ReservedPlaces);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void An_extra_directory_cannot_overwrite_the_oldest_array_or_change_the_tags_of_a_full_wrapped_store()
     {
         var budget = new MemoryBudget(4096);
@@ -78,7 +77,7 @@ public sealed class RetirementBreachTests
         Assert.Equal(0L, budget.Charged);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("primary table")]
     [InlineData("overflow directory")]
     [InlineData("text leaf")]
@@ -151,7 +150,7 @@ public sealed class RetirementBreachTests
         allocator.ExpectEverythingReturned();
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_breach_in_preparation_or_publication_faults_the_receiving_child(bool preparation)
