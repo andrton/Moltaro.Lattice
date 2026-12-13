@@ -1,4 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Forwarding;
+using Moltaro.Lattice.Engine.Tests.Storage;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
@@ -9,6 +11,42 @@ public sealed class WithdrawnRequestTests
 {
     private readonly List<WeakReference> _watched = [];
     private ChildSender? _sender;
+
+    // The first timer is created after registration and body reservation.
+    // Failed admission must undo both before the connection itself ends.
+    [Fact]
+    public async Task Failure_to_create_the_first_timer_leaves_no_request_to_release_again_on_loss()
+    {
+        var injected = new InvalidOperationException("The timer could not be created.");
+        var time = new ControlledTime(afterFirstTimer: () => throw injected);
+        var allocator = new CountingNativeAllocator();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
+        {
+            DeliveryTime = time,
+            Allocator = allocator,
+            DisableBackgroundMaintenance = true,
+            BeforeChildWriteAdmission = Watch,
+        });
+        await link.HoldOnceAcknowledgedAsync();
+        var idle = ExpectAtRest(child, allocator).Charged;
+        using var token = new CancellationTokenSource();
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8, data: 8192), token.Token).AsTask();
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => writing.WaitAsync(Bound));
+        Assert.Same(injected, failure);
+        Assert.Equal(idle, child.Budget.Charged);
+        Assert.Equal(0, time.ArmedTimers);
+        Assert.Equal(3, _watched.Count);
+        ExpectReleased();
+
+        link.Cut();
+        await child.FollowingTask!.WaitAsync(Bound);
+        ExpectAtRest(child, allocator);
+        Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
+        GC.KeepAlive(writing);
+        GC.KeepAlive(token);
+    }
 
     [Fact]
     public async Task Cancelled_updates_and_batches_release_their_requests_and_operands_while_the_sender_is_blocked()
