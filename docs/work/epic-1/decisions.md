@@ -8,6 +8,15 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S25W detection of a silent master
+
+On 13 December 2026 the owner approved a configurable deadline of
+30 seconds by default for a Ready child, idle traffic from the master
+and Disconnected status with local reads. No automatic retry or
+reconnection. The owner delegated the exact names, timing details
+and protocol version to the lead after study and independent review.
+The [contract](sprints/s25w.md#contract) records the choices. O14 applies.
+
 ## Release priorities, 13 December 2026
 
 The owner retained the public provider contract and selected PostgreSQL
@@ -16,7 +25,7 @@ This supersedes the timing in O1. Carry its brief forward when closing the
 epic. The owner moved the whole of [S25Q](sprints/s25q.md), including index
 intersection, after recovery on PostgreSQL and child reconnection, before
 the final checks. The [next three scopes](README.md#next-three-sprints)
-are proposals for fulfilling that order. Public contract approval is separate.
+were accepted by the owner. Public contract approval is separate.
 
 **First role comparison.** The owner authorized model and effort trials.
 Two independent reviewers used `gpt-6.3-astra` at medium and high on the
