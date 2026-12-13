@@ -39,7 +39,8 @@ internal static class MasterAndChildSample
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
         {
-            Console.WriteLine("Ada's insert did not run. A queue timeout can leave the child connected. Reopen it only if disconnected.");
+            Console.WriteLine("Ada's insert did not run. A queue timeout can leave the child connected.");
+            Console.WriteLine("If writes keep failing, dispose of this child and open a new one.");
             return;
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.IndeterminateOutcome)

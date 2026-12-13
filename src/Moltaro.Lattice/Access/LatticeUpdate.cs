@@ -175,7 +175,8 @@ public sealed class LatticeUpdate
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> before retrying. After a known
     /// commit, failure to confirm local application gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
-    /// The session advances but command outcomes are unavailable. Do not repeat the update.
+    /// If you supplied a session, it advances even on this error. Command outcomes are
+    /// unavailable. Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">
     /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.

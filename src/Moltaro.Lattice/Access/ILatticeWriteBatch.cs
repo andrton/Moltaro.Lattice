@@ -86,8 +86,9 @@ namespace Moltaro.Lattice.Access;
 /// After a confirmed commit the child waits separately for local application. If it
 /// cannot confirm application, including on close, fault or disconnection, the call
 /// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
-/// <see cref="LatticeException.CommittedPosition"/> set. The session advances. Do not
-/// submit those changes again. Command outcomes are available only on success.
+/// <see cref="LatticeException.CommittedPosition"/> set. If you supplied a session, it advances
+/// even on this error. Do not submit those changes again. Command outcomes are
+/// available only on success.
 /// </para>
 /// </remarks>
 public interface ILatticeWriteBatch

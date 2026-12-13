@@ -22,9 +22,9 @@ public class LatticeException : Exception
 
     /// <summary>
     /// The position of a write the master committed when the child could not confirm
-    /// local application. Do not repeat the write. The session supplied to the write
-    /// already covers this position. Use it for later reads to see at least that
-    /// position or get an explicit error.
+    /// local application. Do not repeat the write. If you supplied a session, it already
+    /// covers this position. Use it for later reads to see at least that position
+    /// or get an explicit error.
     /// </summary>
     public LatticePosition? CommittedPosition { get; init; }
 
