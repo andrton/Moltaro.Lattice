@@ -49,6 +49,9 @@ internal sealed class EngineTestInputs
     // The clock of pending delivery, master sends, shutdown and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
+    // After the master builds its storage and before it publishes Ready, outside locks.
+    public Action? BeforeMasterReady { get; init; }
+
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
 
