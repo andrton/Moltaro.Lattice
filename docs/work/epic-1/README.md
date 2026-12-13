@@ -118,6 +118,11 @@ out of S25LR. No new public contract is approved by this proposal.
   contract approval. Then proceed to S26 and PostgreSQL in S27–S31. Safe retry
   remains a prerequisite for durable writes. Do not insert more query features
   or a second round of memory optimization before persistence.
+- **Pause requested by the owner on 13 December 2026.** After S25K
+  merges, complete an independent architectural review of the merged
+  system. Record the disposition of each finding. Finish any accepted
+  standalone refactoring, then pause. S25Q remains next in the plan.
+  Wait for separate owner approval before starting it.
 - [Q79](../open-questions.md#q79-loading-large-nested-entities-is-slow)
   remains a dedicated load sprint after S31S and before S32. Prepare its brief
   with stage 6. Use a synthetic nested fixture. Time mapping, encoding, arena
