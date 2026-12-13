@@ -242,12 +242,17 @@ writes order 17 and resolves it through a shipment. Its output is
 ### Open enums
 
 By default a plain enum accepts declared codes. A closed Flags
-type accepts combinations of permitted bits. If another system can
-send a new code before the application knows its name, set
-`"Open": true` on the enum declaration. Any value in the backing
-integer's range then works, including unknown bits in Flags. Indexes
-order codes numerically. A bound .NET enum still has to match the
-schema's declared names, values, backing type and Flags setting.
+type accepts combinations of permitted bits. A disallowed code or
+bit in a closed enum fails a write with `ValidationFailed`. Using
+it in an index search throws `ArgumentException`.
+
+If another system can send a new code before the application
+knows its name, set `"Open": true` on the enum declaration. Any
+value in the backing integer's range then works, including unknown
+bits in Flags. Include a default case when switching on an open
+enum. Indexes order codes numerically. A bound .NET enum still
+has to match the schema's declared names, values, backing type
+and Flags setting.
 Read `LatticeEnumType.IsOpen` to see which rule the schema uses.
 
 ## Using the database
