@@ -22,8 +22,8 @@ namespace Moltaro.Lattice.Engine.Children;
 // one SlowPeerTimeout; those still open then are reset. Its task completes only when the task that accepts
 // and every task of a connection have ended. Then no task of the listener runs and its port is free.
 //
-// The accepting ends only by the close while the master is open, so that a master stays reachable for as
-// long as it is open. A failure that
+// A fault that prevents the master from accounting for every outcome aborts all connections
+// immediately. Otherwise the listener accepts until close. A failure that
 // concerns one connection — the peer reset it before it was accepted, or setting it up failed — ends
 // that connection, and the next one is accepted at once. Any other failure of the listening socket, such
 // as the system running out of sockets or buffers for a moment, is tried again after a pause
@@ -113,9 +113,9 @@ internal sealed class ChildListener
     private static IPAddress FirstAddress(string host) =>
         Dns.GetHostAddresses(host) is [var first, ..] ? first : throw new SocketException((int)SocketError.HostNotFound);
 
-    // Stops the listener (see the class), once the admitted writes of the master have ended. A second call
-    // stops nothing more and completes when the connections have ended.
-    public async Task StopAsync()
+    // Close stops the listener once admitted writes have ended. An integrity fault
+    // can stop it earlier, by reset, because outstanding replies cannot be promised.
+    public async Task StopAsync(bool abort = false)
     {
         Task[] running;
         ChildConnection[] connections;
@@ -132,7 +132,7 @@ internal sealed class ChildListener
             connections = [.. _connections.Keys];
         }
 
-        using var grace = new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, () =>
+        using var grace = abort ? null : new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, () =>
         {
             foreach (var connection in connections)
             {
@@ -140,7 +140,7 @@ internal sealed class ChildListener
             }
         });
 
-        if (connections.Length > 0)
+        if (grace is not null && connections.Length > 0)
         {
             grace.Start(_graceStart);
         }
@@ -150,7 +150,14 @@ internal sealed class ChildListener
 
         foreach (var connection in connections)
         {
-            connection.Finish();
+            if (abort)
+            {
+                connection.Reset();
+            }
+            else
+            {
+                connection.Finish();
+            }
         }
 
         await Task.WhenAll(running).ConfigureAwait(false);

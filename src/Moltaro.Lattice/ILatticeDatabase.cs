@@ -18,6 +18,17 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     LatticeDatabaseStateEnum State { get; }
 
     /// <summary>
+    /// Observes this instance locally, including during opening, on fault, while
+    /// closing and after close. Each call returns an independent observation.
+    /// </summary>
+    /// <remarks>
+    /// Does not contact another node or wait for readiness, writes, readers or
+    /// application code. Counters may change while sampled. To require a position
+    /// on a subsequent read, use a <see cref="LatticeSession"/>.
+    /// </remarks>
+    LatticeDatabaseStatus GetLocalStatus();
+
+    /// <summary>
     /// The schema of the database. A child has the schema of its master.
     /// </summary>
     /// <exception cref="LatticeException">
@@ -330,7 +341,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <para>
     /// A child closes without waiting for its master. A confirmed refusal stands. A
     /// known commit whose application the child could not confirm gives
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position
+    /// and the reason the wait ended. The session advances. Do not repeat the write.
     /// Otherwise, if the whole request could have reached the master, the call reports
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> even if the send never completed.
     /// If the child knows the write could not execute, for example because it was still
@@ -346,6 +358,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// native memory has been released. A caller's cancellation token ends only that caller's
     /// wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
     /// close has completed.
+    /// </para>
+    /// <para>
+    /// If automatic maintenance failed unexpectedly, close reports the original
+    /// failure after cleanup. <see cref="GetLocalStatus"/> retains the classification.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">

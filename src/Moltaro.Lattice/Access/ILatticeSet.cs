@@ -19,7 +19,8 @@ namespace Moltaro.Lattice.Access;
 /// and execution was possible, check the outcome before retrying. After a confirmed
 /// commit, failure to confirm local application gives
 /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
-/// Do not repeat that write. Keep the record, its collections and its byte arrays
+/// The message explains why the wait ended when known. A supplied session
+/// advances. Do not repeat that write. Keep the record, its collections and its byte arrays
 /// unchanged until the call completes.
 /// A record of another entity type is an <see cref="ArgumentException"/>.
 /// </para>

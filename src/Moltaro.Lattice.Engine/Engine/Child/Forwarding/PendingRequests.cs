@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
@@ -38,22 +39,22 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     public void Start(CancellationTokenSource ending) => _ending = ending;
 
-    internal int QueuedCount
-    {
-        get
-        {
-            lock (_lock)
-            {
-                var count = 0;
-                for (var call = _queued; call is not null; call = call.Next)
-                {
-                    count++;
-                }
+    // Membership changes under the lock. Inspection sees only the count.
+    private int _queuedCount;
 
-                return count;
-            }
-        }
-    }
+    internal int QueuedCount => Volatile.Read(ref _queuedCount);
+
+    // Either loop can end the link. A later cancellation or socket error during
+    // teardown cannot replace the decision that caused it.
+    private int _endReason;
+
+    public LatticeStatusReasonEnum EndReason => (LatticeStatusReasonEnum)Volatile.Read(ref _endReason);
+
+    public void RecordLoss(Exception failure) =>
+        RecordEnd(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
+
+    private void RecordEnd(LatticeStatusReasonEnum reason) =>
+        Interlocked.CompareExchange(ref _endReason, (int)reason, (int)LatticeStatusReasonEnum.None);
 
     public bool TryQueue(ForwardedCall call, CancellationToken token)
     {
@@ -88,6 +89,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
                 _last = call;
                 _queued ??= call;
+                _queuedCount++;
                 admitted = true;
                 return true;
             }
@@ -136,7 +138,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 var now = _time.GetTimestamp();
                 if (TakenExpired(now))
                 {
-                    failed = StopTaken();
+                    failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
                     break;
                 }
 
@@ -152,6 +154,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                     call.CorrelationId = id;
                     call.Unregister();
                     _queued = call.Next;
+                    _queuedCount--;
                     _sending = call;
                     return call;
                 }
@@ -173,7 +176,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         ForwardedCall? failed;
         lock (_lock)
         {
-            if (_ended)
+            if (_ended || lifecycle.Read().IsFaulted)
             {
                 return false;
             }
@@ -188,7 +191,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 return true;
             }
 
-            failed = StopTaken();
+            failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
         }
 
         StopExpired(failed);
@@ -231,7 +234,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 return;
             }
 
-            failed = StopTaken();
+            failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
         }
 
         StopExpired(failed);
@@ -272,7 +275,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 }
             }
 
-            failed = stop ? StopTaken() : null;
+            failed = stop ? StopTaken(LatticeStatusReasonEnum.WriteTimeout) : null;
         }
 
         if (accept)
@@ -294,7 +297,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         ForwardedCall? failed;
         lock (_lock)
         {
-            failed = StopTaken(_time.GetTimestamp());
+            failed = StopTaken(LatticeStatusReasonEnum.MasterClosed, _time.GetTimestamp());
         }
 
         FailTaken(failed);
@@ -305,7 +308,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         ForwardedCall? failed;
         lock (_lock)
         {
-            failed = StopTaken();
+            failed = StopTaken(LatticeStatusReasonEnum.Unknown);
         }
 
         FailTaken(failed);
@@ -338,7 +341,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
                 if (_first != _queued)
                 {
-                    failed = StopTaken();
+                    failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
                     break;
                 }
 
@@ -362,13 +365,14 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     // Under the lock, freeze delivery evidence before any late send result.
     // Reuse the links of unanswered calls for publication outside the lock.
-    private ForwardedCall? StopTaken(long? closedAt = null)
+    private ForwardedCall? StopTaken(LatticeStatusReasonEnum reason, long? closedAt = null)
     {
         if (_ended)
         {
             return null;
         }
 
+        RecordEnd(reason);
         _ended = true;
         _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         ForwardedCall? failed = null;
@@ -444,6 +448,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     {
         if (call.CorrelationId == 0)
         {
+            _queuedCount--;
             call.Unregister();
         }
 

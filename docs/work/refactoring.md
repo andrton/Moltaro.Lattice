@@ -16,6 +16,20 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S25B
+
+Independent review of `e83cadfc`, 13 December 2026. No separate
+refactoring sprint. The builder detaches its inputs at the right boundary.
+The finalizer, command results and child sender have distinct lifetimes.
+
+- **Joined to [S25K](epic-1/sprints/s25k.md).** When extending key
+  normalization, remove the duplicate checks in `EngineDatabase` at
+  batch commit for saves and deletes once `WriteBatch` has normalized
+  all parts at addition. Updates already use `OfNormalized`. Check the
+  duplicate null test at delete too. Preserve parameter names, timing
+  of argument errors, text comparison and integer widths on both roles.
+  Keep batch allocation and budget checks and the single-key measurement.
+
 ## After S25T
 
 Architect's review at `e6807ee4`, 13 December 2026. No separate

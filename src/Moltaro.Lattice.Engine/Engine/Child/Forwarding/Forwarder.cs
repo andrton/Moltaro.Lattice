@@ -410,10 +410,11 @@ internal sealed class Forwarder
         {
             // A late position may be visible when the caller observes a timeout. The underlying
             // failure names what ended the wait: the timeout, the loss of the master, a fault or the close.
+            var reason = exception is ObjectDisposedException ? "This child closed before the wait began." : exception.Message;
             throw new LatticeException(
                 LatticeErrorEnum.SynchronizationTimeout,
-                $"The master committed the write at position {committed}. This child could not confirm application within its synchronization deadline. " +
-                $"{exception.Message} Do not submit the write again. Operations that require this position wait for it or fail.",
+                $"The master committed the write at position {committed}. This child could not confirm application. " +
+                $"{reason} Do not submit the write again. Operations that require this position wait for it or fail.",
                 exception)
             {
                 CommittedPosition = committed,

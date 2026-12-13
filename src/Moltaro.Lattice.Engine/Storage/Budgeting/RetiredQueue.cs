@@ -32,14 +32,23 @@ internal sealed class RetiredQueue<T>
     // The length of the ring: the items it holds without growing.
     public int Capacity => _ring.Length;
 
+    // The position in a nonempty ring, even when the head and the offset add up to more than Int32.MaxValue.
+    internal static int RingIndex(int head, int offset, int capacity) => (int)(((long)head + offset) % capacity);
+
     // The item that many places after the head.
-    public ref T this[int index] => ref _ring[(_head + index) % _ring.Length];
+    public ref T this[int index] => ref _ring[RingIndex(_head, index, _ring.Length)];
 
     // Under the room made: adds the item at the tail without allocating.
     public void Enqueue(T item)
     {
-        System.Diagnostics.Debug.Assert(Count < _ring.Length, "An item is enqueued only into the room made for it.");
-        _ring[(_head + Count) % _ring.Length] = item;
+        // A full ring wraps onto its live head. The replacement can already
+        // be visible, so this cannot be handled as a refusal for capacity.
+        if (Count >= _ring.Length)
+        {
+            throw new RetirementInvariantException();
+        }
+
+        _ring[RingIndex(_head, Count, _ring.Length)] = item;
         Count++;
     }
 
@@ -56,35 +65,51 @@ internal sealed class RetiredQueue<T>
         return item;
     }
 
+    // For a growth of the retirement queue, take the larger of the request and a doubling, starting at four.
+    // Zero means no array can hold the request.
+    internal static int GrowthCapacity(int capacity, long needed)
+    {
+        if (needed > Array.MaxLength)
+        {
+            return 0;
+        }
+
+        var length = Math.Max(needed, capacity == 0 ? 4 : 2L * capacity);
+        return (int)Math.Min(length, Array.MaxLength);
+    }
+
     // For the retirement queue: grows the ring by doubling, charged before it is allocated, so that it holds
     // count items in all; the items keep their order. A refusal of the budget, BudgetRefusedException, leaves
     // the ring and its items as they were.
-    public void EnsureRoom(int count, MemoryBudget budget)
+    public void EnsureRoom(long count, MemoryBudget budget)
     {
-        if (count <= _ring.Length)
+        var previous = _ring.Length;
+        if (count <= previous)
         {
             return;
         }
 
-        if (budget.IsReserveOpen && _lengthBeforeReserve < 0)
-        {
-            _lengthBeforeReserve = _ring.Length;
-        }
-
-        if (!TryGrow(Math.Max(count, _ring.Length == 0 ? 4 : 2 * _ring.Length), budget, lendsReserve: true))
+        var length = GrowthCapacity(previous, count);
+        if (length == 0 || !TryGrow(length, budget, lendsReserve: true))
         {
             throw new BudgetRefusedException(LatticeLimitEnum.Memory);
+        }
+
+        if (budget.IsReserveOpen && _lengthBeforeReserve < 0)
+        {
+            _lengthBeforeReserve = previous;
         }
     }
 
     // For the retirement queue: the most bytes EnsureRoom charges at once while it grows the ring, by any
-    // number of steps, until it holds count items. The last growth is the largest: the ring it makes holds at
-    // most 2 * count - 2 places, and never fewer than four, beside the ring it replaces, of at most count - 1.
-    // A ring of at most four places grows once, from none, and replaces nothing.
-    public static long MostGrowthBytes(int count)
+    // number of steps, up to count items or the array limit. Both arrays are largest when the old ring falls short
+    // by just one place. Up to four places the only growth is from an empty ring.
+    public static long MostGrowthBytes(long count)
     {
-        var grown = MemoryBudget.ArrayBytes<T>(Math.Max(4, (2 * count) - 2));
-        var replaced = count > 4 ? MemoryBudget.ArrayBytes<T>(count - 1) : 0;
+        var places = (int)Math.Min(count, Array.MaxLength);
+        var previous = places > 4 ? places - 1 : 0;
+        var grown = MemoryBudget.ArrayBytes<T>(GrowthCapacity(previous, places));
+        var replaced = previous == 0 ? 0 : MemoryBudget.ArrayBytes<T>(previous);
 
         return grown + replaced;
     }

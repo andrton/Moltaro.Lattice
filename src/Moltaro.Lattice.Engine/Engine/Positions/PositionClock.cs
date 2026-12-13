@@ -253,7 +253,7 @@ internal sealed class PositionClock
         new(LatticeErrorEnum.SynchronizationTimeout, $"This child has lost its master and cannot reach position {position}.");
 
     private static LatticeException TimedOut(LatticePosition position, TimeSpan timeout) =>
-        new(LatticeErrorEnum.SynchronizationTimeout, $"This node did not reach position {position} within {timeout}.");
+        new(LatticeErrorEnum.SynchronizationTimeout, $"This node did not reach position {position} within the synchronization deadline of {timeout}.");
 
     private static LatticeException ClosedWhileWaiting() =>
         new(LatticeErrorEnum.Unavailable, "The database was closed while the operation was waiting for a position.");

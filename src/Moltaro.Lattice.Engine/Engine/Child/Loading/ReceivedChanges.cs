@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication;
@@ -278,6 +279,7 @@ internal sealed class ReceivedChanges
 
             lock (_writes)
             {
+                CheckFault();
                 _retired.Drain();
             }
 
@@ -290,7 +292,7 @@ internal sealed class ReceivedChanges
             if (epoch != 0)
             {
                 _retired.RunWaitSwitch();
-                _epochs.WaitForReadsBefore(epoch, cancellationToken);
+                _epochs.WaitForReadsBefore(epoch, stopOnFault: false, cancellationToken);
             }
 
             FreeRetiredAndGiveBackReserves();
@@ -340,6 +342,7 @@ internal sealed class ReceivedChanges
     {
         lock (_writes)
         {
+            CheckFault();
             _retired.Drain();
             _publisher.GiveBackReserves();
         }
@@ -352,7 +355,18 @@ internal sealed class ReceivedChanges
     {
         lock (_writes)
         {
+            CheckFault();
             return _retired.ReadsToWaitFor();
+        }
+    }
+
+    // Under the writes lock. A retry or a fresh transaction can have waited
+    // behind a maintenance failure. Even draining the retired queue is unsafe.
+    private void CheckFault()
+    {
+        if (_epochs.Lifecycle.Read().IsFaulted)
+        {
+            throw InstanceLifecycle.FaultedRefusal();
         }
     }
 
@@ -389,6 +403,7 @@ internal sealed class ReceivedChanges
     {
         lock (_writes)
         {
+            CheckFault();
             PrepareScratch();
 
             try
@@ -400,18 +415,18 @@ internal sealed class ReceivedChanges
                     return false;
                 }
             }
+            catch (RetirementInvariantException)
+            {
+                FaultRetirement();
+                throw;
+            }
             catch
             {
                 GiveBack();
                 throw;
             }
 
-            if (topsUp)
-            {
-                _publisher.TopUp(CollectionsMarshal.AsSpan(_prepared));
-            }
-
-            Publish(lastMutation, publishesPosition: false);
+            Publish(lastMutation, publishesPosition: false, topsUp);
 
             return true;
         }
@@ -424,6 +439,7 @@ internal sealed class ReceivedChanges
     {
         lock (_writes)
         {
+            CheckFault();
             PrepareScratch();
 
             var reader = new SequenceReader<byte>(effects);
@@ -467,18 +483,18 @@ internal sealed class ReceivedChanges
                     return false;
                 }
             }
+            catch (RetirementInvariantException)
+            {
+                FaultRetirement();
+                throw;
+            }
             catch
             {
                 GiveBack();
                 throw;
             }
 
-            if (topsUp)
-            {
-                _publisher.TopUp(CollectionsMarshal.AsSpan(_prepared));
-            }
-
-            Publish(sequence, publishesPosition: true);
+            Publish(sequence, publishesPosition: true, topsUp);
 
             return true;
         }
@@ -727,15 +743,24 @@ internal sealed class ReceivedChanges
     // with the stamp given, which becomes the position of the child unless they are a root of a load
     // (docs/design/milestone-1-engine-contract.md, "Applying what a child receives", "Publication"). Then what
     // is retired is freed as after a write, by this thread.
-    private void Publish(ulong stamp, bool publishesPosition)
+    private void Publish(ulong stamp, bool publishesPosition, bool topsUp)
     {
         try
         {
             var changes = CollectionsMarshal.AsSpan(_prepared);
+            if (topsUp)
+            {
+                _publisher.TopUp(changes);
+            }
 
             _publisher.PublishBeforePosition(changes, stamp);
             _publisher.PublishPositionAndAfter(changes, stamp, publishesPosition);
             _missingUpdates?.Commit();
+        }
+        catch (RetirementInvariantException)
+        {
+            FaultRetirement();
+            throw;
         }
         catch
         {
@@ -749,6 +774,15 @@ internal sealed class ReceivedChanges
         SkippedStates += _skipped;
         EndAttempt();
         _retired.AfterWrite();
+    }
+
+    // A replacement may be visible even when reservation failed during preparation.
+    // Leave its storage to close and end the connection after releasing the lock.
+    private void FaultRetirement()
+    {
+        _needsFault = true;
+        _epochs.Lifecycle.FaultStorage(maintenance: false);
+        _publisher.OfferFaultSwitch();
     }
 
     // Under the lock of the writes: gives back what the changes prepared since the last Publish took, none of

@@ -188,12 +188,18 @@ internal sealed class ReadEpochs
     // ends for the reason Enter gives; a read that enters meanwhile announces a later epoch, because
     // the caller moved the epoch on before. It spins, then yields its processor, then sleeps. The
     // token cancels it, with OperationCanceledException.
-    public void WaitForReadsBefore(long epoch, CancellationToken cancellationToken)
+    public void WaitForReadsBefore(long epoch, bool stopOnFault, CancellationToken cancellationToken)
     {
         var spinner = default(SpinWait);
 
         while (HasReadsBefore(epoch))
         {
+            // A resolving write can give up its retry. Close must still wait for every view.
+            if (stopOnFault && Lifecycle.Read().IsFaulted)
+            {
+                return;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             spinner.SpinOnce();
         }

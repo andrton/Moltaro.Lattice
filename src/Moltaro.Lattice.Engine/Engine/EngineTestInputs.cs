@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Maintenance;
+using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
@@ -47,6 +48,9 @@ internal sealed class EngineTestInputs
 
     // The clock of pending delivery, master sends, shutdown and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
+
+    // After the master builds its storage and before it publishes Ready, outside locks.
+    public Action? BeforeMasterReady { get; init; }
 
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
@@ -112,6 +116,15 @@ internal sealed class EngineTestInputs
 
     // Invoked after Ready, outside the writes lock and close barrier, before the cadence waits.
     public Action<CancellationToken>? BeforeMaintenanceWait { get; init; }
+
+    // Under Writes after a real change in automatic reclamation, before leaving the turn.
+    public Action? AfterMaintenanceMutation { get; init; }
+
+    // Under Writes at the retirement handoff after a replacement becomes visible.
+    // Tests can simulate a violated reservation without overwriting live entries.
+    public Action<RetiredKindEnum>? BeforeRetirement { get; init; }
+
+    public Action<Type>? BeforeArrayRetirement { get; init; }
 
     // Invoked with the completed sample outside the writes lock and close barrier.
     public Action<MaintenanceTurnSample>? ObserveMaintenanceTurn { get; init; }

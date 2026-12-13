@@ -185,8 +185,9 @@ segment capacity and temporary operation buffers. OS resident memory and virtual
 address reservations are additional observations, not synonyms for live payload.
 Categories must be defined without double-counting; thresholds remain Q14/Q17 work.
 MemoryOnly enforces peak preparation and publication capacity in one instance budget,
-which [the memory budget](#the-memory-budget) below describes. Public pressure
-diagnostics and automatic reconnection or reload remain separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
+which [the memory budget](#the-memory-budget) below describes. A child
+reports its current pressure through [local status](#status-observations-and-failures).
+Automatic reconnection and reload remain separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
 defines the accounting boundary.
 
 By the owner's decision of 15 November 2026 an entity has no size limit of its own, and the
@@ -339,6 +340,12 @@ a release that leaves it empty gives it back with its charge, so that one large 
 nothing behind it; so do a look and a maintenance step that find it holding only room made
 for a change that then handed nothing over, and so does the close.
 
+Both rings count the places already in use before adding a request. The retirement
+queue also counts reservations for unpublished changes. A total above
+`Array.MaxLength` gets the ordinary memory refusal before the change. Only the
+growth step can stop at that ceiling. The array store doubles from four until
+the request fits.
+
 Only what a read could reach waits. A read resolves a text ID only from a published root
 or entry of an index, and the texts they name are published first, so a leaf made on a
 page that had none, and its copies until a text of that page is published, are released
@@ -398,9 +405,10 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
 - *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
   estimate of one write, 3,328 bytes, and the growth of the queue of what is retired to the
   places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
-  has the most. The queue grows by doubling, once for each index, and while it grows the old
-  ring and the new are charged together, so it takes at most a ring of 2P − 2 places beside
-  one of P − 1; an empty queue grows to four places at once. 67 is one more than the most
+  has the most. While the queue grows to cover those reservations, the old
+  ring and the new are charged together. Above four places the estimate covers a ring
+  of 2P − 2 beside one of P − 1, with P and each capacity bounded by `Array.MaxLength`.
+  Up to four places it covers one ring of four. 67 is one more than the most
   levels an index can have, 66: an inner node is never merged and splits only after c + 1
   separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
   into one index. The reserve is 32,320 bytes for the reference fixture, whose User has
@@ -545,6 +553,9 @@ the first release. The application supplies the mounting path; Lattice owns the
 endpoints, request handling and response generation. Local node status and an
 on-demand master-status request through a child are required.
 
+Local collection is available today. The following hosting and remote
+request facilities are planned.
+
 ### DI diagnostics and a host-mounted HTTP module
 
 Register the diagnostic service against the intended Lattice instance in the
@@ -576,9 +587,24 @@ replica's local memory.
 
 ### Status observations and failures
 
-Use one engine-owned status collector for local DI/HTTP calls and incoming internal
-status requests. Report the responding node/role and observation context; database
-history and sample times must be available where needed to interpret progress.
+The synchronous `ILatticeDatabase.GetLocalStatus()` returns an immutable
+`LatticeDatabaseStatus`. It reads scalar state without entering a read
+epoch, scanning the queue or contacting the peer. Lifecycle, connection
+and reason describe a compatible state. The counters may change separately.
+`ObservedAtUtc` records completion. Created and Closed have no budget
+figures. Opening and Faulted expose the known budget. Only Ready has a
+position and a queue count. The [guide](../../README.md#checking-local-status)
+explains the units and how to interpret each role's observations.
+
+A child reports a capacity pause only while waiting, including on frame
+receipt. Confirmed loss displaces the pause. The first deciding cause
+survives secondary teardown. A local fault takes precedence and Closed
+clears the reason. The [automatic worker's failure](arena-protocol.md#reclamation-and-relocation)
+is independent of the link and remains visible through close.
+
+Future DI, HTTP and incoming internal requests will use the same collector.
+Identify the responding node and role. Include the database history
+and sample times where needed to interpret progress.
 Metadata for readiness, memory/fragmentation, journal/background application and
 replication follows the owning contracts. Exact fields, units and serialization are
 engineering work, not a promise to inspect every arena object for each status call.

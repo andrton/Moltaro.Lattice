@@ -71,9 +71,9 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                 }
             }
         }
-        catch (Exception)
+        catch (Exception failure)
         {
-            // The connection ended. Delivery evidence determines each outcome.
+            pending.RecordLoss(failure);
         }
         finally
         {

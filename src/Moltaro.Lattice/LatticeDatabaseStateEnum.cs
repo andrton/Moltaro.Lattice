@@ -29,10 +29,10 @@ public enum LatticeDatabaseStateEnum
 
     /// <summary>
     /// The instance has stopped because it can no longer guarantee coherent local state, for
-    /// example because the publication of a write failed. It serves nothing: every operation that
-    /// begins in this state, a read included, reports <see cref="LatticeErrorEnum.Unavailable"/>,
-    /// and <see cref="ILatticeDatabase.CloseAsync"/> works. Close it and create a new instance to
-    /// recover.
+    /// example because publication or automatic maintenance failed during a change.
+    /// New data operations report <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> and <see cref="ILatticeDatabase.CloseAsync"/>
+    /// remain available. Close it and create a new instance to recover.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -44,13 +44,19 @@ public enum LatticeDatabaseStateEnum
     /// <see cref="ILatticeDatabase.State"/> reports <see cref="Faulted"/> until the instance closes.
     /// </para>
     /// <para>
-    /// The writes in progress end as follows. A write that was published before the failure
-    /// returns its result. The write whose publication failed, and the writes the database had
-    /// taken for storage together with it and after it, fail with
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>: storage took them, and the instance
-    /// cannot show them. The first of them carries the cause of the failure as its
-    /// <see cref="Exception.InnerException"/>. Writes that had not been handed to storage yet fail
-    /// with <see cref="LatticeErrorEnum.Unavailable"/>: they did not run, and they hold nothing.
+    /// On a master, a write published before the fault keeps its result. A write taken for
+    /// storage that the master cannot publish reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+    /// If automatic maintenance faults the master while storage is pending, this applies even
+    /// when storage later succeeds. When storage or publication itself fails, the first affected
+    /// write carries the cause as its <see cref="Exception.InnerException"/>. Writes that had
+    /// not yet been handed to storage did not run and report <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// The instance may retain resources prepared for those writes until close.
+    /// </para>
+    /// <para>
+    /// A child preserves confirmed outcomes. An unconfirmed write that may have reached
+    /// the master reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. If execution
+    /// was impossible it reports <see cref="LatticeErrorEnum.Unavailable"/>. For a known
+    /// commit awaiting application, see <see cref="LatticeErrorEnum.SynchronizationTimeout"/>.
     /// </para>
     /// <para>
     /// A MemoryOnly instance that faulted has lost its data.

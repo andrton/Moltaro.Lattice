@@ -150,9 +150,12 @@ Bulk copying alone does not produce a coherent image while writes continue. Capt
 must coordinate schema/data/block lifetimes and the retained change tail, preserve
 WriteBatch boundaries and join live delivery without gaps before Ready. No arena/index
 gate spans socket I/O, no pause for the entire network transfer is implicitly selected,
-and retained changes/buffers remain bounded. The capture/handoff mechanism below is
-accepted; production block/lifetime integration and concurrency/failure verification
-remain required. No production replication engine is implemented.
+and retained changes/buffers remain bounded. The capture and handoff mechanism below
+is accepted. Production integration of block lifetimes and verification under
+concurrency and failure remain required.
+
+On 13 November 2026, the production replication engine had yet to be implemented.
+See the [implementation status](../../README.md#status) for what works today.
 
 The existing ReplicaStreamComparison is a raw loopback baseline, not proof of full
 startup performance. Further bounded checks must include coherent capture, transfer,
@@ -336,7 +339,8 @@ reads during lag/disconnection and explicit master-progress checks. Q08.1.3 now
 accepts [bounded resume or full reload](#q08.1.3-how-does-a-replica-recover-after-falling-behind);
 single-arena reload with bounded read waiting is also accepted below; numerical
 budgets remain open; MemoryOnly children fully reload after process restart.
-This is an accepted design, not an implemented or benchmarked replication engine.
+The `MemoryOnly` engine delivers live changes over TCP. See the
+[implementation status](../../README.md#status) for current limits.
 
 ### Existing boundaries
 
@@ -657,7 +661,10 @@ below; this does not turn local reads into synchronized reads.
 
 Q08.1.3 now accepts [bounded resume or full reload](#q08.1.3-how-does-a-replica-recover-after-falling-behind).
 Single-arena reload with bounded read waiting is accepted below. See [question register](../design/questions.md#current-discussion).
-This is an accepted design, not an implemented status API or replication engine.
+The engine provides [local status](../../README.md#checking-local-status) on both roles.
+An on-demand comparison with the master and automatic recovery by resuming
+or reloading remain planned. Today, open a new child after a disconnection
+to load the current data.
 
 ### Read consistency boundaries
 

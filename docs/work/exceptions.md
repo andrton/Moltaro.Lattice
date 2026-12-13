@@ -19,6 +19,19 @@ Some exceptions are also named in `AGENTS.md`, next to their rule, so that nobod
 them for violations; this register gives each its reason and its bounds. A rule that is
 replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 
+## Approved, not in force yet
+
+### X7. Preparing a wide primary key
+
+| | |
+| --- | --- |
+| **Rule** | The contract must not force boxing, copying or an allocation per call on a read path |
+| **Departure** | Constructing a fresh `PrimaryKey` of five or more parts for each lookup can allocate one owned array per key |
+| **Why** | The same immutable key can serve a synchronous read, a deferred operation and a reference field. Borrowing the caller's buffer cannot provide that lifetime. A separate family of synchronous overloads would duplicate the lookup API |
+| **Kept small by** | No allocation or boxing to prepare two to four parts. No allocation or boxing for lookup with a prepared key of any width. Include preparation in fresh-key measurements and report reuse separately |
+| **Approved** | By the owner, 13 December 2026, for [S25K](epic-1/sprints/s25k.md#approved-public-contract) |
+| **Until** | Revisit if a workload needs allocation-free construction of changing keys wider than four parts |
+
 ## In force
 
 ### X1. The switch that holds back a child's replication

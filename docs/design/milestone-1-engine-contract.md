@@ -863,10 +863,12 @@ left, and the sender has sent every reply recorded before it read the close
 (DeliverAsync). A request that did not enter the barrier was not executed, and none is
 executed after the drain. A reply the receiver records itself after the sender has sent
 its last one, the refusal of a request that came too late, is not sent; its request was
-not executed. The same holds for a master that faulted: its fault ended every write
-admitted with its reply recorded, IndeterminateOutcome for those the persistence step took
-and Unavailable for the others, and refuses every write after it before it is executed, so
-it sends Closed as well.
+not executed. An ordinary publication fault can still satisfy that proof.
+The master records an indeterminate outcome for the affected writes
+already dispatched and refuses those it will never dispatch. When a
+failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-and-relocation),
+the master ends replication without sending Closed. The child cannot infer
+nonexecution from the absence of a reply.
 
 **The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
@@ -1104,6 +1106,8 @@ The wait for the application ends otherwise: at the timeout, or at once when the
 lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
 since the write is committed and must not be repeated, and an application retries on
 Unavailable. The session moves to the committed position in each of these.
+The message distinguishes expiry from close, fault and link loss using the
+cause that ended the wait, even if the state changes before delivery.
 
 **The forwarding deadline.** Every call gets one interval of the child's
 `SlowPeerTimeout` from admission through validation of a complete reply.
@@ -1339,17 +1343,22 @@ the members of `EngineDatabase`, maintenance among them. Nothing else keeps a ma
 state of the instance.
 
 **The word.** One `int`: the phase in its low bits (`Created`, `Connecting`, `Loading`,
-`CatchingUp`, `Ready`) and three end marks, `Faulted`, `Lost` and `Closed`. Every change is
-one interlocked operation on it, and an end mark is set once and never cleared. Every read
+`CatchingUp`, `Ready`) and three end marks, `Faulted`, `Lost` and `Closed`.
+The same word records a stopped maintenance worker, a failure inside
+automatic maintenance and uncertainty about retirement. Each change uses
+one interlocked operation. A mark, once set, survives through close. Every read
 loads it (`ReadEpochs.TryEnter`), and it lies alone on its cache lines (`LifecycleLine`):
 reads beside a writer measured slower with the word in a small object of its own, for a
 reason not established.
 - The phase moves on under the lock of the state of the database, as the open goes.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
-- `Faulted` is set under the lock of the writes, on a master by the write coordinator when
-  the persistence step or a publication fails, on a child by the application of what it
-  receives. Writes, reads and the public state see it at the same moment.
+- The writes lock orders a fault against the next write or child application.
+  The master can fault while persisting or publishing a write. The child
+  can fault while applying changes. Either role can fault on an impossible
+  retirement handoff or a failure inside automatic maintenance. In those
+  cases the engine marks retirement uncertain in the same step as the
+  fault. Stopping maintenance before mutation preserves service.
 - `Lost` is set only on a child, by its forwarder when the connection to its master ends.
   It is not a public state: a child that lost its master stays Ready and serves its reads.
 
@@ -1366,6 +1375,12 @@ close (`EngineDatabase.CloseAsync`). After `Faulted`: the hook of the tests
 registers under the gate of the clock and reads the word after that, so a mark set before a
 wake reaches every waiter: those registered before it through the wake, those registered
 after it through their read.
+
+When retirement is uncertain, the master resets the links to its children
+instead of reporting an orderly end. A child in that condition ends its
+forwarded calls using the evidence of delivery, then stops replication.
+Close joins these tasks before releasing storage. See
+[reclamation and relocation](arena-protocol.md#reclamation-and-relocation).
 
 **Two words keep a mark of their own,** because a count and its end must change in one
 atomic step. Neither decides an outcome alone.

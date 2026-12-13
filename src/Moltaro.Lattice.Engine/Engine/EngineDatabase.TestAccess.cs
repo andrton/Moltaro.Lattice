@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
@@ -346,6 +347,12 @@ internal sealed partial class EngineDatabase
 
             lock (parts.Writes)
             {
+                // A drain that waited for a faulting turn must not resume its cursor.
+                if (_lifecycle.Read().IsFaulted)
+                {
+                    throw InstanceLifecycle.FaultedRefusal();
+                }
+
                 return action(parts);
             }
         }

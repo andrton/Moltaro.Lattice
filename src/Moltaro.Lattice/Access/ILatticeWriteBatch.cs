@@ -103,7 +103,8 @@ namespace Moltaro.Lattice.Access;
 /// cannot confirm application, including on close, fault or disconnection, the call
 /// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
 /// <see cref="LatticeException.CommittedPosition"/> set. If you supplied a session, it advances
-/// even on this error. Do not submit those changes again. Command outcomes are
+/// even on this error. The message explains why the wait ended when known.
+/// Do not submit those changes again. Command outcomes are
 /// available only on success.
 /// </para>
 /// </remarks>

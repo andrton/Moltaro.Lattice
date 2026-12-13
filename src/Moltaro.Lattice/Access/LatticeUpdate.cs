@@ -176,7 +176,8 @@ public sealed class LatticeUpdate
     /// commit, failure to confirm local application gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
     /// If you supplied a session, it advances even on this error. Command outcomes are
-    /// unavailable. Do not repeat the update.
+    /// unavailable. The message explains why the wait ended when known.
+    /// Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">
     /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.

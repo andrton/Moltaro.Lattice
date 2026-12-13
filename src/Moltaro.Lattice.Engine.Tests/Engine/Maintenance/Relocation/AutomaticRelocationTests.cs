@@ -11,6 +11,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Protection.RetiredQueueItems;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -70,6 +71,54 @@ public sealed class AutomaticRelocationTests
 
         RunTurn(node);
         ExpectNoSourceReport(samples[^1]);
+    }
+
+    [Fact]
+    public async Task A_broken_handoff_after_a_real_automatic_move_faults_the_instance_and_the_worker_stops()
+    {
+        var allocator = new CountingNativeAllocator();
+        using var waiting = new HeldEngineCallback();
+        var cause = new RetirementInvariantException();
+        var attempts = 0;
+        var node = await EngineMaster.OpenAsync(Schema, new EngineTestInputs
+        {
+            Arena = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = 32L * 1024 * 1024 },
+            Allocator = allocator,
+            BeforeMaintenanceWait = _ => waiting.Hold(),
+            BeforeRetirement = kind =>
+            {
+                if (kind == RetiredKindEnum.RelocatedBlock)
+                {
+                    Interlocked.Increment(ref attempts);
+                    throw cause;
+                }
+            },
+        });
+        Exception? closing;
+        try
+        {
+            await waiting.ReachedAsync();
+            await InsertAsync(node, "Big", 1, Arena.MaxBlockSize / Big + 1);
+            var roots = Locations(node).OrderBy(root => root.Key).ToArray();
+            Assert.True(roots[^1].Address.Segment > roots[^2].Address.Segment);
+            await DeleteAsync(node, [roots[^2]]);
+            node.DrainRetired();
+            Assert.False(waiting.HasContinued);
+            waiting.Release();
+            await Eventually.HoldsAsync(() => node.State == LatticeDatabaseStateEnum.Faulted,
+                "The failed retirement of the moved root left the instance in service.");
+            Assert.Equal(LatticeMaintenanceFailureEnum.IntegrityUncertain, node.GetLocalStatus().MaintenanceFailure);
+            Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(() => node.Set("Big")).Error);
+        }
+        finally
+        {
+            waiting.Release();
+            closing = await Record.ExceptionAsync(() => node.CloseAsync().AsTask().WaitAsync(Bound));
+        }
+
+        Assert.Same(cause, closing);
+        Assert.Equal(1, attempts);
+        allocator.ExpectEverythingReturned();
     }
 
     internal static void ExpectNoSourceReport(MaintenanceTurnSample sample)

@@ -260,22 +260,35 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // table of segments of the arena, which the part of the headroom that is the reserve does not count.
     public bool TryReserveAfterReadsWithinLimit(int count) => TryReserveAfterReads(count, lendsReserve: false);
 
-    // The store starts at four places and doubles until the arrays fit. Only the publishing thread reads the
-    // store, so the old ring is released at once.
-    private bool TryReserveAfterReads(int count, bool lendsReserve)
+    // For a growth of the store, double from at least four until the arrays fit, up to the array limit.
+    // Zero means no array can hold the request.
+    internal static int AfterReadsCapacity(int capacity, long needed)
     {
-        if (_afterReads.Count + count <= _afterReads.Capacity)
+        if (needed > Array.MaxLength)
         {
-            return true;
+            return 0;
         }
 
-        var length = Math.Max(4, 2 * _afterReads.Capacity);
-        while (length < _afterReads.Count + count)
+        var length = Math.Max(4, 2L * capacity);
+        while (length < needed)
         {
             length *= 2;
         }
 
-        return _afterReads.TryGrow(length, this, lendsReserve);
+        return (int)Math.Min(length, Array.MaxLength);
+    }
+
+    // Only the publishing thread reads the store, so the old ring is released at once.
+    private bool TryReserveAfterReads(int count, bool lendsReserve)
+    {
+        var needed = (long)_afterReads.Count + count;
+        if (needed <= _afterReads.Capacity)
+        {
+            return true;
+        }
+
+        var length = AfterReadsCapacity(_afterReads.Capacity, needed);
+        return length != 0 && _afterReads.TryGrow(length, this, lendsReserve);
     }
 
     // TryReserveAfterReads that refuses with BudgetRefusedException and the limit Memory.
@@ -297,8 +310,11 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             return;
         }
 
+        BeforeArrayRetirement?.Invoke(typeof(T));
         _afterReads.Enqueue(new ReplacedArray(replaced, typeof(T), replaced.Length, ArrayBytes<T>(replaced.Length), Epoch: 0));
     }
+
+    internal Action<Type>? BeforeArrayRetirement { get; init; }
 
     // For the retirement, under the lock of the writes: whether arrays wait for the reads.
     public bool HasAfterReads => _afterReads.Count != 0;

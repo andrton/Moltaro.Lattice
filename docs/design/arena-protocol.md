@@ -743,9 +743,11 @@ destination charge at most one 64 KiB slot. A prepared master write prevents
 relocation. Close joins the worker before its final cleanup.
 
 A preparation reserves places in the retirement queue before changing publication state
-(`RetiredMemory.Reserve`), so that retiring after the publication allocates nothing. The
-ring of the queue grows by doubling, charged before it is allocated; the entries move to
-the new ring in their FIFO order, and the ring it replaces is released at once, since only
+(`RetiredMemory.Reserve`), so that retiring after the publication allocates nothing.
+The ring starts at four places and doubles or grows directly to a larger request.
+The queue checks the total against the [array limit](storage-and-maintenance.md#the-memory-budget)
+and charges the growth before allocation. The entries move to the new ring in
+FIFO order, and the ring it replaces is released at once, since only
 the thread that holds the writes lock uses it (`RetiredQueue.EnsureRoom`). Withdrawing a
 reservation gives back its places only: the ring keeps its length. A growth the reserve
 for one delete paid for is given back once the queue is empty again
@@ -758,10 +760,23 @@ and leaves that work for a later turn. Cursor allocation precedes any change
 to the FIFO head or its storage. A synchronous drain during ordinary
 publication or memory recovery also trims an eligible empty queue.
 
+Both retirement owners add counts in wide arithmetic and cap growth at
+the array limit. Refusal before changing the owner is ordinary pressure.
+Appending to a full ring after a pointer changed would overwrite a live
+entry. The check precedes the store. A broken reservation faults the
+instance because the replacement may already be visible while readers
+still hold the previous allocation.
+
+A failed wait before automatic work stops the worker. Service can continue
+when consistency is known. A failure inside a turn can interrupt a partial
+release even before relocation. Mark the instance Faulted under the writes
+lock. End waits and replication after leaving the lock. A retry of child
+application must see the fault before draining retired work.
+
 After admitted operations and protected readers have left, close takes the
-writes lock, attempts the final drain, clears retired state and disposes the
-arena. A failure in either retirement step still allows arena disposal. The
-shared close task reports the first failure.
+writes lock. It skips the final drain if the cursor is uncertain. It still
+clears retired state and disposes the arena. The shared close task reports
+the original worker failure after cleanup.
 
 The mover checks the live owner and each backlink it follows before publication.
 A release operation changes one root address, owning descriptor location, lookup

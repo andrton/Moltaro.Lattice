@@ -27,7 +27,7 @@ internal sealed class RootReclamation(Arena arena)
         Push(new Frame(KindEnum.Records, root, layout.Structure, 1, recordStart: 0));
     }
 
-    public bool Step()
+    public bool Step(Action? afterRelease = null)
     {
         if (_hasText)
         {
@@ -40,6 +40,8 @@ internal sealed class RootReclamation(Arena arena)
         {
             case KindEnum.Block:
                 FreeTop(frame.Address);
+                // The enclosing walk is still live after releasing this slot.
+                afterRelease?.Invoke();
                 break;
 
             case KindEnum.ValueDirectory:
