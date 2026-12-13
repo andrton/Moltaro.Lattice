@@ -2,7 +2,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 
 // Tests move monotonic time and deliver notifications separately. Change can rearm a
 // one-shot timer even after it has fired. The lock protects registrations and deadlines.
-// Run the callback outside it so that it can dispose the timer or take an engine lock.
+// Run callbacks outside it so they can dispose the timer or take an engine lock.
+// Asynchronous disposal joins running callbacks before their owner releases
+// resources they use, just as a system timer does.
 internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action? afterFirstTimer = null) : TimeProvider
 {
     private readonly Lock _gate = new();
@@ -10,6 +12,10 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
     private Action? _afterNextTimestamp = afterFirstTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private long _timestamp;
+    private int _armCount;
+
+    // Distinguish the next wait from an earlier one on the same connection.
+    public int ArmCount => Volatile.Read(ref _armCount);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
@@ -84,25 +90,46 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
     private sealed class Expiry(ControlledTime owner, TimerCallback callback, object? state) : ITimer
     {
         private long _dueAt;
+        private int _running;
+        private TaskCompletionSource? _drained;
 
         public bool Armed => _dueAt != long.MaxValue;
 
-        public void Notification() => callback(state);
+        public void Notification() => Deliver(queued: true);
 
-        public bool Deliver()
+        public bool Deliver(bool queued = false)
         {
             lock (owner._gate)
             {
-                if (!owner._timers.Contains(this) || Volatile.Read(ref owner._timestamp) < _dueAt)
+                // A captured callback can run late without consuming a new arm.
+                if (!queued)
                 {
-                    return false;
+                    if (!owner._timers.Contains(this) || Volatile.Read(ref owner._timestamp) < _dueAt)
+                    {
+                        return false;
+                    }
+
+                    _dueAt = long.MaxValue;
                 }
 
-                _dueAt = long.MaxValue;
+                _running++;
             }
 
-            Notification();
-            return true;
+            try
+            {
+                callback(state);
+                return true;
+            }
+            finally
+            {
+                lock (owner._gate)
+                {
+                    if (--_running == 0)
+                    {
+                        _drained?.TrySetResult();
+                    }
+                }
+            }
         }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
@@ -116,6 +143,11 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
                 }
 
                 _dueAt = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : Volatile.Read(ref owner._timestamp) + dueTime.Ticks;
+                if (Armed)
+                {
+                    Interlocked.Increment(ref owner._armCount);
+                }
+
                 return true;
             }
         }
@@ -130,8 +162,17 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
 
         public ValueTask DisposeAsync()
         {
-            Dispose();
-            return ValueTask.CompletedTask;
+            lock (owner._gate)
+            {
+                owner._timers.Remove(this);
+                if (_running == 0)
+                {
+                    return ValueTask.CompletedTask;
+                }
+
+                _drained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return new ValueTask(_drained.Task);
+            }
         }
     }
 }

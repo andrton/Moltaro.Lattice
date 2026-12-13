@@ -50,6 +50,8 @@ internal sealed class Follower
     private readonly TransactionAssembler _assembler;
 
     private readonly TimeSpan _openTimeout;
+    private readonly TimeSpan _silenceTimeout;
+    private readonly Action<bool> _received;
 
     // For the tests of the engine: the link to the master, the changes being applied and the assembler of
     // transactions.
@@ -90,7 +92,7 @@ internal sealed class Follower
     // it sends, which are made beside the forwarder the sender serves (EngineDatabase), and which this
     // follower attaches, runs and ends.
     public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
-        ReceivedChanges changes, MemoryBudget budget, TimeSpan openTimeout, EngineTestInputs? inputs)
+        ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
         _link = link;
         _forwarder = forwarder;
@@ -100,7 +102,9 @@ internal sealed class Follower
         _clock = clock;
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
-        _openTimeout = openTimeout;
+        _openTimeout = options.OpenTimeout;
+        _silenceTimeout = options.MasterSilenceTimeout;
+        _received = pending.Received;
         _budget = budget;
         _inputs = inputs;
     }
@@ -253,12 +257,25 @@ internal sealed class Follower
         {
             // A buffered frame needs no socket operation to observe cancellation.
             cancellationToken.ThrowIfCancellationRequested();
-            if (acknowledges && !_link.HoldsFrame)
+            var waiting = acknowledges && !_link.Connection.HoldsFrame;
+            if (waiting)
             {
                 Acknowledge();
+                _pending.BeginReceive(_silenceTimeout);
             }
 
-            var frame = await _link.ReceiveAsync(timeout, cancellationToken).ConfigureAwait(false);
+            var frame = await _link.Connection.ReceiveAsync(timeout, waiting ? _received : null,
+                waiting ? _inputs?.BeforeChildReceiveCompletion : null, cancellationToken).ConfigureAwait(false);
+
+            if (frame.Kind == FrameKindEnum.Heartbeat)
+            {
+                if (!acknowledges || _assembler.InProgress || _replies.ReplyInProgress)
+                {
+                    throw Protocol.Invalid("A heartbeat is valid only after readiness, between whole transactions and replies.");
+                }
+
+                continue;
+            }
 
             if (frame.Kind == FrameKindEnum.Closed)
             {

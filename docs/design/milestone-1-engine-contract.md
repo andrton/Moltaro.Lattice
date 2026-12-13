@@ -617,10 +617,19 @@ One connection multiplexes replication, write forwarding, status and acknowledgm
 control frames have priority between bounded data frames. Embedded master reads/writes
 invoke the same engine directly without transport or a mandatory local child.
 
-Initial frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
+Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility and role. Reject unsupported formats before allocation.
+The frame protocol version is 2. A different version is a malformed frame.
+Hello and HelloReply each carry 76 payload bytes. After the role comes the
+heartbeat interval in milliseconds as a little-endian Int32. A child requests
+one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
+(1 through 28,800,000). The master preserves the order of the other checks,
+including role, then refuses an invalid interval with `Refuse(Format)`
+before registration. A master sends zero. Any other reply interval fails
+the child's open. The data wire format and root layout remain unchanged.
+
 Data frames are <=64 KiB; a larger transaction is fragmented, its first frame announces
 its length, and a child applies it only once all of it has arrived. A transaction begins
 with its sequence (UInt64), the length of its effects (UInt64) and the number of its
@@ -880,10 +889,21 @@ nonexecution from the absence of a reply.
 **The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
-It cannot extend the time to confirm application. Silence while the child
-owes no acknowledgement and there is nothing to send is allowed. Waiting
-for the next change, reply or incoming frame ends on connection loss or
-shutdown. The child has its own [deadline for a forwarded write](#a-write-through-a-child).
+It cannot extend the time to confirm application. An idle child owes
+no response. The child has its own [deadline for a forwarded write](#a-write-through-a-child).
+
+**Heartbeats.** Once the sender has sent LoadEnd and the transactions
+through R, it flushes any pending work before waiting. After one requested
+interval without a send, the same sender sends a single `Heartbeat` if
+still idle. The sender checks work, shutdown and elapsed time on every
+wake. A reply for another child can wake the shared signal but cannot
+restart this connection's interval. A timed wait detaches from that signal
+on timeout or cancellation. Send and shutdown deadlines apply as usual.
+
+Only a master sends kind 13, between whole transactions and replies.
+It has no payload, zero flags and correlation ID, and the usual stream
+sequence and checksum. A malformed or misplaced heartbeat ends the
+connection. It changes no position and requires no acknowledgement.
 
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
@@ -1229,7 +1249,27 @@ applied, until no suspension is left. The lock that guards the suspensions is ta
 for a few instructions.
 
 **Waiting.** Before Ready, OpenTimeout bounds receipt of each frame.
-After Ready an idle connection has no deadline. The sender handles
+After Ready, `MasterSilenceTimeout` bounds one wait for the next complete
+frame. A whole buffered frame needs no wait. A partial frame gets one
+monotonic interval across all socket reads. Each complete valid frame,
+including a fragment of a transaction or reply, allows another interval.
+The wait ends before local application, suspension or a pause for capacity.
+No receive traffic extends the separate deadline for a forwarded write.
+
+The timer and the completion of a socket read both check elapsed time
+under the pending request lock. A stale notification checks the current
+wait. Expiry is inclusive, even when the timer runs late. If a read
+reveals a malformed frame, expiry at that read takes precedence over
+the protocol error. Neither outcome confirms a forwarded write.
+A delayed continuation can lose the connection with bytes already waiting.
+The first decision of expiry stops sender take and socket admission
+and freezes delivery evidence before publishing `MasterTimeout`.
+Already admitted sends can still arrive. The sender checks its own
+deadline and does not poll the receive clock. Call completion and
+cancellation of I/O run outside the lock. The first loss reason survives
+teardown. Local fault and close keep their lifecycle precedence.
+
+The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
 the other, including waits for permission to apply or for capacity.
 Resuming releases a suspension. Freeing memory or reaching the next
@@ -1580,6 +1620,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write on a child. |
+| Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent captures | Up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 

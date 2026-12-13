@@ -347,7 +347,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // Register the signal before looking for work. A concurrent publication
     // or reply either completes it or is already visible. The asynchronous
     // wait holds no block.
-    public Task WaitForMoreAsync(DeliveryCursor cursor, RecordedReplies replies, CancellationToken cancellationToken)
+    public Task WhenMore(DeliveryCursor cursor, RecordedReplies replies)
     {
         var signal = Volatile.Read(ref _signal);
         if (signal is null)
@@ -364,7 +364,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             }
         }
 
-        return signal.Task.WaitAsync(cancellationToken);
+        return signal.Task;
     }
 
     private void Enforce(long now)

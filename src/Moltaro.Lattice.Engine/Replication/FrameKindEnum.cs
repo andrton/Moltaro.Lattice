@@ -42,4 +42,7 @@ internal enum FrameKindEnum : ushort
     // child and before the end of its sending side: every request of the connection not answered before it
     // was not executed and will not be. It has no payload, and its correlation id is 0.
     Closed = 12,
+
+    // From an idle master between complete transactions and replies. No acknowledgement is due.
+    Heartbeat = 13,
 }

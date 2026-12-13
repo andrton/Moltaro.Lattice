@@ -20,8 +20,9 @@ internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
     // process.
-    public static HelloBody Of(Guid databaseId, ulong history, LatticeFingerprint schemaFingerprint, LatticeRoleEnum role) =>
-        new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role);
+    public static HelloBody Of(Guid databaseId, ulong history, LatticeFingerprint schemaFingerprint, LatticeRoleEnum role,
+        int heartbeatIntervalMilliseconds) =>
+        new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds);
 
     // Why the master whose Hello is given refuses the peer, or null when it accepts it.
     public static RefuseReasonEnum? RefusalOfChild(in HelloBody master, in HelloBody child)
@@ -51,6 +52,13 @@ internal static class HelloCheck
             return RefuseReasonEnum.Schema;
         }
 
+        // The child's timeout ranges from three milliseconds through one day.
+        // Check the interval last so a malformed request cannot hide a prior refusal.
+        if (child.HeartbeatIntervalMilliseconds is < 1 or > 28_800_000)
+        {
+            return RefuseReasonEnum.Format;
+        }
+
         return null;
     }
 
@@ -71,6 +79,11 @@ internal static class HelloCheck
         if (master.DatabaseId == Guid.Empty || master.History == 0 || master.SchemaFingerprint == default)
         {
             return "The master named no database, history or schema in its reply.";
+        }
+
+        if (master.HeartbeatIntervalMilliseconds != 0)
+        {
+            return "A master cannot request heartbeats from a child.";
         }
 
         return null;

@@ -38,7 +38,8 @@ internal sealed class MasterLink : IDisposable
 {
     private readonly FrameConnection _connection;
 
-    // The following child controls admission of each send on this connection.
+    // After the load the follower controls receive deadlines and its sender
+    // controls admission of each send on this connection.
     internal FrameConnection Connection => _connection;
 
     private readonly TimeSpan _openTimeout;
@@ -211,15 +212,6 @@ internal sealed class MasterLink : IDisposable
             completed.Clear();
         }
     }
-
-    // After the load, for the child that follows its master (Following.Follower): the next frame of the
-    // stream, waited for at most the timeout, or until the master sends one, ends the connection, or the
-    // token ends the wait when it is null; as FrameConnection.ReceiveAsync.
-    public ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken) =>
-        _connection.ReceiveAsync(timeout, cancellationToken);
-
-    // Whether the next frame of the stream has arrived whole already (FrameConnection.HoldsFrame).
-    public bool HoldsFrame => _connection.HoldsFrame;
 
     // After the load, for the one task that sends on the connection (Forwarding.ChildSender): adds an
     // Applied, which tells the master that the child has applied everything it received up to the

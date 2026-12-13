@@ -109,7 +109,7 @@ internal static class FrameCodec
 
     // Writes the payload of a Hello or a HelloReply: the database identity in the order of
     // Guid.TryWriteBytes, the history, the 32 bytes of the fingerprint in their order, then the wire
-    // format, the layout format, the version of the case table and the role, each an Int32.
+    // format, layout format, case table version, role and heartbeat interval, each an Int32.
     public static void WriteHelloBody(IBufferWriter<byte> output, in HelloBody hello)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -123,6 +123,7 @@ internal static class FrameCodec
         BinaryPrimitives.WriteInt32LittleEndian(span[60..], hello.LayoutFormat);
         BinaryPrimitives.WriteInt32LittleEndian(span[64..], hello.CaseTableVersion);
         BinaryPrimitives.WriteInt32LittleEndian(span[68..], (int)hello.Role);
+        BinaryPrimitives.WriteInt32LittleEndian(span[72..], hello.HeartbeatIntervalMilliseconds);
 
         output.Advance(Protocol.HelloPayloadSize);
     }
@@ -147,7 +148,8 @@ internal static class FrameCodec
             BinaryPrimitives.ReadInt32LittleEndian(span[56..]),
             BinaryPrimitives.ReadInt32LittleEndian(span[60..]),
             BinaryPrimitives.ReadInt32LittleEndian(span[64..]),
-            (LatticeRoleEnum)BinaryPrimitives.ReadInt32LittleEndian(span[68..]));
+            (LatticeRoleEnum)BinaryPrimitives.ReadInt32LittleEndian(span[68..]),
+            BinaryPrimitives.ReadInt32LittleEndian(span[72..]));
     }
 
     // Writes the payload of a Refuse: the reason as a UInt16.
@@ -215,6 +217,11 @@ internal static class FrameCodec
         if ((header.Flags & ~Protocol.EndsABody) != 0)
         {
             throw Protocol.Invalid($"A {header.Kind} frame has the flags 0x{header.Flags:X8}; only bit 0 is defined.");
+        }
+
+        if (header.Kind == FrameKindEnum.Heartbeat && (header.Flags != 0 || header.CorrelationId != 0))
+        {
+            throw Protocol.Invalid("A heartbeat carries neither flags nor a correlation id.");
         }
 
         return header;

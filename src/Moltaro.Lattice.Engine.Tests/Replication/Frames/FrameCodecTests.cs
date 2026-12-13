@@ -135,12 +135,23 @@ public sealed class FrameCodecTests
     }
 
     [Fact]
+    public void Check_of_a_frame_is_the_CRC32C_of_its_header_and_its_body_before_it()
+    {
+        // The check value of CRC-32C, which pins the variant of the reference.
+        Assert.Equal(0xE3069283u, Crc32C.Of(Encoding.ASCII.GetBytes("123456789")));
+
+        var frame = new WireFrame(Written(FrameKindEnum.Blocks, PayloadOf(1_000)));
+
+        Assert.Equal(Crc32C.Of(frame.Bytes.AsSpan(0, frame.Bytes.Length - Protocol.CheckSize)), frame.Check);
+    }
+
+    [Fact]
     public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
     {
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x01, 0x00,                                             // the protocol version, 1
+            0x02, 0x00,                                             // the protocol version, 2
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
@@ -158,17 +169,6 @@ public sealed class FrameCodecTests
     }
 
     [Fact]
-    public void Check_of_a_frame_is_the_CRC32C_of_its_header_and_its_body_before_it()
-    {
-        // The check value of CRC-32C, which pins the variant of the reference.
-        Assert.Equal(0xE3069283u, Crc32C.Of(Encoding.ASCII.GetBytes("123456789")));
-
-        var frame = new WireFrame(Written(FrameKindEnum.Blocks, PayloadOf(1_000)));
-
-        Assert.Equal(Crc32C.Of(frame.Bytes.AsSpan(0, frame.Bytes.Length - Protocol.CheckSize)), frame.Check);
-    }
-
-    [Fact]
     public void Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
     {
         var fingerprint = LatticeSchema.Compile("""{ "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }""").Fingerprint;
@@ -179,7 +179,8 @@ public sealed class FrameCodecTests
             WireFormat: 0x01020304,
             LayoutFormat: 0x05060708,
             CaseTableVersion: 1,
-            LatticeRoleEnum.Child);
+            LatticeRoleEnum.Child,
+            HeartbeatIntervalMilliseconds: 0x01060708);
         byte[] expected =
         [
             0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes
@@ -190,6 +191,7 @@ public sealed class FrameCodecTests
             0x08, 0x07, 0x06, 0x05,                                 // the layout format
             0x01, 0x00, 0x00, 0x00,                                 // the version of the case table
             0x01, 0x00, 0x00, 0x00,                                 // the role, Child
+            0x08, 0x07, 0x06, 0x01,                                 // the heartbeat interval in milliseconds
         ];
         var output = new ArrayBufferWriter<byte>();
 

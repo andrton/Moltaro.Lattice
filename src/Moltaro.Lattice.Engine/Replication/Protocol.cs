@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 1;
+    public const ushort Version = 2;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;
@@ -44,8 +44,8 @@ internal static class Protocol
     public const uint EndsABody = 1;
 
     // The payload of Hello and of HelloReply (FrameCodec.WriteHelloBody): a Guid (16), the history (8),
-    // the fingerprint of the schema (32) and four Int32 (16).
-    public const int HelloPayloadSize = 72;
+    // the fingerprint of the schema (32) and five Int32 (20).
+    public const int HelloPayloadSize = 76;
 
     // The payload of Refuse: its reason as a UInt16.
     public const int RefusePayloadSize = 2;
@@ -108,7 +108,7 @@ internal static class Protocol
         FrameKindEnum.LoadEnd => LoadEndPayloadSize + CheckSize,
         FrameKindEnum.Refuse => RefusePayloadSize + CheckSize,
         FrameKindEnum.Applied => AppliedPayloadSize + CheckSize,
-        FrameKindEnum.Closed => CheckSize,
+        FrameKindEnum.Closed or FrameKindEnum.Heartbeat => CheckSize,
         _ => 0,
     };
 

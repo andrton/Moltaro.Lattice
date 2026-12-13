@@ -149,8 +149,8 @@ public sealed class LatticeDatabaseOptions
     /// The master disconnects a child that leaves a change unconfirmed or a send
     /// stalled for this long. The first interval starts at publication of the oldest
     /// unconfirmed change. The second runs while a send makes no progress.
-    /// Sending more bytes only restarts the second interval. An idle connection with
-    /// no outstanding work can stay open. When closing, the master gives all connections
+    /// Sending more bytes only restarts the second interval. This also applies
+    /// to a stalled heartbeat send. When closing, the master gives all connections
     /// together this long to finish before resetting those that remain.
     /// </para>
     /// <para>
@@ -165,6 +165,35 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// </remarks>
     public TimeSpan SlowPeerTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a ready child waits for the next complete frame from its master.
+    /// The default is 30 seconds. Only the child uses this setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The master sends a heartbeat when idle for one third of this interval,
+    /// rounded down to whole milliseconds. Each complete frame allows a fresh wait.
+    /// Partial bytes do not extend a wait. Time spent applying changes or waiting
+    /// for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
+    /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
+    /// session's <see cref="SynchronizationTimeout"/>.
+    /// </para>
+    /// <para>
+    /// A shorter interval detects a stalled stream sooner but can disconnect a
+    /// healthy child if it is too busy to process incoming data in time. Scheduling
+    /// can delay detection. At expiry
+    /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
+    /// Local reads remain available at the last applied position and can be stale.
+    /// Reopen the child to resume replication.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> and opening reject values below three milliseconds
+    /// or above one day with <see cref="LatticeErrorEnum.InvalidConfiguration"/>
+    /// on either role.
+    /// </para>
+    /// </remarks>
+    public TimeSpan MasterSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long an operation may wait for this instance to reach a position: the position
@@ -347,6 +376,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(SlowPeerTimeout))
         {
             throw Invalid($"{nameof(SlowPeerTimeout)} must be positive and at most one day.");
+        }
+
+        if (MasterSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(MasterSilenceTimeout))
+        {
+            throw Invalid($"{nameof(MasterSilenceTimeout)} must be at least three milliseconds and at most one day.");
         }
 
         if (MemoryLimit is { } memory && memory < ArenaSegmentSize)

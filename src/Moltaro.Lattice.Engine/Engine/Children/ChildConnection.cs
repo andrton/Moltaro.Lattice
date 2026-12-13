@@ -37,6 +37,9 @@ internal sealed class ChildConnection
 
     private readonly TimeSpan _helloTimeout;
 
+    private readonly TimeProvider _silenceTime;
+    private TimeSpan _heartbeatInterval;
+
     // The replies owed to the child, which the sender sends.
     private readonly RecordedReplies _replies;
 
@@ -68,6 +71,7 @@ internal sealed class ChildConnection
         _capture = capture;
         _writes = writes;
         _helloTimeout = helloTimeout;
+        _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
@@ -163,6 +167,7 @@ internal sealed class ChildConnection
                 return;
             }
 
+            _heartbeatInterval = TimeSpan.FromMilliseconds(peer.HeartbeatIntervalMilliseconds);
             CaptureStart start;
             lock (_capture.Tail.Writes)
             {
@@ -287,6 +292,9 @@ internal sealed class ChildConnection
     // returns. The wait for more ends with waitEnds, the sends with the token.
     private async Task DeliverAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
+        // LoadEnd has just been flushed. Thereafter only this loop starts an
+        // idle wait, after sending the last frame of every pending message.
+        var lastSent = _silenceTime.GetTimestamp();
         var reader = new DeliveryReader(cursor);
 
         while (true)
@@ -328,7 +336,22 @@ internal sealed class ChildConnection
                 return;
             }
 
-            await WaitForMoreAsync(cursor, waitEnds, cancellationToken).ConfigureAwait(false);
+            // A reply to another child can wake the shared signal. Only an
+            // actual send here starts another interval on this connection.
+            if (_connection.PendingBytes == 0)
+            {
+                var remaining = _heartbeatInterval - _silenceTime.GetElapsedTime(lastSent);
+                if (remaining > TimeSpan.Zero)
+                {
+                    await WaitForMoreAsync(cursor, remaining, waitEnds, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                _connection.Add(FrameKindEnum.Heartbeat, 0, []);
+            }
+
+            await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
+            lastSent = _silenceTime.GetTimestamp();
         }
     }
 
@@ -461,27 +484,21 @@ internal sealed class ChildConnection
         }
     }
 
-    // Sends what is waiting.
-    private async ValueTask FlushAsync(CancellationToken cancellationToken)
+    // A single timed wait detaches from the shared signal on timeout or close.
+    // Do not leave a separate pending waiter behind on each idle interval.
+    private async ValueTask WaitForMoreAsync(DeliveryCursor cursor, TimeSpan remaining, CancellationToken waitEnds,
+        CancellationToken cancellationToken)
     {
-        if (_connection.PendingBytes > 0)
-        {
-            await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    // Sends what is waiting, then waits for more of the tail or a reply, until the token of the wait ends
-    // it: between two transactions the close of the master ends it as well, and the sender then finishes.
-    // Every wait of delivery goes through here, and delivery sends otherwise only when the next frame does
-    // not fit, so this send is what keeps a last Transaction frame or a reply from being held while the
-    // sender waits; Closed is sent by the flush that follows it.
-    private async ValueTask WaitForMoreAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
-    {
-        await FlushAsync(cancellationToken).ConfigureAwait(false);
-
         try
         {
-            await _capture.Tail.WaitForMoreAsync(cursor, _replies, waitEnds).ConfigureAwait(false);
+            // WaitAsync truncates to whole milliseconds. Round up the wake
+            // so that a positive fraction cannot cause a loop of zero waits.
+            var delay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+            await _capture.Tail.WhenMore(cursor, _replies).WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Recheck work, close and elapsed time before sending a heartbeat.
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
