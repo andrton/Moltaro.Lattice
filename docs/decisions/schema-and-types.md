@@ -1129,7 +1129,7 @@ Map-key spelling on set-by-key and input-owned spelling on full replacement.
 **Accepted on 12 November 2026: option A.** Ordinary enums are logical schema
 types stored as fixed-width integers and exposed as typed .NET enums. Int32 is
 the default underlying type, with an explicit choice of another supported integer
-type. Only values declared in the active schema are accepted. *An open enum, the owner,
+type. A closed type accepts only declared values. *An open enum, the owner,
 5 December 2026:* an enum type may declare in the schema that it accepts every value of
 its underlying integer, declared or not, as a .NET enum variable holds any value of its
 underlying type. An enum type that does not declare it accepts only its declared values,
@@ -1227,8 +1227,9 @@ a declared member, as described in the
 
 ### Boundaries and follow-up decisions
 
-Option A is accepted for ordinary schema-bound enums. An open-value mode is not
-included in this decision.
+Option A is the default for ordinary schema-bound enums. The owner approved
+the explicit Open option of [S25K](../work/epic-1/sprints/s25k.md#approved-public-contract)
+on 13 December 2026. It changes value membership only.
 Persist explicit numeric codes; reordering declarations must not renumber stored
 values. Renaming, removing, reassigning or adding members must go through the
 schema's compatibility rules rather than reinterpret existing records implicitly.
@@ -1246,7 +1247,7 @@ schema/application responsibility; data and layout changes retain Q03's rules.
 
 **Decision recorded:** schema-defined ordinary enums with numeric storage, Int32
 by default, an explicit supported underlying type when needed and rejection of
-undeclared values. Typed .NET access uses the same fixed-width numeric storage.
+undeclared values unless the enum is open. Typed .NET access uses the same fixed-width numeric storage.
 Exact schema grammar, binding APIs and migration details remain to be implemented
 and verified. Flags follow their separately accepted Q03.6 contract.
 
@@ -1254,9 +1255,18 @@ and verified. Flags follow their separately accepted Q03.6 contract.
 
 ## Q03.6: Should Flags allow combinations of declared bits?
 
+**Open Flags, approved on 13 December 2026.** The rules below for
+rejecting unknown bits apply to closed types, the default. An enum
+declared with both `Flags` and `Open` accepts every in-range mask and
+preserves unknown bits. All declarations of named combinations still
+require declared independent bits. The schema and the bound .NET enum
+must still agree. This choice changes no stored width or numeric order.
+See the [approved contract](../work/epic-1/sprints/s25k.md#approved-public-contract).
+
 **Accepted on 12 November 2026: option A.** V1 includes an explicit Flags mode
 for a schema enum. Store one fixed-width integer mask, permit any combination
-of declared independent bits and 0 as the empty set, and reject unknown bits.
+of declared independent bits and 0 as the empty set, and reject unknown bits
+by default.
 This is a separate logical contract from Q03.5's ordinary enum membership rule.
 
 ### What changes compared with an ordinary enum?
@@ -1303,8 +1313,8 @@ and validator must enforce its own rules. See
 3. Any subset of the declared bits is valid. This includes 0 as the empty set,
    even without a name for it; None = 0 is the recommended name. Zero remains
    distinct from null, which still requires Q03.2's explicit nullability.
-4. A value with any undeclared bit fails validation. Do not silently remove bits,
-   preserve them as an open-value mode or replace the value with 0 in v1.
+4. A closed type rejects any undeclared bit. An open type preserves
+   the complete value. Never silently remove bits or replace the value with 0.
 5. Reuse Q03.5's storage choice: Int32 by default or an explicit supported integer
    type. There is no extra field payload for the Flags marker, no per-value list
    and no string representation in records. The marker and permitted-bit mask
@@ -1379,7 +1389,8 @@ Q03.8 accepts aliases as metadata. Flags changes also obey the existing schema,
 record mutation and read-protection boundary.
 
 **Decision recorded:** explicit Flags enums in v1, permitting any combination
-of declared bits and 0 as the empty set; unknown bits are validation errors.
+of declared bits and 0 as the empty set. Unknown bits are validation errors
+for closed types.
 The accepted ordinary-enum membership rule remains unchanged. Schema grammar,
 generated accessors and validation implementation still need verification.
 
@@ -1606,8 +1617,8 @@ application's responsibility; the engine does not add enum-specific negotiation,
 name migration or a compatibility layer for that purpose. Existing schema
 validation and layout compatibility checks remain applicable. Changes to numeric
 codes, permitted bits or representation follow the existing schema rules and,
-where needed, Q03's controlled data migration. Ordinary enum membership and Flags
-unknown-bit rejection remain unchanged.
+where needed, Q03's controlled data migration. Aliases do not change the membership
+rules for open or closed types in Q03.5 and Q03.6.
 
 **Decision recorded:** aliases are allowed in v1, with one explicit canonical
 name when several names share a numeric value. Store only the numeric value,
