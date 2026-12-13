@@ -13,8 +13,10 @@ settled inside a sprint.
 On 13 December 2026 the owner approved the [S25K contract](sprints/s25k.md#approved-public-contract),
 including the [open Flags rule](../../decisions/schema-and-types.md#q03.6-should-flags-allow-combinations-of-declared-bits)
 and the [cost of preparing a wide key](../exceptions.md#x7-preparing-a-wide-primary-key).
-The approval was recorded during S25D. S25K starts after that sprint's
-merge and architectural review.
+After the merge and architectural review of S25D, the owner also
+approved the [cost of capturing a composite reference](../../decisions/index-access.md#selected-explicit-declared-index-access)
+in a secondary search. The [layout comparison](sprints/s25k.md#secondary-search-argument-sizes)
+explains the choice.
 
 ## S25D local status and maintenance failures
 
