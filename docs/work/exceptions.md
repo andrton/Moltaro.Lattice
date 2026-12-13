@@ -32,6 +32,17 @@ replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 | **Approved** | By the owner, 13 December 2026, for [S25K](epic-1/sprints/s25k.md#approved-public-contract) |
 | **Until** | Revisit if a workload needs allocation-free construction of changing keys wider than four parts |
 
+### X8. Capturing a composite reference
+
+| | |
+| --- | --- |
+| **Rule** | The contract must not force boxing, copying or an allocation per call on a read path |
+| **Departure** | A fresh non-null composite reference in `IndexKey.Equal` or an `IndexBound` endpoint may need one box of the whole `PrimaryKey`, up to 144 managed bytes per argument |
+| **Why** | The argument can outlive its creation. Inlining four arbitrary parts in each slot would also widen every scalar search. See the [layout comparison](epic-1/sprints/s25k.md#secondary-search-argument-sizes) |
+| **Kept small by** | Use the existing object slot. No per-part boxes, no new box for typed null, an existing box, binding or reuse. Keep scalar search sizes and direct primary-key lookup guarantees |
+| **Approved** | By the owner, 13 December 2026, for [direct index access](../decisions/index-access.md) |
+| **Until** | Revisit if changing composite references require allocation-free secondary search construction |
+
 ## In force
 
 ### X1. The switch that holds back a child's replication

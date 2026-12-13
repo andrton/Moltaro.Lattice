@@ -28,9 +28,16 @@ await settings.Index("BySectionAndName").FindAsync(
 ```
 
 The first index covers Email. The second covers the ordered pair (Section, Name).
-Named or typed handles can be resolved once and reused; their schema-version
-validation and exact parameter representation belong to implementation. The sketch
-does not select object arrays, reflection, boxing or allocation per predicate.
+Named or typed handles can be resolved once and reused.
+
+**Searching by a composite reference, the owner, 13 December 2026.**
+The reference counts as one search field. Capturing a fresh non-null
+composite reference in `IndexKey.Equal` or either `IndexBound` endpoint
+may box the immutable `PrimaryKey` once in the existing object slot,
+at most one object and 144 managed bytes per value. No part is boxed
+separately. A typed null, a value already boxed, binding and reuse
+require no further capture. This leaves scalar searches and direct
+primary-key lookups unchanged. See [X8](../work/exceptions.md#x8-capturing-a-composite-reference).
 
 First-milestone capability set:
 
