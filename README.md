@@ -73,9 +73,11 @@ For a larger example, start with the [schema](#schema) below. See also
 
 The samples and tests run on the native engine. The public contract may still change.
 
-**Select `MemoryOnly` explicitly.** The engine refuses the master's default
-`Durable` mode with `NotSupportedException`. Closing the master loses its data.
-PostgreSQL persistence is planned.
+**Select `MemoryOnly` explicitly.** If you omit it from the example above,
+the default `Durable` mode requires a storage connection string and validation
+fails with `InvalidConfiguration`. Even a valid `Durable` configuration gives
+`NotSupportedException` until persistence is available. Closing a
+`MemoryOnly` master loses its data.
 
 | Area | Works today | Limits and plans |
 | --- | --- | --- |
@@ -520,12 +522,29 @@ resubmission, so a second call can apply the change twice.
 | Success | Use the returned position. `Changed` can be false even on success. |
 | `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
 | `Unavailable` on a forwarded write | The master did not execute it. Reconsider the write when a connection is available. |
-| `IndeterminateOutcome` | The master may have executed the write. Reconcile the outcome before attempting it again. |
+| `IndeterminateOutcome` | The write may have run or may still run. A missing result now cannot rule out a later commit. Reconcile the outcome before attempting it again. |
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 
-An open TCP connection can go silent. Once the sender takes a write, cancellation
-cannot withdraw it. The wait for the master's reply currently has no deadline.
-`SynchronizationTimeout` bounds the subsequent wait for local application.
+**When a write through a child takes too long.** By default the child
+allows 30 seconds from queuing the write until it confirms the master's
+answer. A whole batch shares that time. Neither progress nor other traffic
+extends it. Cancellation can withdraw a queued write until the sender takes it.
+
+If time runs out in the queue, the child removes just that write and reports
+`Unavailable`. If the sender already took it, the child disconnects. Check
+the outcome of each affected write separately. Even a failed send may have
+reached the master. An answer confirmed in time stands, including an early
+refusal while the child is still sending the rest of a large request.
+
+If a large batch routinely needs more time, increase the child's
+`SlowPeerTimeout` to a positive interval of at most one day. That also
+means waiting longer to detect a stalled write. The master uses its own
+setting independently. A quiet connection stays open.
+
+After a confirmed commit, the child waits separately for local application.
+The session's `SynchronizationTimeout` takes precedence over the database
+setting, which defaults to 10 seconds. A supplied session advances to cover
+the commit even if this wait fails.
 
 **Reading your own writes.** A child follows its master as it applies each change. Two rules make
 that safe to build on:

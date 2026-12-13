@@ -385,8 +385,14 @@ reconnection and reload are planned.</p>
 </figure>
 
 <h3 id="a-position-carries-the-dependency-between-requests">A position carries the dependency between requests</h3>
-<p>A write through an open child waits until that child has applied the committed
-operation. The next request carries its history and position to any child. That child waits for
+<p>A child gives a <a href="milestone-1-engine-contract.md#a-write-through-a-child">forwarded write</a>
+one <code>SlowPeerTimeout</code> from queuing through a validated answer, 30 seconds
+by default. Expiry removes a queued write or ends the connection if the
+sender has taken it. Possible delivery without a definitive answer gives
+<code>IndeterminateOutcome</code>. With proof the write could not run, the child
+reports <code>Unavailable</code>.</p>
+<p>After a confirmed commit the child waits separately for local application.
+The next request carries its history and position to any child. That child waits for
 at least the supplied position, with a timeout, then executes the request. If the
 child does not apply a committed write in time, or closes, faults or loses its master
 before it has, the caller gets a timeout that carries the committed position: the write

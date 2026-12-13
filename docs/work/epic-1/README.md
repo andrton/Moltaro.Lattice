@@ -252,7 +252,7 @@ Why this order:
 | [S25LR](sprints/s25lr.md) | Receiver setup and cleanup after S25L | Refactoring | Done on 12 December 2026. [Record](sprints/s25lr.md#record) |
 | [S25H](sprints/s25h.md) | Opening context and error messages | Full, critical | Done on 12 December 2026. [Record](sprints/s25h.md#record) and [completed child opening control](sprints/s25n.md#child-opening-result) |
 | [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Done on 12 December 2026. [Record](sprints/s25n.md#record), [pull request fixes](sprints/s25n.md#pull-request-verification), [owner acceptance of write costs and three unexplained failures](decisions.md#s25n-close-and-residual-risks), [follow-up in S28, S33 and S35](sprints/s25n.md#follow-up) |
-| [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | [Public contract approved](decisions.md#s25t-forwarded-write-deadline) on 13 December 2026. Study complete. Implementation pending |
+| [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | [Public contract approved](decisions.md#s25t-forwarded-write-deadline) on 13 December 2026. Implementation under review |
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full | Not started. Contract pending |
 | [S25D](sprints/s25d.md) | Local status | Full | Not started. Contract pending |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Not started. Placed by the owner on 5 December 2026; its contract is approved by him before step 1 |

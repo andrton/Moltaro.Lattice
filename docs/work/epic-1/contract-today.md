@@ -85,11 +85,14 @@ Since [S25N](sprints/s25n.md) the master disconnects children that exceed
 the byte or time allowance. From S12 a child forwards its writes to its
 master on its one connection: the child validates and encodes the root, the master checks
 it as a child checks a root of a load and executes it, and the reply reaches the child
-before the transaction of that write; the call returns when the child has applied it. A
-master that closes ends its connections in order and says so with the frame `Closed`, so
-a write it did not execute ends in `Unavailable` and only a connection lost without that
-frame leaves a sent write `IndeterminateOutcome`. A wait for a position wakes only when a
-publication reaches it. A child that lost its master serves reads at its position and
+before the transaction of that write; the call returns when the child has applied it.
+Since [S25T](sprints/s25t.md), the child's `SlowPeerTimeout` bounds the
+time from queuing through the master's validated reply. Expiry before take
+removes the queued call. After take it ends the link. A timely `Closed` frame
+proves an unanswered write did not execute. If delivery was possible and the
+outcome remains unknown, the child reports `IndeterminateOutcome`.
+A confirmed commit has a separate synchronization wait.
+A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold

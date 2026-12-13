@@ -284,8 +284,8 @@ a test has an unlimited one.
     transfer (64 KiB) is held in pieces, which keep it off the large object heap and charge
     nothing of their own: its encoded length is charged here. A batch committed on a child
     also reserves the encoded length of its request once it is encoded and before it is
-    sent, since the request copies the roots of its members once more, and releases it at
-    the reply;
+    sent, since the request copies the roots of its members once more. This
+    charge follows the encoded body as for a single write;
   - an ordinary write, at its first preparation inside the coordinator, until it ends;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
@@ -293,8 +293,11 @@ a test has an unlimited one.
     checked, until the write ends;
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
-    both until the reply of its master. A request the budget cannot hold is dropped, nothing
-    is sent, and the write is refused with `WriteRejected` and `Memory`.
+    the estimate returns when the reply or failure is reported. The encoded
+    body stays charged until both the outcome and the send have settled.
+    An early refusal can reach the caller while the sender still owns that
+    body. A request the budget cannot hold is refused with `WriteRejected`
+    and `Memory` before sending anything.
 
   Their values are charged where they land: in the root image, in the native blocks, and,
   for a transaction or a forwarded request, in the connection buffers that carry it.

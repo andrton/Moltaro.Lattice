@@ -237,8 +237,15 @@ reconnection and reload are planned.
 
 ### A position carries the dependency between requests
 
-A write through an open child waits until that child has applied the committed
-operation. The next request carries its history and position to any child. That child waits for
+A child gives a [forwarded write](milestone-1-engine-contract.md#a-write-through-a-child)
+one `SlowPeerTimeout` from queuing through a validated answer, 30 seconds
+by default. Expiry removes a queued write or ends the connection if the
+sender has taken it. Possible delivery without a definitive answer gives
+`IndeterminateOutcome`. With proof the write could not run, the child
+reports `Unavailable`.
+
+After a confirmed commit the child waits separately for local application.
+The next request carries its history and position to any child. That child waits for
 at least the supplied position, with a timeout, then executes the request. If the
 child does not apply a committed write in time, or closes, faults or loses its master
 before it has, the caller gets a timeout that carries the committed position: the write
