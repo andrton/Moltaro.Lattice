@@ -21,6 +21,9 @@ public sealed class ChildReplyBudgetTests
     [InlineData(null, "duplicate")]
     [InlineData(1, "duplicate")]
     [InlineData(1, "close child")]
+    [InlineData(0, "deadline", Skip = ForwardingDeadline.Pending)]
+    [InlineData(1, "deadline", Skip = ForwardingDeadline.Pending)]
+    [InlineData(1, "late decision", Skip = ForwardingDeadline.Pending)]
     public async Task A_child_with_a_full_budget_preserves_the_reply_ahead_of_the_transaction_and_Closed(int? acceptedPieces, string end)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -50,6 +53,8 @@ public sealed class ChildReplyBudgetTests
         });
 
         var allocator = new CountingNativeAllocator();
+        var time = new ControlledTime();
+        using var decision = new HeldEngineCallback();
         var pressure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var transaction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var child = await ReplicationNodes.OpenChildAsync(
@@ -57,6 +62,8 @@ public sealed class ChildReplyBudgetTests
             new EngineTestInputs
             {
                 Allocator = allocator,
+                DeliveryTime = time,
+                BeforeChildEvidenceDecision = end == "late decision" ? _ => decision.Hold() : null,
                 DisableBackgroundMaintenance = true,
                 ChildRetryPause = ReplicationNodes.BeyondTheBound,
                 ObserveChildPressure = _ => pressure.TrySetResult(),
@@ -90,6 +97,42 @@ public sealed class ChildReplyBudgetTests
             var unknown = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
             Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
             allocator.ExpectEverythingReturned();
+            return;
+        }
+
+        var deadline = TimeSpan.FromSeconds(30);
+        time.Advance(deadline - ForwardingDeadline.Tick);
+        if (end is "deadline" or "late decision")
+        {
+            using (decision)
+            {
+                await Eventually.HoldsAsync(() => relay.ToChild.Any(frame => frame.Kind == FrameKindEnum.Closed),
+                    "The master did not send Closed behind the blocked reply.");
+                if (end == "late decision")
+                {
+                    held.Dispose();
+                    await decision.ReachedAsync(writing);
+                }
+
+                time.Advance(ForwardingDeadline.Tick);
+                Assert.Equal(1, time.DeliverDueTimers());
+                await ForwardingDeadline.ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
+                if (end == "late decision")
+                {
+                    Assert.False(decision.HasContinued);
+                    Assert.False(child.FollowingTask!.IsCompleted);
+                    Assert.Contains(child.InspectHeld().Arrays, array => array.Owner == "MessageAssembler");
+                }
+            }
+
+            await child.FollowingTask!.WaitAsync(Bound);
+            Assert.False(transaction.Task.IsCompleted);
+            Assert.Equal(initial.Position, child.Position);
+            Assert.Null(local.Get(2L));
+            Assert.Equal(0, time.LiveTimers);
+            held.Dispose();
+            await closing.WaitAsync(Bound);
+            Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "MessageAssembler");
             return;
         }
 
