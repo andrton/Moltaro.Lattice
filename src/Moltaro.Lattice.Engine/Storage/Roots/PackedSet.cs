@@ -11,6 +11,7 @@ internal sealed class PackedSet<TValue> : PackedCollection
     private readonly SequenceForm _form;
 
     private readonly int _valueOffset;
+    private readonly ReadOnlyMemory<StoredField> _parts;
 
     private readonly byte _nullMask;
 
@@ -19,7 +20,8 @@ internal sealed class PackedSet<TValue> : PackedCollection
     {
         _form = entry.Collection!.Sequence!;
         ref readonly var place = ref entry.Place(0);
-        _valueOffset = place.Offset;
+        _valueOffset = entry.PackedSlice(0).Offset;
+        _parts = entry.PackedParts(0);
         _nullMask = place.IsNullable ? (byte)(1 << place.NullBit) : (byte)0;
     }
 
@@ -47,7 +49,7 @@ internal sealed class PackedSet<TValue> : PackedCollection
         for (var offset = 0; offset < records.Length; offset += Stride)
         {
             entries.MoveNext();
-            StoredScalars.WriteValue(records.Slice(offset, Stride), entries.Current);
+            StoredReference.WritePacked(records.Slice(offset, Stride), entries.Current, _parts);
         }
     }
 
@@ -60,7 +62,7 @@ internal sealed class PackedSet<TValue> : PackedCollection
             if (entries.Current is { } value)
             {
                 record[0] = 0;
-                StoredScalars.WriteValue(record[_valueOffset..], value);
+                StoredReference.WritePacked(record[_valueOffset..], value, _parts);
             }
             else
             {
@@ -80,7 +82,7 @@ internal sealed class PackedSet<TValue> : PackedCollection
             for (var offset = 0; offset < records.Length; offset += Stride)
             {
                 var record = records.Slice(offset, Stride);
-                nullable.Add((record[0] & _nullMask) == 0 ? StoredScalars.ReadValue<TValue>(record[_valueOffset..]) : null);
+                nullable.Add((record[0] & _nullMask) == 0 ? StoredReference.ReadPacked<TValue>(record[_valueOffset..], _parts) : null);
             }
 
             return;
@@ -89,7 +91,7 @@ internal sealed class PackedSet<TValue> : PackedCollection
         var values = (HashSet<TValue>)set;
         for (var offset = 0; offset < records.Length; offset += Stride)
         {
-            values.Add(StoredScalars.ReadValue<TValue>(records.Slice(offset, Stride)));
+            values.Add(StoredReference.ReadPacked<TValue>(records.Slice(offset, Stride), _parts));
         }
     }
 }

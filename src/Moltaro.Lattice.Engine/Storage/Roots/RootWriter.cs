@@ -314,6 +314,8 @@ internal ref struct RootWriter
     // is the writer's, so a caller abandons the writer, which frees it.
     public void SetOwned(LatticeField field, LatticeOwnedValue value) => SetNested(field, StoredTypeEnum.Owned, nameof(SetOwned), value);
 
+    public void SetReference(LatticeField field, object value) => SetNested(field, StoredTypeEnum.CompositeReference, nameof(SetReference), value);
+
     // Sets a List of the entity, the List<T> a record holds for it, placed in the form of its element: as the
     // bytes of a Binary value when its elements hold no descriptor, as records otherwise, whatever their depth
     // (NestedValues). An element given as null is null. The refusals are those of SetOwned.

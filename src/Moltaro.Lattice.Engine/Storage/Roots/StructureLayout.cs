@@ -33,7 +33,8 @@ internal sealed class StructureLayout
 
     private readonly LatticeValueDeclaration[] _declarations;
 
-    // The first field of an owned value or first part of a composite reference, otherwise -1.
+    // The first field of an owned value or first part of a composite reference.
+    // A hidden part points back to its reference. Other places have -1.
     private readonly int[] _children;
 
     private readonly LatticeField[][]? _rootPaths;
@@ -175,6 +176,27 @@ internal sealed class StructureLayout
     public ReadOnlySpan<StoredField> ReferenceParts(int position) =>
         _places.AsSpan(_children[position], _declarations[position].Target!.PrimaryKey.Count);
 
+    // In a packed collection, all fixed fields of a reference are consecutive
+    // in the same record. Its logical place has no byte width of its own.
+    public ReadOnlyMemory<StoredField> PackedParts(int position) =>
+        _places[position].Type == StoredTypeEnum.CompositeReference
+            ? _places.AsMemory(_children[position], _declarations[position].Target!.PrimaryKey.Count)
+            : default;
+
+    public (int Offset, int Width) PackedSlice(int position)
+    {
+        ref readonly var place = ref _places[position];
+        if (place.Type != StoredTypeEnum.CompositeReference)
+        {
+            return (place.Offset, place.Width);
+        }
+
+        var fields = ReferenceParts(position);
+        return (fields[0].Offset, fields[^1].Offset + fields[^1].Width - fields[0].Offset);
+    }
+
+    public int KeyPartPosition(int reference, int index) => _children[reference] + index;
+
     // A wire ordinal names a path only in the flattened root.
     public LatticeField[]? RootPath(uint position) =>
         position < (uint)_rootPaths!.Length ? _rootPaths[(int)position] : null;
@@ -185,7 +207,13 @@ internal sealed class StructureLayout
     // The place of the descriptor at the index, 0 to DescriptorCount less one, in the order of the descriptors.
     public ref readonly StoredField DescriptorField(int index) => ref _places[_descriptors[index]];
 
-    public int DescriptorPosition(int index) => _descriptors[index];
+    // Root edits address the entire reference. Each hidden text descriptor
+    // follows the assignment of that reference, including a clear to null.
+    public int RootDescriptorOwner(int index)
+    {
+        var position = _descriptors[index];
+        return position < _rootPaths!.Length ? position : _children[position];
+    }
 
     // The layout of the element of the descriptor at the index when it is a List; null otherwise.
     public StructureLayout? DescriptorElement(int index) => _elements[_descriptors[index]];
@@ -319,6 +347,7 @@ internal sealed class StructureLayout
             {
                 inPathOrder.Add((fields.Count, false));
                 parents.Add(position);
+                children.Add(position);
                 fields.Add((part, part.Declaration));
             }
         }
@@ -467,12 +496,12 @@ internal sealed class StructureLayout
 
         if (!element.IsNullable)
         {
-            return new PackedScalars<TValue>(Size);
+            return new PackedScalars<TValue>(Size, PackedParts(0));
         }
 
         ref readonly var place = ref Place(0);
 
-        return new PackedNullableScalars<TValue>(Size, Start + (place.NullBit / 8), (byte)(1 << (place.NullBit % 8)), place.Offset);
+        return new PackedNullableScalars<TValue>(Size, Start + (place.NullBit / 8), (byte)(1 << (place.NullBit % 8)), PackedSlice(0).Offset, PackedParts(0));
     }
 
     private static bool IsDescriptor(StoredTypeEnum type) => type is StoredTypeEnum.String or StoredTypeEnum.Binary || IsCollection(type);

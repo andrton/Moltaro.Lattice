@@ -19,6 +19,9 @@ internal sealed class ResidentViews(Arena arena, LatticeStringEncodingEnum encod
     public int ChildPosition(scoped in ViewRecord row, int owned, LatticeField field) =>
         LayoutOf(row).ChildOf(owned, field);
 
+    public int KeyPartPosition(scoped in ViewRecord row, int reference, int index) =>
+        LayoutOf(row).KeyPartPosition(reference, index);
+
     public bool IsNull(scoped in ViewRecord row, int position)
     {
         var bit = LayoutOf(row).Place(position).NullBit;

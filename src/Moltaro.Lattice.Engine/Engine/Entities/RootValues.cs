@@ -205,6 +205,9 @@ internal static class RootValues
                 case LatticeFieldTypeEnum.Binary:
                     writer.SetBinary(field, (byte[])value);
                     break;
+                case LatticeFieldTypeEnum.Reference:
+                    writer.SetReference(field, value);
+                    break;
                 case LatticeFieldTypeEnum.Owned:
                     writer.SetOwned(field, (LatticeOwnedValue)value);
                     break;
@@ -341,7 +344,8 @@ internal static class RootValues
         foreach (var field in entityType.FieldsByOrdinal)
         {
             var type = field.Declaration.ScalarType;
-            if (type is LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set)
+            if (type is LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set
+                or LatticeFieldTypeEnum.Reference)
             {
                 values[field.Ordinal] = reader.GetNested(field);
                 continue;

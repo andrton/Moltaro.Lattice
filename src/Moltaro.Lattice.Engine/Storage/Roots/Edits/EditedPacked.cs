@@ -75,11 +75,7 @@ internal ref struct EditedPacked(StructureLayout element, StoredCollection? stor
         var holder = new ValueHolder(null!, null!, default, bytes, 0, default, bytes.Length);
         if (entry.ReplacesSecond)
         {
-            ref readonly var key = ref element.Place(0);
-            Span<byte> previous = stackalloc byte[16];
-            bytes.Slice(key.Offset, key.Width).CopyTo(previous);
-            NestedValues.StartRecord(ref holder, element, 0);
-            previous[..key.Width].CopyTo(bytes[key.Offset..]);
+            NestedValues.StartRecord(ref holder, element, 0, element.PackedSlice(0).Width);
         }
         else
         {

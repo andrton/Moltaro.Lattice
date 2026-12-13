@@ -180,6 +180,24 @@ internal static class StoredScalars
 
     public static Guid ReadGuid(ReadOnlySpan<byte> place) => new(place[..16]);
 
+    public static void WriteKeyPart(Span<byte> place, StoredTypeEnum type, in LatticeKeyPart part)
+    {
+        switch (type)
+        {
+            case StoredTypeEnum.Guid:
+                WriteGuid(place, part.Get<Guid>());
+                break;
+            case StoredTypeEnum.SignedInteger:
+                WriteInteger(place, (long)part.Integer);
+                break;
+            case StoredTypeEnum.UnsignedInteger:
+                WriteUnsigned(place, (ulong)part.Integer);
+                break;
+            default:
+                throw new UnreachableException();
+        }
+    }
+
     // A fixed part of a primary key or a reference to it, at the exact
     // declared width. Keep UInt64 values unsigned through the conversion.
     public static LatticeKeyPart ReadKeyPart(ReadOnlySpan<byte> place, in StoredField field) => field.Type switch

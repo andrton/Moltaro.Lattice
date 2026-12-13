@@ -32,8 +32,22 @@ public readonly ref struct LatticeValueView
     /// <param name="index">The zero-based position in the target key.</param>
     /// <exception cref="InvalidOperationException">The value is null or is not a composite Reference.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The position is outside the key.</exception>
-    public LatticeValueView GetKeyPart(int index) =>
-        throw new NotSupportedException("Composite references are not implemented yet.");
+    public LatticeValueView GetKeyPart(int index)
+    {
+        if (Declaration.ScalarType != LatticeFieldTypeEnum.Reference)
+        {
+            throw WrongKind("a composite reference");
+        }
+
+        RequireValue();
+        var fields = Declaration.Target!.PrimaryKey;
+        if ((uint)index >= (uint)fields.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        return new LatticeValueView(_storage, _row, _storage.KeyPartPosition(_row, _position, index), fields[index].Declaration);
+    }
 
     /// <summary>
     /// Reads a fixed-width scalar without allocating, including the integer of an Enum or the
@@ -46,7 +60,7 @@ public readonly ref struct LatticeValueView
     public TValue Get<TValue>()
     {
         if (Declaration.ScalarType is LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary or LatticeFieldTypeEnum.Owned
-            or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set)
+            or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set or LatticeFieldTypeEnum.Reference)
         {
             throw WrongKind("a fixed-width scalar");
         }

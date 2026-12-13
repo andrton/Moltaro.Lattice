@@ -145,11 +145,16 @@ internal sealed class RootUpdate
 
         for (var descriptor = 0; descriptor < structure.DescriptorCount && !holder.Refused; descriptor++)
         {
-            var target = structure.DescriptorPosition(descriptor);
-            ref readonly var place = ref structure.Place(target);
+            var target = structure.RootDescriptorOwner(descriptor);
+            ref readonly var place = ref structure.DescriptorField(descriptor);
             if (!_changes.TryGetValue(target, out var value) || value is EditedCollection { Changed: false })
             {
                 holder.Retain(place, place.Offset, _source, place.Offset);
+            }
+            else if (structure.Place(target).Type == StoredTypeEnum.CompositeReference)
+            {
+                // The assignment above already placed every part.
+                continue;
             }
             else if (value is EditedCollection collection)
             {
@@ -237,7 +242,17 @@ internal sealed class RootUpdate
         }
 
         holder.At(structure.Start + place.NullBit / 8, 1)[0] |= (byte)(1 << (place.NullBit % 8));
-        holder.At(place.Offset, place.Width).Clear();
+        if (place.Type == StoredTypeEnum.CompositeReference)
+        {
+            foreach (ref readonly var part in structure.ReferenceParts(target))
+            {
+                holder.At(part.Offset, part.Width).Clear();
+            }
+        }
+        else
+        {
+            holder.At(place.Offset, place.Width).Clear();
+        }
     }
 
     private LatticeException MissingCollection(in UpdateCommand command) =>

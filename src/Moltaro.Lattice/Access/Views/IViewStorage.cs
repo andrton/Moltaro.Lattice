@@ -10,6 +10,8 @@ internal interface IViewStorage
 {
     int ChildPosition(scoped in ViewRecord row, int owned, LatticeField field);
 
+    int KeyPartPosition(scoped in ViewRecord row, int reference, int index);
+
     bool IsNull(scoped in ViewRecord row, int position);
 
     TValue ReadScalar<TValue>(scoped in ViewRecord row, int position);

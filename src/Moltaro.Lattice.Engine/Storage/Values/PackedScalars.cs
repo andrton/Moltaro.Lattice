@@ -8,9 +8,12 @@ namespace Moltaro.Lattice.Storage.Values;
 internal sealed class PackedScalars<TValue> : PackedElements
     where TValue : struct
 {
-    public PackedScalars(int stride)
+    private readonly ReadOnlyMemory<StoredField> _parts;
+
+    public PackedScalars(int stride, ReadOnlyMemory<StoredField> parts)
         : base(stride)
     {
+        _parts = parts;
     }
 
     public override int Count(object list) => ((List<TValue>)list).Count;
@@ -21,7 +24,7 @@ internal sealed class PackedScalars<TValue> : PackedElements
 
         for (var index = 0; index < elements.Length; index++)
         {
-            StoredScalars.WriteValue(records.Slice(index * Stride, Stride), elements[index]);
+            StoredReference.WritePacked(records.Slice(index * Stride, Stride), elements[index], _parts);
         }
     }
 
@@ -33,7 +36,7 @@ internal sealed class PackedScalars<TValue> : PackedElements
 
         for (var offset = 0; offset < records.Length; offset += Stride)
         {
-            elements.Add(StoredScalars.ReadValue<TValue>(records.Slice(offset, Stride)));
+            elements.Add(StoredReference.ReadPacked<TValue>(records.Slice(offset, Stride), _parts));
         }
     }
 }

@@ -25,10 +25,12 @@ internal static class NestedValues
 {
     // Starts the record at the offset at of the holder's block, with every bit of its bitmap set and
     // the bits after the last one clear.
-    public static void StartRecord(ref ValueHolder holder, StructureLayout layout, int at)
+    public static void StartRecord(ref ValueHolder holder, StructureLayout layout, int at, int retainedKeyWidth = 0)
     {
         var record = holder.At(at, layout.Size);
-        record.Clear();
+        // A packed Map places its non-null key immediately after the bitmap.
+        // On replacement keep those bytes and clear the whole value, including padding.
+        record[(layout.NullBitmapLength + retainedKeyWidth)..].Clear();
 
         var bitmap = record[..layout.NullBitmapLength];
 
@@ -70,6 +72,24 @@ internal static class NestedValues
                     if (owned.Values[field.Ordinal] is { } fieldValue)
                     {
                         Write(ref holder, layout, at, layout.ChildOf(position, field), fieldValue);
+                    }
+                }
+
+                break;
+
+            case StoredTypeEnum.CompositeReference:
+                var key = (PrimaryKey)value;
+                var parts = layout.ReferenceParts(position);
+                for (var index = 0; index < parts.Length && !holder.Refused; index++)
+                {
+                    ref readonly var part = ref parts[index];
+                    if (part.Type == StoredTypeEnum.String)
+                    {
+                        holder.PlaceText(part, at + part.Offset, key.Part(index).Text);
+                    }
+                    else
+                    {
+                        StoredScalars.WriteKeyPart(holder.At(at + part.Offset, part.Width), part.Type, key.Part(index));
                     }
                 }
 
@@ -129,6 +149,9 @@ internal static class NestedValues
                 }
 
                 return owned;
+
+            case StoredTypeEnum.CompositeReference:
+                return StoredReference.Read(layout.ReferenceParts(position), structure, layout.Start, arena, payload, encoding);
 
             case StoredTypeEnum.String:
                 return StoredText.Read(arena, ResidentDescriptor.Read(structure[offset..]), payload, encoding);
@@ -309,10 +332,22 @@ internal static class NestedValues
 
                 return bytes;
 
-            case StoredTypeEnum.String:
-                var length = StoredText.EncodedLength((string)value, encoding);
+            case StoredTypeEnum.CompositeReference:
+                var key = (PrimaryKey)value;
+                var parts = layout.ReferenceParts(position);
+                var inline = 0;
+                for (var index = 0; index < parts.Length; index++)
+                {
+                    if (key.Part(index).Text is { } text)
+                    {
+                        inline += InlineText(parts[index], text, encoding);
+                    }
+                }
 
-                return place.LiesInTextEntry(length) ? 0 : LengthWhenInline(length);
+                return inline;
+
+            case StoredTypeEnum.String:
+                return InlineText(place, (string)value, encoding);
 
             case StoredTypeEnum.Binary:
                 return LengthWhenInline(((byte[])value).Length);
@@ -340,6 +375,12 @@ internal static class NestedValues
             default:
                 return 0;
         }
+    }
+
+    private static int InlineText(in StoredField place, string text, LatticeStringEncodingEnum encoding)
+    {
+        var length = StoredText.EncodedLength(text, encoding);
+        return place.LiesInTextEntry(length) ? 0 : LengthWhenInline(length);
     }
 
     private static int LengthWhenInline(int length) => length <= ValueBlocks.InlineLimit ? length : 0;
