@@ -153,6 +153,14 @@ internal sealed class ReturnedKeys
         return count <= places / 4 * 3 ? places : 2 * places;
     }
 
+    public static int NextDirectoryLength(int length) => throw new NotSupportedException();
+
+    public long BytesWithRoomFor(PartSizes size) => throw new NotSupportedException();
+
+    public void MakeRoom(PartSizes size) => throw new NotSupportedException();
+
+    public void Stage(uint hash, in RootReader stored, PartSizes size) => throw new NotSupportedException();
+
     // The pages that hold the places, a power of two of them, and the words of each page.
     public static (int Pages, int WordsPerPage) PagesFor(long places, int wordsPerPlace) =>
         places <= PagePlaces

@@ -304,6 +304,8 @@ internal readonly struct PrimaryKeys
     public long StoredInteger(in RootReader stored) =>
         _unsignedKey ? unchecked((long)stored.GetUnsigned(_entityType.PrimaryKey[0])) : stored.GetInteger(_entityType.PrimaryKey[0]);
 
+    public PartSizes ReturnedSize(in RootReader stored, int maxArrayLength) => throw new NotSupportedException();
+
     // The code units the text of a String key that a root stores takes at most: its bytes in a UTF-8
     // database, where every byte is at most one code unit, and half its bytes in a UTF-16 one; at least
     // 2 for a text that is not empty, the room a read of stored text needs for a surrogate pair

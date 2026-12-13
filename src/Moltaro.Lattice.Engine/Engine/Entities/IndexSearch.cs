@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
@@ -144,6 +145,9 @@ internal struct IndexSearch
 
         throw state.ReadRefusal();
     }
+
+    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName) =>
+        throw new NotSupportedException();
 
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more
     // bytes than the memory limit; on a failure of the limit it lets go of what it remembers, as CheckRound

@@ -1,4 +1,7 @@
+using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
@@ -52,6 +55,15 @@ internal sealed class WalkProgress
     // The entry the walk stands after, in detached form with the identity the step gave it; empty before it
     // has committed one.
     public ReadOnlySpan<byte> Last => _last.AsSpan(0, _lastLength);
+
+    public ReadOnlySpan<byte[]> LastSegments => throw new NotSupportedException();
+
+    public static int CapacityFor(int current, int length) => throw new NotSupportedException();
+
+    public long BytesWithRoomFor(PartSizes? key, PartSizes entry) => throw new NotSupportedException();
+
+    public void StageEntry(IndexLayout layout, Arena arena, ReadOnlySpan<byte> entry, RootHandle identity, PartSizes size) =>
+        throw new NotSupportedException();
 
     // The bytes it holds for the walk, by the rule of the class: the returned keys and its two entries.
     public long Bytes => Returned.Bytes + _last.Length + _staged.Length;

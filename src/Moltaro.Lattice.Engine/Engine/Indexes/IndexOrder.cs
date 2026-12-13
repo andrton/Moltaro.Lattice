@@ -59,6 +59,9 @@ internal sealed class IndexOrder
         return order != 0 ? order : IdentityOf(left).CompareTo(IdentityOf(right));
     }
 
+    public int Compare(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments) =>
+        throw new NotSupportedException();
+
     // Whether two entries have equal keys by the order, whatever their identities and their bytes.
     public bool SameKey(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
         _oneNumber ? NumberOf(left) == NumberOf(right) : CompareKeys(left, right) == 0;

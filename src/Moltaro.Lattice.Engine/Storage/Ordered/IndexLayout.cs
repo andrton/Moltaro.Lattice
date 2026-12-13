@@ -272,6 +272,8 @@ internal sealed class IndexLayout
         return true;
     }
 
+    public PartSizes DetachedSize(ReadOnlySpan<byte> entry, int maxArrayLength) => throw new NotSupportedException();
+
     // The bytes the detached form of the entry of a node takes (Detach): its bytes, but that a String part
     // which references a text entry takes the head and the length of the detached form and the bytes of
     // the text. Inside the protection of reads.
