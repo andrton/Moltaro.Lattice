@@ -5,6 +5,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes.ValueWaits;
+using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
@@ -23,6 +24,40 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Memory;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class KeptBatchTests
 {
+    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    public async Task A_disposed_batch_and_its_command_result_keep_no_root_key_or_copied_operand_alive()
+    {
+        await using var database = await EngineMaster.OpenAsync(UpdateSchema.Schema);
+        var batch = database.CreateWriteBatch();
+        var watched = WatchInputs(database, batch, out var command);
+
+        batch.Dispose();
+
+        Assert.Equal(0, Collect(watched));
+        Assert.Throws<InvalidOperationException>(() => command.Changed);
+        GC.KeepAlive(batch);
+    }
+
+    // Keep every strong reference to the snapshots off the stack that forces collection.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<WeakReference> WatchInputs(ILatticeDatabase database, ILatticeWriteBatch batch, out LatticeCommandResult command)
+    {
+        batch.Insert(UpdateSchema.Item("new"));
+        batch.Delete<UpdateItem>(new string('k', 32));
+        var update = database.Set<UpdateItem>().CreateUpdate("existing");
+        var data = new byte[128];
+        command = update.Assign("Data", data);
+        batch.Update(update);
+
+        var operations = ((WriteBatch)batch).OperationArray;
+        Assert.True(MemoryMarshal.TryGetArray(operations[0].Root.First, out var root));
+        Assert.NotEmpty(root);
+        var input = operations[2].Update!;
+        var copy = Assert.IsType<byte[]>(Assert.Single(input.Commands).First);
+        Assert.NotSame(data, copy);
+        return [new(root.Array), new(operations[1].Key), new(input), new(copy)];
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

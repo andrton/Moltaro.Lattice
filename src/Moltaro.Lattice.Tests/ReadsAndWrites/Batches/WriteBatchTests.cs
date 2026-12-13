@@ -7,6 +7,74 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites.Batches;
 // added.
 public sealed class WriteBatchTests
 {
+    [Theory(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disposal_refuses_additions_at_the_call_and_both_commits_through_their_tasks(bool empty)
+    {
+        await using var database = await TestData.OpenMasterAsync();
+        var users = database.Set<User>();
+        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
+        var before = database.Position;
+        var batch = database.CreateWriteBatch();
+        if (!empty)
+        {
+            batch.Delete<User>(1);
+        }
+
+        batch.Dispose();
+        var user = new User { Id = 2, Name = "Grace" };
+        var record = new LatticeRecord(database.Set("User").EntityType)
+        {
+            ["Id"] = 2L,
+            ["Name"] = "Grace",
+            ["Enabled"] = true,
+        };
+        var update = users.CreateUpdate(2L);
+        update.Assign("Enabled", true);
+        Assert.Throws<ObjectDisposedException>(() => batch.Insert(user));
+        Assert.Throws<ObjectDisposedException>(() => batch.Upsert(record));
+        Assert.Throws<ObjectDisposedException>(() => batch.Delete<User>(2));
+        Assert.Throws<ObjectDisposedException>(() => batch.Delete("User", 2L));
+        Assert.Throws<ObjectDisposedException>(() => batch.Update(update));
+        Assert.Throws<ArgumentNullException>(() => batch.Insert<User>(null!));
+        Assert.Throws<ArgumentNullException>(() => batch.Update(null!));
+        Assert.Throws<ArgumentNullException>(() => { _ = batch.CommitAsync(null!); });
+
+        var commit = batch.CommitAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => commit.AsTask());
+        var withSession = batch.CommitAsync(new LatticeSession());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => withSession.AsTask());
+        Assert.Equal(empty ? 0 : 1, batch.Count);
+        Assert.Equal(before, database.Position);
+        Assert.Equal("Ada", users.Get(1L)?.Name);
+        Assert.Null(users.Get(2L));
+    }
+
+    [Fact(Skip = TestSupport.Memory.BatchDisposal.Pending)]
+    public async Task Abandoning_a_batch_leaves_its_update_consumed_and_its_command_without_a_result()
+    {
+        await using var database = await TestData.OpenMasterAsync();
+        var users = database.Set<User>();
+        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
+        var before = database.Position;
+        var update = users.CreateUpdate(1L);
+        var command = update.Assign("Name", "Grace");
+        var batch = database.CreateWriteBatch();
+        batch.Update(update);
+
+        batch.Dispose();
+
+        Assert.Equal(1, batch.Count);
+        Assert.Throws<InvalidOperationException>(() => command.Changed);
+        Assert.Throws<InvalidOperationException>(() => update.Assign("Enabled", true));
+        Assert.Throws<InvalidOperationException>(() => { _ = update.CommitAsync(); });
+        using var next = database.CreateWriteBatch();
+        Assert.Throws<InvalidOperationException>(() => next.Update(update));
+        Assert.Equal(before, database.Position);
+        Assert.Equal("Ada", users.Get(1L)?.Name);
+    }
+
     [Fact]
     public async Task Building_a_batch_changes_nothing_in_the_database()
     {
