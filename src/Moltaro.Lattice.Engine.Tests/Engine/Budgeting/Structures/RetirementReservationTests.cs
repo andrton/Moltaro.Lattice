@@ -12,11 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 // alone where even a correct growth would need gigabytes (docs/design/storage-and-maintenance.md).
 public sealed class RetirementReservationTests
 {
-    private const string Pending = "Retirement reservations do not yet handle the array limit.";
-
     private const int TwoToThirty = 1 << 30;
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void The_queue_can_grow_directly_to_a_request_while_the_after_reads_store_keeps_doubling()
     {
         Check(0, 3, 4, 4);
@@ -46,7 +44,7 @@ public sealed class RetirementReservationTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void A_ring_offset_wraps_even_when_the_sum_exceeds_the_largest_signed_index()
     {
         var last = Array.MaxLength - 1;
@@ -55,7 +53,7 @@ public sealed class RetirementReservationTests
         Assert.Equal(last - 1, RetiredQueue<RetiredItem>.RingIndex(last, last, Array.MaxLength));
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void The_growth_estimate_covers_both_rings_until_the_old_one_is_released()
     {
         Check(3, 0, 4);
@@ -78,7 +76,7 @@ public sealed class RetirementReservationTests
         }
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void A_delete_counts_every_index_before_bounding_the_estimate_by_the_largest_ring()
     {
         Assert.Equal(3_544, Headroom.DeleteReserveBytes(0));
@@ -93,7 +91,7 @@ public sealed class RetirementReservationTests
         Assert.Equal(full + RingBytes(Array.MaxLength - 1), Headroom.DeleteReserveBytes(int.MaxValue));
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void Refusing_more_places_preserves_retired_tables_and_unpublished_reservations_without_a_loan()
     {
         var budget = new MemoryBudget(InstanceBudget.Segment);
@@ -165,7 +163,7 @@ public sealed class RetirementReservationTests
         Assert.Equal(budget.Limit, budget.Charged);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public void An_impossible_after_reads_request_keeps_the_wrapped_arrays_and_their_tags_for_reuse()
     {
         var budget = new MemoryBudget(4096);

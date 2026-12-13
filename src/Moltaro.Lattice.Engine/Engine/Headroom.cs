@@ -80,19 +80,23 @@ internal static class Headroom
     // secondary index, 3,544 bytes.
     public static long DeleteReserveBytes(LatticeSchema schema)
     {
-        var placesOfOneIndex = (int)NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree);
-        var places = 1;
+        var secondaryIndexes = 0;
         foreach (var entityType in schema.EntityTypes)
         {
-            places = Math.Max(places, 1 + (entityType.Indexes.Count * placesOfOneIndex));
+            secondaryIndexes = Math.Max(secondaryIndexes, entityType.Indexes.Count);
         }
 
-        return BatchInputCharge.WriteBytes(0) + RetiredQueue<RetiredItem>.MostGrowthBytes(places);
+        return DeleteReserveBytes(secondaryIndexes);
     }
 
     // The reserve for the entity type with the most secondary indexes. Only the estimate of the ring
     // is bounded by the largest possible array. An actual request still has to fit.
-    internal static long DeleteReserveBytes(int secondaryIndexes) => throw new NotSupportedException();
+    internal static long DeleteReserveBytes(int secondaryIndexes)
+    {
+        var placesOfOneIndex = NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree);
+        var places = 1 + (secondaryIndexes * placesOfOneIndex);
+        return BatchInputCharge.WriteBytes(0) + RetiredQueue<RetiredItem>.MostGrowthBytes(places);
+    }
 
     // For the build of a master: the arena holds blocks of the size of the index nodes for one delete
     // (Storage.Arena.HoldNodeBlocks; docs/design/write-path.md, "The refusal"), for each size as many for each

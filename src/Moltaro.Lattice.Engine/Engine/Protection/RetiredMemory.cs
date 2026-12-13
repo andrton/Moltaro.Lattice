@@ -148,7 +148,7 @@ internal sealed class RetiredMemory
     // managed heap cannot hold the room.
     public void Reserve(int places)
     {
-        EnsureCapacity(_items.Count + _reserved + places);
+        EnsureCapacity((long)_items.Count + _reserved + places);
 
         _reserved += places;
     }
@@ -196,7 +196,7 @@ internal sealed class RetiredMemory
     // Gives back that many places reserved and not used. The ring keeps its length.
     public void Release(int places) => _reserved -= places;
 
-    private void EnsureCapacity(int needed) => _items.EnsureRoom(needed, _arena.Budget);
+    private void EnsureCapacity(long needed) => _items.EnsureRoom(needed, _arena.Budget);
 
     // Retires the root a replace replaced: its blocks become retired in the arena (RootStorage.Retire).
     public void RetireRoot(RootLayout layout, ArenaAddress root) =>
