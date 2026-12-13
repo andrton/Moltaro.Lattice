@@ -150,9 +150,12 @@ Bulk copying alone does not produce a coherent image while writes continue. Capt
 must coordinate schema/data/block lifetimes and the retained change tail, preserve
 WriteBatch boundaries and join live delivery without gaps before Ready. No arena/index
 gate spans socket I/O, no pause for the entire network transfer is implicitly selected,
-and retained changes/buffers remain bounded. The capture/handoff mechanism below is
-accepted; production block/lifetime integration and concurrency/failure verification
-remain required. No production replication engine is implemented.
+and retained changes/buffers remain bounded. The capture and handoff mechanism below
+is accepted. Production integration of block lifetimes and verification under
+concurrency and failure remain required.
+
+On 13 November 2026, the production replication engine had yet to be implemented.
+See the [implementation status](../../README.md#status) for what works today.
 
 The existing ReplicaStreamComparison is a raw loopback baseline, not proof of full
 startup performance. Further bounded checks must include coherent capture, transfer,
