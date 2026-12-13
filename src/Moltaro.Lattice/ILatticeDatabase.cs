@@ -319,10 +319,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// writes through earlier sets, and submissions of updates or batches prepared earlier.
     /// </para>
     /// <para>
-    /// An operation in flight on an instance that is being closed, which the close does not let
-    /// finish, ends in <see cref="LatticeErrorEnum.Unavailable"/>: a wait for a position, and on
-    /// a child a write its master has not taken. A started write of a master reaches its
-    /// outcome. An <see cref="OpenAsync"/> that still waits is cancelled, as it states.
+    /// A wait for a position interrupted by close ends in <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// A write the master has started reaches its outcome. A pending
+    /// <see cref="OpenAsync"/> is cancelled.
     /// </para>
     /// <para>
     /// A child closes without waiting for its master. A confirmed refusal stands. A

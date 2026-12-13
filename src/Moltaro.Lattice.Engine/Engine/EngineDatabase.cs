@@ -63,10 +63,10 @@ namespace Moltaro.Lattice.Engine;
 // starts and ends and its acknowledgments release the tail on a master, and under which a root is
 // placed and a transaction applied on a child, and under which a maintenance step runs. It is held
 // for synchronous work in memory only. The lock of the state is taken alone. No thread that holds a
-// lock takes the other one. The listener of a master
-// has a lock of its own for its connections; the follower of a child has one for its suspensions, its
-// sender one for its queue and the table of its pending requests one; each is taken alone as well. No
-// lock is held while bytes are sent or received.
+// lock takes the other one. The master listener's connection lock and the child follower's
+// suspension lock are each taken alone. One lock protects the child's queue and pending requests.
+// Returning a request body under that lock may take the budget's notification lock.
+// No lock is held while bytes are sent or received.
 // A read takes none: it enters the protection of reads, which is no lock and never waits for the publishing
 // thread, and nothing is taken inside it. What a read can reach lives at least as long as the read: a write
 // unlinks it and retires it, and the publishing thread frees it only once the reads that entered before have

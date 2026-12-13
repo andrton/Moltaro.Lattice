@@ -19,12 +19,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 //   child that closes in between reports Closed.
 // - On the master: a request the master cannot hold once it is Closed is answered as its close refuses a
 //   write, Unavailable, not as a refusal of memory.
-// - Queued, not taken by the sender: Closed, then Faulted, over cancelled over the loss of the master, each
-//   end Unavailable, not executed. Whichever reaches the write first, its withdrawal by the token or the end
-//   of its queue, reads the state of the child and the token, so the order of the two does not decide.
-// - Taken by the sender: the token is no condition; the end of the connection decides. Not sent whole,
-//   Unavailable; sent whole and not answered, IndeterminateOutcome; after the frame Closed of the master,
-//   Unavailable, not executed.
+// - While queued, removal checks for close or fault, then cancellation on the token itself,
+//   then loss of the master, then expiry. Only cancellation returns a cancelled task.
+//   The others give Unavailable because the write could not execute.
+// - After take, cancellation has no effect. If the link ends before a definitive answer,
+//   proof of non-execution gives Unavailable. A provably incomplete request or a timely Closed
+//   supplies that proof. Possible delivery without such proof gives IndeterminateOutcome.
 // - Answered by the master: a refusal stays as it is. A committed write succeeds only if the child has
 //   applied it within its budget and still serves at the decision, otherwise SynchronizationTimeout with
 //   the committed position.

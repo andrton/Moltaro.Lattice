@@ -132,10 +132,9 @@ internal sealed class EngineTestInputs
     // of the paced pauses of the transport, so that a test can tell a wake by a free from a retry.
     public TimeSpan? ChildRetryPause { get; init; }
 
-    // For a child, on the task of its follower: invoked at every end of the connection to the master,
-    // after the child is marked without a master and before the follower ends its side of the
-    // connection, so that its sender still holds the writes queued. A test holds it to make the loss
-    // of the master meet another condition at one decision.
+    // The follower has marked the child without a master and has yet to drain
+    // the queue. The sender can also drain it. A test that needs a write still
+    // queued holds the sender separately at BeforeChildSendAdmission.
     public Action? AfterMasterLost { get; init; }
 
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a

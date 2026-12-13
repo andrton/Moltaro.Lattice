@@ -52,7 +52,8 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// A write that takes a <see cref="LatticeSession"/> is executed by the master after the
-/// position the session depends on, and moves the session forward to its own position.
+/// position the session depends on. On a confirmed commit the session advances to the
+/// write's position.
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application, so the

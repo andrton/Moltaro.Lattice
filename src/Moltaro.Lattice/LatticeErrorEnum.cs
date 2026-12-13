@@ -74,11 +74,9 @@ public enum LatticeErrorEnum
     /// </summary>
     /// <remarks>
     /// <para>
-    /// An operation in flight on an instance that is being closed, which the close does not let
-    /// finish, is reported so as well: a wait for a position, and on a child a write its master
-    /// has not taken. A started write of a master reaches its outcome. An
-    /// <see cref="ILatticeDatabase.OpenAsync"/> that still waits is cancelled instead, as it
-    /// states.
+    /// A wait for a position interrupted by close also reports this error.
+    /// A write the master has started reaches its outcome. A pending
+    /// <see cref="ILatticeDatabase.OpenAsync"/> is cancelled.
     /// </para>
     /// <para>
     /// For a write through a child this means the master could not have executed it.

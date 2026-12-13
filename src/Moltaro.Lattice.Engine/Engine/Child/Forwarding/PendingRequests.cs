@@ -286,8 +286,8 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         }
     }
 
-    // One instant decides all the evidence in a valid Closed. The follower
-    // publishes loss before normal shutdown drains the queue.
+    // One instant decides all the evidence in a valid Closed. Either loop
+    // can then drain the queue, checking cancellation at each removal.
     public void Closed()
     {
         _beforeEvidenceDecision?.Invoke(0);

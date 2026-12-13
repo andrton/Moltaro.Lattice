@@ -23,10 +23,10 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // child", walks through the path across the two nodes, the steps of a call, a write batch and how a call
 // ends.
 //
-// What it guarantees. The session is bound to the history of the child before anything is queued, so the
-// session of a write the master committed always moves to its position. Until the sender of the connection
-// (ChildSender) takes a call its token withdraws it, and a call refused before it is queued leaves nothing
-// reachable; from then on the call waits for the real outcome. Each stage decides by the precedence of
+// The session is bound to the child's history before queuing. Once the child confirms a commit,
+// the session advances to its position even if local application cannot be confirmed.
+// The token can withdraw a call until ChildSender takes it. A refusal before admission leaves
+// no request behind. Each stage decides by the precedence of
 // docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance". A committed write succeeds
 // only when this child has applied it within its budget and still serves at that decision; a wait for the
 // application that ends any other way, the close of the child included, ends in SynchronizationTimeout
