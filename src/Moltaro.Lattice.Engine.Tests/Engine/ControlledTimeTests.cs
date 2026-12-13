@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 
 public sealed class ControlledTimeTests
 {
-    [Fact(Skip = "The controlled timer does not yet wait for callbacks in progress.")]
+    [Fact]
     public async Task Asynchronous_disposal_waits_for_every_running_callback_and_prevents_rearming()
     {
         var time = new ControlledTime();
