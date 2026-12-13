@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice;
 
@@ -8,11 +9,11 @@ namespace Moltaro.Lattice;
 /// </summary>
 public readonly struct LatticeKeyPart
 {
-    private readonly Type? _type;
+    private readonly LatticeFieldTypeEnum _type;
     private readonly Guid _bits;
     private readonly object? _reference;
 
-    private LatticeKeyPart(Type? type, Guid bits, object? reference)
+    private LatticeKeyPart(LatticeFieldTypeEnum type, Guid bits, object? reference)
     {
         _type = type;
         _bits = bits;
@@ -21,17 +22,65 @@ public readonly struct LatticeKeyPart
 
     // Only the first slot of a wide key uses the reference for an array.
     // It has no scalar type and cannot be supplied by a caller as a part.
-    internal static LatticeKeyPart Wide(ReadOnlySpan<LatticeKeyPart> parts) => new(null, default, parts.ToArray());
+    internal static LatticeKeyPart Wide(LatticeKeyPart[] owned) => new(0, default, owned);
 
     internal ReadOnlySpan<LatticeKeyPart> Parts => _reference as LatticeKeyPart[];
 
-    internal bool IsScalar => _type is not null;
+    internal bool IsScalar => _type != 0;
+
+    internal string? Text => _reference as string;
+
+    // Key parts admit no numeric conversions except a change of integer
+    // width or sign that keeps the value. The range is checked before narrowing.
+    internal bool TryFit(LatticeFieldTypeEnum type, out LatticeKeyPart part)
+    {
+        if (type == _type)
+        {
+            part = this;
+            return true;
+        }
+
+        part = default;
+        if (!FieldTypes.IsInteger(type) || !FieldTypes.IsInteger(_type))
+        {
+            return false;
+        }
+
+        Int128 value = _type switch
+        {
+            LatticeFieldTypeEnum.Int8 => Get<sbyte>(),
+            LatticeFieldTypeEnum.UInt8 => Get<byte>(),
+            LatticeFieldTypeEnum.Int16 => Get<short>(),
+            LatticeFieldTypeEnum.UInt16 => Get<ushort>(),
+            LatticeFieldTypeEnum.Int32 => Get<int>(),
+            LatticeFieldTypeEnum.UInt32 => Get<uint>(),
+            LatticeFieldTypeEnum.Int64 => Get<long>(),
+            _ => Get<ulong>(),
+        };
+        if (!IntegerRange.Of(type).Contains(value))
+        {
+            return false;
+        }
+
+        part = type switch
+        {
+            LatticeFieldTypeEnum.Int8 => (sbyte)value,
+            LatticeFieldTypeEnum.UInt8 => (byte)value,
+            LatticeFieldTypeEnum.Int16 => (short)value,
+            LatticeFieldTypeEnum.UInt16 => (ushort)value,
+            LatticeFieldTypeEnum.Int32 => (int)value,
+            LatticeFieldTypeEnum.UInt32 => (uint)value,
+            LatticeFieldTypeEnum.Int64 => (long)value,
+            _ => (ulong)value,
+        };
+        return true;
+    }
 
     internal T Get<T>()
     {
-        if (typeof(T) != _type)
+        if (typeof(T) != FieldTypes.ValueType(_type))
         {
-            throw new InvalidCastException($"The key part is {_type!.Name}, not {typeof(T).Name}.");
+            throw new InvalidCastException($"A key part of type {_type} cannot be read as {typeof(T).Name}.");
         }
 
         if (typeof(T) == typeof(string))
@@ -56,12 +105,12 @@ public readonly struct LatticeKeyPart
 
     // The catalog admits only fixed values of at most 16 bytes, the size of
     // a Guid. Keep unused bytes zero for equality of the complete slot.
-    private static LatticeKeyPart Fixed<T>(T value)
+    private static LatticeKeyPart Fixed<T>(LatticeFieldTypeEnum type, T value)
         where T : unmanaged
     {
         Guid bits = default;
         Unsafe.As<Guid, T>(ref bits) = value;
-        return new LatticeKeyPart(typeof(T), bits, null);
+        return new LatticeKeyPart(type, bits, null);
     }
 
     /// <summary>Uses the value of an already boxed integer, Guid or string, for example from a record.</summary>
@@ -84,37 +133,37 @@ public readonly struct LatticeKeyPart
     };
 
     /// <summary>Uses the <see cref="sbyte"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(sbyte value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(sbyte value) => Fixed(LatticeFieldTypeEnum.Int8, value);
 
     /// <summary>Uses the <see cref="byte"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(byte value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(byte value) => Fixed(LatticeFieldTypeEnum.UInt8, value);
 
     /// <summary>Uses the <see cref="short"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(short value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(short value) => Fixed(LatticeFieldTypeEnum.Int16, value);
 
     /// <summary>Uses the <see cref="ushort"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(ushort value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(ushort value) => Fixed(LatticeFieldTypeEnum.UInt16, value);
 
     /// <summary>Uses the <see cref="int"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(int value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(int value) => Fixed(LatticeFieldTypeEnum.Int32, value);
 
     /// <summary>Uses the <see cref="uint"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(uint value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(uint value) => Fixed(LatticeFieldTypeEnum.UInt32, value);
 
     /// <summary>Uses the <see cref="long"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(long value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(long value) => Fixed(LatticeFieldTypeEnum.Int64, value);
 
     /// <summary>Uses the <see cref="ulong"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(ulong value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(ulong value) => Fixed(LatticeFieldTypeEnum.UInt64, value);
 
     /// <summary>Uses the <see cref="string"/> value as one key part.</summary>
     /// <exception cref="ArgumentNullException">The string is null.</exception>
     public static implicit operator LatticeKeyPart(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return new LatticeKeyPart(typeof(string), default, value);
+        return new LatticeKeyPart(LatticeFieldTypeEnum.String, default, value);
     }
 
     /// <summary>Uses the <see cref="Guid"/> value as one key part.</summary>
-    public static implicit operator LatticeKeyPart(Guid value) => Fixed(value);
+    public static implicit operator LatticeKeyPart(Guid value) => Fixed(LatticeFieldTypeEnum.Guid, value);
 }

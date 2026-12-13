@@ -86,7 +86,7 @@ internal static class SchemaJsonReader
     private static EnumTypeDraft ReadEnumType(JsonElement element, int position)
     {
         var place = Place(element, "enum type", position, owner: null);
-        CheckProperties(element, place, "Id", "Name", "UnderlyingType", "Flags", "Members");
+        CheckProperties(element, place, "Id", "Name", "UnderlyingType", "Flags", "Open", "Members");
 
         var id = Identity(element, place);
         var name = OptionalString(element, "Name", place);
@@ -96,9 +96,10 @@ internal static class SchemaJsonReader
             : LatticeFieldTypeEnum.Int32;
 
         var isFlags = OptionalBoolean(element, "Flags", place);
+        var isOpen = OptionalBoolean(element, "Open", place);
         var members = ReadList(Required(element, "Members", place), "Members", place, (member, index) => ReadEnumMember(member, index, name));
 
-        return new EnumTypeDraft(id, name, underlyingType, isFlags, members);
+        return new EnumTypeDraft(id, name, underlyingType, isFlags, isOpen, members);
     }
 
     private static EnumMemberDraft ReadEnumMember(JsonElement element, int position, string? owner)
@@ -137,16 +138,12 @@ internal static class SchemaJsonReader
         var fields = ReadList(Required(element, "Fields", place), "Fields", place, (field, index) => ReadField(field, index, name));
 
         var primaryKey = ReadList(Required(element, "PrimaryKey", place), "PrimaryKey", place, (key, _) => Int32(key, "PrimaryKey", place));
-        if (primaryKey.Count != 1)
-        {
-            throw SchemaBuilder.Invalid($"{place} must have exactly one primary key field.");
-        }
 
         List<IndexDraft> indexes = element.TryGetProperty("Indexes", out var indexElements)
             ? ReadList(indexElements, "Indexes", place, (index, indexPosition) => ReadIndex(index, indexPosition, name))
             : [];
 
-        return new EntityTypeDraft(id, name, clrTypeName, fields, primaryKey[0], indexes);
+        return new EntityTypeDraft(id, name, clrTypeName, fields, primaryKey, indexes);
     }
 
     private static FieldDraft ReadField(JsonElement element, int position, string? owner)

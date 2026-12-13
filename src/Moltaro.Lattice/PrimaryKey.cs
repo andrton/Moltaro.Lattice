@@ -24,11 +24,11 @@ public readonly struct PrimaryKey : IEquatable<PrimaryKey>
     private readonly LatticeKeyPart _third;
     private readonly LatticeKeyPart _fourth;
 
-    private PrimaryKey(ReadOnlySpan<LatticeKeyPart> parts)
+    private PrimaryKey(ReadOnlySpan<LatticeKeyPart> parts, LatticeKeyPart[]? owned)
     {
         if (parts.Length > 4)
         {
-            _first = LatticeKeyPart.Wide(parts);
+            _first = LatticeKeyPart.Wide(owned ?? parts.ToArray());
             return;
         }
 
@@ -65,8 +65,11 @@ public readonly struct PrimaryKey : IEquatable<PrimaryKey>
             }
         }
 
-        return new PrimaryKey(parts);
+        return new PrimaryKey(parts, owned: null);
     }
+
+    // The caller validated each part and gives up the array.
+    internal static PrimaryKey FromOwned(LatticeKeyPart[] parts) => new(parts, parts);
 
     /// <summary>The number of parts, zero for the default key.</summary>
     public int Count
@@ -102,7 +105,7 @@ public readonly struct PrimaryKey : IEquatable<PrimaryKey>
     }
 
     // The caller has checked the index against Count.
-    private LatticeKeyPart Part(int index)
+    internal LatticeKeyPart Part(int index)
     {
         if (!_first.IsScalar)
         {

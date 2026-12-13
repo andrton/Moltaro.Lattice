@@ -30,9 +30,9 @@ internal abstract class MapForm
     public abstract bool TryAdd(object map, object key, object? value);
 
     public static MapForm For(LatticeValueDeclaration key, LatticeValueDeclaration value) =>
-        For(key.PositionType, value.PositionType, key.TextComparison);
+        For(key.PositionType, value.PositionType, key.KeyComparer);
 
-    internal static MapForm For(Type key, Type value, TextComparison? comparison)
+    internal static MapForm For(Type key, Type value, object? comparison)
     {
         var formType = typeof(MapForm<,>).MakeGenericType(key, value);
         return (MapForm)Activator.CreateInstance(formType, comparison)!;

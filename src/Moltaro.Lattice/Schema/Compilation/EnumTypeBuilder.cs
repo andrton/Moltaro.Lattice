@@ -31,14 +31,13 @@ internal static class EnumTypeBuilder
                 throw SchemaBuilder.Invalid($"{place} has the underlying type {draft.UnderlyingType}; it must be one of the eight integer types, Int8 to UInt64.");
             }
 
-            // Without a member an ordinary enum type has no value at all, and a Flags type only
-            // the empty set, which no member names.
+            // Openness widens the accepted codes without relaxing the definition.
             if (draft.Members.Count == 0)
             {
                 throw SchemaBuilder.Invalid($"{place} declares no members; an enum type declares at least one, a Flags type as well.");
             }
 
-            enumTypes[position] = new LatticeEnumType(draft.Id, draft.Name, draft.UnderlyingType, draft.IsFlags, BuildMembers(draft));
+            enumTypes[position] = new LatticeEnumType(draft.Id, draft.Name, draft.UnderlyingType, draft.IsFlags, draft.IsOpen, BuildMembers(draft));
         }
 
         return enumTypes;

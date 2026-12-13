@@ -139,37 +139,56 @@ internal static class SchemaBuilder
         }
     }
 
-    // The declaration of the primary key of an entity type, built before any other field of
-    // the schema because a reference to the entity type holds and compares a key.
-    private static LatticeValueDeclaration BuildKey(EntityTypeDraft draft, DeclarationBuilder declarations)
+    // Resolve each id in one pass over the fields. Key order and field order
+    // are independent, and references need these declarations before an entity
+    // type can be assembled.
+    private static IReadOnlyList<LatticeField> BuildKey(EntityTypeDraft draft, DeclarationBuilder declarations)
     {
         var name = draft.Name!;
-        var position = -1;
-        for (var index = 0; index < draft.Fields.Count && position < 0; index++)
+        if (draft.KeyFieldIds.Count == 0)
         {
-            if (draft.Fields[index].Id == draft.KeyFieldId)
+            throw Invalid($"entity type '{Shown(name)}' has no primary key fields.");
+        }
+
+        var positions = new Dictionary<int, int>();
+        var key = new LatticeField[draft.KeyFieldIds.Count];
+        for (var index = 0; index < key.Length; index++)
+        {
+            var id = draft.KeyFieldIds[index];
+            if (!positions.TryAdd(id, index))
             {
-                position = index;
+                throw Invalid($"primary key of entity type '{Shown(name)}' repeats field id {id}.");
             }
         }
 
-        if (position < 0)
+        for (var ordinal = 0; ordinal < draft.Fields.Count; ordinal++)
         {
-            throw Invalid($"entity type '{Shown(name)}' has no field with the primary key id {draft.KeyFieldId}.");
+            var field = draft.Fields[ordinal];
+            if (!positions.Remove(field.Id, out var index))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(field.Name))
+            {
+                throw Invalid($"field {field.Id} of entity type '{Shown(name)}' has no name.");
+            }
+
+            if (field.Declaration.IsNullable || !FieldTypes.CanBeKey(field.Declaration.Type))
+            {
+                throw Invalid($"primary key '{Shown(name)}.{Shown(field.Name)}' must be a non-nullable integer, String or Guid field.");
+            }
+
+            var declaration = declarations.Build(field.Declaration, $"field '{Shown(name)}.{Shown(field.Name)}'");
+            key[index] = new LatticeField(field.Id, field.Name, declaration, ordinal);
         }
 
-        var key = draft.Fields[position];
-        if (string.IsNullOrWhiteSpace(key.Name))
+        if (positions.Count != 0)
         {
-            throw Invalid($"field {key.Id} of entity type '{Shown(name)}' has no name.");
+            throw Invalid($"entity type '{Shown(name)}' has no field with the primary key id {positions.Keys.First()}.");
         }
 
-        if (key.Declaration.IsNullable || !FieldTypes.CanBeKey(key.Declaration.Type))
-        {
-            throw Invalid($"primary key '{Shown(name)}.{Shown(key.Name)}' must be a non-nullable integer, String or Guid field.");
-        }
-
-        return declarations.Build(key.Declaration, $"field '{Shown(name)}.{Shown(key.Name)}'");
+        return Array.AsReadOnly(key);
     }
 
     private static LatticeOwnedType BuildOwnedType(OwnedTypeDraft draft, DeclarationBuilder declarations)
@@ -182,8 +201,8 @@ internal static class SchemaBuilder
     private static LatticeEntityType BuildEntityType(EntityTypeDraft draft, LatticeStringEncodingEnum stringEncoding, DeclarationBuilder declarations)
     {
         var name = draft.Name!;
-        var fields = BuildFields(draft.Fields, "entity type", name, declarations, (draft.KeyFieldId, declarations.TargetOf(name).Key));
-        var key = Array.Find(fields, field => field.Id == draft.KeyFieldId)!;
+        var key = declarations.TargetOf(name).PrimaryKey;
+        var fields = BuildFields(draft.Fields, "entity type", name, declarations, key);
 
         var indexes = IndexBuilder.Build(name, fields, draft.Indexes);
         var layoutFingerprint = SchemaFingerprints.Layout(stringEncoding, key, fields);
@@ -198,9 +217,17 @@ internal static class SchemaBuilder
         string ownerKind,
         string ownerName,
         DeclarationBuilder declarations,
-        (int FieldId, LatticeValueDeclaration Declaration)? key)
+        IReadOnlyList<LatticeField>? key)
     {
         var fields = new LatticeField[drafts.Count];
+        if (key is not null)
+        {
+            foreach (var part in key)
+            {
+                fields[part.Ordinal] = part;
+            }
+        }
+
         var ids = new Dictionary<int, string>();
         var names = new HashSet<string>(StringComparer.Ordinal);
 
@@ -224,10 +251,12 @@ internal static class SchemaBuilder
                 throw Invalid($"{place} is declared twice.");
             }
 
-            var declaration = key is { } primaryKey && draft.Id == primaryKey.FieldId
-                ? primaryKey.Declaration
-                : declarations.Build(draft.Declaration, place);
+            if (fields[ordinal] is not null)
+            {
+                continue;
+            }
 
+            var declaration = declarations.Build(draft.Declaration, place);
             if (declaration.Depth > MaximumDepth)
             {
                 throw Invalid($"{place} is {declaration.Depth} deep; a declaration is at most {MaximumDepth} deep, counted through collections and owned types together.");

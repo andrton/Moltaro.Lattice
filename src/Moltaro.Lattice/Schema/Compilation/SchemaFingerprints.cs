@@ -13,26 +13,23 @@ namespace Moltaro.Lattice.Schema.Compilation;
 // descriptor is not part of a declaration, items are written sorted: enum types, owned types,
 // entity types, fields and indexes by identity, which is unique in its scope, and the values
 // of an enum type in ascending numeric order, each once however many names it has. The parts
-// of an index keep their order, which is part of the index, and so do the steps of a path.
+// of a primary key or index and the steps of a path keep their declared order.
 // Nothing is written in the order of a dictionary or a set.
 //
-// Every part delimits itself: a list starts with its count, and what follows a type byte
-// depends on that type alone. A kind of declaration added to the model therefore leaves the
-// encoding of a schema that does not use it as it is, when it is written as the payload of a
-// new type byte, or as a section after the last one that is written only when it has content.
-// The declarations of Epic 1, sprint 3 were added in that way: owned types as a section of
-// their own, the other kinds as payloads of new type bytes, and the paths of index parts in
-// the step count that was there before. A schema that declares none of them encodes as
-// before, so its schema fingerprint is the same.
+// Every part delimits itself. Field identities and storage types are nonzero,
+// so a zero in place of either unambiguously introduces a list. A single-field
+// primary key and a closed enum retain their original encoding.
+//   primary key: uint32 field identity, or uint32 zero, uint32 count and
+//                uint32 field identities in key order.
 //
 // Schema fingerprint:
 //   byte     'S' (0x53), so that it is never the encoding of a layout
 //   byte     string encoding
 //   uint32   enum type count; per enum type, by identity:
-//              uint32 identity, byte underlying type, byte Flags mark,
+//              uint32 identity, byte underlying type, byte enum options (bit 0 Flags, bit 1 Open),
 //              uint32 value count; per value, ascending: int128 value
 //   uint32   entity type count; per entity type, by identity:
-//              uint32 identity, uint32 identity of the primary key field,
+//              uint32 identity, primary key,
 //              uint32 field count; per field, by identity: uint32 identity, declaration
 //              uint32 index count; per index, by identity:
 //                uint32 identity, byte Unique mark,
@@ -59,7 +56,7 @@ namespace Moltaro.Lattice.Schema.Compilation;
 // Layout fingerprint of an entity type:
 //   byte     'L' (0x4C)
 //   byte     string encoding
-//   uint32   identity of the primary key field
+//            primary key
 //   uint32   field count; per field, by identity: uint32 identity, layout declaration
 //   only when the entity type holds owned values:
 //   uint32   count of the owned types it holds, directly or inside other owned values; per
@@ -70,7 +67,8 @@ namespace Moltaro.Lattice.Schema.Compilation;
 //                  String:    byte string storage
 //                  Enum:      byte underlying type of the enum type
 //                  Owned:     uint32 identity of the owned type
-//                  Reference: byte type of the key of the entity type it refers to
+//                  Reference: byte type of the target key, or byte zero, uint32 count
+//                             and one type byte per part in target key order
 //                  List, Set: layout declaration of the element
 //                  Map:       layout declaration of the key, layout declaration of the value
 //                  any other: nothing
@@ -100,7 +98,7 @@ internal static class SchemaFingerprints
         {
             encoding.Identity(enumType.Id);
             encoding.Byte((byte)enumType.UnderlyingType);
-            encoding.Mark(enumType.IsFlags);
+            encoding.Byte((byte)((enumType.IsFlags ? 1 : 0) | (enumType.IsOpen ? 2 : 0)));
 
             encoding.Count(enumType.Values.Length);
             foreach (var value in enumType.Values)
@@ -113,7 +111,7 @@ internal static class SchemaFingerprints
         foreach (var entityType in entityTypes.OrderBy(entityType => entityType.Id))
         {
             encoding.Identity(entityType.Id);
-            encoding.Identity(entityType.PrimaryKey[0].Id);
+            WriteKey(encoding, entityType.PrimaryKey);
             WriteFields(encoding, entityType.Fields, WriteDeclaration);
 
             encoding.Count(entityType.Indexes.Count);
@@ -142,12 +140,12 @@ internal static class SchemaFingerprints
         return encoding.Digest();
     }
 
-    public static LatticeFingerprint Layout(LatticeStringEncodingEnum stringEncoding, LatticeField key, IReadOnlyList<LatticeField> fields)
+    public static LatticeFingerprint Layout(LatticeStringEncodingEnum stringEncoding, IReadOnlyList<LatticeField> key, IReadOnlyList<LatticeField> fields)
     {
         var encoding = new CanonicalWriter();
         encoding.Byte(LayoutDomain);
         encoding.Byte((byte)stringEncoding);
-        encoding.Identity(key.Id);
+        WriteKey(encoding, key);
         WriteFields(encoding, fields, WriteLayoutDeclaration);
 
         var held = HeldOwnedTypes(fields);
@@ -157,6 +155,20 @@ internal static class SchemaFingerprints
         }
 
         return encoding.Digest();
+    }
+
+    private static void WriteKey(CanonicalWriter encoding, IReadOnlyList<LatticeField> key)
+    {
+        if (key.Count > 1)
+        {
+            encoding.Identity(0);
+            encoding.Count(key.Count);
+        }
+
+        foreach (var part in key)
+        {
+            encoding.Identity(part.Id);
+        }
     }
 
     private static void WriteFields(CanonicalWriter encoding, IReadOnlyList<LatticeField> fields, Action<CanonicalWriter, LatticeValueDeclaration> writeDeclaration)
@@ -238,7 +250,18 @@ internal static class SchemaFingerprints
                 break;
 
             case LatticeFieldTypeEnum.Reference:
-                encoding.Byte((byte)declaration.Target!.Key.Type);
+                var key = declaration.Target!.PrimaryKey;
+                if (key.Count > 1)
+                {
+                    encoding.Byte(0);
+                    encoding.Count(key.Count);
+                }
+
+                foreach (var part in key)
+                {
+                    encoding.Byte((byte)part.Declaration.Type);
+                }
+
                 break;
 
             case LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Set:
@@ -309,7 +332,7 @@ internal static class SchemaFingerprints
 
         public void Mark(bool value) => Byte(value ? (byte)1 : (byte)0);
 
-        // Identities are at least 1 and counts are not negative, so both fit a UInt32.
+        // Field ids, the zero that introduces a composite key and counts fit a UInt32.
         public void Identity(int value) => UInt32(checked((uint)value));
 
         public void Count(int value) => UInt32(checked((uint)value));

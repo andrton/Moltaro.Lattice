@@ -13,7 +13,7 @@ public sealed class CompositeTransferTests
         { "Utf16", "Dictionary" },
     };
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void The_transfer_cases_cover_every_key_kind_with_every_string_encoding_comparison_and_storage()
     {
         var supported = from encoding in Enum.GetValues<LatticeStringEncodingEnum>()

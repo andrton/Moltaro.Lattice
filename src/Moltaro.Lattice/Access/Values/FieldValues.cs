@@ -20,6 +20,50 @@ internal static class FieldValues
     public static object Normalize(LatticeField field, object value, string parameterName) =>
         value.GetType() == field.Declaration.ValueType ? value : Converted(field, value, parameterName);
 
+    // A non-null composite reference for a record or class. A caller setting
+    // a record gets a shape error immediately, while malformed text is a write
+    // error. Keep the existing immutable value if every width already matches.
+    public static object? NormalizeReference(LatticeValueDeclaration declaration, object value, bool writing)
+    {
+        var fields = declaration.Target!.PrimaryKey;
+        if (value is not PrimaryKey key || key.Count != fields.Count)
+        {
+            return null;
+        }
+
+        LatticeKeyPart[]? converted = null;
+        for (var index = 0; index < fields.Count; index++)
+        {
+            var part = key.Part(index);
+            var field = fields[index].Declaration;
+            if (!part.TryFit(field.Type, out var bound))
+            {
+                return null;
+            }
+
+            if (writing && bound.Text is { } text && !WellFormedText.IsWellFormed(text))
+            {
+                return null;
+            }
+
+            if (converted is null && !part.SameValue(bound))
+            {
+                converted = new LatticeKeyPart[fields.Count];
+                for (var previous = 0; previous < index; previous++)
+                {
+                    converted[previous] = key.Part(previous);
+                }
+            }
+
+            if (converted is not null)
+            {
+                converted[index] = bound;
+            }
+        }
+
+        return converted is null ? value : PrimaryKey.FromOwned(converted);
+    }
+
     // A value of another type than that of the field, converted as a part of a search key is, or refused.
     private static object Converted(LatticeField field, object value, string parameterName) =>
         IndexValue.Of(value).TryConvertTo(field.Declaration.ScalarType, out var converted)

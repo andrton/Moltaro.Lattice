@@ -21,7 +21,7 @@ public sealed class CompositeMemberTransferTests
         { "String", 410, 2, "RecordDirectory" },
     };
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void The_compact_cases_cover_every_directory_form_of_a_Set_or_Map()
     {
         string[] directories = ["ByteDirectory/OneChunk", "ByteDirectory/MultipleChunks", "RecordDirectory"];

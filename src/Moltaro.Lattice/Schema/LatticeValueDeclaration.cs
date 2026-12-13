@@ -61,10 +61,11 @@ public sealed class LatticeValueDeclaration
         Key = key;
         Value = value;
 
-        ScalarType = enumType?.UnderlyingType ?? target?.Key.Type ?? type;
+        var scalarKey = target is { PrimaryKey.Count: 1 } ? target.PrimaryKey[0].Declaration : null;
+        ScalarType = enumType?.UnderlyingType ?? scalarKey?.Type ?? type;
         TextComparison = type == LatticeFieldTypeEnum.String
             ? (comparison == LatticeStringComparisonEnum.OrdinalIgnoreCase ? TextComparison.WithoutCase : TextComparison.Ordinal)
-            : target?.Key.TextComparison;
+            : scalarKey?.TextComparison;
 
         if (type is LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Set)
         {
@@ -93,6 +94,7 @@ public sealed class LatticeValueDeclaration
             LatticeFieldTypeEnum.Owned => typeof(Access.LatticeOwnedValue),
             LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Set => Sequence!.ValueType,
             LatticeFieldTypeEnum.Map => Map!.ValueType,
+            LatticeFieldTypeEnum.Reference when scalarKey is null => typeof(PrimaryKey),
             _ => FieldTypes.ValueType(ScalarType),
         };
 
@@ -251,8 +253,8 @@ public sealed class LatticeValueDeclaration
     internal Type PositionType { get; }
 
     // The scalar type a value is held as: the underlying integer of an Enum, the key type of
-    // the target of a Reference, the declared type of any other scalar. For an owned value
-    // and a collection, the declared type.
+    // a single-field target of a Reference, otherwise the declared type. A composite
+    // Reference keeps its own type because its parts have individual declarations.
     internal LatticeFieldTypeEnum ScalarType { get; }
 
     // How deep the declaration is, through collections and owned types together: 1 for a
@@ -271,6 +273,10 @@ public sealed class LatticeValueDeclaration
     // Storage.Values.ValueComparer: the engine references the core, and the core cannot reference
     // the engine.
     internal TextComparison? TextComparison { get; }
+
+    // The collection forms close over the comparer for their exact key type.
+    // Other positions keep the CLR default.
+    internal object? KeyComparer => ScalarType == LatticeFieldTypeEnum.Reference ? Target : TextComparison;
 
     // The entity type a Reference refers to; null for any other type.
     internal ReferenceTarget? Target { get; }

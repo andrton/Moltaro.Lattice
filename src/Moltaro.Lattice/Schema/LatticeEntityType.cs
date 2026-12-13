@@ -29,14 +29,14 @@ public sealed class LatticeEntityType
     // take them as a span (FieldsByOrdinal).
     private readonly LatticeField[] _fields;
 
-    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, LatticeField key, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
+    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, IReadOnlyList<LatticeField> key, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
     {
         Id = id;
         Name = name;
         ClrTypeName = clrTypeName;
         _fields = fields;
         Fields = Array.AsReadOnly(fields);
-        PrimaryKey = Array.AsReadOnly<LatticeField>([key]);
+        PrimaryKey = key;
         Indexes = Array.AsReadOnly(indexes);
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;

@@ -999,6 +999,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Child.Loading.ReceivedChanges).
     private DatabaseParts Build(LatticeSchema schema, ulong history, bool child)
     {
+        if (schema.EntityTypes.Any(entityType => entityType.PrimaryKey.Count > 1))
+        {
+            throw new NotSupportedException("Composite primary keys are not implemented yet in the engine.");
+        }
+
         // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
         // random source of the system unless a test fixed it, so that nobody who does not know it can choose
         // keys or texts that share a hash. It is never stored, sent or shown: a child and a reopened database

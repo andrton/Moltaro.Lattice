@@ -22,17 +22,18 @@ public sealed class LatticeEnumType
 {
     private readonly IntegerRange _range;
 
-    // The bits a Flags value may have: those of its members. SchemaBuilder has checked that a
+    // The bits a closed Flags value may have: those of its members. SchemaBuilder has checked that a
     // member with several bits has only bits of members with one, so these are the declared
     // flags.
     private readonly UInt128 _flagBits;
 
-    internal LatticeEnumType(int id, string name, LatticeFieldTypeEnum underlyingType, bool isFlags, LatticeEnumMember[] members)
+    internal LatticeEnumType(int id, string name, LatticeFieldTypeEnum underlyingType, bool isFlags, bool isOpen, LatticeEnumMember[] members)
     {
         Id = id;
         Name = name;
         UnderlyingType = underlyingType;
         IsFlags = isFlags;
+        IsOpen = isOpen;
         Members = Array.AsReadOnly(members);
         _range = IntegerRange.Of(underlyingType);
         Values = [.. members.Select(member => member.Value).Distinct().Order()];
@@ -68,7 +69,7 @@ public sealed class LatticeEnumType
     /// underlying integer, including zero and unknown bits. It leaves the declared members,
     /// the rules for their definitions and the exact agreement with a bound .NET enum intact.
     /// </summary>
-    public bool IsOpen => throw new NotSupportedException("Open enums are not implemented yet.");
+    public bool IsOpen { get; }
 
     /// <summary>
     /// The declared members, in declaration order. An enum type declares at least one member:
@@ -94,6 +95,11 @@ public sealed class LatticeEnumType
         if (!_range.Contains(value))
         {
             return false;
+        }
+
+        if (IsOpen)
+        {
+            return true;
         }
 
         return IsFlags

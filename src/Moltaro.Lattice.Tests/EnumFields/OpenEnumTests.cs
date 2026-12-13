@@ -34,7 +34,7 @@ public sealed class OpenEnumTests
         }
         """;
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void The_saved_definition_distinguishes_named_values_allowed_codes_and_codes_outside_the_backing_type(bool open)
@@ -75,7 +75,7 @@ public sealed class OpenEnumTests
         Assert.Equal(LatticeSchema.Compile(Descriptor(false)).Fingerprint, implicitClosed.Fingerprint);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task Unknown_signed_codes_and_unsigned_flags_keep_their_values_and_numeric_order_on_both_nodes()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, LatticeSchema.Compile(Descriptor(true)));
@@ -121,7 +121,7 @@ public sealed class OpenEnumTests
         Assert.Equal(5UL, records.Get(2)!["Mask"]);
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public async Task A_closed_type_rejects_unknown_codes_and_bits_on_write_and_search()
     {
         await using var database = await TestData.OpenMasterAsync(schema: LatticeSchema.Compile(Descriptor(false)));
@@ -136,7 +136,7 @@ public sealed class OpenEnumTests
         Assert.Empty(records.Enumerate());
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("Int8", "UInt8")]
     [InlineData("Int8", "Int16")]
     [InlineData("Enabled", "Started")]
@@ -150,7 +150,7 @@ public sealed class OpenEnumTests
         TestData.ExpectError(LatticeErrorEnum.BindingFailed, () => database.Set<Permission>());
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Even_an_open_type_requires_at_least_one_named_member()
     {
         TestData.ExpectError(LatticeErrorEnum.InvalidSchema, () => LatticeSchema.Compile("""
@@ -163,7 +163,7 @@ public sealed class OpenEnumTests
             """));
     }
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData("\"Open\": true", "\"Open\": 1")]
     [InlineData("\"Open\": true", "\"Open\": null")]
     [InlineData("\"Enabled\"", "\"Active\"")]

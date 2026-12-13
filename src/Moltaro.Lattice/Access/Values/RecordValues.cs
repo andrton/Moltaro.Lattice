@@ -36,7 +36,7 @@ internal static class RecordValues
     public static object Accept(LatticeField field, string owner, object value)
     {
         var declaration = field.Declaration;
-        if (FieldTypes.IsNested(declaration.Type) || declaration.Type == LatticeFieldTypeEnum.Binary)
+        if (FieldTypes.IsNested(declaration.Type) || declaration.ScalarType is LatticeFieldTypeEnum.Binary or LatticeFieldTypeEnum.Reference)
         {
             return Copy(declaration, value, new Place(EntityType: null, owner, field));
         }
@@ -95,6 +95,9 @@ internal static class RecordValues
         LatticeFieldTypeEnum.Map => CopyMap(declaration, value, place),
         LatticeFieldTypeEnum.Binary => TakeBinary(declaration, value, place, copy: true),
         LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Reference when declaration.ScalarType == LatticeFieldTypeEnum.String => CopyText(declaration, value, place),
+        LatticeFieldTypeEnum.Reference when declaration.ScalarType == LatticeFieldTypeEnum.Reference =>
+            FieldValues.NormalizeReference(declaration, value, place.IsWrite)
+                ?? throw place.Fail($"holds an invalid reference to '{declaration.ReferencedEntityTypeName}'."),
         LatticeFieldTypeEnum.Enum => CopyEnum(declaration, value, place),
         _ => value.GetType() == declaration.ValueType ? value : throw place.Fail(NotAccepted(declaration, value)),
     };

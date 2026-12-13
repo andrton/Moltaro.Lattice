@@ -4,7 +4,7 @@ public sealed class CompositeSchemaTests
 {
     private static readonly string[] Catalog = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Guid", "String"];
 
-    [Theory(Skip = TestSupport.CompositeKeys.Pending)]
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]
@@ -69,7 +69,7 @@ public sealed class CompositeSchemaTests
         TestData.ExpectError(LatticeErrorEnum.InvalidSchema, () => LatticeSchema.Compile(json));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Key_order_is_physical_but_only_ordered_storage_types_affect_the_referring_layout()
     {
         var original = Schema();

@@ -7,11 +7,10 @@ internal sealed class MapForm<TKey, TValue> : MapForm
 {
     private readonly IEqualityComparer<TKey> _comparer;
 
-    // The text comparer is the comparison of a String key, or of the key of the target of a
-    // Reference key; any other key compares as .NET compares TKey by default.
-    public MapForm(IEqualityComparer<string>? textComparer)
+    // Strings and composite references carry the equality of their declaration.
+    public MapForm(IEqualityComparer<TKey>? comparer)
     {
-        _comparer = textComparer as IEqualityComparer<TKey> ?? EqualityComparer<TKey>.Default;
+        _comparer = comparer ?? EqualityComparer<TKey>.Default;
     }
 
     public override Type ValueType => typeof(Dictionary<TKey, TValue>);

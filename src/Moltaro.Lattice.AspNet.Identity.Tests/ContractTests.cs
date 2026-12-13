@@ -219,7 +219,7 @@ public sealed class ContractTests
         await Assert.ThrowsAsync<NotSupportedException>(() => scope.Roles.FindByIdAsync("1"));
     }
 
-    [Fact(Skip = TestSupport.CompositeKeys.Pending)]
+    [Fact]
     public void Identity_requires_the_entire_key_to_be_the_Id_field()
     {
         var schema = AppSchema.CompileWith(tables => tables.Table("User")["PrimaryKey"] = new JsonArray(1, 15));

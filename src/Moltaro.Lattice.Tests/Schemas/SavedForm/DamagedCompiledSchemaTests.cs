@@ -194,6 +194,7 @@ public sealed class DamagedCompiledSchemaTests
             writer.Write("E");
             writer.Write((byte)LatticeFieldTypeEnum.Int32);
             writer.Write((byte)0); // not Flags
+            writer.Write((byte)0); // closed
             writer.Write(0); // members
         }));
 
@@ -302,9 +303,10 @@ public sealed class DamagedCompiledSchemaTests
     }
 
     [Theory]
-    // The earlier format 4, and one that does not exist yet.
+    // Earlier formats and the next, still unknown format.
     [InlineData(4)]
-    [InlineData(6)]
+    [InlineData(5)]
+    [InlineData(7)]
     public void Form_of_another_format_version_is_refused_also_with_its_digest_fitted(int formatVersion)
     {
         var form = FitLengthAndDigest(Save());
@@ -446,6 +448,7 @@ public sealed class DamagedCompiledSchemaTests
         writer.Write(1); // identity of N
         writer.Write("N");
         writer.Write((byte)0); // no class
+        writer.Write(1); // key field count
         writer.Write(1); // key field
         writer.Write(writeField is null ? 1 : 2);
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
@@ -472,6 +475,7 @@ public sealed class DamagedCompiledSchemaTests
         writer.Write(1); // identity of Tree
         writer.Write("Tree");
         writer.Write((byte)0); // no class
+        writer.Write(1); // key field count
         writer.Write(1); // key field
         writer.Write(1); // fields
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
