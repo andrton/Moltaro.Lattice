@@ -111,6 +111,12 @@ internal static class MasterAndChildSample
         }
 
         Console.WriteLine($"The child is {local.State} and {local.Connection} ({local.Reason}).");
+        if (local.State != LatticeDatabaseStateEnum.Ready)
+        {
+            Console.WriteLine("A faulted child cannot serve reads. Inspect its status and close it.");
+            return;
+        }
+
         Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
         Console.WriteLine("Local reads can be out of date. Use a session when a read must include a particular write.");
 

@@ -20,8 +20,10 @@ internal sealed partial class EngineDatabase
             var queued = child ? follower?.QueuedWrites : parts?.Coordinator.QueuedWrites;
             long? limit = hasBudget ? _budget.Limit : null;
             long? used = hasBudget ? _budget.Charged : null;
-            var loss = follower?.Loss ?? LatticeStatusReasonEnum.None;
+            // On disconnect the follower records loss before clearing a pause.
+            // Read the pause first so its removal cannot hide the loss.
             var reason = follower?.Pause ?? LatticeStatusReasonEnum.None;
+            var loss = follower?.Loss ?? LatticeStatusReasonEnum.None;
             var connection = LatticeConnectionStateEnum.NotApplicable;
 
             if (child)
