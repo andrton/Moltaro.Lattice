@@ -13,8 +13,8 @@ namespace Moltaro.Lattice.Access.Batches;
 // commit has already handed them to execution. Neither path keeps a root or a key in the
 // builder. See docs/design/write-path.md, "A write batch".
 //
-// Memory. Every member is charged to the budget of the instance by an estimate, its encoded length and
-// BatchInputCharge.PerMemberBytes, and the first one also by BatchInputCharge.PerBuilderBytes and by
+// Memory. Every member is charged to the budget of the instance by an estimate, its encoded length,
+// retained composite key and BatchInputCharge.PerMemberBytes, and the first one also by BatchInputCharge.PerBuilderBytes and by
 // BatchInputCharge.PerUnitBytes, the base of the write unit the batch becomes; the
 // estimate is reserved last, after every check of the addition and its snapshot, so a refusal for memory
 // comes after every other refusal and changes nothing. The charge's finalizer covers an
@@ -144,7 +144,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     }
 
     private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, LatticeRevision? expectedRevision) =>
-        Add(kind, entityType, values[entityType.PrimaryKey[0].Ordinal]!, values, expectedRevision);
+        Add(kind, entityType, FieldValues.KeyOfValues(entityType, values), values, expectedRevision);
 
     private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision)
     {
@@ -163,7 +163,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     {
         var entity = CheckIdentity(entityType, key);
         var root = _executor.EncodeRoot(entityType, values);
-        Reserve(root.Length);
+        Reserve(root.Length, key);
         Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root));
     }
 
@@ -182,18 +182,18 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         var key = update.Key;
         var entity = CheckIdentity(entityType, key);
         var length = _executor.CheckUpdate(entityType, input);
-        Reserve(length);
+        Reserve(length, key);
         Keep(entity, new WriteBatchOperation(WriteKindEnum.Update, entityType, key, expectedRevision, default, input));
         _hasUpdates = true;
         update.Consume();
     }
 
     // The last step of an addition, once its checks are made and its snapshot is built: room for one more
-    // member, then the estimate of the member, its encoded length and PerMemberBytes, with PerBuilderBytes
+    // member, then the estimate of the member, its encoded length, key and PerMemberBytes, with PerBuilderBytes
     // and PerUnitBytes for the first, in the budget of the instance. WriteRejected with Memory when the instance cannot hold
     // it, ObjectDisposedException when the database closed meanwhile; the member is not kept then, and the
     // snapshot is the collector's.
-    private void Reserve(long length)
+    private void Reserve(long length, object key)
     {
         // Finish any fallible allocation before the reservation and before changing either builder.
         if (Count == _operations.Length)
@@ -203,7 +203,8 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
         _identities!.EnsureCapacity(Count + 1);
 
-        var estimate = length + (Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.UnitBytes(1) : BatchInputCharge.PerMemberBytes);
+        var overhead = Count == 0 ? BatchInputCharge.PerBuilderBytes + BatchInputCharge.UnitBytes(1) : BatchInputCharge.PerMemberBytes;
+        var estimate = checked(length + overhead + BatchInputCharge.CompositeBytes(key));
         if (!_charge.TryAdd(estimate))
         {
             ObjectDisposedException.ThrowIf(_executor.IsClosed, _executor);

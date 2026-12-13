@@ -64,7 +64,7 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
             throw Protocol.Invalid($"The master replied to the request {correlationId}, which this child has not sent or has had its reply for.");
         }
 
-        var reply = ForwardEncoding.ReadReply(body, call.Updates?.Count ?? 0, call.Updates?.OnlyUpdates ?? false);
+        var reply = ForwardEncoding.ReadReply(body, call.CommandCount, call.OnlyUpdates);
         if (reply.Result is { } result)
         {
             if (result.Position.History != history)
@@ -82,6 +82,6 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
         // declare is not valid, and so is one of a batch that names a member beyond it, or no member for its
         // unique index (ForwardedCall.Resolve); the call then ends with the connection, as every call without a
         // reply.
-        pending.Answer(call, call.Resolve(reply));
+        pending.Answer(call, reply, call.Resolve(reply));
     }
 }

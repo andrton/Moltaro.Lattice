@@ -56,7 +56,7 @@ public sealed class LatticeUpdate
     /// <summary>The number of commands added.</summary>
     public int Count { get; private set; }
 
-    internal object Key { get; }
+    internal object Key { get; private set; }
 
     internal object Database { get; }
 
@@ -351,6 +351,7 @@ public sealed class LatticeUpdate
 
     internal void Consume()
     {
+        Key = null!;
         _commands = null;
         _assigned = null;
     }
@@ -382,12 +383,13 @@ public sealed class LatticeUpdate
         ThrowIfSubmitted();
         ThrowIfEmpty();
         var commands = _commands!;
+        var key = Key;
         Consume();
 
         try
         {
             var input = ValidateContent(commands);
-            var result = _executor.ExecuteUpdateAsync(Key, input, expectedRevision, session, cancellationToken).AsTask();
+            var result = _executor.ExecuteUpdateAsync(key, input, expectedRevision, session, cancellationToken).AsTask();
             _outcome.Attach(result);
             return new ValueTask<LatticeWriteResult>(result);
         }

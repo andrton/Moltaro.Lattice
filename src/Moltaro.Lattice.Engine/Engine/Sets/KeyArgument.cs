@@ -85,14 +85,16 @@ internal static class KeyArgument
                 return Text(table, text);
         }
 
-        // A retained key has its declared widths. For scalar keys the check of
-        // the core refuses any value that did not match above.
-        var normalized = FieldValues.NormalizeKey(table.EntityType, key);
         if (table.Keys.KeyKind == KeyKindEnum.Composite)
         {
-            return OfNormalized(table, normalized);
+            // A single delete uses only lookup and transfer. Both take the value of
+            // each fitting integer, so keep the caller's immutable wide array even
+            // when the declared widths differ. A delete needs no refusal key.
+            ref readonly var composite = ref Composite(table, key);
+            return EntityKey.OfComposite(key, table.Keys.HashOf(composite));
         }
 
+        FieldValues.NormalizeKey(table.EntityType, key);
         throw new UnreachableException($"The core accepted the key '{key}' for {table.EntityType.Name}, which the engine refused.");
     }
 

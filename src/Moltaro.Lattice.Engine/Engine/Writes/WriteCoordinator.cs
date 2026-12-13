@@ -457,7 +457,11 @@ internal sealed class WriteCoordinator
             throw;
         }
 
-        return await Admit(submission, session, scope, cancellationToken).ConfigureAwait(false);
+        var outcome = Admit(submission, session, scope, cancellationToken);
+        // A caller can keep the task long after admission. The pending write
+        // now owns its inputs and releases them when the decision is made.
+        submission = default;
+        return await outcome.ConfigureAwait(false);
     }
 
     // The same for a forwarded write: a wait that fails is its refusal, recorded before it leaves the
@@ -872,7 +876,7 @@ internal sealed class WriteCoordinator
         }
     }
 
-    // Under the lock: reserves the estimate of an ordinary write, PerUnitBytes and PerMemberBytes and, for
+    // Under the lock: reserves the ordinary estimate, the retained composite key and, for
     // a partial update, the encoded length of its commands (docs/design/storage-and-maintenance.md,
     // "The memory budget"). The members of a batch are charged by its builder and a forwarded write by its
     // request (ForwardedOrigin), so they reserve nothing here. False when the budget cannot hold it.
@@ -884,7 +888,8 @@ internal sealed class WriteCoordinator
         }
 
         var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
-        var estimate = BatchInputCharge.WriteBytes(commands);
+        var key = write.Key.LocalBytes(write.Kind, write.Table.EntityType);
+        var estimate = BatchInputCharge.WriteBytes(checked(commands + key));
         if (!_budget.TryReserve(estimate))
         {
             return false;
@@ -1079,13 +1084,20 @@ internal sealed class WriteCoordinator
     private static LatticeException Violation(PendingWrite write, int index, int? operation)
     {
         var (table, key) = operation is { } place ? (write.Members![place].Table, write.Members[place].Key) : (write.Table, write.Key);
-        var name = table.Indexes[index].Definition.Name;
+        var definition = table.Indexes[index].Definition;
+        if (write.Forwarded is { } origin)
+        {
+            // The child has the attempted key. Keep just the index identity
+            // for the reply, so no key survives here in a recorded refusal.
+            origin.IndexId = definition.Id;
+        }
 
         return new LatticeException(
             LatticeErrorEnum.UniqueConstraintViolation,
-            $"{table.EntityType.Name} '{key}' would take a value of the unique index {name} that another entity holds; nothing was written.")
+            $"{table.EntityType.Name} '{key}' would take a value of the unique index {definition.Name} that another entity holds; nothing was written.")
         {
-            IndexName = name,
+            IndexName = definition.Name,
+            AttemptedKey = write.Forwarded is null ? key.AttemptedKey() : null,
             OperationIndex = operation,
         };
     }

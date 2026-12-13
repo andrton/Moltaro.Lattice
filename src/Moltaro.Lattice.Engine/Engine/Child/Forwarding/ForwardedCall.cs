@@ -20,33 +20,45 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // the write or of each member, and checks the member a refusal of a batch names against them (Resolve).
 internal sealed class ForwardedCall
 {
-    private readonly TaskCompletionSource<ForwardedReply> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<ForwardedReply> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private CancellationToken _token;
     private CancellationTokenRegistration _registration;
     private StrongBox<ForwardedCall?>? _withdrawal;
 
-    // The entity type of one write; null for a batch.
-    private readonly LatticeEntityType? _entityType;
+    // Null marks a delete. The type or ordered type array is immutable so
+    // Resolve can validate a reply even if the connection ends concurrently.
+    private readonly object? _types;
 
-    // The entity types of the members of a batch, in their order; null for one write.
-    private readonly LatticeEntityType[]? _memberTypes;
+    // Only the terminal owner reads and clears these keys. A sender can hold
+    // the call after it has an outcome, but needs only its request then.
+    private object? _attempted;
 
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType entityType, ChildSender sender, UpdateReplies? updates)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType? entityType, object? attempted, ChildSender sender, UpdateReplies? updates)
     {
         Request = request;
-        _entityType = entityType;
+        _types = entityType;
+        _attempted = attempted;
         Sender = sender;
-        Updates = updates;
+        CommandCount = updates?.Count ?? 0;
+        OnlyUpdates = updates?.OnlyUpdates ?? false;
     }
 
-    // The call of a write batch, with the entity types of its members, in their order.
-    public ForwardedCall(OutgoingMessage request, LatticeEntityType[] memberTypes, ChildSender sender, UpdateReplies? updates)
+    public ForwardedCall(OutgoingMessage request, LatticeEntityType?[] memberTypes, object?[]? attempted, ChildSender sender, UpdateReplies? updates)
     {
         Request = request;
-        _memberTypes = memberTypes;
+        _types = memberTypes;
+        _attempted = attempted;
         Sender = sender;
-        Updates = updates;
+        CommandCount = updates?.Count ?? 0;
+        OnlyUpdates = updates?.OnlyUpdates ?? false;
+    }
+
+    // Before admission the caller still owns both reservations.
+    public void Abandon()
+    {
+        Request = null!;
+        _attempted = null;
     }
 
     // The encoded body stays charged until the last of the send and the reply
@@ -63,7 +75,10 @@ internal sealed class ForwardedCall
         budget.Release(length);
     }
 
-    public UpdateReplies? Updates { get; }
+    // Reply validation needs only these two values. An UpdateReplies would
+    // retain the caller's completion, and through it a refused key.
+    public int CommandCount { get; }
+    public bool OnlyUpdates { get; }
 
     // The id of the request on its connection, which the sender gives it when it takes it.
     public ulong CorrelationId { get; set; }
@@ -73,7 +88,8 @@ internal sealed class ForwardedCall
     public ForwardedCall? Previous { get; set; }
     public ForwardedCall? Next { get; set; }
 
-    // The reply of the master, or the failure of the way to it.
+    // Taken before admission. Only the terminal owner may detach the source,
+    // before setting its result, so even a retained sender drops the reply.
     public Task<ForwardedReply> Outcome => _outcome.Task;
 
     // The sender checks the token again before linking the call. A callback that runs
@@ -106,19 +122,18 @@ internal sealed class ForwardedCall
         }
     }
 
-    // The reply as the caller is given it (see the class): a refusal that names a unique index, with the name the
-    // entity type of the write, or of the member of the batch the refusal names, gives its identity
-    // (Replication.Forwarding.ForwardEncoding.NameIndex); every other reply as it is. ValidationFailed for a
-    // refusal of a batch that names a member beyond it, whatever its error, or that names a unique index and no
-    // member, and for a unique index the entity type does not declare: no master sends one.
-    public ForwardedReply Resolve(in ForwardedReply reply)
+    // Validate the member number for every batch refusal. For a unique refusal,
+    // also verify that the operation can take a value of the named unique index.
+    // Nothing here consumes a key or assumes this reply wins over a timeout.
+    public string? Resolve(in ForwardedReply reply)
     {
         if (reply.Refusal is not { } refusal)
         {
-            return reply;
+            return null;
         }
 
-        if (_memberTypes is { } members)
+        LatticeEntityType? entityType;
+        if (_types is LatticeEntityType?[] members)
         {
             if (refusal.OperationIndex is { } place)
             {
@@ -126,32 +141,81 @@ internal sealed class ForwardedCall
                 {
                     throw Protocol.Invalid($"The master refused a forwarded write batch of {members.Length} members with {refusal.Error} and named the member {place}, which it does not have.");
                 }
+
+                entityType = members[place];
             }
             else if (reply.IndexId is not null)
             {
                 throw Protocol.Invalid($"The master refused a forwarded write batch of {members.Length} members for a unique index and named no member.");
             }
-        }
-
-        if (reply.IndexId is null)
-        {
-            return reply;
-        }
-
-        return ForwardEncoding.NameIndex(reply, _memberTypes is { } types ? types[refusal.OperationIndex!.Value] : _entityType!);
-    }
-
-    public void Answer(in ForwardedReply reply) => _outcome.SetResult(reply);
-
-    public void Fail(Exception failure)
-    {
-        if (failure is OperationCanceledException)
-        {
-            _outcome.SetCanceled(_token);
+            else
+            {
+                return null;
+            }
         }
         else
         {
-            _outcome.SetException(failure);
+            entityType = (LatticeEntityType?)_types;
+        }
+
+        if (reply.IndexId is not { } id)
+        {
+            return null;
+        }
+
+        if (entityType is null)
+        {
+            throw Protocol.Invalid("The master refused a delete for a unique index.");
+        }
+
+        return ForwardEncoding.NameIndex(id, entityType);
+    }
+
+    // Only the winner of the decision in PendingRequests gets here. Complete
+    // with the one key named by this refusal, releasing all others first.
+    public void Answer(in ForwardedReply reply, string? indexName)
+    {
+        var attempted = _attempted;
+        var outcome = Detach();
+        if (indexName is null)
+        {
+            outcome.SetResult(reply);
+            return;
+        }
+
+        var refusal = reply.Refusal!;
+        var key = attempted is object?[] keys ? keys[refusal.OperationIndex!.Value] : attempted;
+        outcome.SetResult(reply with
+        {
+            Refusal = new LatticeException(refusal.Error, refusal.Message)
+            {
+                Limit = refusal.Limit,
+                OperationIndex = refusal.OperationIndex,
+                CommittedPosition = refusal.CommittedPosition,
+                IndexName = indexName,
+                AttemptedKey = key,
+            },
+        });
+    }
+
+    private TaskCompletionSource<ForwardedReply> Detach()
+    {
+        var outcome = _outcome;
+        _outcome = null!;
+        _attempted = null;
+        return outcome;
+    }
+
+    public void Fail(Exception failure)
+    {
+        var outcome = Detach();
+        if (failure is OperationCanceledException)
+        {
+            outcome.SetCanceled(_token);
+        }
+        else
+        {
+            outcome.SetException(failure);
         }
     }
 

@@ -9,7 +9,6 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
-using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Children;
@@ -144,7 +143,7 @@ internal sealed class RequestReceiver : IDisposable
         var key = table.Keys.ReadKey(ref reader);
         var update = UpdateOf(table, request.Kind, ref reader);
 
-        var estimate = BatchInputCharge.WriteBytes(update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands));
+        var estimate = BatchInputCharge.WriteBytes(InputBytes(table, key, update));
         if (!TryReserve(correlationId, estimate, ref charged))
         {
             return;
@@ -154,9 +153,16 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, table.EntityType, _writes.Budget, charged);
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged);
         charged = 0;
         _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(request.MinimumPosition), update);
+    }
+
+    // The decoded key and commands live beside the encoded body until the write ends.
+    private static long InputBytes(EntityTable table, in EntityKey key, UpdateInput? update)
+    {
+        var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
+        return checked(commands + key.CompositeBytes());
     }
 
     // Reserves the estimate of a whole request beside the charge of its pieces, or refuses the request with
@@ -191,15 +197,14 @@ internal sealed class RequestReceiver : IDisposable
     {
         var (minimumPosition, count) = ForwardEncoding.ReadBatchHead(ref reader);
 
-        // The estimate of the members when the handling starts; the encoded commands of the updates are
-        // added as each is read, before the root of the next member is checked.
+        // Reserve the fixed estimate before reading the members. Add the composite keys
+        // and encoded commands as each member is read, before checking its root.
         if (!TryReserve(correlationId, BatchInputCharge.UnitBytes(count), ref charged))
         {
             return;
         }
 
         var members = new BatchMember[count];
-        var entityTypes = new LatticeEntityType[count];
         var keys = new BatchEntities(count);
         var commands = 0L;
 
@@ -209,18 +214,13 @@ internal sealed class RequestReceiver : IDisposable
             var table = TableOf(member.TypeId);
             var key = table.Keys.ReadKey(ref reader);
             var update = UpdateOf(table, member.Kind, ref reader);
-            ReadOnlySequence<byte> root = default;
-            if (update is not null)
+            var extra = InputBytes(table, key, update);
+            if (extra != 0 && !TryReserve(correlationId, extra, ref charged))
             {
-                if (!TryReserve(correlationId, UpdateCommands.Length(table.Layout.Structure, update.Commands), ref charged))
-                {
-                    return;
-                }
+                return;
             }
-            else
-            {
-                root = RootOf(table, member, key, ref reader);
-            }
+
+            var root = update is null ? RootOf(table, member, key, ref reader) : default;
 
             commands += update?.Commands.Length ?? 0;
             if (commands > int.MaxValue)
@@ -234,12 +234,11 @@ internal sealed class RequestReceiver : IDisposable
             }
 
             members[place] = new BatchMember(member.Kind, table, key, member.ExpectedRevision, root, update);
-            entityTypes[place] = table.EntityType;
         }
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, entityTypes, _writes.Budget, charged);
+        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged);
         charged = 0;
         _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
     }

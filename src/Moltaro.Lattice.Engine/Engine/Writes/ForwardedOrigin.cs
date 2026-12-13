@@ -1,6 +1,5 @@
 using System.Buffers;
 using Moltaro.Lattice.Engine.Delivery;
-using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -20,46 +19,27 @@ namespace Moltaro.Lattice.Engine.Writes;
 // one figure, released once when the write ends (ReleaseInput): by the publication of a write that
 // succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused.
 //
-// The identity of a unique index a refusal names, which the reply carries in place of the name
-// (Replication.Forwarding.ForwardEncoding), is that of the index within one entity type: of the write, or for
-// a batch of the member the refusal names in LatticeException.OperationIndex, which a refusal of a batch for a
-// unique index always sets (WriteCoordinator.Violation). So the record of a batch keeps the entity type of each
-// member, and not the members, which the record of the write lets go of, with their roots, before the refusal
-// is recorded (PendingWrite.LetGoOfInputs).
+// WriteCoordinator.Violation gives this record the index id before the
+// write drops its inputs. The caller side of the connection resolves the
+// name and the attempted key from the id and member number.
 internal sealed class ForwardedOrigin
 {
-    // The entity type of one write; null for a batch.
-    private readonly LatticeEntityType? _entityType;
-
-    // The entity types of the members of a batch, in their order; null for one write.
-    private readonly LatticeEntityType[]? _memberTypes;
-
     // What the request charged to the budget, 0 once it is released.
     private readonly MemoryBudget _budget;
 
     private long _charged;
 
-    public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root, LatticeEntityType entityType,
+    public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root,
         MemoryBudget budget, long charged)
     {
         Replies = replies;
         CorrelationId = correlationId;
         Root = root;
-        _entityType = entityType;
         _budget = budget;
         _charged = charged;
     }
 
-    // The origin of a write batch, with the entity types of its members, in their order.
-    public ForwardedOrigin(RecordedReplies replies, ulong correlationId, LatticeEntityType[] memberTypes, MemoryBudget budget, long charged)
-    {
-        Replies = replies;
-        CorrelationId = correlationId;
-        Root = ReadOnlySequence<byte>.Empty;
-        _memberTypes = memberTypes;
-        _budget = budget;
-        _charged = charged;
-    }
+    public int? IndexId { get; set; }
 
     public RecordedReplies Replies { get; }
 
@@ -67,7 +47,7 @@ internal sealed class ForwardedOrigin
 
     // The root after its envelope: its layout version, its root payload and its values out of line
     // (Replication.Load.BlockImport); empty for a delete and for a batch.
-    public ReadOnlySequence<byte> Root { get; }
+    public ReadOnlySequence<byte> Root { get; private set; }
 
     // Outside the lock of the writes, before the write leaves the barrier of the close: records the
     // refusal of the write as its reply (docs/design/write-path.md, "Forwarded writes"). A LatticeException as it
@@ -80,7 +60,7 @@ internal sealed class ForwardedOrigin
 
         try
         {
-            Replies.Refuse(CorrelationId, refusal, refusal.IndexName is { } name && EntityTypeOf(refusal.OperationIndex).TryGetIndex(name, out var index) ? index.Id : null);
+            Replies.Refuse(CorrelationId, refusal, refusal.IndexName is null ? null : IndexId);
         }
         finally
         {
@@ -91,6 +71,7 @@ internal sealed class ForwardedOrigin
     // The write has ended: what the request charged is released, once.
     public void ReleaseInput()
     {
+        Root = default;
         var charged = _charged;
         _charged = 0;
         _budget.Release(charged);
@@ -103,8 +84,4 @@ internal sealed class ForwardedOrigin
         ObjectDisposedException => new LatticeException(LatticeErrorEnum.Unavailable, "The master was closing and did not execute the write."),
         _ => new LatticeException(LatticeErrorEnum.Unavailable, exception.Message),
     };
-
-    // The entity type a unique index of a refusal belongs to (see the class): of the write, or of the member
-    // at the place given.
-    private LatticeEntityType EntityTypeOf(int? operationIndex) => _memberTypes is { } members ? members[operationIndex!.Value] : _entityType!;
 }

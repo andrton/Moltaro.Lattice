@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Child.Loading;
 
 // Keys of effects that capture did not copy. Only an accepted Delete clears
 // one. The follower stages them under the writing lock as part of an attempt.
-// This separately bounded buffer owns decoded key strings, never frame slices.
+// This separately bounded buffer owns decoded keys, never frame slices.
 internal sealed class MissingUpdateTargets(long memoryLimit)
 {
     private Entry[] _entries = [];
@@ -14,8 +14,8 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
     private Change[] _staged = [];
     private int _stagedCount;
     private int _adds;
-    private long _retainedText;
-    private long _stagedText;
+    private long _retainedKeys;
+    private long _stagedKeys;
 
     public int Count { get; private set; }
 
@@ -23,7 +23,7 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
     {
         if (_entries.Length == 0 || _entries[Find(_entries, table, key)].Table is null)
         {
-            Stage(new Change(new Entry(table, key), Removes: false), TextBytes(key));
+            Stage(new Change(new Entry(table, key), Removes: false), key.ReferencedBytes);
             _adds++;
         }
     }
@@ -34,25 +34,25 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
         {
             // Keep the entry we already own, not another spelling decoded from
             // this Delete. NameOnce guarantees no other stage uses this key.
-            Stage(new Change(entry, Removes: true), extraText: 0);
+            Stage(new Change(entry, Removes: true), extraKey: 0);
         }
     }
 
-    private void Stage(in Change change, long extraText)
+    private void Stage(in Change change, long extraKey)
     {
         if (_stagedCount == _staged.Length)
         {
             var capacity = NextCapacity(_staged.Length);
-            RequireRoom(BytesOf<Change>(capacity) + extraText);
+            RequireRoom(BytesOf<Change>(capacity) + extraKey);
             Array.Resize(ref _staged, capacity);
         }
         else
         {
-            RequireRoom(extraText);
+            RequireRoom(extraKey);
         }
 
         _staged[_stagedCount++] = change;
-        _stagedText += extraText;
+        _stagedKeys += extraKey;
     }
 
     // Before publication, reserve room for every addition, including the
@@ -97,7 +97,7 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
             {
                 DeleteAt(_entries, place);
                 Count--;
-                _retainedText -= TextBytes(entry.Key);
+                _retainedKeys -= entry.Key.ReferencedBytes;
             }
             else
             {
@@ -106,7 +106,7 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
             }
         }
 
-        _retainedText += _stagedText;
+        _retainedKeys += _stagedKeys;
     }
 
     public void EndAttempt()
@@ -115,12 +115,12 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
         _staged = [];
         _stagedCount = 0;
         _adds = 0;
-        _stagedText = 0;
+        _stagedKeys = 0;
     }
 
     private void RequireRoom(long extra)
     {
-        var held = _retainedText + _stagedText + BytesOf<Entry>(_entries.Length) + BytesOf<Change>(_staged.Length);
+        var held = _retainedKeys + _stagedKeys + BytesOf<Entry>(_entries.Length) + BytesOf<Change>(_staged.Length);
         if (extra > memoryLimit - held)
         {
             throw Exhausted();
@@ -138,18 +138,6 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
     };
 
     private static long BytesOf<T>(int capacity) => capacity == 0 ? 0 : (3 * IntPtr.Size) + ((long)Unsafe.SizeOf<T>() * capacity);
-
-    private static long TextBytes(in EntityKey key)
-    {
-        if (key.Text is not { } text)
-        {
-            return 0;
-        }
-
-        // A String holds a length, its UTF-16 code units and the terminator.
-        var bytes = (2L * IntPtr.Size) + sizeof(int) + ((text.Length + 1L) * sizeof(char));
-        return (bytes + IntPtr.Size - 1) & -IntPtr.Size;
-    }
 
     private static int Home(EntityTable table, in EntityKey key, int mask) =>
         HashCode.Combine(RuntimeHelpers.GetHashCode(table), table.Keys.HashOf(key)) & mask;

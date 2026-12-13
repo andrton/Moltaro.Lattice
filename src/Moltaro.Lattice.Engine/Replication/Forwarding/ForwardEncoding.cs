@@ -378,32 +378,15 @@ internal static class ForwardEncoding
         return bits;
     }
 
-    // The reply with the refusal naming its unique index by the name the entity type of the write gives
-    // the identity in the reply (see the class); the reply as it is when it names none. ValidationFailed
-    // when the entity type declares no unique index of that identity: no master sends one.
-    public static ForwardedReply NameIndex(in ForwardedReply reply, LatticeEntityType entityType)
+    // The name of the unique index a refusal identifies. An undeclared
+    // identity is invalid even if the request has already timed out.
+    public static string NameIndex(int id, LatticeEntityType entityType)
     {
-        if (reply.IndexId is not { } id)
-        {
-            return reply;
-        }
-
         foreach (var index in entityType.Indexes)
         {
             if (index.Id == id && index.IsUnique)
             {
-                var refusal = reply.Refusal!;
-
-                return reply with
-                {
-                    Refusal = new LatticeException(refusal.Error, refusal.Message)
-                    {
-                        Limit = refusal.Limit,
-                        OperationIndex = refusal.OperationIndex,
-                        CommittedPosition = refusal.CommittedPosition,
-                        IndexName = index.Name,
-                    },
-                };
+                return index.Name;
             }
         }
 

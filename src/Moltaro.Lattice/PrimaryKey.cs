@@ -104,6 +104,9 @@ public readonly struct PrimaryKey : IEquatable<PrimaryKey>
         return Part(index).Get<T>();
     }
 
+    // The write budget counts an owned array only for a key stored out of line.
+    internal int ArrayLength => _first.Parts.Length;
+
     // The caller has checked the index against Count.
     internal LatticeKeyPart Part(int index)
     {

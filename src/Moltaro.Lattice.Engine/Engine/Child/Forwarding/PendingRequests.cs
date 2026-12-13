@@ -250,7 +250,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     // Validate outside the lock. A later write can still have a timely reply
     // at the instant we discover that the oldest write has expired.
-    public void Answer(ForwardedCall call, in ForwardedReply reply)
+    public void Answer(ForwardedCall call, in ForwardedReply reply, string? indexName)
     {
         _beforeEvidenceDecision?.Invoke(call.CorrelationId);
         bool accept;
@@ -280,7 +280,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
         if (accept)
         {
-            call.Answer(reply);
+            call.Answer(reply, indexName);
         }
 
         if (stop)
