@@ -44,13 +44,13 @@ public enum LatticeDatabaseStateEnum
     /// <see cref="ILatticeDatabase.State"/> reports <see cref="Faulted"/> until the instance closes.
     /// </para>
     /// <para>
-    /// On a master, the writes in progress end as follows. A write that was published before the failure
-    /// returns its result. The write whose publication failed, and the writes the database had
-    /// taken for storage together with it and after it, fail with
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>: storage took them, and the instance
-    /// cannot show them. The first of them carries the cause of the failure as its
-    /// <see cref="Exception.InnerException"/>. Writes that had not been handed to storage yet fail
-    /// with <see cref="LatticeErrorEnum.Unavailable"/>: they did not run, and they hold nothing.
+    /// On a master, a write published before the fault keeps its result. A write taken for
+    /// storage that the master cannot publish reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+    /// If automatic maintenance faults the master while storage is pending, this applies even
+    /// when storage later succeeds. When storage or publication itself fails, the first affected
+    /// write carries the cause as its <see cref="Exception.InnerException"/>. Writes that had
+    /// not yet been handed to storage did not run and report <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// The instance may retain resources prepared for those writes until close.
     /// </para>
     /// <para>
     /// A child preserves confirmed outcomes. An unconfirmed write that may have reached
