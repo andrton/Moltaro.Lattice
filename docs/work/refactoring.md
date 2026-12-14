@@ -24,6 +24,19 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S27R
+
+Independent architectural review of `45d6298b`, 14 December 2026.
+No intervening refactoring sprint. The active refusal keeps one owner
+through cancellation and fault. Keep the final preparation attempts
+separate so index top-up and the delete reserve remain explicit.
+Receipt slots stay private, a resumed write uses its original update
+bitmap and completion uses the operation ID. The write lock covers
+release of the delete reservation and admission. Direct, forwarded
+and pending outcomes have different close scopes. Keep those paths
+separate and preserve the [Q87 correction](epic-1/sprints/s27c.md#record).
+Measure the cost of the waiting queue in [S28](epic-1/sprints/s28.md).
+
 ## After S27C
 
 Independent review of `7bceb58d`, 14 December 2026. Keep the scheduling
