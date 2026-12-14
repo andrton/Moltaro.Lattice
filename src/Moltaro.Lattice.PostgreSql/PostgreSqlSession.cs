@@ -11,7 +11,7 @@ internal sealed class PostgreSqlSession(NpgsqlConnection connection, byte[] cata
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     internal long LeadershipNumber { get; } = leadershipNumber;
 
-    public LatticePersistenceHead HeadAtOpen => default;
+    public LatticePersistenceHead HeadAtOpen => throw new NotSupportedException();
 
     public ValueTask<bool> AdmitAsync(
         ReadOnlyMemory<byte> admissionState,
