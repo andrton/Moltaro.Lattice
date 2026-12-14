@@ -144,6 +144,54 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         Assert.Equal(originalPosition, reopened.Position);
     }
 
+    [PostgreSqlTheory]
+    [InlineData("catalog")]
+    [InlineData("leadership")]
+    public async Task Inherited_rows_cannot_supply_metadata_missing_from_another_store(string table)
+    {
+        var inventory = database.Provider($"inventory_{table}");
+        var orders = database.Provider($"orders_{table}");
+        var first = await inventory.OpenAsync(new byte[] { 1 }, default);
+        await first.CloseAsync(default);
+        var other = await orders.OpenAsync(new byte[] { 2 }, default);
+        await using var connection = await ConnectAsync();
+        try
+        {
+            // Without ONLY, a read or update against inventory now reaches the one
+            // row in orders, even though a different master owns that store.
+            await using var damage = new NpgsqlCommand($"""
+                DELETE FROM inventory_{table}.{table};
+                ALTER TABLE orders_{table}.{table} INHERIT inventory_{table}.{table}
+                """, connection);
+            await damage.ExecuteNonQueryAsync();
+            var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
+                await inventory.OpenAsync(new byte[] { 3 }, default));
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        }
+        finally
+        {
+            await other.CloseAsync(default);
+        }
+
+        var linked = await Assert.ThrowsAsync<LatticeException>(async () => await orders.OpenAsync(null, default));
+        Assert.Equal(LatticeErrorEnum.Unavailable, linked.Error);
+        await using var repair = new NpgsqlCommand($"""
+            ALTER TABLE orders_{table}.{table} NO INHERIT inventory_{table}.{table}
+            """, connection);
+        await repair.ExecuteNonQueryAsync();
+        await using var number = new NpgsqlCommand($"SELECT number FROM orders_{table}.leadership", connection);
+        Assert.Equal(1L, await number.ExecuteScalarAsync());
+        var reopened = await orders.OpenAsync(null, default);
+        try
+        {
+            Assert.Equal(new byte[] { 2 }, reopened.Catalog.ToArray());
+        }
+        finally
+        {
+            await reopened.CloseAsync(default);
+        }
+    }
+
     private async Task<NpgsqlConnection> ConnectAsync()
     {
         var connection = new NpgsqlConnection(database.ConnectionString);
