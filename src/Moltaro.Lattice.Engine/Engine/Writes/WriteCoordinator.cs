@@ -214,7 +214,6 @@ internal sealed partial class WriteCoordinator
     public void ClearReceipts()
     {
         _receipts?.Clear();
-        _store?.Admissions.Clear();
     }
 
     // The writes admitted and not completed (EngineCounters.QueuedWrites).
@@ -354,7 +353,6 @@ internal sealed partial class WriteCoordinator
             switch (write.State)
             {
                 case PendingWriteStateEnum.AwaitingAdmission:
-                    _admissions.Remove(write);
                     DecideFailure(write, cancelled, ref hold);
                     break;
 
@@ -611,15 +609,18 @@ internal sealed partial class WriteCoordinator
                 id = fresh;
             }
 
-            var operation = submission.Forwarded?.Operation ?? new OperationIdentity(id,
-                submission.Members is { } members
-                    ? RequestEncoding.Fingerprint(SchemaFingerprint, members)
-                    : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
-                        submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
+            if (_store is { } store)
+            {
+                if (id.History != _clock.History)
+                {
+                    throw PositionClock.OtherHistory();
+                }
 
-            var outcome = _store is null
-                ? Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken)
-                : QueueDurable(submission, session, scope, operation, started, out duplicate, cancellationToken);
+                return AdmitDurableAsync(store, submission, id, started, session, scope, false, false, cancellationToken);
+            }
+
+            var operation = Identity(submission, id);
+            var outcome = Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken);
             return duplicate is { } replay
                 ? ReplayAsync(replay, submission, id, started, session, scope, cancellationToken)
                 : outcome;
@@ -637,6 +638,13 @@ internal sealed partial class WriteCoordinator
             return RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
         }
     }
+
+    private OperationIdentity Identity(in WriteSubmission submission, LatticeOperationId id) =>
+        submission.Forwarded?.Operation ?? new OperationIdentity(id,
+            submission.Members is { } members
+                ? RequestEncoding.Fingerprint(SchemaFingerprint, members)
+                : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
+                    submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
 
     private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
         LatticeOperationId id, Exception failure)
@@ -1334,7 +1342,6 @@ internal sealed partial class WriteCoordinator
         _executor.ReportHeld(held);
         _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
-        _store?.Admissions.ReportHeld(held);
     }
 
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the

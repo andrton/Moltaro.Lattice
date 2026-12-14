@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Lifecycle;
-using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -10,102 +9,136 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 internal sealed partial class WriteCoordinator
 {
-    // Attach once after replay and before listening. Writes protects the queue,
-    // the active ID table and the dispatch flag. A worker takes one bounded
-    // admission or decision group per session turn. Only after leaving the
-    // session does it notify callers, including a caller with a custom dispatcher.
+    // Attach once after replay and before listening. Writes protects the
+    // active attempts and the dispatch flag. Leave the session before
+    // notifying callers, including one with a custom dispatcher.
     private DurableStore? _store;
-    private WriteQueue _admissions;
     private bool _running;
 
     public void Attach(DurableStore store) => _store = store;
 
-    private ValueTask<LatticeWriteResult> QueueDurable(in WriteSubmission submission, LatticeSession? session,
-        CloseBarrier.Scope scope, OperationIdentity operation, long started,
-        out ValueTask<OperationAnswer>? duplicate, CancellationToken cancellationToken, bool reserved = false)
+    private ValueTask<LatticeWriteResult> AdmitDurableAsync(DurableStore store, in WriteSubmission submission,
+        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope,
+        bool entered, bool reserved, CancellationToken cancellationToken)
     {
-        if (operation.Id.History != _clock.History)
+        var admissions = store.Admissions;
+        var hold = default(Hold);
+        PendingWrite? write = null;
+        ValueTask<OperationAnswer>? duplicate = null;
+        var join = false;
+        var waitForDelete = false;
+        try
         {
-            throw PositionClock.OtherHistory();
+            // A retry can still join an active attempt when all slots are
+            // taken. Only fingerprint a new request once it has room.
+            entered = entered || admissions.TryEnter();
+            if (!entered)
+            {
+                bool active;
+                lock (_writes)
+                {
+                    active = admissions.Find(id) is not null;
+                }
+
+                if (!active)
+                {
+                    return WaitForCapacityAsync(store, submission, id, started, session, scope, false, cancellationToken);
+                }
+            }
+
+            var operation = Identity(submission, id);
+            lock (_writes)
+            {
+                if (_lifecycle.Read().IsFaulted)
+                {
+                    throw InstanceLifecycle.FaultedRefusal();
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (admissions.Find(id) is { } existing)
+                {
+                    var now = store.Now;
+                    if (existing.Expires != 0 && existing.Expires <= now)
+                    {
+                        return RejectExpiredAsync(store, now, id, submission.Forwarded, scope, cancellationToken);
+                    }
+
+                    join = existing.CanJoin(operation);
+                    duplicate = existing.Join();
+                }
+                else if (entered)
+                {
+                    write = StartAdmission(store, submission, session, scope, operation, reserved, ref hold, cancellationToken);
+                    // Either the active attempt or the wait for the single
+                    // delete reserve now owns the slot.
+                    waitForDelete = write is null;
+                    entered = false;
+                    reserved = false;
+                }
+            }
+        }
+        finally
+        {
+            if (reserved)
+            {
+                admissions.ReleaseReservation();
+            }
+
+            if (entered)
+            {
+                admissions.Leave();
+            }
         }
 
-        var hold = default(Hold);
-        var store = _store!;
-        PendingWrite write;
-        lock (_writes)
+        if (duplicate is { } answer)
         {
-            if (_lifecycle.Read().IsFaulted)
-            {
-                throw InstanceLifecycle.FaultedRefusal();
-            }
+            return join
+                ? ReplayAsync(answer, submission, id, started, session, scope, cancellationToken)
+                : WaitForLookupAsync(answer, submission, id, session, scope, started, cancellationToken);
+        }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            if (store.Admissions.Find(operation.Id) is { } existing)
-            {
-                var now = store.Now;
-                var expired = existing.Expires != 0 && existing.Expires <= now;
-                if (!expired && existing.CanJoin(operation))
-                {
-                    duplicate = existing.Join();
-                    return default;
-                }
-
-                duplicate = null;
-                if (reserved)
-                {
-                    store.Admissions.ReleaseReservation();
-                }
-
-                if (expired)
-                {
-                    return RejectExpiredAsync(store, now, operation.Id, submission.Forwarded, scope, cancellationToken);
-                }
-
-                return WaitForLookupAsync(existing.Join(), submission, operation.Id, session, scope,
-                    started, cancellationToken);
-            }
-
-            duplicate = null;
-            var count = submission.CommandCount();
-            var updates = count == 0 ? default : new UpdateBitmap(count,
-                _budget.Allocate<byte>(UpdateOutcome.BitmapLength(count)));
-            write = new PendingWrite(this);
-            write.Begin(submission, operation.Id, updates, session, cancellationToken, ++_admitted);
-            try
-            {
-                if (!reserved && !TryReserveEstimate(write))
-                {
-                    throw new BudgetRefusedException(LatticeLimitEnum.Memory);
-                }
-
-                var lookup = submission.Forwarded is not null || session?.RetryOperationId is not null;
-                store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
-            }
-            catch (BudgetRefusedException)
-            {
-                _budget.Release(write.Estimate);
-                if (updates.Bits is { } bits)
-                {
-                    _budget.Release(bits);
-                }
-
-                if (!submission.IsDelete)
-                {
-                    throw;
-                }
-
-                return WaitForDeleteAsync(submission, operation, session, scope, started, cancellationToken);
-            }
-
-            write.HoldScope(ref scope);
-            write.State = PendingWriteStateEnum.AwaitingAdmission;
-            _admissions.Append(write);
-            _queued++;
-            ScheduleDurable(ref hold);
+        if (write is null)
+        {
+            // The active ID may have settled while we checked the fingerprint.
+            return WaitForCapacityAsync(store, submission, id, started, session, scope, waitForDelete, cancellationToken);
         }
 
         CarryOutDecisions(ref hold);
         return WaitForOutcome(write, resolveHere: false);
+    }
+
+    // Under Writes. A single delete can still proceed when the ordinary
+    // input reservation fails, once it obtains the separate delete reserve.
+    private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeSession? session,
+        CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
+    {
+        var count = submission.CommandCount();
+        var updates = count == 0 ? default : new UpdateBitmap(count,
+            _budget.Allocate<byte>(UpdateOutcome.BitmapLength(count)));
+        var write = new PendingWrite(this);
+        write.Begin(submission, operation.Id, updates, session, cancellationToken, ++_admitted);
+        if (!reserved && !TryReserveEstimate(write))
+        {
+            if (updates.Bits is { } bits)
+            {
+                _budget.Release(bits);
+            }
+
+            if (submission.IsDelete)
+            {
+                return null;
+            }
+
+            throw new BudgetRefusedException(LatticeLimitEnum.Memory);
+        }
+
+        var lookup = submission.Forwarded is not null || session?.RetryOperationId is not null;
+        write.HoldScope(ref scope);
+        write.State = PendingWriteStateEnum.AwaitingAdmission;
+        store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
+        _queued++;
+        ScheduleDurable(ref hold);
+        return write;
     }
 
     // A dispatched operation may finish after expiry. Its outcome belongs to
@@ -152,37 +185,32 @@ internal sealed partial class WriteCoordinator
         return await outcome.ConfigureAwait(false);
     }
 
-    private async ValueTask<LatticeWriteResult> WaitForDeleteAsync(WriteSubmission submission,
-        OperationIdentity operation, LatticeSession? session, CloseBarrier.Scope scope, long started,
+    private async ValueTask<LatticeWriteResult> WaitForCapacityAsync(DurableStore store, WriteSubmission submission,
+        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, bool delete,
         CancellationToken cancellationToken)
     {
-        // QueueDurable can start this wait under Writes. Leave the submitting
-        // thread even if the single-delete slot happens to be free.
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-        var admissions = _store!.Admissions;
-        var reserved = false;
         ValueTask<LatticeWriteResult> outcome;
         try
         {
-            await admissions.ReserveAsync(started, _admissionTimeout, cancellationToken).ConfigureAwait(false);
-            reserved = true;
-            outcome = QueueDurable(submission, session, scope, operation, started, out var duplicate,
-                cancellationToken, reserved: true);
-            if (duplicate is { } replay)
+            try
             {
-                admissions.ReleaseReservation();
-                reserved = false;
-                outcome = ReplayAsync(replay, submission, operation.Id, started, session, scope, cancellationToken);
+                await store.Admissions.ReserveAsync(delete, started, _admissionTimeout, cancellationToken).ConfigureAwait(false);
             }
+            catch
+            {
+                if (delete)
+                {
+                    store.Admissions.Leave();
+                }
+
+                throw;
+            }
+
+            outcome = AdmitDurableAsync(store, submission, id, started, session, scope, true, delete, cancellationToken);
         }
         catch (Exception failure)
         {
-            if (reserved)
-            {
-                admissions.ReleaseReservation();
-            }
-
-            outcome = RefuseBeforeAdmission(submission.Forwarded, scope, operation.Id, failure);
+            outcome = RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
         }
 
         submission = default;
@@ -191,7 +219,7 @@ internal sealed partial class WriteCoordinator
 
     private void ScheduleDurable(ref Hold hold)
     {
-        if (!_running && (!_admissions.IsEmpty || !_prepared.IsEmpty))
+        if (!_running && (_store!.Admissions.HasWaiting || !_prepared.IsEmpty))
         {
             _running = true;
             hold.StartDurable = true;
@@ -205,7 +233,7 @@ internal sealed partial class WriteCoordinator
         {
             lock (_writes)
             {
-                if (_admissions.IsEmpty && _prepared.IsEmpty)
+                if (!store.Admissions.HasWaiting && _prepared.IsEmpty)
                 {
                     _running = false;
                     return;
@@ -225,9 +253,9 @@ internal sealed partial class WriteCoordinator
                     bool commit;
                     lock (_writes)
                     {
-                        // Withdrawal may have emptied both queues while this
+                        // Withdrawal may have removed the last write while this
                         // worker waited behind a lookup or generation change.
-                        if (_admissions.IsEmpty && _prepared.IsEmpty)
+                        if (!store.Admissions.HasWaiting && _prepared.IsEmpty)
                         {
                             _running = false;
                             return;
@@ -254,7 +282,7 @@ internal sealed partial class WriteCoordinator
                         FailDispatched(0, error, ref hold);
                     }
 
-                    if (!_admissions.IsEmpty || !_prepared.IsEmpty)
+                    if (store.Admissions.HasWaiting || !_prepared.IsEmpty)
                     {
                         FaultStore(ref hold);
                     }
@@ -283,9 +311,14 @@ internal sealed partial class WriteCoordinator
 
     private void RejectAdmissions(ref Hold hold)
     {
-        while (_admissions.TakeFirst() is { } waiting)
+        if (_store?.Admissions is not { HasWaiting: true } admissions)
         {
-            DecideFailure(waiting, InstanceLifecycle.FaultedRefusal(), ref hold);
+            return;
+        }
+
+        foreach (var attempt in admissions.TakeWaiting())
+        {
+            DecideFailure(attempt.Write, InstanceLifecycle.FaultedRefusal(), ref hold);
         }
     }
 }

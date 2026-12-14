@@ -10,14 +10,10 @@ internal sealed partial class WriteCoordinator
     private async ValueTask<Hold> AdmitGroupAsync(DurableStore store)
     {
         var hold = default(Hold);
-        var attempts = new List<DurableAttempt>(CommitGroup.MaxOperations);
+        List<DurableAttempt> attempts;
         lock (_writes)
         {
-            while (attempts.Count < CommitGroup.MaxOperations && _admissions.TakeFirst() is { } write)
-            {
-                write.State = PendingWriteStateEnum.Admitting;
-                attempts.Add(store.Admissions.Find(write.OperationId)!);
-            }
+            attempts = store.Admissions.TakeWaiting();
         }
 
         try
