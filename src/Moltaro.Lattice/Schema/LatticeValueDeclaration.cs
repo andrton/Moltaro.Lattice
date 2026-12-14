@@ -63,6 +63,11 @@ public sealed class LatticeValueDeclaration
 
         var scalarKey = target is { PrimaryKey.Count: 1 } ? target.PrimaryKey[0].Declaration : null;
         ScalarType = enumType?.UnderlyingType ?? scalarKey?.Type ?? type;
+        HoldsCompositeReferences = ScalarType == LatticeFieldTypeEnum.Reference
+            || element?.HoldsCompositeReferences == true
+            || key?.HoldsCompositeReferences == true
+            || value?.HoldsCompositeReferences == true
+            || ownedType?.Fields.Any(field => field.Declaration.HoldsCompositeReferences) == true;
         TextComparison = type == LatticeFieldTypeEnum.String
             ? (comparison == LatticeStringComparisonEnum.OrdinalIgnoreCase ? TextComparison.WithoutCase : TextComparison.Ordinal)
             : scalarKey?.TextComparison;
@@ -256,6 +261,9 @@ public sealed class LatticeValueDeclaration
     // a single-field target of a Reference, otherwise the declared type. A composite
     // Reference keeps its own type because its parts have individual declarations.
     internal LatticeFieldTypeEnum ScalarType { get; }
+
+    // A request needs the supplied integer widths only along these paths.
+    internal bool HoldsCompositeReferences { get; }
 
     // How deep the declaration is, through collections and owned types together: 1 for a
     // scalar, a Binary, an Enum and a Reference; one more than its element for a List and a

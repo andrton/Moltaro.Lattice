@@ -136,6 +136,9 @@ public sealed class LatticeDatabaseOptions
     /// on the master count. Progress and other traffic never extend it. At the deadline
     /// the child removes an unsent queued write with <see cref="LatticeErrorEnum.Unavailable"/>.
     /// If the sender already took the write, the child disconnects. Notification may come later.
+    /// Status lookups have the same deadline and disconnect rule. A timed-out lookup
+    /// returns <see cref="LatticeOperationStateEnum.Unknown"/>. Check outstanding writes
+    /// on the master or another connected child.
     /// </para>
     /// <para>
     /// A refusal validated in time stands even if sending the rest of the request times out.
@@ -212,6 +215,46 @@ public sealed class LatticeDatabaseOptions
     /// through a child that has faulted after its master committed the write.
     /// </remarks>
     public TimeSpan SynchronizationTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// How long the master keeps the outcome available for lookup or safe repeat,
+    /// starting at first admission. The default is 15 minutes. Repeats never extend it.
+    /// </summary>
+    /// <remarks>
+    /// Extend this window when a caller needs more time to recover a lost reply. A longer
+    /// window keeps more receipts in the master's <see cref="MemoryLimit"/> in MemoryOnly
+    /// mode. Closing that master ends recovery. Only the master's setting governs retention.
+    /// <see cref="Validate"/> accepts one tick through one day on either role.
+    /// </remarks>
+    public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How long the master waits for a matching attempt to finish or for space to retain
+    /// a single delete's outcome when memory is full. The default is 20 minutes.
+    /// </summary>
+    /// <remarks>
+    /// Allow more time if a longer <see cref="OperationRetention"/> delays release of the
+    /// last receipt slot. On timeout, a waiting delete that could not start reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/>. A repeat still waiting for the original
+    /// attempt reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/> and leaves it
+    /// running. Transport and synchronization deadlines remain independent.
+    /// <see cref="Validate"/> accepts one tick through one day on either role.
+    /// </remarks>
+    public TimeSpan OperationAdmissionTimeout { get; init; } = TimeSpan.FromMinutes(20);
+
+    /// <summary>
+    /// Optional callback to save the operation ID before submission. Every write has an ID
+    /// even when this callback is omitted.
+    /// </summary>
+    /// <remarks>
+    /// Runs once on the calling node for each new write or whole batch, outside engine
+    /// locks. Explicit repeats reuse the saved ID without invoking this callback.
+    /// Concurrent calls may overlap. If it throws, the write fails through its returned
+    /// task before submission. To recover after a caller restart, store the ID with
+    /// the request it belongs to before returning. Lookup needs only the ID. Repeating
+    /// a write also needs the original inputs.
+    /// </remarks>
+    public Action<LatticeOperationId>? OperationSubmitting { get; init; }
 
     /// <summary>
     /// The temporary memory, in bytes, that one enumeration or one search through an index of
@@ -356,6 +399,16 @@ public sealed class LatticeDatabaseOptions
     /// </exception>
     public void Validate()
     {
+        if (!IsFiniteTimeout(OperationRetention))
+        {
+            throw Invalid($"{nameof(OperationRetention)} must be positive and at most one day.");
+        }
+
+        if (!IsFiniteTimeout(OperationAdmissionTimeout))
+        {
+            throw Invalid($"{nameof(OperationAdmissionTimeout)} must be positive and at most one day.");
+        }
+
         if (!IsFiniteTimeout(SynchronizationTimeout))
         {
             throw Invalid($"{nameof(SynchronizationTimeout)} must be finite and positive.");

@@ -8,6 +8,7 @@ using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication.Updates;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
@@ -50,9 +51,15 @@ namespace Moltaro.Lattice.Engine.Writes;
 // lock of the writes; from the dispatch on the call returns the real outcome. A write is refused for
 // memory only when it does not fit beside the stored data (docs/decisions/write-admission.md), and every
 // wait before the dispatch ends (exception X6). A write prepared and published in the hold of its call
-// allocates nothing (_spare).
+// reuses the pending record (_spare). The operation table owns the receipt after completion.
 internal sealed class WriteCoordinator
 {
+    public static readonly TimeSpan GenerationDuration = TimeSpan.FromMinutes(1);
+
+    private readonly OperationReceipts? _receipts;
+    private readonly TimeProvider _operationTime;
+    private readonly Action<LatticeOperationId>? _capture;
+
     // The lock of the writes (see the class).
     private readonly Lock _writes;
 
@@ -139,7 +146,9 @@ internal sealed class WriteCoordinator
         IPersistence persistence,
         CloseBarrier barrier,
         PositionClock clock,
-        TimeSpan synchronizationTimeout,
+        LatticeFingerprint schemaFingerprint,
+        LatticeDatabaseOptions options,
+        TimeProvider operationTime,
         Action faultDatabase)
     {
         _writes = writes;
@@ -154,9 +163,31 @@ internal sealed class WriteCoordinator
         _persistence = persistence;
         _barrier = barrier;
         _clock = clock;
-        _synchronizationTimeout = synchronizationTimeout;
+        _synchronizationTimeout = options.SynchronizationTimeout;
+        SchemaFingerprint = schemaFingerprint;
+        _capture = options.OperationSubmitting;
+        _operationTime = operationTime;
+        if (options.Role == LatticeRoleEnum.Master)
+        {
+            _receipts = new OperationReceipts(writes, _lifecycle, _budget, clock.History, operationTime, options);
+        }
+
         _faultDatabase = faultDatabase;
     }
+
+    public LatticeFingerprint SchemaFingerprint { get; }
+
+    public long Generation => _receipts!.Generation;
+
+    public LatticeOperationStatus Status(LatticeOperationId id) => _receipts!.Status(id);
+
+    public void MaintainReceipts() => _receipts?.Maintain();
+
+    public void ChangeRetention(TimeSpan retention) => _receipts!.ChangeRetention(retention);
+
+    public void WakeAdmissions() => _receipts?.Wake();
+
+    public void ClearReceipts() => _receipts?.Clear();
 
     // The writes admitted and not completed (EngineCounters.QueuedWrites).
     public int QueuedWrites => Volatile.Read(ref _queued);
@@ -182,13 +213,14 @@ internal sealed class WriteCoordinator
         EntityKey key,
         object?[]? values,
         LatticeRevision? expectedRevision,
+        byte[]? keyWidths,
         LatticeSession? session,
         CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, kind, key, values, expectedRevision), session, cancellationToken);
+        SubmitLocal(new WriteSubmission(table, kind, key, values, expectedRevision, KeyWidths: keyWidths), session, cancellationToken);
 
     public ValueTask<LatticeWriteResult> SubmitUpdateAsync(EntityTable table, EntityKey key, UpdateInput update,
-        LatticeRevision? expectedRevision, LatticeSession? session, CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, ExpectedRevision: expectedRevision, Update: update),
+        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeSession? session, CancellationToken cancellationToken) =>
+        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, ExpectedRevision: expectedRevision, Update: update, KeyWidths: keyWidths),
             session, cancellationToken);
 
     private ValueTask<LatticeWriteResult> SubmitLocal(in WriteSubmission submission, LatticeSession? session,
@@ -487,6 +519,166 @@ internal sealed class WriteCoordinator
         _ = Admit(submission, session, scope, CancellationToken.None);
     }
 
+    // Both paths meet after the session wait. A forwarded request already
+    // carries the identity captured on its originating node.
+    private ValueTask<LatticeWriteResult> Admit(in WriteSubmission submission, LatticeSession? session,
+        CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    {
+        var id = submission.Forwarded?.Operation.Id ?? session?.RetryOperationId ?? default;
+        var started = _operationTime.GetTimestamp();
+        var reserved = false;
+        try
+        {
+            if (submission.IsDelete)
+            {
+                var room = _receipts!.ReserveDeleteAsync(id, started, cancellationToken);
+                if (!room.IsCompletedSuccessfully)
+                {
+                    return AdmitAfterRoomAsync(room, submission, id, started, session, scope, cancellationToken);
+                }
+
+                reserved = room.Result;
+            }
+        }
+        catch (Exception failure)
+        {
+            return RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
+        }
+
+        return Identify(submission, id, started, reserved, session, scope, cancellationToken);
+    }
+
+    private async ValueTask<LatticeWriteResult> AdmitAfterRoomAsync(ValueTask<bool> room, WriteSubmission submission,
+        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    {
+        bool reserved;
+        try
+        {
+            reserved = await room.ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            return await RefuseBeforeAdmission(submission.Forwarded, scope, id, failure).ConfigureAwait(false);
+        }
+
+        var result = Identify(submission, id, started, reserved, session, scope, cancellationToken);
+        submission = default;
+        return await result.ConfigureAwait(false);
+    }
+
+    private ValueTask<LatticeWriteResult> Identify(in WriteSubmission submission, LatticeOperationId id,
+        long started, bool reserved, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!id.IsValid)
+            {
+                var fresh = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+                if (_capture is not null)
+                {
+                    // The observer owns no database lock or close barrier. It
+                    // can veto the call or even close the database itself.
+                    scope.Dispose();
+                    scope = default;
+                    _capture(fresh);
+                    scope = _barrier.Enter();
+                }
+
+                // A veto may throw an exception from an earlier operation.
+                // Only failures after the observer returns belong to this ID.
+                id = fresh;
+            }
+
+            var operation = submission.Forwarded?.Operation ?? new OperationIdentity(id,
+                submission.Members is { } members
+                    ? RequestEncoding.Fingerprint(SchemaFingerprint, members)
+                    : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
+                        submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
+
+            var outcome = Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken);
+            return duplicate is { } replay
+                ? ReplayAsync(replay, submission, id, started, session, scope, cancellationToken)
+                : outcome;
+        }
+        catch (Exception failure)
+        {
+            if (reserved)
+            {
+                lock (_writes)
+                {
+                    _receipts!.ReleaseReservation();
+                }
+            }
+
+            return RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
+        }
+    }
+
+    private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
+        LatticeOperationId id, Exception failure)
+    {
+        if (failure is BudgetRefusedException rejected)
+        {
+            failure = WriteRejection.Of(rejected.Limit);
+        }
+
+        if (failure is LatticeException refusal && id.IsValid)
+        {
+            refusal.OperationId = id;
+        }
+
+        var outcome = ReturnOwnOutcome(null, forwarded, default, failure);
+        scope.Dispose();
+        return outcome;
+    }
+
+    private async ValueTask<LatticeWriteResult> ReplayAsync(ValueTask<OperationAnswer> duplicate, WriteSubmission submission,
+        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    {
+        var forwarded = submission.Forwarded;
+        OperationAnswer answer;
+        try
+        {
+            // A direct single write has no input reservation while joining.
+            // Only its command outcomes need to be filled on completion.
+            UpdateReplies? updates = null;
+            if (forwarded is null && submission.Members is null)
+            {
+                updates = UpdateReplies.Of(submission.Update);
+                submission = duplicate.IsCompletedSuccessfully ? new WriteSubmission(Key: submission.Key) : default;
+            }
+
+            answer = await _receipts!.JoinAsync(duplicate, id, started, cancellationToken).ConfigureAwait(false);
+            if (answer.Failure(submission) is { } failure)
+            {
+                throw failure;
+            }
+
+            if (forwarded is null && answer.Updates.Count != 0)
+            {
+                updates ??= UpdateReplies.Of(submission.Members!);
+                updates!.Apply(answer.Updates.Bits);
+            }
+        }
+        catch (Exception failure)
+        {
+            return await RefuseBeforeAdmission(forwarded, scope, id, failure).ConfigureAwait(false);
+        }
+
+        if (forwarded is not null)
+        {
+            forwarded.ReleaseInput();
+            forwarded.Replies.Replay(forwarded.CorrelationId, answer.Result, answer.Updates);
+        }
+        else
+        {
+            session?.Advance(answer.Result.Position);
+        }
+
+        scope.Dispose();
+        return answer.Result;
+    }
+
     // The call of a write inside the barrier of the close (docs/design/write-path.md, "One write, and a
     // group"): one hold of the lock that admits it and, when nothing makes it wait, prepares, dispatches and
     // publishes it; then the outcome, or the task when it waits. The scope its call entered the barrier
@@ -494,10 +686,13 @@ internal sealed class WriteCoordinator
     // in the hold of its call, whose record serves the next write at once; otherwise from its own state,
     // which takes the scope over before another thread can give the outcome (PendingWrite.HoldScope,
     // GiveOutcome).
-    private ValueTask<LatticeWriteResult> Admit(
+    private ValueTask<LatticeWriteResult> Execute(
         in WriteSubmission submission,
         LatticeSession? session,
         CloseBarrier.Scope scope,
+        in OperationIdentity operation,
+        ref bool reserved,
+        out ValueTask<OperationAnswer>? duplicate,
         CancellationToken cancellationToken)
     {
         var hold = default(Hold);
@@ -509,8 +704,30 @@ internal sealed class WriteCoordinator
 
         lock (_writes)
         {
+            if (reserved)
+            {
+                _receipts!.ReleaseReservation();
+                reserved = false;
+            }
+
+            if (_lifecycle.Read().IsFaulted)
+            {
+                throw InstanceLifecycle.FaultedRefusal();
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var slot = _receipts!.Admit(operation, submission, out var replay);
+            if (slot == 0)
+            {
+                duplicate = replay;
+                return default;
+            }
+
+            duplicate = null;
             write = _spare ?? new PendingWrite(this);
             _spare = null;
+            write.OperationId = operation.Id;
+            write.Updates = _receipts.Updates(slot);
             write.Begin(submission.Table!, submission.Kind, submission.Key, submission.Values, forwarded,
                 submission.ExpectedRevision, session, cancellationToken, ++_admitted);
 
@@ -1218,7 +1435,11 @@ internal sealed class WriteCoordinator
     public bool HoldsPreparedMemory() => !_prepared.IsEmpty || _groupPending;
 
     // Under the lock: the arrays of the executor, for the inspection of the tests (EngineDatabase.InspectHeld).
-    public void ReportHeld(List<HeldArray> held) => _executor.ReportHeld(held);
+    public void ReportHeld(List<HeldArray> held)
+    {
+        _executor.ReportHeld(held);
+        _receipts?.ReportHeld(held);
+    }
 
     private bool CanReturnRootSlot()
     {
@@ -1461,11 +1682,14 @@ internal sealed class WriteCoordinator
 
         while (_prepared.First is { } write)
         {
-            if (write.Token.IsCancellationRequested)
+            if (write.Token.IsCancellationRequested || _receipts!.IsExpired(write.OperationId))
             {
                 _prepared.TakeFirst();
                 _changes.Release(write.Prepared!.Changes);
-                DecideFailure(write, new OperationCanceledException(write.Token), ref hold);
+                Exception failure = write.Token.IsCancellationRequested
+                    ? new OperationCanceledException(write.Token)
+                    : OperationReceipts.Expired(write.OperationId);
+                DecideFailure(write, failure, ref hold);
 
                 continue;
             }
@@ -1728,7 +1952,7 @@ internal sealed class WriteCoordinator
     // Under the lock: the write succeeded, and its outcome is given after the lock.
     private void DecideSuccess(PendingWrite write, LatticeWriteResult result, ref Hold hold)
     {
-        write.Outcome = result;
+        write.Outcome = result.WithOperation(write.OperationId);
         write.Failure = null;
         MarkCompleted(write, ref hold);
     }
@@ -1746,6 +1970,7 @@ internal sealed class WriteCoordinator
     // behind it, and only a test of the empty list is made when no write waits for another write.
     private void MarkCompleted(PendingWrite write, ref Hold hold)
     {
+        _receipts!.Complete(write);
         write.State = PendingWriteStateEnum.Completed;
         _queued--;
 

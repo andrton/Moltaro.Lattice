@@ -381,8 +381,10 @@ dotnet run --project Moltaro.Lattice.Samples
   permission, by the coordinator of an epic. Do not create or move a release tag.
 - Commit messages carry no agent attribution: no `Co-Authored-By` line and no "generated
   with" line. This overrides the default of any tool.
-- The team lead selects the model and reasoning effort for each role under
-  [the development process](docs/work/process.md#models-and-effort-by-role).
+- Apply the [model and effort rules](docs/work/process.md#models-and-effort-by-role)
+  to each assignment. In Codex, use `high` by default, including for the team lead,
+  and `medium` for documentation alone. Reserve Codex `xhigh` for one unresolved
+  question with the owner's explicit approval, then return to `high`.
   Keep review independent. An experiment changes neither the acceptance nor
   the owner's authority over guarantees.
 - The [technical writer](docs/work/process.md#review) checks new or rewritten

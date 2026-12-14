@@ -77,9 +77,13 @@ public sealed class WritesWithChildrenTests
     {
         const int burst = 4096;
         var held = new HeldMasterSend(FrameKindEnum.HelloReply);
+        // Registration must overlap the writers. Holding the hello reply
+        // prevents acknowledgement of the entire burst. Elapsed delivery
+        // time is controlled independently in the delivery deadline tests.
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
-            new EngineTestInputs { BeforeMasterSend = held.WaitAsync });
-        await using var child = (EngineDatabase)LatticeDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!));
+            new EngineTestInputs { BeforeMasterSend = held.WaitAsync, DeliveryTime = new ControlledTime() });
+        var childOptions = ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound);
+        await using var child = (EngineDatabase)LatticeDatabase.Create(childOptions);
         var published = new ConcurrentBag<long>();
         var started = Enumerable.Range(0, Writers).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
 

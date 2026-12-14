@@ -7,10 +7,10 @@ the state transitions; it is not the production writer or a throughput claim.
 
 ## Identity and ownership
 
-The SDK creates and retains an immutable operation token **before submission**:
+The SDK automatically assigns an immutable operation token **before submission**:
 database history, master-issued admission generation, and a random operation UUID.
 The master supplies the current generation during connection/open and refreshes it
-when it closes. Generations are durable metadata, not caller timestamps. A token
+as it rotates. The master controls admission. A token
 never changes generation on retry. WriteBatch has one token for the whole batch.
 Independent writes in an internal group commit have separate tokens.
 
@@ -19,12 +19,65 @@ schema version, operation kinds, type/key identities, ordered commands, all supp
 values and revision conditions. Preserve text spelling, numeric representation and
 collection command order. Bind database/history in the enclosing token. Map/Set bulk
 input is normalized once under its accepted validation rules before encoding. A
-client retains that immutable encoded request for resubmission; status lookup needs
-only the token. A changed request under an existing token is a conflict, not a retry.
+caller keeps the original inputs needed to reproduce that encoding for
+resubmission. Status lookup needs only the token. Reusing the token
+with a different request gives `OperationConflict`.
 
-The master owns a bounded active-operation table for coordinating simultaneous calls.
-PostgreSQL owns retained admission/result rows. Do not load the retained history into
-the arena. Local data/index reads never consult this registry.
+For a type containing composite references, a save or update includes
+the count and supplied integer types of reference parts after the key.
+Traverse the fields and operands in encoding order, including nested
+values. Only the normalized reference values enter storage. A matching
+reference lookup can therefore use a different integer width while a
+repeat must preserve the supplied width.
+
+Local reads never consult the operation table. In the planned Durable
+mode, PostgreSQL owns retained rows and the master keeps only active
+coordination state in memory.
+
+## MemoryOnly
+
+One master owns admission and the outcome of every write in its history.
+The SDK obtains a generation at open and receives updates on the child
+stream. There is no per-write ID request. An application can save the ID
+before sending through `OperationSubmitting`. The ID is also available
+with a successful result or an indeterminate error. A new call made with
+the same arguments alone gets a new ID.
+
+`GetOperationStatusAsync` consults the master. After a lost reply,
+resubmit only the original command with `LatticeSession.ForRetry` if
+the application decides to retry. An incoming session dependency can
+exceed the original position. Return the original result, advance the
+session monotonically and require both positions on a child. A query
+of status alone neither advances the session nor proves local application.
+For a child lookup the master queues just the ID. It observes the outcome
+when preparing the reply so queued lookups do not accumulate copies of
+command results. Only semantic refusals can establish a rejected outcome.
+Rebuild a submitted update or batch for replay. Command results belong
+to that submission. Preserve their original changed bits.
+
+The master issues a generation every 60 seconds. A new ID may first
+enter in its generation or the next, covering refresh in flight.
+Admission ends at the second boundary. An admitted request carries
+its own deadline from first admission. A window change closes earlier
+generations for new work. After expiry a dispatched attempt may finish,
+but a repeat cannot start effects. Keep evidence through generation
+close and settlement even for a shorter retention window. Use a
+nondecreasing UTC floor for expiry and elapsed time for wait deadlines.
+
+Receipt storage counts against the instance budget. Keep space for
+single-delete receipts separate from temporary delete workspace. At
+saturation a fresh direct delete waits for space before taking an ID.
+A repeat looks up the existing entry before paying for another.
+`OperationAdmissionTimeout` bounds waiting for a receipt or joining an
+active attempt. A timeout before execution reports `Unavailable` for
+that attempt. A join that times out reports `IndeterminateOutcome`
+and leaves the original running. A withdrawn attempt never runs in
+the background. An admitted transient refusal remains bound to its
+request for explicit resubmission within the window. A terminal refusal
+is replayed without checking the state of the data again.
+
+Closing the MemoryOnly master ends the history and its receipts.
+The following durable transitions apply to planned persistence.
 
 ## Persistent metadata
 
@@ -88,7 +141,7 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 | Admitted, unexpired, no active attempt | Same request may resume; status reports Admitted/Pending, not committed |
 | Committed, unexpired | Return the original compact result/position; satisfy publication and calling-child application before ordinary write success |
 | Rejected, unexpired | Return the stored rejection; do not re-evaluate against newer objects |
-| Existing token, different fingerprint | PayloadMismatch, no execution |
+| Existing token, different fingerprint | OperationConflict, no execution |
 | No visible receipt | Unknown; it is not proof of rollback while an admission/commit might be in flight |
 | Missing token in a closed generation | Refuse new admission; do not silently obtain a new token |
 | Expired receipt or retired generation | Expired/Unknown, no new effects; application reconciliation is required |
@@ -140,8 +193,7 @@ history after restart; it makes no cross-restart result-recovery promise. The [r
 puts these results in the instance budget with no separate MemoryOnly limit.
 A Durable receipt budget is optional and unset by default. Preserve all
 unexpired results. The [single-delete guarantee](../decisions/write-admission.md)
-also applies when memory is full. How a new retry identity gets receipt
-capacity in that case remains open.
+also applies when memory is full. See [MemoryOnly](#memoryonly) for receipt admission.
 
 ## Capacity and failure invariants
 

@@ -16,7 +16,7 @@ internal static class UpdateCommands
 
     public static long Length(StructureLayout layout, ReadOnlySpan<UpdateCommand> commands)
     {
-        var length = (long)sizeof(uint);
+        var length = sizeof(uint) + (2L * commands.Length);
         foreach (ref readonly var command in commands)
         {
             length = checked(length + Length(layout, command));
@@ -41,6 +41,12 @@ internal static class UpdateCommands
         UpdateOperands.WriteUInt32(output, (uint)commands.Length);
         foreach (ref readonly var command in commands)
         {
+            // The input types bind a retry. Resolved effects need only the
+            // values in the declared types, so carry these on requests alone.
+            var types = output.GetSpan(2);
+            types[0] = (byte)command.FirstNumber;
+            types[1] = (byte)command.SecondNumber;
+            output.Advance(2);
             Write(output, layout, command, (byte)command.Kind);
         }
     }
@@ -68,12 +74,32 @@ internal static class UpdateCommands
         var commands = new UpdateCommand[count];
         for (var index = 0; index < commands.Length; index++)
         {
-            commands[index] = Read(root, ref input, scalars, resolved: false).Command;
+            var first = ReadNumberType(ref input);
+            var second = ReadNumberType(ref input);
+            var command = Read(root, ref input, scalars, resolved: false).Command;
+            if ((first != 0 && !Converted(command.First)) || (second != 0 && !Converted(command.Second)))
+            {
+                throw Protocol.Invalid("An update marks a nonnumeric operand as a converted number.");
+            }
+
+            commands[index] = command with { FirstNumber = first, SecondNumber = second };
         }
 
         ExpectEnd(input);
         return commands;
     }
+
+    private static LatticeFieldTypeEnum ReadNumberType(ref SequenceReader<byte> input)
+    {
+        if (!input.TryRead(out var value) || (value != 0 && (LatticeFieldTypeEnum)value is < LatticeFieldTypeEnum.Int8 or > LatticeFieldTypeEnum.Decimal))
+        {
+            throw Protocol.Invalid("An update has an invalid numeric representation.");
+        }
+
+        return (LatticeFieldTypeEnum)value;
+    }
+
+    private static bool Converted(object? value) => value is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal;
 
     public static ResolvedCommand[] ReadEffect(RootLayout root, ref SequenceReader<byte> input)
     {

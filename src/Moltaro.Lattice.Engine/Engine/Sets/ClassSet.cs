@@ -195,10 +195,10 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
             return ValueTask.FromException<LatticeWriteResult>(exception);
         }
 
-        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision, session, cancellationToken);
+        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision, keyWidths: null, session, cancellationToken);
     }
 
     private ValueTask<LatticeWriteResult> Delete<TKey>(TKey key, LatticeRevision? expectedRevision, LatticeSession? session, CancellationToken cancellationToken)
         where TKey : notnull =>
-        _operations.WriteAsync(WriteKindEnum.Delete, KeyArgument.Of(_operations.Table, key), null, expectedRevision, session, cancellationToken);
+        _operations.DeleteAsync(key, expectedRevision, session, cancellationToken);
 }

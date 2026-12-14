@@ -55,9 +55,9 @@ internal static class Headroom
     // budget charges; 1,344 is 19 % above.
     public const long IndexBytes = 1_344;
 
-    // The fixed part a child adds. Beside the parts above at their constants a child retains at most 12,520
-    // bytes, with IndexSchema; 15 KiB is 23 % above.
-    public const long ChildBytes = 15_360;
+    // A child's connection includes the master's queue of replies with operation IDs.
+    // Measured with IndexSchema, 16,416 bytes beyond the parts above. 19 KiB allows 18 %.
+    public const long ChildBytes = 19_456;
 
     // The fixed part a listener for children adds: a master that listens retains at most 3,072 bytes more
     // than one that does not, with IndexSchema; 3,584 is 17 % above.
@@ -76,8 +76,8 @@ internal static class Headroom
     // index of its entity type: its root, and in each index the places of one remove at the most levels any
     // tree reaches. P is the largest over the entity types of the schema. Nothing else of a delete is
     // charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference
-    // fixture, whose User has three secondary indexes, the reserve is 32,320 bytes; for a schema without a
-    // secondary index, 3,544 bytes.
+    // fixture, whose User has three secondary indexes, the reserve is 32,704 bytes; for a schema without a
+    // secondary index, 3,928 bytes.
     public static long DeleteReserveBytes(LatticeSchema schema)
     {
         var secondaryIndexes = 0;

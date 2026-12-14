@@ -106,7 +106,8 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 
 The corrections from S25C through S25D, the key format of S25K and
 the independent review and refactoring in S25KR are complete. The owner
-approved the revised plan on 13 December. [S25W](sprints/s25w.md#record) is complete.
+approved the revised plan on 13 December. [S25W](sprints/s25w.md#record)
+and [S26](sprints/s26.md#record) are complete.
 The [process trial](../process.md#trial-for-s25w-s26-and-s27) runs through S27.
 
 ### Three-sprint trial
@@ -118,7 +119,9 @@ The [process trial](../process.md#trial-for-s25w-s26-and-s27) runs through S27.
 | [S27](sprints/s27.md) | A Durable master can reopen a real PostgreSQL catalog | A new process recovers the same identity, history and schema. A concurrent master is refused. Report a first load measurement. |
 
 S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
-Review and approve the S26 and S27 contracts separately. At S27 stop to assess the process and
+[S26](sprints/s26.md) follows the owner's direction for all writes.
+Review the S27 contract with the owner before implementation.
+At S27 stop to assess the process and
 the measured bottlenecks. The first acknowledged entity surviving restart
 belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
 coordinator's responsibilities before S28 changes the queue and measures
@@ -256,7 +259,7 @@ Why this order:
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
-| [S26](sprints/s26.md) | Operation identity and safe retry | Full | Draft |
+| [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Draft |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |

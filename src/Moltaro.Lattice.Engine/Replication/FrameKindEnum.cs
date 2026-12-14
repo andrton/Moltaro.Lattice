@@ -45,4 +45,7 @@ internal enum FrameKindEnum : ushort
 
     // From an idle master between complete transactions and replies. No acknowledgement is due.
     Heartbeat = 13,
+
+    // A new admission generation for fresh writes, between complete messages.
+    Generation = 14,
 }

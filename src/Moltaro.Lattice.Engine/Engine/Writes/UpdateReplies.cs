@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access.Updates;
-using Moltaro.Lattice.Replication.Forwarding;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -40,17 +39,15 @@ internal sealed class UpdateReplies
         return updates is null ? null : new UpdateReplies([.. updates], commands, updates.Count == members.Length);
     }
 
-    public UpdateBitmap Pack()
+    public void Pack(Span<byte> bits)
     {
-        var bits = UpdateOutcome.BitsFor(Count);
+        bits.Clear();
         var offset = 0;
         foreach (var (outcome, count) in _updates)
         {
             Copy(outcome.PreparedBits, 0, bits, offset, count);
             offset += count;
         }
-
-        return new UpdateBitmap(Count, bits);
     }
 
     public void Apply(ReadOnlySpan<byte> bits)

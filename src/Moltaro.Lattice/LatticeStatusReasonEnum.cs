@@ -25,7 +25,7 @@ public enum LatticeStatusReasonEnum
     ConnectionLost = 5,
 
     /// <summary>
-    /// The deadline for a write taken by the sender ended the link.
+    /// A forwarded write or status lookup timed out after the sender took it and ended the link.
     /// A timeout while still queued leaves the link alone.
     /// </summary>
     WriteTimeout = 6,

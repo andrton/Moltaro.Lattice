@@ -36,15 +36,17 @@ namespace Moltaro.Lattice.Access;
 public sealed class LatticeUpdate
 {
     private readonly IUpdateExecutor _executor;
+    private byte[]? _keyWidths;
     private readonly IReadOnlyList<BoundProperty>? _fields;
     private readonly UpdateOutcome _outcome = new();
     private List<UpdateCommand>? _commands = [];
     private HashSet<string>? _assigned;
 
-    internal LatticeUpdate(LatticeEntityType entityType, object key, object database, IUpdateExecutor executor, IReadOnlyList<BoundProperty>? fields)
+    internal LatticeUpdate(LatticeEntityType entityType, object key, byte[]? keyWidths, object database, IUpdateExecutor executor, IReadOnlyList<BoundProperty>? fields)
     {
         EntityType = entityType;
         Key = key;
+        _keyWidths = keyWidths;
         Database = database;
         _executor = executor;
         _fields = fields;
@@ -171,12 +173,14 @@ public sealed class LatticeUpdate
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> before checking cancellation, the
     /// database state or write conditions. On a child, cancellation can withdraw the update until
     /// the sender takes it. <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> bounds
-    /// the wait for the master's answer. Check an
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> before retrying. After a known
-    /// commit, failure to confirm local application gives
+    /// the wait for the master's answer. On <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
+    /// check the ID with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. To repeat,
+    /// rebuild the commands in order and use <see cref="LatticeSession.ForRetry"/>.
+    /// After a known commit, failure to confirm local application gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
-    /// If you supplied a session, it advances even on this error. Command outcomes are
-    /// unavailable. The message explains why the wait ended when known.
+    /// If you supplied a session, it advances even on this error. The original command
+    /// handles remain unavailable. Look up <see cref="LatticeOperationStatus.CommandChanges"/>
+    /// by ID. The message explains why the wait ended when known.
     /// Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">
@@ -300,7 +304,8 @@ public sealed class LatticeUpdate
             (_assigned ??= new HashSet<string>(StringComparer.Ordinal)).Add(field);
         }
 
-        _commands!.Add(new UpdateCommand(kind, field, path, position, copiedFirst, copiedSecond));
+        _commands!.Add(new UpdateCommand(kind, field, path, position, copiedFirst, copiedSecond,
+            FirstNumber: UpdateValues.NumberType(first, copiedFirst), SecondNumber: UpdateValues.NumberType(second, copiedSecond)));
         return new LatticeCommandResult(_outcome, Count++);
     }
 
@@ -352,13 +357,14 @@ public sealed class LatticeUpdate
     internal void Consume()
     {
         Key = null!;
+        _keyWidths = null;
         _commands = null;
         _assigned = null;
     }
 
-    internal UpdateInput ValidateContent() => ValidateContent(_commands!);
+    internal UpdateInput ValidateContent() => ValidateContent(_commands!, _keyWidths);
 
-    private UpdateInput ValidateContent(List<UpdateCommand> commands)
+    private UpdateInput ValidateContent(List<UpdateCommand> commands, byte[]? keyWidths)
     {
         var validated = new UpdateCommand[commands.Count];
         for (var index = 0; index < validated.Length; index++)
@@ -375,7 +381,7 @@ public sealed class LatticeUpdate
             validated[index] = command with { First = first, Second = second };
         }
 
-        return new UpdateInput(validated, _outcome);
+        return new UpdateInput(validated, _outcome, keyWidths);
     }
 
     private ValueTask<LatticeWriteResult> Commit(LatticeRevision? expectedRevision, LatticeSession? session, CancellationToken cancellationToken)
@@ -384,11 +390,12 @@ public sealed class LatticeUpdate
         ThrowIfEmpty();
         var commands = _commands!;
         var key = Key;
+        var keyWidths = _keyWidths;
         Consume();
 
         try
         {
-            var input = ValidateContent(commands);
+            var input = ValidateContent(commands, keyWidths);
             var result = _executor.ExecuteUpdateAsync(key, input, expectedRevision, session, cancellationToken).AsTask();
             _outcome.Attach(result);
             return new ValueTask<LatticeWriteResult>(result);

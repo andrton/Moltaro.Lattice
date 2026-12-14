@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -13,10 +14,15 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 // "filler", so that the tests can state what became of "code".
 internal sealed class LoadedPeer : IDisposable
 {
-    private LoadedPeer(Peer peer, byte[] root)
+    private readonly ulong _history;
+    private readonly long _generation;
+
+    private LoadedPeer(Peer peer, byte[] root, ulong history, long generation)
     {
         Peer = peer;
         Root = root;
+        _history = history;
+        _generation = generation;
     }
 
     public Peer Peer { get; }
@@ -48,7 +54,8 @@ internal sealed class LoadedPeer : IDisposable
 
             var load = await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
 
-            return new LoadedPeer(peer, ForwardPayload.RootOf(load.Single(frame => frame.Kind == FrameKindEnum.Blocks)));
+            return new LoadedPeer(peer, ForwardPayload.RootOf(load.Single(frame => frame.Kind == FrameKindEnum.Blocks)),
+                master.Position.History, LoadEndPayload.Of(load[^1]).Generation);
         }
         catch
         {
@@ -74,8 +81,15 @@ internal sealed class LoadedPeer : IDisposable
 
     // The frames of such a request, numbered from the next stream sequence of the peer, for a test that
     // sends only some of them.
-    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload) =>
-        ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, Peer.NextStreamSequence, body, announcedLength, framePayload);
+    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    {
+        var request = new byte[ForwardPayload.OperationIdLength + body.Length];
+        BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
+        BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(8), _generation);
+        Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
+        body.CopyTo(request, ForwardPayload.OperationIdLength);
+        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, Peer.NextStreamSequence, request, announcedLength, framePayload);
+    }
 
     // The reply to the request of the id, put together from its frames; the transactions of the stream
     // that come before and between them are passed over. A master that ends the connection first fails

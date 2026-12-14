@@ -51,8 +51,8 @@ internal static class Protocol
     public const int RefusePayloadSize = 2;
 
     // The payload of LoadEnd: the capture start S, the readiness position R and the number of
-    // roots sent, each a UInt64 (Load.LoadEndBody).
-    public const int LoadEndPayloadSize = 24;
+    // roots sent, then the current operation generation (Load.LoadEndBody).
+    public const int LoadEndPayloadSize = 32;
 
     // The payload of Applied: the sequence up to which the child has applied all it received, a UInt64.
     public const int AppliedPayloadSize = sizeof(ulong);
@@ -65,14 +65,15 @@ internal static class Protocol
     // The format of what the bodies of a load and of the stream hold: the envelope of a root, the
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies
-    // (Replication.Forwarding). Another value is another format. 8 carries ordered composite keys
+    // (Replication.Forwarding). 9 adds operation IDs, status, replay, generations and supplied numeric types.
+    // 8 carries ordered composite keys
     // and references and the schema with open enums. 7 adds partial update commands,
     // sparse committed effects and correlated command outcomes. 6 carries Map and Set entries in the
     // root body and rebuilds their lookups on receipt. 5 adds to 4 the number of the member of a
     // write batch in the envelope of a root and the write batch a child forwards; 4 adds to 3 the identity of the unique index a refusal of a
     // forwarded write names; 3 adds to 2 the writes a child forwards on the connection, with their replies;
     // 2 is the format whose LoadEnd carries S and R and whose stream follows the load.
-    public const int WireFormat = 8;
+    public const int WireFormat = 9;
 
     // The bit of LayoutFormat that a node whose numbers are big-endian sets.
     public const int BigEndianLayout = 0x0001_0000;
@@ -107,6 +108,7 @@ internal static class Protocol
         FrameKindEnum.Schema or FrameKindEnum.Blocks or FrameKindEnum.Transaction or FrameKindEnum.WriteRequest or FrameKindEnum.WriteReply => MaxDataBody,
         FrameKindEnum.LoadEnd => LoadEndPayloadSize + CheckSize,
         FrameKindEnum.Refuse => RefusePayloadSize + CheckSize,
+        FrameKindEnum.Generation => sizeof(long) + CheckSize,
         FrameKindEnum.Applied => AppliedPayloadSize + CheckSize,
         FrameKindEnum.Closed or FrameKindEnum.Heartbeat => CheckSize,
         _ => 0,

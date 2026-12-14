@@ -505,13 +505,19 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
     private static async Task FillSmallRegionAsync(EngineDatabase master)
     {
         var fillers = master.Set("SmallFill");
-        var batch = master.CreateWriteBatch();
-        for (var id = 1L; id <= SmallCount; id++)
+        // Fill exactly one region in key order. Bound staging so the
+        // same arena budget still covers the region and its indexes.
+        const int half = SmallCount / 2;
+        for (var start = 1L; start <= SmallCount; start += half)
         {
-            batch.Insert(new LatticeRecord(fillers.EntityType) { ["Id"] = id, ["A"] = 0L, ["B"] = 0L, ["C"] = 0L });
-        }
+            using var batch = master.CreateWriteBatch();
+            for (var id = start; id < start + half; id++)
+            {
+                batch.Insert(new LatticeRecord(fillers.EntityType) { ["Id"] = id, ["A"] = 0L, ["B"] = 0L, ["C"] = 0L });
+            }
 
-        await batch.CommitAsync().AsTask().WaitAsync(Bound);
+            await batch.CommitAsync().AsTask().WaitAsync(Bound);
+        }
     }
 
     private static async Task FillLeafRegionAsync(EngineDatabase master)

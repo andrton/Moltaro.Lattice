@@ -118,9 +118,9 @@ public sealed class CompositeInputTests
             var first = batch.CommitAsync().AsTask();
             await answer.ReachedAsync(first);
             batch.Dispose();
-            // Batch kind, minimum and count, then member kind, type and condition,
-            // three eight-byte integers, one Guid and a length-prefixed UTF-8 string.
-            Assert.Equal(6 + 6 + 3 * 8 + 16 + 4 + Characters, body);
+            // Operation ID, batch header and member header, three integer type tags
+            // and values, one Guid and a length-prefixed UTF-8 string.
+            Assert.Equal(32 + 6 + 6 + 3 * (1 + 8) + 16 + 4 + Characters, body);
             Assert.True(child.Budget.Charged >= idle + held + body);
 
             // The one sender reaching the second request proves the first send has

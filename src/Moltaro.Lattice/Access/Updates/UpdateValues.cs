@@ -34,6 +34,19 @@ internal static class UpdateValues
         return CaptureExact(declaration, value, binding, field);
     }
 
+    // Preserve a conversion for request identity. A bound CLR enum and
+    // its underlying integer describe the same declared representation.
+    public static LatticeFieldTypeEnum NumberType<T>(T supplied, object? captured)
+    {
+        if (captured is null || supplied is null || captured.GetType() == supplied.GetType())
+        {
+            return 0;
+        }
+
+        var type = IndexValue.Of(supplied).Type;
+        return type is >= LatticeFieldTypeEnum.Int8 and <= LatticeFieldTypeEnum.Decimal ? type : 0;
+    }
+
     private static bool IsBoundEnum(Type type, UpdateValueBinding? binding) =>
         binding is { EnumToInteger: not null } && (type == binding.ValueType || type == binding.NullableEnumType);
 

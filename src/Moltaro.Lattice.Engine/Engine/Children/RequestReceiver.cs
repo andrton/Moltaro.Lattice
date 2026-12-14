@@ -131,16 +131,25 @@ internal sealed class RequestReceiver : IDisposable
     {
         var reader = new SequenceReader<byte>(body);
 
+        var (id, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
+        if (status)
+        {
+            _replies.Observe(correlationId, id);
+            return;
+        }
+
+        var fingerprint = RequestEncoding.Fingerprint(_writes.Coordinator.SchemaFingerprint, reader.UnreadSequence);
+        var operation = new OperationIdentity(id, fingerprint);
         if (ForwardEncoding.IsBatch(reader))
         {
-            SubmitBatch(correlationId, ref reader, ref charged);
+            SubmitBatch(correlationId, operation, minimum, ref reader, ref charged);
 
             return;
         }
 
-        var request = ForwardEncoding.ReadRequestHead(ref reader);
+        var request = ForwardEncoding.ReadMemberHead(ref reader);
         var table = TableOf(request.TypeId);
-        var key = table.Keys.ReadKey(ref reader);
+        var key = RequestEncoding.ReadKey(table, request.Kind, ref reader);
         var update = UpdateOf(table, request.Kind, ref reader);
 
         var estimate = BatchInputCharge.WriteBytes(InputBytes(table, key, update));
@@ -153,9 +162,9 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged);
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, operation);
         charged = 0;
-        _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(request.MinimumPosition), update);
+        _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
     }
 
     // The decoded key and commands live beside the encoded body until the write ends.
@@ -193,9 +202,10 @@ internal sealed class RequestReceiver : IDisposable
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.
-    private void SubmitBatch(ulong correlationId, ref SequenceReader<byte> reader, ref long charged)
+    private void SubmitBatch(ulong correlationId, OperationIdentity operation, LatticePosition? minimumPosition,
+        ref SequenceReader<byte> reader, ref long charged)
     {
-        var (minimumPosition, count) = ForwardEncoding.ReadBatchHead(ref reader);
+        var count = ForwardEncoding.ReadBatchHead(ref reader);
 
         // Reserve the fixed estimate before reading the members. Add the composite keys
         // and encoded commands as each member is read, before checking its root.
@@ -212,7 +222,7 @@ internal sealed class RequestReceiver : IDisposable
         {
             var member = ForwardEncoding.ReadMemberHead(ref reader);
             var table = TableOf(member.TypeId);
-            var key = table.Keys.ReadKey(ref reader);
+            var key = RequestEncoding.ReadKey(table, member.Kind, ref reader);
             var update = UpdateOf(table, member.Kind, ref reader);
             var extra = InputBytes(table, key, update);
             if (extra != 0 && !TryReserve(correlationId, extra, ref charged))
@@ -238,7 +248,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged);
+        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, operation);
         charged = 0;
         _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
     }

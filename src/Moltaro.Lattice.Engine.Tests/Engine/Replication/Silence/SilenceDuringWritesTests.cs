@@ -29,7 +29,7 @@ public sealed class SilenceDuringWritesTests
         var calls = new List<ForwardedCall>();
         var attempts = 0;
         var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.WriteReply ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -136,7 +136,7 @@ public sealed class SilenceDuringWritesTests
         var thirdFrames = 0;
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.Transaction || frame.Kind == FrameKindEnum.WriteReply && frame.CorrelationId != 1 ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -270,7 +270,7 @@ public sealed class SilenceDuringWritesTests
     {
         var time = new ControlledTime();
         var delivery = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind switch
         {
             FrameKindEnum.WriteReply => [Heartbeat(frame.StreamSequence)],

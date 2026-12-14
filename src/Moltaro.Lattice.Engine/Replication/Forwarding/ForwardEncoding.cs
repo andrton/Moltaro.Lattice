@@ -12,29 +12,11 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). Every
 // number is little-endian; a mark of presence is one byte, 0 or 1.
 //
-// A request: its kind (one byte, the value of Access.WriteKindEnum), the type id of its entity type
-// (UInt32), the expected revision (0, or 1 and the two UInt64 of the token in the order it holds them;
-// always 0 for an insert), the minimum position (0, or 1, its history and its sequence, each a UInt64),
-// then the key, in the form of the key of a Delete of the stream (Engine.Entities.PrimaryKeys.WriteKey);
-// a Delete ends there. An insert, a replace and an upsert go on with the length of the root (UInt64) and
-// the root in the load format, as a Blocks frame carries it: type id (UInt32), last mutation sequence
-// (UInt64), which the child writes as 0 and the master stamps when it prepares the write, the member (UInt32),
-// which the child writes as 0 and the master gives each member of a batch, then what Load.BlockExport writes.
-// A root ends where its length says, and the body after its last part. The key and the root are written and
-// read by the engine with the entity type they belong to; here are the parts around them.
-//
-// A write batch, from the wire format 5: its kind (BatchKind, one byte), the minimum position as a request
-// carries it, the count of its members (UInt32, at least 1), then each member in its order: its kind, its type
-// id and its expected revision as a request carries them, its key, and for an insert, a replace or an upsert
-// the length of its root and the root; the body ends after the last member.
-//
-// A reply: 0 and a result — its position, history and sequence, and Changed (one byte, 0 or 1) — or 1 and
-// a refusal: its error (Int32, LatticeErrorEnum), its message (the length of its UTF-8, UInt32, and that
-// UTF-8), Limit (0, or 1 and LatticeLimitEnum as an Int32), OperationIndex (0, or 1 and an Int32),
-// CommittedPosition (0, or 1, its history and its sequence) and the unique index (0, or 1 and the
-// identity of the index, an Int32, which UniqueConstraintViolation always has and no other error has). The
-// identity is that of the index within the entity type of the write (Schema.LatticeIndex.Id), the same on
-// the child, whose schema the handshake bound to the master's, and the child gives the caller its name.
+// Request: operation ID, dependency (2 for a status lookup, which ends
+// there), then the canonical single write or batch of RequestEncoding.
+// Replies: 0 a new result, 1 a refusal, 2 a replay, 3 a status observation.
+// The latter two repeat the ID so an earlier position is accepted only
+// with evidence that belongs to the outstanding request.
 //
 // Each Read… refuses a body that is truncated, that goes on after its end, or that holds a value no write
 // of the engine makes, with ValidationFailed, before anything of it is used.
@@ -49,24 +31,66 @@ internal static class ForwardEncoding
     // the master takes for a batch grows with the bytes received, not with what a peer announces.
     public const int SmallestMember = 1 + sizeof(uint) + 1 + sizeof(uint);
 
-    // The part of a request before its key.
-    public static void WriteRequestHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision, LatticePosition? minimumPosition)
+    public const int IdLength = 32;
+
+    public static void WriteRequestHead(IBufferWriter<byte> output, LatticeOperationId id, LatticePosition? minimumPosition)
     {
-        WriteMemberHead(output, kind, typeId, expectedRevision);
+        WriteId(output, id);
         WritePosition(output, minimumPosition);
     }
 
+    public static void WriteStatusRequest(IBufferWriter<byte> output, LatticeOperationId id)
+    {
+        WriteId(output, id);
+        output.GetSpan(1)[0] = 2;
+        output.Advance(1);
+    }
+
+    private static void WriteId(IBufferWriter<byte> output, LatticeOperationId id)
+    {
+        var span = output.GetSpan(IdLength);
+        BinaryPrimitives.WriteUInt64LittleEndian(span, id.History);
+        BinaryPrimitives.WriteInt64LittleEndian(span[8..], id.Generation);
+        id.Value.TryWriteBytes(span[16..]);
+        output.Advance(IdLength);
+    }
+
+    private static LatticeOperationId ReadId(ref SequenceReader<byte> body)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        if (!body.TryReadLittleEndian(out long history) || !body.TryReadLittleEndian(out long generation) || !body.TryCopyTo(bytes))
+        {
+            throw Truncated("its operation ID");
+        }
+
+        body.Advance(bytes.Length);
+        var id = new LatticeOperationId((ulong)history, generation, new Guid(bytes));
+        return id.IsValid ? id : throw Protocol.Invalid("An operation ID is invalid.");
+    }
+
+    public static (LatticeOperationId Id, LatticePosition? Minimum, bool Status) ReadRequestHead(ref SequenceReader<byte> body)
+    {
+        var id = ReadId(ref body);
+        if (body.TryPeek(out var mark) && mark == 2)
+        {
+            body.Advance(1);
+            ExpectEnd(body);
+            return (id, null, true);
+        }
+
+        return (id, ReadPosition(ref body, "its minimum position"), false);
+    }
+
     // The head of a write batch, before its first member.
-    public static void WriteBatchHead(IBufferWriter<byte> output, LatticePosition? minimumPosition, int count)
+    public static void WriteBatchHead(IBufferWriter<byte> output, int count)
     {
         output.GetSpan(1)[0] = BatchKind;
         output.Advance(1);
-        WritePosition(output, minimumPosition);
         BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), (uint)count);
         output.Advance(sizeof(uint));
     }
 
-    // The part of a member of a batch before its key: the part of a request before its minimum position.
+    // The part of a write before its key.
     public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision)
     {
         const int Most = 1 + sizeof(uint) + 1 + (2 * sizeof(ulong));
@@ -96,22 +120,10 @@ internal static class ForwardEncoding
     // Whether the body is that of a write batch, by its first byte.
     public static bool IsBatch(in SequenceReader<byte> body) => body.TryPeek(out var kind) && kind == BatchKind;
 
-    // The part of a request before its key; the reader stands at the key.
-    public static ForwardedWrite ReadRequestHead(ref SequenceReader<byte> body)
-    {
-        var head = ReadMemberHead(ref body);
-
-        return head with { MinimumPosition = ReadPosition(ref body, "its minimum position") };
-    }
-
-    // The head of a write batch, which IsBatch found: its minimum position and the count of its members; the
-    // reader stands at its first member. A count of no member, or of more than the rest of the body can hold
-    // (SmallestMember), is not valid.
-    public static (LatticePosition? MinimumPosition, int Count) ReadBatchHead(ref SequenceReader<byte> body)
+    // The member count must fit the actual bytes before allocating the array.
+    public static int ReadBatchHead(ref SequenceReader<byte> body)
     {
         body.Advance(1);
-
-        var position = ReadPosition(ref body, "its minimum position");
 
         if (!body.TryReadLittleEndian(out int count))
         {
@@ -123,7 +135,7 @@ internal static class ForwardEncoding
             throw Protocol.Invalid($"A forwarded write batch announces {(uint)count} members, and the {body.Remaining} bytes that follow hold from 1 to {body.Remaining / SmallestMember}.");
         }
 
-        return (position, count);
+        return count;
     }
 
     // The part of a member of a batch before its key, as the part of a request before its minimum position;
@@ -159,7 +171,7 @@ internal static class ForwardEncoding
             }
         }
 
-        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, revision, MinimumPosition: null);
+        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, revision);
     }
 
     // The length of the root of an insert, a replace or an upsert, after its key.
@@ -211,10 +223,22 @@ internal static class ForwardEncoding
         WriteResult(payload[sizeof(ulong)..], result);
     }
 
-    public static void WriteReply(IBufferWriter<byte> output, in LatticeWriteResult result, in UpdateBitmap bitmap)
+    public static void WriteReply(IBufferWriter<byte> output, in LatticeWriteResult result, in UpdateBitmap bitmap, bool replay)
     {
+        if (replay)
+        {
+            output.GetSpan(1)[0] = 2;
+            output.Advance(1);
+            WriteId(output, result.OperationId);
+        }
+
         WriteResult(output.GetSpan(ResultLength), result);
         output.Advance(ResultLength);
+        if (bitmap.Count == 0)
+        {
+            return;
+        }
+
         UpdateOperands.WriteUInt32(output, (uint)bitmap.Count);
         UpdateOperands.WriteBytes(output, bitmap.Bits!);
     }
@@ -253,10 +277,134 @@ internal static class ForwardEncoding
         output.Advance(at);
     }
 
+    // A status observation is self-contained. No original commands or
+    // entity types remain on the caller to decode its outcomes.
+    public static void WriteStatus(IBufferWriter<byte> output, LatticeOperationId id, LatticeOperationStatus status)
+    {
+        output.GetSpan(1)[0] = 3;
+        output.Advance(1);
+        WriteId(output, id);
+        output.GetSpan(1)[0] = (byte)status.State;
+        output.Advance(1);
+        if (status.Result is { } result)
+        {
+            WriteResult(output.GetSpan(ResultLength), result);
+            output.Advance(ResultLength);
+            var changes = status.CommandChanges!;
+            UpdateOperands.WriteUInt32(output, (uint)changes.Count);
+            foreach (var changed in changes)
+            {
+                output.GetSpan(1)[0] = changed ? (byte)1 : (byte)0;
+                output.Advance(1);
+            }
+        }
+        else if (status.Error is { } error)
+        {
+            UpdateOperands.WriteUInt32(output, (uint)error);
+            UpdateOperands.WriteUInt32(output, unchecked((uint)(status.OperationIndex ?? -1)));
+            if (status.IndexName is { } name)
+            {
+                Protocol.WriteUtf8(output, name);
+            }
+        }
+    }
+
+    private static LatticeOperationStatus ReadStatus(ref SequenceReader<byte> body, LatticeOperationId id)
+    {
+        if (!body.TryRead(out var code) || !Enum.IsDefined((LatticeOperationStateEnum)code))
+        {
+            throw Protocol.Invalid("An operation status has no valid state.");
+        }
+
+        var state = (LatticeOperationStateEnum)code;
+        if (state == LatticeOperationStateEnum.Committed)
+        {
+            if (ReadMark(ref body, "a status result"))
+            {
+                throw Protocol.Invalid("A commit status must carry a result.");
+            }
+
+            var position = ReadBarePosition(ref body, "its commit position");
+            var changed = ReadMark(ref body, "Changed");
+            if (position.History != id.History || position.Sequence == 0
+                || !body.TryReadLittleEndian(out int count) || count < 0 || count != body.Remaining)
+            {
+                throw Protocol.Invalid("A commit status has an invalid position or command count.");
+            }
+
+            var changes = new bool[count];
+            for (var index = 0; index < count; index++)
+            {
+                changes[index] = ReadMark(ref body, "a command result");
+                if (!changed && changes[index])
+                {
+                    throw Protocol.Invalid("A commit marked unchanged has a changed command.");
+                }
+            }
+
+            var result = new LatticeWriteResult(position, changed).WithOperation(id);
+            return new LatticeOperationStatus(state, result, commandChanges: changes);
+        }
+
+        if (state == LatticeOperationStateEnum.Rejected)
+        {
+            if (!body.TryReadLittleEndian(out int error) || !LatticeOperationStatus.IsTerminalRejection((LatticeErrorEnum)error)
+                || !body.TryReadLittleEndian(out int index) || index < -1)
+            {
+                throw Protocol.Invalid("An operation rejection has an invalid error or member.");
+            }
+
+            string? name = null;
+            if ((LatticeErrorEnum)error == LatticeErrorEnum.UniqueConstraintViolation)
+            {
+                if (body.End)
+                {
+                    throw Protocol.Invalid("A unique rejection has no index name.");
+                }
+
+                try
+                {
+                    name = Protocol.StrictUtf8.GetString(body.UnreadSequence);
+                }
+                catch (DecoderFallbackException)
+                {
+                    throw Protocol.Invalid("A rejected operation names an index with invalid text.");
+                }
+
+                body.Advance(body.Remaining);
+            }
+
+            return new LatticeOperationStatus(state, error: (LatticeErrorEnum)error, operationIndex: index < 0 ? null : index, indexName: name);
+        }
+
+        return new LatticeOperationStatus(state);
+    }
+
     // The reply in the body (see the class).
-    public static ForwardedReply ReadReply(ReadOnlySequence<byte> body, int commands = 0, bool onlyUpdates = false)
+    public static ForwardedReply ReadReply(ReadOnlySequence<byte> body, LatticeOperationId id, bool status, int commands, bool onlyUpdates)
     {
         var reader = new SequenceReader<byte>(body);
+        reader.TryPeek(out var tag);
+        var replay = tag == 2;
+        if (replay || tag == 3)
+        {
+            reader.Advance(1);
+            if (ReadId(ref reader) != id || status != (tag == 3))
+            {
+                throw Protocol.Invalid("A status or replay reply does not match the outstanding operation.");
+            }
+
+            if (status)
+            {
+                var observation = ReadStatus(ref reader, id);
+                ExpectEndOfReply(reader);
+                return new ForwardedReply(null, null, null, Status: observation);
+            }
+        }
+        else if (status && tag != 1)
+        {
+            throw Protocol.Invalid("A status lookup received a write result.");
+        }
 
         if (!ReadMark(ref reader, "a reply"))
         {
@@ -270,7 +418,12 @@ internal static class ForwardEncoding
             var bits = commands == 0 ? null : ReadOutcomes(ref reader, commands, changed != 0, onlyUpdates);
             ExpectEndOfReply(reader);
 
-            return new ForwardedReply(new LatticeWriteResult(position, changed == 1), null, null, bits);
+            return new ForwardedReply(new LatticeWriteResult(position, changed == 1).WithOperation(id), null, null, bits, replay);
+        }
+
+        if (replay)
+        {
+            throw Protocol.Invalid("A replay result cannot be a refusal.");
         }
 
         if (!reader.TryReadLittleEndian(out int error) || !Enum.IsDefined((LatticeErrorEnum)error))
@@ -325,12 +478,12 @@ internal static class ForwardEncoding
 
         if (ReadMark(ref reader, "its unique index"))
         {
-            if (!reader.TryReadLittleEndian(out int id))
+            if (!reader.TryReadLittleEndian(out int uniqueId))
             {
                 throw Truncated("its unique index");
             }
 
-            indexId = id;
+            indexId = uniqueId;
         }
 
         if ((indexId is not null) != ((LatticeErrorEnum)error == LatticeErrorEnum.UniqueConstraintViolation))
@@ -342,6 +495,7 @@ internal static class ForwardEncoding
 
         return new ForwardedReply(null, new LatticeException((LatticeErrorEnum)error, message)
         {
+            OperationId = id,
             Limit = limit,
             OperationIndex = operationIndex,
             CommittedPosition = committed,

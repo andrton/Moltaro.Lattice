@@ -28,11 +28,15 @@ namespace Moltaro.Lattice;
 /// </remarks>
 public sealed class LatticeSession
 {
-    private readonly Lock _gate = new();
+    // A retry shares the original session's position under the same lock. Binding a
+    // repeat never changes the identity of another write on that session.
+    private readonly LatticeSession _owner;
+    private readonly Lock _gate;
     private LatticePosition? _minPosition;
 
     /// <summary>Creates a session that does not depend on any position yet.</summary>
     public LatticeSession()
+        : this(null)
     {
     }
 
@@ -48,7 +52,54 @@ public sealed class LatticeSession
             throw new ArgumentException("The default value is not a position. Pass null for a session without a position.", nameof(minPosition));
         }
 
+        _owner = this;
+        _gate = new Lock();
         _minPosition = minPosition;
+    }
+
+    private LatticeSession(LatticeOperationId operationId, LatticeSession? session)
+    {
+        _owner = session?._owner ?? this;
+        _gate = session?._gate ?? new Lock();
+        SynchronizationTimeout = session?.SynchronizationTimeout;
+        RetryOperationId = operationId;
+    }
+
+    internal LatticeOperationId? RetryOperationId { get; }
+
+    /// <summary>
+    /// Returns a separate session for repeating one write. Every write using the returned
+    /// session submits the same ID. Keep using the original session for new writes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Resubmit the original inputs, including spelling, numeric representation, conditions
+    /// and command order. Rebuild a submitted update or batch. A changed request fails with
+    /// <see cref="LatticeErrorEnum.OperationConflict"/>. An ID from another database history
+    /// fails with <see cref="LatticeErrorEnum.HistoryMismatch"/>. A repeat never extends the
+    /// retry window. On <see cref="LatticeErrorEnum.OperationExpired"/>, reconcile the outcome
+    /// before deciding on a new write.
+    /// </para>
+    /// <para>
+    /// The master returns a retained commit or rejection without executing the write again.
+    /// A successful repeat through a child waits for both the original commit and the
+    /// incoming session position, even when that position is newer.
+    /// </para>
+    /// </remarks>
+    /// <param name="operationId">The ID of the write to repeat.</param>
+    /// <param name="session">
+    /// Share this session's position and synchronization timeout. Omit for a repeat
+    /// with no prior position and the database timeout.
+    /// </param>
+    /// <exception cref="ArgumentException">The operation ID is invalid.</exception>
+    public static LatticeSession ForRetry(LatticeOperationId operationId, LatticeSession? session = null)
+    {
+        if (!operationId.IsValid)
+        {
+            throw new ArgumentException("The default value is not an operation ID.", nameof(operationId));
+        }
+
+        return new LatticeSession(operationId, session);
     }
 
     /// <summary>
@@ -61,7 +112,7 @@ public sealed class LatticeSession
         {
             lock (_gate)
             {
-                return _minPosition;
+                return _owner._minPosition;
             }
         }
     }
@@ -114,9 +165,9 @@ public sealed class LatticeSession
 
         lock (_gate)
         {
-            if (_minPosition is not { } current)
+            if (_owner._minPosition is not { } current)
             {
-                _minPosition = position;
+                _owner._minPosition = position;
                 return;
             }
 
@@ -129,7 +180,7 @@ public sealed class LatticeSession
 
             if (position.Sequence > current.Sequence)
             {
-                _minPosition = position;
+                _owner._minPosition = position;
             }
         }
     }

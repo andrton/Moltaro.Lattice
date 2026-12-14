@@ -36,15 +36,18 @@ producing. Nobody checks their own work.
 
 The table gives starting points. On 13 December 2026 the owner authorized
 the team lead to vary model and effort by role and evaluate the results.
-For the [three-sprint trial](#trial-for-s25w-s26-and-s27), start routine
-work at medium and keep critical decisions and independent checks of
-engine guarantees at high. The reviewer and breaker remain independent.
+On 14 December the owner set the following defaults for Codex during
+the [three-sprint trial](#trial-for-s25w-s26-and-s27). Use `high` for
+all roles, including the team lead, except for writing or reviewing
+documentation alone (`medium`). Mixed tasks, design decisions and changes
+to guarantees use `high` even when recorded in a document. The reviewer
+and breaker remain independent.
 
 | Role or work | Claude Code | OpenAI Codex |
 | --- | --- | --- |
 | Planner carrying out the agreed plan | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Planner designing a contract or deciding a guarantee | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `medium` |
+| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Coordinator resolving a dispute, evaluating a failure or deciding acceptance or release | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Architect's review | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
 | Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
@@ -56,9 +59,9 @@ engine guarantees at high. The reviewer and breaker remain independent.
 | Implementer following an approved procedure outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Refactoring implementer following an approved plan outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Refactoring of the engine core and independent review of any refactoring | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
-| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
-| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
+| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `high` (`medium` for documentation alone) |
+| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `medium` for documentation alone, otherwise `high` |
+| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 | Designing measurements, preparing variants and interpreting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
 
 In Codex, set both the model ID and the effort explicitly when starting a role session
@@ -69,7 +72,7 @@ decide a role assignment. Never duplicate a full run for this purpose.
 Keep a line in the close record with role, model, effort, confirmed
 findings, rework and elapsed time. Include usage or cost only when
 available. A missed material case, unsupported conclusion or repeated
-correction returns the role to the stronger setting. Confirm any saving
+correction at `medium` returns the task to `high`. Confirm any saving
 on a second comparable task before adopting it. A faster response alone
 is insufficient. Review the defaults at S27.
 
@@ -81,7 +84,8 @@ durability. Review outside it moved to high, and the breaker to the engine core 
 on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
 usage limit is not retried in a loop. The coordinator tells the owner.
 
-The team lead may use Codex `xhigh` for one unresolved question.
+Reserve Codex `xhigh` for one consequential question that remains unresolved
+at `high`. Obtain the owner's explicit approval for that question first.
 Give the competing outcomes and the test or evidence that failed to distinguish
 them. Typical cases are a race in a breaker probe, a disputed guarantee or a
 performance cause that controls acceptance. Return to `high` after that question.

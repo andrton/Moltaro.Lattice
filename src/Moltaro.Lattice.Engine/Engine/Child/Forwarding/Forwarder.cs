@@ -6,13 +6,10 @@ using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication.Forwarding;
-using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
-using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
@@ -66,6 +63,16 @@ internal sealed class Forwarder
         _testInputs = testInputs;
     }
 
+    // The follower publishes the master's current generation between
+    // complete messages. A retry already carries its original generation.
+    private long _generation;
+
+    public long Generation
+    {
+        get => Volatile.Read(ref _generation);
+        set => Volatile.Write(ref _generation, value);
+    }
+
     // The child follows its master, and its writes go through the sender of the connection.
     public void Attach(ChildSender sender) => _sender = sender;
 
@@ -90,6 +97,8 @@ internal sealed class Forwarder
         object?[]? values,
         UpdateInput? update,
         LatticeRevision? expectedRevision,
+        LatticeOperationId id,
+        byte[]? keyWidths,
         LatticeSession? session,
         CancellationToken cancellationToken)
     {
@@ -100,7 +109,11 @@ internal sealed class Forwarder
             var sender = Begin(session, cancellationToken);
             var mayClaim = kind != WriteKindEnum.Delete && table.HasUniqueIndex;
             estimate = Reserve(table, update, mayClaim ? key.AttemptBytes : 0, session, cancellationToken);
-            var request = Request(table, kind, key, values, update, expectedRevision, session?.MinPosition);
+            var minimum = session?.MinPosition;
+            var request = new OutgoingMessage();
+            ForwardEncoding.WriteRequestHead(request, id, minimum);
+            RequestEncoding.Write(request, table, kind, key, values, update, expectedRevision, keyWidths);
+            request.Complete();
             if (!_budget.TryReserve(request.BodyLength))
             {
                 throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
@@ -109,12 +122,17 @@ internal sealed class Forwarder
             estimate += request.BodyLength;
             var type = kind == WriteKindEnum.Delete ? null : table.EntityType;
             var updates = UpdateReplies.Of(update);
-            var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates);
-            return QueueAsync(call, updates, session, estimate, charge: null, cancellationToken);
+            var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates) { OperationId = id };
+            return QueueAsync(call, updates, session, minimum, estimate, charge: null, cancellationToken);
         }
         catch (Exception exception)
         {
             Release(estimate);
+            if (exception is LatticeException refusal)
+            {
+                refusal.OperationId = id;
+            }
+
             return Refused(exception, cancellationToken);
         }
     }
@@ -125,14 +143,18 @@ internal sealed class Forwarder
     // added. The members are not kept once the request is written, so their roots are held only until then.
     // Every refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, object?[]? attempted, BatchInputCharge charge,
-        LatticeSession? session, CancellationToken cancellationToken)
+        LatticeOperationId id, LatticeSession? session, CancellationToken cancellationToken)
     {
         var estimate = 0L;
 
         try
         {
             var sender = Begin(session, cancellationToken);
-            var request = BatchRequest(members, session?.MinPosition);
+            var minimum = session?.MinPosition;
+            var request = new OutgoingMessage();
+            ForwardEncoding.WriteRequestHead(request, id, minimum);
+            RequestEncoding.Write(request, members);
+            request.Complete();
 
             var total = checked(request.BodyLength + AttemptBytes(attempted));
             if (!_budget.TryReserve(total))
@@ -142,12 +164,17 @@ internal sealed class Forwarder
 
             estimate = total;
             var updates = UpdateReplies.Of(members);
-            var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates);
-            return QueueAsync(call, updates, session, estimate, charge, cancellationToken);
+            var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates) { OperationId = id };
+            return QueueAsync(call, updates, session, minimum, estimate, charge, cancellationToken);
         }
         catch (Exception exception)
         {
             Release(estimate);
+            if (exception is LatticeException refusal)
+            {
+                refusal.OperationId = id;
+            }
+
             return Refused(exception, cancellationToken);
         }
     }
@@ -272,7 +299,7 @@ internal sealed class Forwarder
     // A refused call never entered the queue. Rank its token and the instance
     // as at entry, even if cancellation ran during registration.
     private ValueTask<LatticeWriteResult> QueueAsync(ForwardedCall call, UpdateReplies? updates, LatticeSession? session,
-        long estimate, BatchInputCharge? charge, CancellationToken cancellationToken)
+        LatticePosition? minimum, long estimate, BatchInputCharge? charge, CancellationToken cancellationToken)
     {
         var outcome = call.Outcome;
         estimate -= call.Request.BodyLength;
@@ -292,13 +319,13 @@ internal sealed class Forwarder
 
         // Admission transfers the body charge to the connection. It can outlive
         // this caller when a master refuses the request after its first frame.
-        return AwaitReplyAsync(outcome, updates, session, estimate, charge);
+        return AwaitReplyAsync(outcome, updates, session, minimum, estimate, charge);
     }
 
     // A continuation of the caller can keep the asynchronous state alive after
     // completion. Give it only the reply and update outcomes, never the request.
     private async ValueTask<LatticeWriteResult> AwaitReplyAsync(Task<ForwardedReply> outcome, UpdateReplies? updates,
-        LatticeSession? session, long estimate, BatchInputCharge? charge)
+        LatticeSession? session, LatticePosition? minimum, long estimate, BatchInputCharge? charge)
     {
         ForwardedReply reply;
 
@@ -322,7 +349,8 @@ internal sealed class Forwarder
         try
         {
             _testInputs?.BeforeChildApplicationWait?.Invoke();
-            await WaitForApplicationAsync(result.Position, session?.SynchronizationTimeout ?? _synchronizationTimeout).ConfigureAwait(false);
+            var target = minimum is { } dependency && dependency.Sequence > result.Position.Sequence ? dependency : result.Position;
+            await WaitForApplicationAsync(result, target, session?.SynchronizationTimeout ?? _synchronizationTimeout).ConfigureAwait(false);
         }
         finally
         {
@@ -334,90 +362,57 @@ internal sealed class Forwarder
         return result;
     }
 
-    // The request of the write (docs/design/milestone-1-engine-contract.md, "A write through a child", step 2
-    // of a call).
-    private static OutgoingMessage Request(EntityTable table, WriteKindEnum kind, in EntityKey key, object?[]? values,
-        UpdateInput? update, LatticeRevision? expectedRevision, LatticePosition? minimumPosition)
+    // A disconnected or expired lookup supplies no evidence. Cancelling a
+    // lookup after send ends only this wait. The pending queue still owns
+    // the body until the answer or the connection's finite deadline.
+    public async ValueTask<LatticeOperationStatus> StatusAsync(LatticeOperationId id, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var sender = _sender;
+        if (sender is null || sender.Ended)
+        {
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+
         var request = new OutgoingMessage();
-        var layout = table.Layout;
-
-        ForwardEncoding.WriteRequestHead(request, kind, (uint)table.EntityType.Id, expectedRevision, minimumPosition);
-        table.Keys.WriteKey(key, request);
-
-        if (update is not null)
-        {
-            WriteUpdate(request, layout.Structure, update);
-        }
-        else if (kind != WriteKindEnum.Delete)
-        {
-            var writer = new RootWriter(layout, ExportedValues.OfRoot(layout));
-
-            try
-            {
-                RootValues.Write(ref writer, table.EntityType, values!);
-                ForwardEncoding.WriteRootLength(request, RootEnvelope.Size + writer.ExportLength);
-                RootEnvelope.Write(request, (uint)table.EntityType.Id, lastMutation: 0, member: 0);
-                writer.Export(request);
-            }
-            catch
-            {
-                writer.Abandon();
-                throw;
-            }
-        }
-
+        ForwardEncoding.WriteStatusRequest(request, id);
         request.Complete();
-
-        return request;
-    }
-
-    // The request of a write batch (Replication.Forwarding.ForwardEncoding): its head, then each member as the
-    // part of a request before its minimum position, its key, and but for a delete the length of its root and
-    // the root after its envelope, the last mutation and the member 0.
-    private static OutgoingMessage BatchRequest(BatchMember[] members, LatticePosition? minimumPosition)
-    {
-        var request = new OutgoingMessage();
-
-        ForwardEncoding.WriteBatchHead(request, minimumPosition, members.Length);
-
-        foreach (ref readonly var member in members.AsSpan())
+        var call = new ForwardedCall(request, entityType: null, attempted: null, sender, updates: null)
         {
-            var table = member.Table;
-            var typeId = (uint)table.EntityType.Id;
-
-            ForwardEncoding.WriteMemberHead(request, member.Kind, typeId, member.ExpectedRevision);
-            table.Keys.WriteKey(member.Key, request);
-
-            if (member.Update is { } update)
-            {
-                WriteUpdate(request, table.Layout.Structure, update);
-                continue;
-            }
-
-            if (member.Kind == WriteKindEnum.Delete)
-            {
-                continue;
-            }
-
-            ForwardEncoding.WriteRootLength(request, RootEnvelope.Size + member.Root.Length);
-            RootEnvelope.Write(request, typeId, lastMutation: 0, member: 0);
-
-            foreach (var piece in member.Root)
-            {
-                request.Write(piece.Span);
-            }
+            OperationId = id,
+            IsStatus = true,
+        };
+        var outcome = call.Outcome;
+        var length = call.RequestCharge;
+        if (!_budget.TryReserve(length))
+        {
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }
 
-        request.Complete();
+        var queued = false;
+        try
+        {
+            queued = sender.TryQueue(call, cancellationToken);
+            if (!queued)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+            }
 
-        return request;
-    }
-
-    private static void WriteUpdate(OutgoingMessage request, StructureLayout layout, UpdateInput update)
-    {
-        ForwardEncoding.WriteRootLength(request, UpdateCommands.Length(layout, update.Commands));
-        UpdateCommands.Write(request, layout, update.Commands);
+            var reply = await outcome.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return reply.Status ?? new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+        catch (LatticeException exception) when (exception.Error is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome)
+        {
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+        finally
+        {
+            if (!queued)
+            {
+                _budget.Release(length);
+            }
+        }
     }
 
     // The entity types of the members, in their order, in which a refusal of the batch names its unique index.
@@ -440,11 +435,11 @@ internal sealed class Forwarder
     // (docs/design/milestone-1-engine-contract.md, "A write through a child"). The wait decides as a wait for
     // a position; any end of it other than success, the close of the child at the call included, is
     // SynchronizationTimeout with the committed position.
-    private async ValueTask WaitForApplicationAsync(LatticePosition committed, TimeSpan timeout)
+    private async ValueTask WaitForApplicationAsync(LatticeWriteResult result, LatticePosition target, TimeSpan timeout)
     {
         try
         {
-            await _clock.WaitAsync(committed, timeout, CancellationToken.None).ConfigureAwait(false);
+            await _clock.WaitAsync(target, timeout, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is LatticeException or ObjectDisposedException)
         {
@@ -453,11 +448,12 @@ internal sealed class Forwarder
             var reason = exception is ObjectDisposedException ? "This child closed before the wait began." : exception.Message;
             throw new LatticeException(
                 LatticeErrorEnum.SynchronizationTimeout,
-                $"The master committed the write at position {committed}. This child could not confirm application. " +
+                $"The master committed the write at position {result.Position}. This child could not confirm application. " +
                 $"{reason} Do not submit the write again. Operations that require this position wait for it or fail.",
                 exception)
             {
-                CommittedPosition = committed,
+                CommittedPosition = result.Position,
+                OperationId = result.OperationId,
             };
         }
     }

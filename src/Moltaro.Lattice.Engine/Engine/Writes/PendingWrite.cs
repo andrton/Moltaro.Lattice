@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Replication.Forwarding;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -80,6 +81,10 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     public object?[]? Values { get; private set; }
 
     public UpdateInput? Update { get; set; }
+
+    public LatticeOperationId OperationId { get; set; }
+
+    public UpdateBitmap Updates { get; set; }
 
     // Where a write a child forwarded came from and the root it brings (ForwardedOrigin); null for a write
     // made on this instance.
@@ -261,6 +266,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         Key = default;
         Values = null;
         Update = null;
+        Updates = default;
         Members = null;
         Keys = null;
         Prepared = null;

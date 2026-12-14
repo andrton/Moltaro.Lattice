@@ -25,10 +25,10 @@ public sealed class MalformedUpdateRequestTests
             await update.CommitAsync();
             var frame = Assert.Single(relay.FromChild, frame => frame.Kind == ForwardPayload.WriteRequest);
             Assert.True(frame.EndsABody);
-            request = ForwardPayload.BodyOf([frame]);
+            request = ForwardPayload.BodyOf([frame])[ForwardPayload.OperationIdLength..];
         }
 
-        Assert.Equal(5, request[0]);
+        Assert.Equal(5, request[1]);
         var lengthAt = 1 + sizeof(uint) + 2 + ForwardPayload.KeyOf(Key).Length;
         var countAt = lengthAt + sizeof(ulong);
         var commandAt = countAt + sizeof(uint);
@@ -41,7 +41,7 @@ public sealed class MalformedUpdateRequestTests
                 break;
 
             case "unknown target":
-                BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(commandAt + 1), uint.MaxValue);
+                BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(commandAt + 2 + 1), uint.MaxValue);
                 break;
 
             case "duplicate scalar":

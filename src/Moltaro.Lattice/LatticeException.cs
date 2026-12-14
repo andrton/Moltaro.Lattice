@@ -21,6 +21,13 @@ public class LatticeException : Exception
     public LatticeErrorEnum Error { get; }
 
     /// <summary>
+    /// The write's ID when available. On <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
+    /// use this ID with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. A fresh
+    /// write could execute the same change twice.
+    /// </summary>
+    public LatticeOperationId? OperationId { get; internal set; }
+
+    /// <summary>
     /// The position of a write the master committed when the child could not confirm
     /// local application. Do not repeat the write. If you supplied a session, it already
     /// covers this position. Use it for later reads to see at least that position

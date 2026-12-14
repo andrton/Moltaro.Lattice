@@ -430,6 +430,13 @@ internal sealed partial class EngineDatabase
     // Unavailable before the open and once Faulted, ObjectDisposedException after the close.
     public void ArmFault(EngineFaultPointEnum point) => ArmFault(point, 0);
 
+    // Exercise a new generation with a different retention promise in the same history.
+    internal void ChangeOperationRetention(TimeSpan retention) => InTestWriteLock<object?>(parts =>
+    {
+        parts.Coordinator.ChangeRetention(retention);
+        return null;
+    });
+
     // For the tests of the engine, as ArmFault(point): the given number of passes of writes go through the
     // point, and the pass after them throws, so that a test can fault the second write of a group and state
     // what the first, published before the fault, returns. ArmFault(point) is ArmFault(point, 0). An armed

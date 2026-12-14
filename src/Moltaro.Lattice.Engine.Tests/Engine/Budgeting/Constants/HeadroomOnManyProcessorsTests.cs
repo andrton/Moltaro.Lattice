@@ -60,7 +60,7 @@ public sealed class HeadroomOnManyProcessorsTests
     }
 
     // The headroom of a master of one entity type without texts and without a listener, on a host of
-    // Processors processors: its measured parts and its part for one delete, 3,544 bytes for a type without
+    // Processors processors: its measured parts and its part for one delete, 3,928 bytes for a type without
     // a secondary index, and its read slots. ReadEpochs.HostSlotCount makes twice as many slots as there are
     // processors, at least 128, rounded up to a power of two.
     private static long HeadroomOfMasterOfOneType()

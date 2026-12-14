@@ -41,6 +41,21 @@ internal sealed class RecordedReplies
     public void Succeed(ulong correlationId, in LatticeWriteResult result, in UpdateBitmap updates = default) =>
         _replies.Enqueue(new RecordedReply(correlationId, result, null, null, updates));
 
+    // Neither a replay nor a status reply publishes a transaction to wake the sender.
+    public void Replay(ulong correlationId, in LatticeWriteResult result, in UpdateBitmap updates)
+    {
+        _replies.Enqueue(new RecordedReply(correlationId, result, null, null, updates, Replay: true));
+        _tail.Wake();
+    }
+
+    // Resolve the ID as the sender prepares the reply. A slow connection
+    // must not accumulate one copy of all command results per query.
+    public void Observe(ulong correlationId, LatticeOperationId id)
+    {
+        _replies.Enqueue(new RecordedReply(correlationId, default, null, null, StatusId: id));
+        _tail.Wake();
+    }
+
     // From any thread outside the lock of the writes: the write of the correlation id was refused, with the
     // identity of the unique index the refusal names, if it names one, and the senders are woken, since no
     // publication does it.

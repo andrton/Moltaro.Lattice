@@ -185,7 +185,7 @@ entries a List would use. Export substitutes the entries descriptor for the loca
 Lookup descriptor in the containing payload. Both stored export and write forwarding
 use an out-of-line descriptor for short packed entries of a hashed collection. The
 receiver rejects an inline descriptor for a hashed collection. Existing List bodies
-retain their byte layout. Wire format 8 carries ordered key parts and keeps
+retain their byte layout. Wire format 9 carries ordered key parts and keeps
 sparse committed effects and whole-root layout version 2.
 Peers with older wire formats are refused at the
 handshake. [Replication transport](milestone-1-engine-contract.md#replication-transport-and-initial-loading)
@@ -271,16 +271,14 @@ nothing more: `Complete` refuses the entity anyway. Every String, Binary and pac
 placed by the one placement of `ValueHolder`, at every depth, the image of the root being
 the holder of the values of its fixed part.
 
-**A root for a forwarded write.** A child forwards the root of a write to its master in the
-load format (`Replication.Forwarding.ForwardEncoding`), and writes it without its arena: a
-writer made with `ExportedValues` places the fixed part and the values inline in its image
-as always, keeps each value that does not lie inline in managed memory instead of blocks,
-with the descriptor of the blocks it would take and the location 0, as
-`Replication.Load.BlockExport` writes a stored root, a List of records as the blocks of its
-records with the values of their descriptors, at every depth, and writes the whole root in
-that form with `Export` instead of `Complete`. It allocates nothing in an arena and needs no
-lock: what it holds is its own. Every check of a value is the same, so the root is the one a
-master would store for the values.
+**A root for a forwarded write.** A child forwards a root in the load format.
+The master uses the same encoding to fingerprint a local request. Both use
+`ExportedValues` without allocating in the arena. The writer emits the fixed
+part and inline values first. It writes out-of-line data in descriptor order,
+using the layout and zero locations of `Replication.Load.BlockExport`. It
+borrows top-level String and Binary inputs through synchronous export, filling
+the destination directly. Nested values and collection blocks use owned
+pieces. Adding a batch member completes the export before returning.
 
 **What it allocated.** `SlotBytes` counts the bytes of the slots of every block the writer
 allocated and still holds, as it allocates them: the slot of the root block, and for every

@@ -15,4 +15,24 @@ internal readonly record struct WriteSubmission(
     BatchMember[]? Members = null,
     BatchEntities? Keys = null,
     ForwardedOrigin? Forwarded = null,
-    UpdateInput? Update = null);
+    UpdateInput? Update = null,
+    byte[]? KeyWidths = null)
+{
+    public bool IsDelete => Members is null && Kind == WriteKindEnum.Delete;
+
+    public int CommandCount()
+    {
+        if (Members is null)
+        {
+            return Update?.Commands.Length ?? 0;
+        }
+
+        var commands = 0;
+        foreach (ref readonly var member in Members.AsSpan())
+        {
+            commands = checked(commands + (member.Update?.Commands.Length ?? 0));
+        }
+
+        return commands;
+    }
+}

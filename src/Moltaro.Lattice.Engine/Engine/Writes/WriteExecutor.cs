@@ -225,11 +225,7 @@ internal sealed class WriteExecutor
 
             if (updates is not null)
             {
-                if (write.Forwarded is not null)
-                {
-                    updates.SetReply(UpdateReplies.Of(members));
-                }
-
+                UpdateReplies.Of(members)!.Pack(write.Updates.Bits);
                 record.Updates = updates;
             }
 
@@ -410,10 +406,7 @@ internal sealed class WriteExecutor
         var update = PlanUpdate(write.Table, replaced, input);
         var updates = new PreparedUpdates();
         write.Record.Updates = updates;
-        if (write.Forwarded is not null)
-        {
-            updates.SetReply(UpdateReplies.Of(input));
-        }
+        input.Outcome.PreparedBits.CopyTo(write.Updates.Bits);
 
         if (!update.Changed)
         {
@@ -666,8 +659,8 @@ internal sealed class WriteExecutor
         if (write.Forwarded is { } forwarded)
         {
             forwarded.ReleaseInput();
-            forwarded.Replies.Succeed(forwarded.CorrelationId, new LatticeWriteResult(_clock.At(sequence), prepared.ChangesEntity),
-                prepared.Updates?.Reply ?? default);
+            var result = new LatticeWriteResult(_clock.At(sequence), prepared.ChangesEntity).WithOperation(write.OperationId);
+            forwarded.Replies.Succeed(forwarded.CorrelationId, result, write.Updates);
         }
 
         if (delivers)

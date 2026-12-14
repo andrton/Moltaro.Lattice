@@ -55,6 +55,9 @@ public enum LatticeErrorEnum
     /// <summary>
     /// The outcome of the write is unknown: it may or may not have been committed. Losing the
     /// response does not prove a rollback, so the write must not be blindly repeated.
+    /// Check <see cref="LatticeException.OperationId"/> with
+    /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. To resubmit the same
+    /// request use <see cref="LatticeSession.ForRetry"/>.
     /// </summary>
     /// <remarks>
     /// A write is reported so as well when the instance became
@@ -113,7 +116,7 @@ public enum LatticeErrorEnum
     SynchronizationTimeout = 11,
 
     /// <summary>
-    /// The required position belongs to another database history, for example to the
+    /// The required position or operation ID belongs to another database history, for example to the
     /// database as it was before a restore. Positions of different histories are never
     /// compared; start a new session.
     /// </summary>
@@ -140,4 +143,16 @@ public enum LatticeErrorEnum
     /// command or a List position outside the range of its command. Nothing was written.
     /// </summary>
     UpdateTargetMissing = 15,
+
+    /// <summary>
+    /// This ID already identifies a different request. The attempted repeat had no effect.
+    /// Check the original inputs before trying again.
+    /// </summary>
+    OperationConflict = 16,
+
+    /// <summary>
+    /// The master can no longer accept this ID. The attempt had no effect, but a previous
+    /// attempt may have committed. Reconcile before deciding whether to make a new write.
+    /// </summary>
+    OperationExpired = 17,
 }

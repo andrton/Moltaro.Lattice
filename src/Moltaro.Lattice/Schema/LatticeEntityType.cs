@@ -35,6 +35,7 @@ public sealed class LatticeEntityType
         Name = name;
         ClrTypeName = clrTypeName;
         _fields = fields;
+        HoldsCompositeReferences = fields.Any(field => field.Declaration.HoldsCompositeReferences);
         Fields = new SchemaList<LatticeField>(fields);
         Target = target;
         PrimaryKey = target.PrimaryKey;
@@ -66,6 +67,8 @@ public sealed class LatticeEntityType
     // the paths of a read and a write: a span over the array Fields shows, indexed without a call
     // through an interface and enumerated without an enumerator.
     internal ReadOnlySpan<LatticeField> FieldsByOrdinal => _fields;
+
+    internal bool HoldsCompositeReferences { get; }
 
     /// <summary>
     /// The required, immutable fields that identify an entity, in the order of the field IDs

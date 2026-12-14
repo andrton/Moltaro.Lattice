@@ -204,7 +204,7 @@ public sealed class ReceiveDeadlineTests
     {
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
         {
             SilenceTime = time,

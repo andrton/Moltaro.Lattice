@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Child.Loading;
@@ -128,6 +129,7 @@ internal sealed class Follower
         var skipped = _changes.SkippedStates;
 
         _applied = end.CaptureStart;
+        _forwarder.Generation = end.Generation;
 
         try
         {
@@ -266,6 +268,24 @@ internal sealed class Follower
 
             var frame = await _link.Connection.ReceiveAsync(timeout, waiting ? _received : null,
                 waiting ? _inputs?.BeforeChildReceiveCompletion : null, cancellationToken).ConfigureAwait(false);
+
+            if (frame.Kind == FrameKindEnum.Generation)
+            {
+                if (_assembler.InProgress || _replies.ReplyInProgress || frame.Header.Flags != 0 || frame.CorrelationId != 0
+                    || frame.Payload.Length != sizeof(long))
+                {
+                    throw Protocol.Invalid("An operation generation must arrive as one control frame between messages.");
+                }
+
+                var generation = BinaryPrimitives.ReadInt64LittleEndian(frame.Payload.Span);
+                if (generation <= _forwarder.Generation)
+                {
+                    throw Protocol.Invalid("An operation generation did not advance.");
+                }
+
+                _forwarder.Generation = generation;
+                continue;
+            }
 
             if (frame.Kind == FrameKindEnum.Heartbeat)
             {

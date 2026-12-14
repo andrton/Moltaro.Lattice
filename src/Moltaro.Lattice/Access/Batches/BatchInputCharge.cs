@@ -21,10 +21,10 @@ internal sealed class BatchInputCharge : IDisposable
     // What one member adds beside its encoded length: its place in the operations and the identities,
     // its key and the pieces of its snapshot; also what a write unit holds for each member. The largest
     // figure measured on the reference fixture, by a test that fails when the constant is below what it
-    // measures. On Windows x64 with .NET 10: a partial write allocates 1,149 bytes beside its commands,
-    // the most; a member of a batch 958 bytes on average with the growth of the arrays of the batch, a
-    // delete 515, a whole replace 424. Rounded up to 1,280 for the hosts not measured.
-    public const long PerMemberBytes = 1_280;
+    // measures. On Windows x64 with .NET 10, 1,024 partial writes including operation receipts
+    // allocated 1,507,872 bytes, averaging 1,444 bytes beside each 29-byte command. Round up
+    // to 1,664 to cover differences between hosts.
+    public const long PerMemberBytes = 1_664;
 
     // The base of every write unit beside PerMemberBytes for each of its members: an ordinary write, a batch,
     // a child transaction, a write a child forwards and the request it arrives as on the master. It covers
@@ -38,8 +38,8 @@ internal sealed class BatchInputCharge : IDisposable
     // loaded host: the most is a batch of one member built and committed on a child, a median of 2,358 to
     // 2,964 bytes beside the same batch on a master with its child (3,154 the most in one window); a write
     // forwarded by a child 2,204 to 2,658 (2,970), a child transaction of one effect 1,415 to 1,439 (1,460).
-    // Less PerMemberBytes, 1,684 bytes (1,874); 2,048 is 22 % above the largest median (9 % above the
-    // largest window).
+    // Those runs used a member estimate of 1,280. The 2,048-byte base still covers
+    // the remainder with today's larger member charge.
     public const long PerUnitBytes = 2_048;
 
     // The estimate of a write unit of the members given, beside what their lengths add: PerUnitBytes and

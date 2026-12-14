@@ -29,7 +29,10 @@ public sealed class BuilderChargeTests
         var building = new[] { Build(node, start, 0), Build(node, start, 1) };
         start.SignalAndWait(Bound);
         var writes = 0;
-        while (!building.All(task => task.IsCompleted))
+        // A delayed builder must not turn this race into a test of
+        // receipt exhaustion. Keep at least two ordinary slots for the
+        // commits while competing for the last bytes of input capacity.
+        for (var attempt = 0; attempt < 64 && !building.All(task => task.IsCompleted); attempt++)
         {
             try
             {
@@ -55,6 +58,30 @@ public sealed class BuilderChargeTests
         }
 
         ExpectAtRest(node, allocator);
+    }
+
+    [Fact]
+    public async Task A_built_batch_cannot_take_the_last_single_delete_receipt()
+    {
+        await using var node = await OpenAsync(Limit, new CountingNativeAllocator());
+        var pieces = node.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 8));
+        using var batch = node.CreateWriteBatch();
+        batch.Delete<PieceSchema.Piece>(1L);
+
+        // A builder pays for its input. Earlier independent submissions
+        // can still fill all ordinary slots before the batch is submitted.
+        for (var index = 0; index < 126; index++)
+        {
+            await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound);
+        }
+
+        var before = node.Position;
+        using var held = LeaveAbout(node, 0, out _);
+        await RefusedAsync(batch.CommitAsync().AsTask(), LatticeLimitEnum.Memory);
+        Assert.Equal(before, node.Position);
+        Assert.NotNull(pieces.Get(1L));
+        Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
     }
 
     [Fact]

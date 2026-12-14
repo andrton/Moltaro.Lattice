@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Storage.Roots;
@@ -7,7 +8,9 @@ namespace Moltaro.Lattice.Storage.Roots;
 // "Writing a root"), kept in managed memory as the wire carries them until the writer exports the root, each by the
 // descriptor that names it, and written in the order of the descriptors, as a stored root travels
 // (Replication.Load.BlockExport):
-// - a String, a Binary or a packed List: the bytes it would have in its blocks, kept in pieces of the payload
+// - a top-level String or Binary: borrowed from the stable input until this synchronous export finishes,
+//   so hashing a large value needs no managed copy and a dictionary hit has no extra allocation;
+// - a nested String or Binary, or a packed List: the bytes it would have in its blocks, kept in pieces of the payload
 //   of a chunk, the places the source fills for a chunked value, so that a long value lies in no array of the
 //   large object heap and text of UTF-16 is never split inside a code unit;
 // - a List of records: the payload of each block of its records, each followed by the values of its records
@@ -34,19 +37,22 @@ internal sealed class ExportedValues
     // after structure; null for a descriptor that holds none.
     private readonly List<byte[]>?[] _values;
 
-    private ExportedValues(StructureLayout structure, int first, int structures)
+    private readonly object?[]? _input;
+
+    private ExportedValues(StructureLayout structure, int first, int structures, object?[]? input)
     {
         _structure = structure;
         _first = first;
         _structures = structures;
+        _input = input;
         _values = new List<byte[]>?[structures * structure.DescriptorCount];
     }
 
     // The store of a root of the layout.
-    public static ExportedValues OfRoot(RootLayout layout) => new(layout.Structure, 0, 1);
+    public static ExportedValues OfRoot(RootLayout layout, object?[] input) => new(layout.Structure, 0, 1, input);
 
     // The store of a block of count records of the element.
-    public static ExportedValues OfRecords(StructureLayout element, int count) => new(element, BlockHeader.Size, count);
+    public static ExportedValues OfRecords(StructureLayout element, int count) => new(element, BlockHeader.Size, count, input: null);
 
     // The bytes of every value kept, the blocks of records and their values included.
     public long Length { get; private set; }
@@ -55,6 +61,13 @@ internal sealed class ExportedValues
     public void Store<TSource>(int offset, int length, ref TSource source)
         where TSource : IValueSource, allows ref struct
     {
+        var index = IndexOf(offset);
+        if (Borrowed(index) is not null)
+        {
+            Length += length;
+            return;
+        }
+
         var pieces = new List<byte[]>((length + ValueBlocks.ChunkPayload - 1) / ValueBlocks.ChunkPayload);
 
         for (var left = length; left > 0; left -= ValueBlocks.ChunkPayload)
@@ -65,7 +78,7 @@ internal sealed class ExportedValues
             pieces.Add(piece);
         }
 
-        _values[IndexOf(offset)] = pieces;
+        _values[index] = pieces;
         Length += length;
     }
 
@@ -90,19 +103,57 @@ internal sealed class ExportedValues
     }
 
     // Writes every value kept into the output, in the order of the descriptors.
-    public void WriteTo(IBufferWriter<byte> output)
+    public void WriteTo(IBufferWriter<byte> output, in ValueHolder root)
     {
-        foreach (var values in _values)
+        for (var index = 0; index < _values.Length; index++)
         {
-            if (values is null)
+            if (_values[index] is { } pieces)
             {
-                continue;
+                foreach (var piece in pieces)
+                {
+                    output.Write(piece);
+                }
+            }
+            else if (Borrowed(index) is { } value)
+            {
+                var descriptor = root.DescriptorAt(_structure.DescriptorField(index).Offset);
+                if (descriptor.Kind != DescriptorKindEnum.Inline)
+                {
+                    WriteBorrowed(output, value, root.Encoding, (int)descriptor.Length);
+                }
+            }
+        }
+    }
+
+    // Only the root's first positions are ordinals into the supplied array.
+    // Other positions include owned fields and parts of composite references.
+    private object? Borrowed(int index)
+    {
+        if (_input is null)
+        {
+            return null;
+        }
+
+        var owner = _structure.RootDescriptorOwner(index);
+        return (owner < _input.Length && _input[owner] is string or byte[]) ? _input[owner] : null;
+    }
+
+    private static void WriteBorrowed(IBufferWriter<byte> output, object value, LatticeStringEncodingEnum encoding, int length)
+    {
+        var source = value is string text ? ValueSource.Text(text, encoding) : ValueSource.Bytes((byte[])value);
+        var wide = value is string && encoding == LatticeStringEncodingEnum.Utf16;
+        while (length > 0)
+        {
+            var place = output.GetSpan(wide ? sizeof(char) : 1);
+            var count = Math.Min(length, place.Length);
+            if (wide)
+            {
+                count -= count % sizeof(char);
             }
 
-            foreach (var piece in values)
-            {
-                output.Write(piece);
-            }
+            source.Fill(place[..count]);
+            output.Advance(count);
+            length -= count;
         }
     }
 

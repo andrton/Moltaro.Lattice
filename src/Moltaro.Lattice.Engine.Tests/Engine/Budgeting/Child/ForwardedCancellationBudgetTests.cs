@@ -11,15 +11,15 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Child;
 // distinguish the two reservations, which both report WriteRejected with Memory.
 public sealed class ForwardedCancellationBudgetTests
 {
-    // One assignment to Name. Count, opcode, field ordinal, UTF-8 length and ASCII bytes.
+    // One assignment to Name. Count, two numeric type markers, opcode, field ordinal, UTF-8 length and ASCII bytes.
     private const int Name = 32 * 1024;
-    private const int Commands = 4 + 1 + 4 + 4 + Name;
+    private const int Commands = 4 + 2 + 1 + 4 + 4 + Name;
 
-    // Kind, type id, absent revision and Int64 key. The update adds the command body
-    // length. A single has an absent minimum position. A batch adds its kind and count
+    // Kind, type id, absent revision, key type and Int64 key. The update adds the command body
+    // length. One operation ID precedes the absent minimum position. A batch adds its kind and count
     // and a second member, a delete.
-    private const int Member = 1 + 4 + 1 + 8;
-    private const int SingleBody = 1 + Member + 8 + Commands;
+    private const int Member = 1 + 4 + 1 + 1 + 8;
+    private const int SingleBody = 32 + 1 + Member + 8 + Commands;
     private const int BatchBody = 1 + 4 + SingleBody + Member;
 
     [Fact]

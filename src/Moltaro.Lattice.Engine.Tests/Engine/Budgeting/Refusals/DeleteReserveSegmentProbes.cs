@@ -122,7 +122,7 @@ public sealed class DeleteReserveSegmentProbes
         OwnershipAudit.Expect(database);
     }
 
-    // With seven indexes the bytes part, 70,912 B, holds the estimate of the delete and a segment with its
+    // With seven indexes the bytes part, 71,296 B, holds the estimate of the delete and a segment with its
     // metadata, 66,496 B, with 1,088 B to spare. Wide holds 150 entities, so that each of its trees has two
     // levels and a delete reserves 1 + 7 x 3 places in the queue of what is retired. The queue has let its ring
     // go, as it does once it is empty after a peak of more than 64 looks' worth, here made by replaces of a
@@ -248,7 +248,9 @@ public sealed class DeleteReserveSegmentProbes
             await fillers.InsertAsync(FillerOf(fillers, id++)).AsTask().WaitAsync(Bound);
         }
 
-        using (LeaveAbout(database, 20_000, out _))
+        // A filler may start another receipt page. Leave room for both
+        // that page and its write estimate, still less than one region.
+        using (LeaveAbout(database, Region / 2, out _))
         {
             while (true)
             {

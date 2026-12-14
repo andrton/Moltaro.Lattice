@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Roots.Edits;
@@ -11,8 +10,6 @@ internal sealed class PreparedUpdates
 {
     private Dictionary<uint, SparseChange>? _effects;
 
-    public UpdateBitmap Reply { get; private set; }
-
     public void Add(uint member, ulong predecessor, StructureLayout layout, ReadOnlySpan<ResolvedCommand> commands)
     {
         var length = UpdateCommands.Length(layout, commands);
@@ -21,6 +18,4 @@ internal sealed class PreparedUpdates
 
     public SparseChange? EffectOf(uint member) =>
         _effects is { } effects && effects.TryGetValue(member, out var effect) ? effect : null;
-
-    public void SetReply(UpdateReplies? replies) => Reply = replies?.Pack() ?? default;
 }
