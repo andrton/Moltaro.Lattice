@@ -1,6 +1,8 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -143,15 +145,22 @@ public sealed class OperationRecoveryTests
         }
     }
 
-    [Fact]
-    public async Task An_unsuccessful_growth_releases_every_partial_reservation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unsuccessful_growth_releases_every_partial_reservation(bool failDirectory)
     {
+        // Refuse the page itself, then allow both page and buckets but
+        // leave no space to replace the one-element page directory.
+        var room = failDirectory
+            ? MemoryBudget.ArrayBytes<OperationReceipt>(128) + MemoryBudget.ArrayBytes<int>(256)
+            : 2048;
         var time = new ControlledTime();
         await using var node = await OpenAsync(time);
         var items = node.Set("Piece");
         var old = await items.DeleteAsync(4L);
         var start = node.InspectHeld().Charged;
-        using (LeaveAbout(node, 2048, out _))
+        using (LeaveAbout(node, room, out _))
         using (var cancellation = new CancellationTokenSource())
         {
             var full = node.InspectHeld().Charged;

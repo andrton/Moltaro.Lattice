@@ -428,7 +428,7 @@ pressure"). A master keeps a reserve for it in two parts, which only the last tr
 resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
 
 - *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
-  estimate of one write, 3,328 bytes, and the growth of the queue of what is retired to the
+  estimate of one write, 3,712 bytes, and the growth of the queue of what is retired to the
   places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
   has the most. While the queue grows to cover those reservations, the old
   ring and the new are charged together. Above four places the estimate covers a ring

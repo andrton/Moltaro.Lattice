@@ -33,7 +33,7 @@ lifetimes, status, timer shutdown and controlled asynchronous disposal
 were sound on inspection. The planner and coordinator joined both P3s
 to upcoming work. No separate refactoring sprint.
 
-- **Joined to [S26](epic-1/sprints/s26.md#handoff).** In the engine tests
+- **Verified in [S26](epic-1/sprints/s26.md#record).** In the engine tests
   under `Engine/Replication/Silence`, see `SilenceDuringWritesTests.cs`
   (32, 139, 273) and `ReceiveDeadlineTests.cs` (207). During a 60-second
   hold a live master can send a heartbeat at 10 seconds. It can decide

@@ -248,7 +248,9 @@ public sealed class DeleteReserveSegmentProbes
             await fillers.InsertAsync(FillerOf(fillers, id++)).AsTask().WaitAsync(Bound);
         }
 
-        using (LeaveAbout(database, 20_000, out _))
+        // A filler may start another receipt page. Leave room for both
+        // that page and its write estimate, still less than one region.
+        using (LeaveAbout(database, Region / 2, out _))
         {
             while (true)
             {

@@ -284,7 +284,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
     // of the small shape takes the budget 4,240 B above its charge at rest here, as measured at its peak: its
     // estimate, 3,712 B, and 528 B its structures take. Once the delete has completed and what it retired is
     // released, 3,928 B are free, so the insert does not fit; a reserve left open would lend its part, 3,928 B
-    // more, 7,088 B in all, and admit it.
+    // more, 7,856 B in all, and admit it.
     [Fact]
     public async Task Insert_held_back_while_a_delete_is_resolved_is_refused_for_memory_once_the_delete_has_taken_the_reserve()
     {

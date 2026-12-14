@@ -278,7 +278,8 @@ internal sealed class OperationReceipts
             if (existing.Fingerprint != fingerprint)
             {
                 throw new LatticeException(LatticeErrorEnum.OperationConflict,
-                    "The operation ID was already used for a different request.") { OperationId = id };
+                    "The operation ID was already used for a different request.")
+                { OperationId = id };
             }
 
             if (existing.Active)
@@ -375,11 +376,13 @@ internal sealed class OperationReceipts
         }
 
         throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
-            "The original request did not have a known result before the deadline.") { OperationId = id };
+            "The original request did not have a known result before the deadline.")
+        { OperationId = id };
     }
 
     public static LatticeException Expired(LatticeOperationId id) => new(LatticeErrorEnum.OperationExpired,
-        "This operation ID is no longer valid for execution. Reconcile the original outcome.") { OperationId = id };
+        "This operation ID is no longer valid for execution. Reconcile the original outcome.")
+    { OperationId = id };
 
     public bool IsExpired(LatticeOperationId id)
     {

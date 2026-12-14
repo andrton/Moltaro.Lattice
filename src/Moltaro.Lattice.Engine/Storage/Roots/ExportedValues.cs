@@ -135,7 +135,7 @@ internal sealed class ExportedValues
         }
 
         var owner = _structure.RootDescriptorOwner(index);
-        return owner < _input.Length && _input[owner] is string or byte[] ? _input[owner] : null;
+        return (owner < _input.Length && _input[owner] is string or byte[]) ? _input[owner] : null;
     }
 
     private static void WriteBorrowed(IBufferWriter<byte> output, object value, LatticeStringEncodingEnum encoding, int length)

@@ -180,17 +180,17 @@ in the meantime.
 | **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
 | **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
 
+## Answered
+
 ### Q89. Can a single delete always retain its receipt?
 
 | | |
 | --- | --- |
 | **Found** | Independent plan review, 13 December 2026. |
-| **Question** | [Q70](#q70-a-delete-refused-for-memory-when-the-budget-is-nearly-full) guarantees a single delete even with a full budget. [Retained results](../decisions/mutation-commands.md#operation-identity-and-retained-results-accepted-for-v1) count against MemoryOnly memory. Each distinct token deleting an absent key retains a new receipt and frees no entity. The reusable workspace for one delete cannot fund all those receipts. |
-| **Proposal to evaluate** | Separate reserving capacity for a new retry identity from executing a delete. Test whether a bounded, cancellable wait before admission can preserve both promises, including the case where no receipt can expire in time. Specify the outcome before admission, the fate of an unused token and the cost of each reservation. If a guarantee must change, bring the precise tradeoff to the owner. |
-| **Until answered** | No silent refusal of a single delete, eviction of a promised receipt or unchecked memory growth. No new limit assumed. |
-| **Decides** | The owner before approving [S26](epic-1/sprints/s26.md). Verify the forwarded path in [S33](epic-1/sprints/s33.md). |
-
-## Answered
+| **Question** | [Q70](#q70-a-delete-refused-for-memory-when-the-budget-is-nearly-full) protects a single delete when ordinary memory is full. A delete of an absent key retains a receipt without freeing any entity. Temporary workspace alone cannot cover all those receipts. |
+| **Direction** | On 14 December the owner rejected a separate operation-creation step and directed [S26](epic-1/sprints/s26.md) to proceed under the existing guarantees. |
+| **Implementation** | All writes get automatic IDs. Charge an initial page at master open and reserve the last slot for one delete. A new direct delete without a slot waits outside the write lock before acquiring its ID. Cancellation or the admission deadline ends the wait without effects. A repeat with a receipt needs no new slot. Reclaim settled receipts after expiry and generation close. Never reuse an outstanding ID or evict promised evidence. See [the retry protocol](../design/operation-retry-protocol.md#identity-and-ownership). |
+| **Check** | `OperationPressureTests`, `OperationRecoveryTests` and `DeleteWhenTheBudgetIsFullTests`. [S33](epic-1/sprints/s33.md) still checks forwarding limits. |
 
 ### Q83. What ends a failed maintenance turn?
 
