@@ -54,6 +54,9 @@ internal sealed class HeldPersistence : IPersistence
         _inline = inline;
     }
 
+    // The lifetime test watches the record without keeping it alive through the commit log.
+    public WeakReference? WatchFirstWrite { get; init; }
+
     // Every call so far, in the order of the calls.
     public IReadOnlyList<HeldCommit> Commits
     {
@@ -74,6 +77,11 @@ internal sealed class HeldPersistence : IPersistence
         lock (_lock)
         {
             commit = new HeldCommit([.. group.Writes.Select(write => write.EncodedSize)], _next, _inline);
+            if (WatchFirstWrite is { } watch)
+            {
+                watch.Target = group.Writes[0];
+            }
+
             _next += (ulong)commit.Count;
             _commits.Add(commit);
             held = _holding;
