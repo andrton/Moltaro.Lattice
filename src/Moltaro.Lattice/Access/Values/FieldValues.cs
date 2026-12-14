@@ -69,7 +69,7 @@ internal static class FieldValues
 
             if (converted is not null)
             {
-                converted[index] = bound;
+                converted[index] = bound.WithSuppliedType(part.SuppliedType);
             }
         }
 

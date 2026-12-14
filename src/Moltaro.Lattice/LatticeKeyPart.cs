@@ -10,12 +10,14 @@ namespace Moltaro.Lattice;
 public readonly struct LatticeKeyPart
 {
     private readonly LatticeFieldTypeEnum _type;
+    private readonly LatticeFieldTypeEnum _suppliedType;
     private readonly Guid _bits;
     private readonly object? _reference;
 
-    private LatticeKeyPart(LatticeFieldTypeEnum type, Guid bits, object? reference)
+    private LatticeKeyPart(LatticeFieldTypeEnum type, Guid bits, object? reference, LatticeFieldTypeEnum suppliedType = 0)
     {
         _type = type;
+        _suppliedType = suppliedType;
         _bits = bits;
         _reference = reference;
     }
@@ -27,6 +29,13 @@ public readonly struct LatticeKeyPart
     internal ReadOnlySpan<LatticeKeyPart> Parts => _reference as LatticeKeyPart[];
 
     internal LatticeFieldTypeEnum Type => _type;
+
+    // A reference is normalized before a record or command can expose it.
+    // Only the request fingerprint needs the supplied width. It occupies
+    // padding in the slot and is absent from equality, hashing and storage.
+    internal LatticeFieldTypeEnum SuppliedType => _suppliedType == 0 ? _type : _suppliedType;
+
+    internal LatticeKeyPart WithSuppliedType(LatticeFieldTypeEnum type) => new(_type, _bits, _reference, type);
 
     internal bool IsScalar => _type != 0;
 

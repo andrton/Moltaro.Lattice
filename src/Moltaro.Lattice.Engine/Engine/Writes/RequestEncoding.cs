@@ -1,6 +1,7 @@
 using System.Buffers;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
+using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
@@ -45,7 +46,8 @@ internal static class RequestEncoding
     public static void Write(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
         object?[]? values, UpdateInput? update, LatticeRevision? expectedRevision, byte[]? keyWidths)
     {
-        if (!WriteMember(output, table, kind, key, update, expectedRevision, keyWidths))
+        var widths = values is null ? keyWidths : ReferenceWidths.OfRoot(table.EntityType, values);
+        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths))
         {
             return;
         }
@@ -69,7 +71,7 @@ internal static class RequestEncoding
         ForwardEncoding.WriteBatchHead(output, members.Length);
         foreach (ref readonly var member in members.AsSpan())
         {
-            if (WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.KeyWidths))
+            if (WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths))
             {
                 WriteEnvelope(output, member.Table, member.Root.Length);
                 foreach (var piece in member.Root)
@@ -89,12 +91,12 @@ internal static class RequestEncoding
     // True when a full root follows the key. Delete and update keys record
     // the supplied integer type at each integer field in schema order.
     private static bool WriteMember(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        UpdateInput? update, LatticeRevision? revision, byte[]? keyWidths)
+        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths)
     {
         ForwardEncoding.WriteMemberHead(output, kind, (uint)table.EntityType.Id, revision);
-        if (keyWidths is not null)
+        if (kind is WriteKindEnum.Update or WriteKindEnum.Delete && inputWidths is not null)
         {
-            foreach (var width in keyWidths)
+            foreach (var width in inputWidths)
             {
                 if (width != 0)
                 {
@@ -105,6 +107,13 @@ internal static class RequestEncoding
         }
 
         table.Keys.WriteKey(key, output);
+        if (kind != WriteKindEnum.Delete && table.EntityType.HoldsCompositeReferences)
+        {
+            var widths = update is null ? inputWidths : OperandWidths(update.Commands);
+            UpdateOperands.WriteUInt32(output, (uint)(widths?.Length ?? 0));
+            UpdateOperands.WriteBytes(output, widths);
+        }
+
         if (update is null)
         {
             return kind != WriteKindEnum.Delete;
@@ -116,20 +125,58 @@ internal static class RequestEncoding
         return false;
     }
 
+    private static byte[]? OperandWidths(ReadOnlySpan<UpdateCommand> commands)
+    {
+        var widths = new ReferenceWidths();
+        foreach (ref readonly var command in commands)
+        {
+            if (UpdateCommand.FirstOf(command.Kind, command.Declaration) is { } first)
+            {
+                widths.Add(first, command.First);
+            }
+
+            if (command.Kind == UpdateCommandKindEnum.MapSet)
+            {
+                widths.Add(command.Declaration.Value!, command.Second);
+            }
+        }
+
+        return widths.ToArray();
+    }
+
     public static EntityKey ReadKey(EntityTable table, WriteKindEnum kind, ref SequenceReader<byte> body)
     {
         if (kind is WriteKindEnum.Delete or WriteKindEnum.Update)
         {
             foreach (var field in table.EntityType.PrimaryKey)
             {
-                if (FieldTypes.IsInteger(field.Declaration.Type)
-                    && (!body.TryRead(out var width) || !FieldTypes.IsInteger((LatticeFieldTypeEnum)width)))
+                if (FieldTypes.IsInteger(field.Declaration.Type))
                 {
-                    throw Protocol.Invalid("A request is missing a valid supplied integer type for its key.");
+                    ReadWidth(ref body);
                 }
             }
         }
 
-        return table.Keys.ReadKey(ref body);
+        var key = table.Keys.ReadKey(ref body);
+        if (kind != WriteKindEnum.Delete && table.EntityType.HoldsCompositeReferences)
+        {
+            // The master already hashed these bytes. Only the normalized
+            // values ever enter storage or the replication stream.
+            var count = UpdateOperands.ReadUInt32(ref body);
+            for (var index = 0U; index < count; index++)
+            {
+                ReadWidth(ref body);
+            }
+        }
+
+        return key;
+    }
+
+    private static void ReadWidth(ref SequenceReader<byte> body)
+    {
+        if (!body.TryRead(out var width) || !FieldTypes.IsInteger((LatticeFieldTypeEnum)width))
+        {
+            throw Protocol.Invalid("A request is missing a valid supplied integer type for its key or reference.");
+        }
     }
 }

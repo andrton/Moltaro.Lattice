@@ -160,8 +160,9 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     {
         var entity = CheckIdentity(entityType, key);
         var root = _executor.EncodeRoot(entityType, values);
-        Reserve(root.Length, key);
-        Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root, KeyWidths: keyWidths));
+        var references = values is null ? null : ReferenceWidths.OfRoot(entityType, values);
+        Reserve(checked(root.Length + (references?.Length ?? 0)), key);
+        Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root, InputWidths: keyWidths ?? references));
     }
 
     private void AddUpdate(LatticeUpdate update, LatticeRevision? expectedRevision)

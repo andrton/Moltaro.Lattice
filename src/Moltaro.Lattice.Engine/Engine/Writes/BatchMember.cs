@@ -18,7 +18,7 @@ internal readonly record struct BatchMember(
     LatticeRevision? ExpectedRevision,
     ReadOnlySequence<byte> Root,
     UpdateInput? Update = null,
-    byte[]? KeyWidths = null)
+    byte[]? InputWidths = null)
 {
     // The number of the member at the place given among the members of a batch, which its change stores in
     // the root entry with its stamp (Entities.PreparedChange.Member) and which is part of the revision

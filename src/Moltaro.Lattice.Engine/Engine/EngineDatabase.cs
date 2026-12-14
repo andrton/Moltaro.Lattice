@@ -437,7 +437,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             var key = KeyArgument.OfNormalized(table, operation.Key);
             members[place] = new BatchMember(operation.Kind, table, key, operation.ExpectedRevision, operation.Root,
-                operation.Update, operation.KeyWidths);
+                operation.Update, operation.InputWidths);
         }
 
         if (parts.Forwarder is not { } forwarder)
