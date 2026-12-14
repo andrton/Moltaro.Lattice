@@ -29,6 +29,28 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     LatticeDatabaseStatus GetLocalStatus();
 
     /// <summary>
+    /// Looks up a write by ID alone. A connected child asks the master. An unavailable
+    /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// </summary>
+    /// <remarks>
+    /// The lookup neither repeats the write nor waits for it to finish. A committed result
+    /// does not advance a session or prove local application. Pass the committed position
+    /// to <see cref="LatticeSession.Advance"/> before a dependent read. For an unresolved
+    /// outcome, keep the same ID and inputs for <see cref="LatticeSession.ForRetry"/>.
+    /// </remarks>
+    /// <param name="id">The ID assigned to the write.</param>
+    /// <param name="cancellationToken">Cancels only the lookup.</param>
+    /// <exception cref="ArgumentException">The ID is invalid. Thrown by the call.</exception>
+    /// <exception cref="LatticeException">
+    /// The returned task reports <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID
+    /// from another history or <see cref="LatticeErrorEnum.Unavailable"/> when the instance
+    /// is not ready.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The lookup was cancelled.</exception>
+    /// <exception cref="ObjectDisposedException">The returned task reports a closed instance.</exception>
+    ValueTask<LatticeOperationStatus> GetOperationStatusAsync(LatticeOperationId id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// The schema of the database. A child has the schema of its master.
     /// </summary>
     /// <exception cref="LatticeException">

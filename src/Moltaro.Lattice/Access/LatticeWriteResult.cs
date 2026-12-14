@@ -11,10 +11,20 @@ public readonly struct LatticeWriteResult
         Changed = changed;
     }
 
+    internal LatticeWriteResult WithOperation(LatticeOperationId operationId) =>
+        new(Position, Changed) { OperationId = operationId };
+
+    /// <summary>
+    /// The ID assigned before submission. A repeat with <see cref="LatticeSession.ForRetry"/>
+    /// returns this same ID and the original outcome.
+    /// </summary>
+    public LatticeOperationId OperationId { get; private init; }
+
     /// <summary>
     /// The position that includes this write. The master has published it. A write through a
     /// child returns after that child has applied it. A write that changed nothing has a
-    /// position of its own as well.
+    /// position of its own as well. A result obtained from a status lookup alone
+    /// does not establish application on a child.
     /// </summary>
     public LatticePosition Position { get; }
 
