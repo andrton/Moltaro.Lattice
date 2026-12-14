@@ -122,6 +122,30 @@ internal static class FieldValues
         return PrimaryKey.FromOwned(parts);
     }
 
+    // A fitting integer is sufficient for lookup. A retry also has to
+    // reproduce the type supplied by the caller before normalization.
+    public static byte[]? KeyWidths(object supplied)
+    {
+        if (supplied is PrimaryKey key)
+        {
+            byte[]? widths = null;
+            for (var index = 0; index < key.Count; index++)
+            {
+                var type = key.Part(index).Type;
+                if (FieldTypes.IsInteger(type))
+                {
+                    widths ??= new byte[key.Count];
+                    widths[index] = (byte)type;
+                }
+            }
+
+            return widths;
+        }
+
+        var scalar = IndexValue.Of(supplied).Type;
+        return FieldTypes.IsInteger(scalar) ? [(byte)scalar] : null;
+    }
+
     public static object NormalizeKey(LatticeEntityType entityType, object key)
     {
         ArgumentNullException.ThrowIfNull(key);

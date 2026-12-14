@@ -7,7 +7,6 @@ using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -16,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 public sealed class ForwardedRetryTests
 {
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task The_first_request_format_hashes_the_schema_and_the_supplied_delete_without_session_or_transport_fields()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
@@ -42,7 +41,7 @@ public sealed class ForwardedRetryTests
         Assert.Equal(result, await master.Set("Piece").DeleteAsync(42, LatticeSession.ForRetry(result.OperationId)));
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Same_id_on_two_children_joins_one_commit_and_status_can_see_the_pending_write()
     {
         var storage = new HeldPersistence();
@@ -85,7 +84,7 @@ public sealed class ForwardedRetryTests
         Assert.Single(storage.Commits);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Repeating_a_lost_delete_waits_for_the_later_creation_but_returns_the_original_absence()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
@@ -128,7 +127,7 @@ public sealed class ForwardedRetryTests
         Assert.NotNull(master.Set("Piece").Get(1L));
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_mixed_batch_replay_keeps_its_position_and_every_outcome_while_the_receipt_expires()
     {
         var time = new ControlledTime();
@@ -186,7 +185,7 @@ public sealed class ForwardedRetryTests
         }
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_status_lookup_expiring_in_the_queue_returns_unknown_and_leaves_the_connection_usable()
     {
         var delivery = new ControlledTime();
@@ -220,7 +219,7 @@ public sealed class ForwardedRetryTests
         Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_status_reply_lost_in_transit_leaves_the_result_unknown_when_the_timer_fires()
     {
         var delivery = new ControlledTime();
@@ -243,7 +242,7 @@ public sealed class ForwardedRetryTests
         Assert.Equal(result, (await master.GetOperationStatusAsync(result.OperationId)).Result);
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -281,7 +280,7 @@ public sealed class ForwardedRetryTests
         }
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_answer_for_another_operation_cannot_establish_a_replay_or_a_status(bool status)
@@ -315,7 +314,7 @@ public sealed class ForwardedRetryTests
         Assert.Equal(original.Position, master.Position);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_connected_child_receives_new_generations_without_a_request_to_issue_each_id()
     {
         var time = new ControlledTime();

@@ -26,6 +26,8 @@ public readonly struct LatticeKeyPart
 
     internal ReadOnlySpan<LatticeKeyPart> Parts => _reference as LatticeKeyPart[];
 
+    internal LatticeFieldTypeEnum Type => _type;
+
     internal bool IsScalar => _type != 0;
 
     internal string? Text => _reference as string;

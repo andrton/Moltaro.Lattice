@@ -436,12 +436,24 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
 
             var key = KeyArgument.OfNormalized(table, operation.Key);
-            members[place] = new BatchMember(operation.Kind, table, key, operation.ExpectedRevision, operation.Root, operation.Update);
+            members[place] = new BatchMember(operation.Kind, table, key, operation.ExpectedRevision, operation.Root,
+                operation.Update, operation.KeyWidths);
         }
 
-        return parts.Forwarder is { } forwarder
-            ? forwarder.WriteBatchAsync(members, attempted, charge, session, cancellationToken)
-            : parts.Coordinator.SubmitBatchAsync(members, session, cancellationToken);
+        if (parts.Forwarder is not { } forwarder)
+        {
+            return parts.Coordinator.SubmitBatchAsync(members, session, cancellationToken);
+        }
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return forwarder.WriteBatchAsync(members, attempted, charge, OperationId(session), session, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            return ValueTask.FromException<LatticeWriteResult>(exception);
+        }
     }
 
     // Lets no operation start any more, ends the waits for a position, lets every write admitted before it
@@ -510,6 +522,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // Steps 3 to 5 (see above).
             _parts?.Clock.WakeAll();
+            _parts?.Coordinator.WakeAdmissions();
 
             _closing.Cancel();
 
@@ -720,6 +733,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                         failure ??= exception;
                     }
 
+                    parts.Coordinator.ClearReceipts();
                     parts.Arena.Dispose();
                 }
             }
@@ -1057,7 +1071,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.Persistence ?? new MemoryOnlyPersistence(),
                 _barrier,
                 clock,
-                _options.SynchronizationTimeout,
+                schema.Fingerprint,
+                _options,
+                _testInputs?.OperationTime ?? TimeProvider.System,
                 Fault);
             var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget, _testInputs) : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
@@ -1131,6 +1147,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         parts.Clock.WakeAll();
+        parts.Coordinator.WakeAdmissions();
 
         if (_lifecycle.Read().RetirementUncertain)
         {

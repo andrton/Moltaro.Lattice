@@ -33,10 +33,11 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //   request of the connection not answered before it was not executed.
 //
 // The body of a request.
+// - Its operation ID, added by LoadedPeer. The minimum position follows,
+//   0 or 1 then its history and sequence.
 // - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete, the values of Access.WriteKindEnum.
 // - The type id of its entity type (UInt32).
 // - The expected revision: 0, or 1 and the two UInt64 of LatticeRevision in the order it holds them.
-// - The minimum position: 0, or 1, its history (UInt64) and its sequence (UInt64).
 // - The key, in the form of the key of a Delete of the stream (Engine.Entities.EntityTable.WriteKey): an
 //   integer key as an Int64, a Guid key as its 16 bytes, a String key as the length of its UTF-8 (UInt32)
 //   and that UTF-8.
@@ -53,6 +54,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 internal static class ForwardPayload
 {
     // The frame kinds of a forwarded write, FrameKindEnum.WriteRequest and FrameKindEnum.WriteReply.
+    public const int OperationIdLength = 32;
+
     public const FrameKindEnum WriteRequest = FrameKindEnum.WriteRequest;
 
     public const FrameKindEnum WriteReply = FrameKindEnum.WriteReply;
@@ -78,7 +81,19 @@ internal static class ForwardPayload
     // is left out for a Delete.
     public static byte[] Request(byte kind, uint typeId, ReadOnlySpan<byte> key, ReadOnlySpan<byte> root, LatticePosition? minimumPosition = null, LatticeRevision? expectedRevision = null)
     {
-        var body = new List<byte> { kind };
+        var body = new List<byte>();
+        if (minimumPosition is { } position)
+        {
+            body.Add(1);
+            AddUInt64(body, HistoryOf(position));
+            AddUInt64(body, PositionSequence.Of(position));
+        }
+        else
+        {
+            body.Add(0);
+        }
+
+        body.Add(kind);
 
         AddUInt32(body, typeId);
 
@@ -97,17 +112,6 @@ internal static class ForwardPayload
             body.Add(0);
         }
 
-        if (minimumPosition is { } position)
-        {
-            body.Add(1);
-            AddUInt64(body, HistoryOf(position));
-            AddUInt64(body, PositionSequence.Of(position));
-        }
-        else
-        {
-            body.Add(0);
-        }
-
         body.AddRange(key);
 
         if (kind != Delete)
@@ -120,13 +124,13 @@ internal static class ForwardPayload
     }
 
     // The body of a write batch, from the wire format 5, in the shapes of Replication.Forwarding.ForwardEncoding:
-    // the kind Batch, the minimum position as a request carries it, none unless given, the count of the members
+    // the minimum position as a request carries it, none unless given, the kind Batch, the count of the members
     // (UInt32), the members' own unless given, and each member in its order — its kind, the type id of its
     // entity type, the expected revision (0 here), its key and, but for a Delete, the length of its root
     // (UInt64) and the root, so that a member ends where its length says.
     public static byte[] BatchRequest(IReadOnlyList<(byte Kind, uint TypeId, byte[] Key, byte[] Root)> members, uint? count = null, ulong? rootLength = null, LatticePosition? minimumPosition = null)
     {
-        var body = new List<byte> { Batch };
+        var body = new List<byte>();
 
         if (minimumPosition is { } position)
         {
@@ -139,6 +143,7 @@ internal static class ForwardPayload
             body.Add(0);
         }
 
+        body.Add(Batch);
         AddUInt32(body, count ?? (uint)members.Count);
 
         foreach (var (kind, typeId, key, root) in members)

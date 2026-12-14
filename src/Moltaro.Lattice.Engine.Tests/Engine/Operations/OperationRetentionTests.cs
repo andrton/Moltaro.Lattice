@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
 
 public sealed class OperationRetentionTests
 {
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -24,7 +23,7 @@ public sealed class OperationRetentionTests
         Assert.Equal(ticks < 0 ? first.Generation : first.Generation + 1, next.Generation);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_new_window_closes_both_open_generations_and_preserves_every_previous_promise()
     {
         var time = new ControlledTime();
@@ -52,7 +51,7 @@ public sealed class OperationRetentionTests
         Assert.Equal(second, await items.DeleteAsync(1L, LatticeSession.ForRetry(second.OperationId)));
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task An_attempt_delayed_before_admission_cannot_revive_a_competing_commit_in_an_open_generation()
     {
         var time = new ControlledTime();
@@ -75,7 +74,7 @@ public sealed class OperationRetentionTests
         Assert.NotNull(items.Get(1L));
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -102,7 +101,7 @@ public sealed class OperationRetentionTests
         Assert.NotEqual(id.Generation, (await items.DeleteAsync(3L)).OperationId.Generation);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_new_window_does_not_change_an_earlier_promise_and_a_replay_cannot_extend_it()
     {
         var time = new ControlledTime();
@@ -131,7 +130,7 @@ public sealed class OperationRetentionTests
         await ExpectExpiredAsync(node, first.OperationId, 1L);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_memory_refusal_keeps_the_request_binding_and_can_resume_after_the_generation_closes()
     {
         var time = new ControlledTime();
@@ -159,7 +158,7 @@ public sealed class OperationRetentionTests
         Assert.Equal(LatticeOperationStateEnum.Expired, (await node.GetOperationStatusAsync(id)).State);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Retained_no_op_receipts_grow_inside_the_budget_and_release_their_storage_after_expiry()
     {
         var time = new ControlledTime();

@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Delivery;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;
@@ -30,6 +32,7 @@ namespace Moltaro.Lattice.Engine.Children;
 internal sealed class ChildConnection
 {
     private readonly FrameConnection _connection;
+    private long _generation;
 
     private readonly Capture _capture;
 
@@ -241,7 +244,8 @@ internal sealed class ChildConnection
 
         var readiness = _capture.End(start.Cursor);
 
-        AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots));
+        _generation = _writes.Coordinator.Generation;
+        AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
         return readiness;
@@ -310,6 +314,13 @@ internal sealed class ChildConnection
                 transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
+            var generation = _writes.Coordinator.Generation;
+            if (generation != _generation)
+            {
+                await MakeRoomAsync(sizeof(long), cancellationToken).ConfigureAwait(false);
+                AddGeneration(generation);
+            }
+
             if (transaction is { } next)
             {
                 // The replies before the transaction (Delivery.RecordedReplies, "The order that matters").
@@ -353,6 +364,14 @@ internal sealed class ChildConnection
             await _connection.SendAsync(cancellationToken).ConfigureAwait(false);
             lastSent = _silenceTime.GetTimestamp();
         }
+    }
+
+    private void AddGeneration(long generation)
+    {
+        Span<byte> payload = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64LittleEndian(payload, generation);
+        _connection.Add(FrameKindEnum.Generation, 0, payload);
+        _generation = generation;
     }
 
     // The frame Closed (docs/design/milestone-1-engine-contract.md, "A connection on the master"): no payload,
@@ -427,7 +446,7 @@ internal sealed class ChildConnection
 
         while (_replies.TryTake(out var reply))
         {
-            if (reply.Refusal is null && reply.Updates.Count == 0)
+            if (reply.Refusal is null && reply.Status is null && !reply.Replay && reply.Updates.Count == 0)
             {
                 await MakeRoomAsync(ResultPayloadSize, cancellationToken).ConfigureAwait(false);
                 AddResult(reply);
@@ -448,13 +467,17 @@ internal sealed class ChildConnection
     private static OutgoingMessage EncodeReply(in RecordedReply reply)
     {
         var body = new OutgoingMessage();
-        if (reply.Refusal is { } refusal)
+        if (reply.Status is { } status)
+        {
+            ForwardEncoding.WriteStatus(body, reply.StatusId, status);
+        }
+        else if (reply.Refusal is { } refusal)
         {
             ForwardEncoding.WriteReply(body, refusal, reply.IndexId);
         }
         else
         {
-            ForwardEncoding.WriteReply(body, reply.Result, reply.Updates);
+            ForwardEncoding.WriteReply(body, reply.Result, reply.Updates, reply.Replay);
         }
 
         body.Complete();
@@ -493,7 +516,13 @@ internal sealed class ChildConnection
         {
             // WaitAsync truncates to whole milliseconds. Round up the wake
             // so that a positive fraction cannot cause a loop of zero waits.
+            // An idle link still needs the next generation before this one closes.
             var delay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+            if (delay > WriteCoordinator.GenerationDuration)
+            {
+                delay = WriteCoordinator.GenerationDuration;
+            }
+
             await _capture.Tail.WhenMore(cursor, _replies).WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);
         }
         catch (TimeoutException)

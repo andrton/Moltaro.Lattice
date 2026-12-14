@@ -11,7 +11,9 @@ internal readonly record struct UpdateCommand(
     int Position,
     object? First,
     object? Second,
-    int Target = -1)
+    int Target = -1,
+    LatticeFieldTypeEnum FirstNumber = 0,
+    LatticeFieldTypeEnum SecondNumber = 0)
 {
     public LatticeValueDeclaration Declaration => Path[^1].Declaration;
 

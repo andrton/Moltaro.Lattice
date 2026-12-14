@@ -39,7 +39,7 @@ LatticeSchema schema = null!;
     (MemoryLimitSample.RunAsync, Implemented),
     (ReadLimitsSample.RunAsync, Implemented),
     (MasterAndChildSample.RunAsync, Implemented),
-    (OperationRetrySample.RunAsync, Planned),
+    (OperationRetrySample.RunAsync, Implemented),
     (IndexSample.RunAsync, Implemented),
     (UniqueIndexSample.RunAsync, Implemented),
     (DependencyInjectionSample.RunAsync, Implemented),

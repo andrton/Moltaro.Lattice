@@ -1,12 +1,11 @@
 using Moltaro.Lattice.Tests.Keys;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 
 namespace Moltaro.Lattice.Tests.ReadsAndWrites.Operations;
 
 public sealed class OperationReplayTests
 {
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -64,7 +63,7 @@ public sealed class OperationReplayTests
         Assert.Null(stocks.Get(key));
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -118,7 +117,7 @@ public sealed class OperationReplayTests
         Assert.Equal([false, true], (await master.GetOperationStatusAsync(result.OperationId)).CommandChanges);
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_batch_keeps_its_original_rejection_even_after_the_unique_value_is_free(bool forwarded)

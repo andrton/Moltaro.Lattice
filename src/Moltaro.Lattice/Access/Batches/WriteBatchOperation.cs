@@ -13,4 +13,5 @@ internal readonly record struct WriteBatchOperation(
     object Key,
     LatticeRevision? ExpectedRevision,
     ReadOnlySequence<byte> Root,
-    UpdateInput? Update = null);
+    UpdateInput? Update = null,
+    byte[]? KeyWidths = null);

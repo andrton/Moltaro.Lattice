@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Engine.Positions;
+
 namespace Moltaro.Lattice.Engine;
 
 internal sealed partial class EngineDatabase
@@ -11,6 +13,42 @@ internal sealed partial class EngineDatabase
             throw new ArgumentException("The default value is not an operation ID.", nameof(id));
         }
 
-        throw new NotSupportedException("The engine does not yet retain write outcomes for safe retry.");
+        return LookupAsync(id, cancellationToken);
+    }
+
+    private async ValueTask<LatticeOperationStatus> LookupAsync(LatticeOperationId id, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfNotReady();
+        var parts = Part(_parts);
+        if (id.History != parts.Clock.History)
+        {
+            throw PositionClock.OtherHistory();
+        }
+
+        return parts.Forwarder is { } forwarder
+            ? await forwarder.StatusAsync(id, cancellationToken).ConfigureAwait(false)
+            : parts.Coordinator.Status(id);
+    }
+
+    // A child uses the generation supplied by the master. The master captures
+    // its local calls after reserving a place for a single delete.
+    internal LatticeOperationId OperationId(LatticeSession? session)
+    {
+        ThrowIfNotReady();
+        var parts = Part(_parts);
+        if (session?.RetryOperationId is { } retry)
+        {
+            if (retry.History != parts.Clock.History)
+            {
+                throw PositionClock.OtherHistory();
+            }
+
+            return retry;
+        }
+
+        var id = new LatticeOperationId(parts.Clock.History, parts.Forwarder!.Generation, Guid.NewGuid());
+        _options.OperationSubmitting?.Invoke(id);
+        return id;
     }
 }

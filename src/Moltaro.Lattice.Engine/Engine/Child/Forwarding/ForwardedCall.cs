@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
@@ -54,6 +55,10 @@ internal sealed class ForwardedCall
         OnlyUpdates = updates?.OnlyUpdates ?? false;
     }
 
+    public LatticeOperationId OperationId { get; init; }
+
+    public bool IsStatus { get; init; }
+
     // Before admission the caller still owns both reservations.
     public void Abandon()
     {
@@ -68,9 +73,13 @@ internal sealed class ForwardedCall
     public long QueuedAt { get; set; }
     public bool MayHaveArrived { get; set; }
 
+    // A status request has no write estimate held by its caller. The
+    // pending call itself keeps that charge through cancellation after take.
+    public long RequestCharge => Request.BodyLength + (IsStatus ? BatchInputCharge.PerUnitBytes : 0);
+
     public void ReleaseRequest(MemoryBudget budget)
     {
-        var length = Request.BodyLength;
+        var length = RequestCharge;
         Request = null!;
         budget.Release(length);
     }
@@ -189,6 +198,7 @@ internal sealed class ForwardedCall
         {
             Refusal = new LatticeException(refusal.Error, refusal.Message)
             {
+                OperationId = OperationId,
                 Limit = refusal.Limit,
                 OperationIndex = refusal.OperationIndex,
                 CommittedPosition = refusal.CommittedPosition,
@@ -209,6 +219,11 @@ internal sealed class ForwardedCall
     public void Fail(Exception failure)
     {
         var outcome = Detach();
+        if (failure is LatticeException exception)
+        {
+            exception.OperationId = OperationId;
+        }
+
         if (failure is OperationCanceledException)
         {
             outcome.SetCanceled(_token);

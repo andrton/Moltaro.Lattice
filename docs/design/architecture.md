@@ -216,13 +216,15 @@ is not set by default.
 
 If committed publication fails, the instance stops serving data until reopen/recovery.
 
-**Write retries.** Today, a lost reply can leave the outcome unknown. Reconcile
-the write before repeating it. A `SynchronizationTimeout` with `CommittedPosition`
-means the master committed the write but the child could not confirm local
-application. Do not repeat the write. Wait for that position before any read
-that depends on it. [S26](../work/epic-1/sprints/s26.md) plans
-operation IDs and retained outcomes for safe retry of the same operation within
-a configurable window of **15 minutes by default**.
+**Write retries.** A write in MemoryOnly has an automatic operation ID,
+including a delete of an absent key. One batch has one ID. After a lost
+reply use the ID on a connected node to ask the master for the outcome.
+Lookup alone cannot confirm local application. On an explicit repeat,
+submit the original request with that ID. A new ordinary call has its
+own ID even when its arguments match. The [master retains the outcome](operation-retry-protocol.md#memoryonly)
+for **15 minutes by default**. Closing a MemoryOnly master ends that
+history. A `SynchronizationTimeout` with `CommittedPosition` already
+proves commit. Wait for the position before a dependent read.
 
 ## Replica lifecycle
 

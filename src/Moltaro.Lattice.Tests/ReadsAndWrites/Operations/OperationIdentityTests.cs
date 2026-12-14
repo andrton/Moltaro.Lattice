@@ -1,12 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Moltaro.Lattice.TestSupport;
 
 namespace Moltaro.Lattice.Tests.ReadsAndWrites.Operations;
 
 public sealed class OperationIdentityTests
 {
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Each_ordinary_write_has_its_own_id_even_without_an_observer_or_session(bool forwarded)
@@ -58,7 +57,7 @@ public sealed class OperationIdentityTests
         Assert.DoesNotContain(fresh.OperationId, ids);
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Concurrent_calls_on_one_session_can_save_their_own_ids_before_submission(bool forwarded)
@@ -109,7 +108,7 @@ public sealed class OperationIdentityTests
         Assert.Equal(2, saved.Count);
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_failed_capture_fails_the_task_before_the_write_can_run(bool forwarded)
@@ -150,7 +149,7 @@ public sealed class OperationIdentityTests
         Assert.Null(master.Users().Get(1));
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Status_by_id_outlives_the_input_and_honours_cancellation_and_close()
     {
         await using var master = await TestDatabases.OpenMasterAsync();
@@ -190,7 +189,7 @@ public sealed class OperationIdentityTests
         }
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Neither_lookup_nor_retry_can_move_an_id_to_another_history()
     {
         await using var first = await TestDatabases.OpenMasterAsync();

@@ -465,7 +465,9 @@ model, not that of x64):
 
 ## Write coordinator and revision semantics
 
-Durable operation admission follows the [retry protocol](operation-retry-protocol.md).
+[Operation identity and replay](operation-retry-protocol.md) precede
+mutation. A retained terminal result skips preparation, persistence,
+publication and replication. The following steps describe execution.
 Writes are executed one at a time under one lock of the writes, with a group commit at
 the persistence boundary (the owner's decision of 17 November 2026 to put the write path on a
 proven source; the study of S09, part 2 names the sources). A call takes the lock once
@@ -672,9 +674,10 @@ Dictionary text reference carries the encoded text, which is resolved in the rec
 node's text table. Do not pin old payloads for the
 entire snapshot or hold read locks over the network. R is read in a hold of the lock of
 the writes after the last root was copied, because a root can carry a sequence the
-published clock does not show yet; `LoadEnd` carries S, R and the number of roots sent.
+published clock does not show yet. `LoadEnd` carries S, R, the number of
+roots sent and the master's operation generation.
 
-Wire format 8 keeps the existing frame envelope and whole-root layout
+Wire format 9 adds identity, status and replay to forwarding. It keeps the existing frame envelope and whole-root layout
 version 2. Lookup keys travel in schema order. Each integer uses eight
 bytes, a Guid uses its 16 bytes in .NET order, and a String carries
 UTF-8 byte count as UInt32 followed by those bytes. The reader
@@ -1078,8 +1081,15 @@ End to end, across the two nodes:
 6. The child follower assembles and validates the reply (ReplyReceiver).
    PendingRequests decides the outcome. The follower applies the
    transaction in stream order (Loading.ReceivedChanges).
-7. WriteAsync waits until the clock of the child has the position of the write, moves the
-   session to it, and returns (step 4 of a call).
+7. WriteAsync waits for the child's clock to cover both the write
+   position and the session dependency. It returns the original write
+   position even if the session requires a later one.
+
+These steps describe a new write. A retained commit has no new
+transaction. Only a reply identified as a replay can carry a position
+already reached by the child. Validate the operation ID as well as the
+transport correlation. A status request has its own reply and never
+advances the session. See the [retry protocol](operation-retry-protocol.md#memoryonly).
 
 A call, in its order:
 
@@ -1115,16 +1125,17 @@ A call, in its order:
    At take the sender checks the token itself, so delayed notification
    cannot let a cancelled write through. After take cancellation no longer
    withdraws the call. A completed caller holds no encoded request.
-4. The reply. A refusal of the master is thrown as the master gave it. A result is waited
-   for until this child has applied its position, on the clock of the child, bounded by
-   the SynchronizationTimeout of the session when it sets one, otherwise by the option;
-   then the session moves to the position, and the call returns. The
-   reply precedes the transaction on the wire, but the follower may
-   already have applied the transaction when the caller resumes.
+4. The reply. A refusal of the master is thrown as the master gave it.
+   Wait for local application through the greater of the original
+   position and the incoming dependency. The session's synchronization
+   timeout applies when set, otherwise the database option applies.
+   Advance the session on a known commit even when that wait fails.
+   The first reply precedes the transaction on the wire, though the
+   follower may already have applied it when the caller resumes.
 
 A write batch is one call (WriteBatchAsync): its request carries its members in their
 order, each with the root the batch of the core encoded when it was added, after the head
-that carries the position of the session (Replication.Forwarding.ForwardEncoding); the
+that carries the operation ID and session position (Replication.Forwarding.ForwardEncoding); the
 rest of the call is that of one write. The child applies the transaction of the batch at
 its one position (Loading.ReceivedChanges), so once its clock has that position every
 member is visible, and it acknowledges no part of it.

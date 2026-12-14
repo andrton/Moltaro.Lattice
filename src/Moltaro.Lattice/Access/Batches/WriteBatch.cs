@@ -147,7 +147,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         Add(kind, entityType, FieldValues.KeyOfValues(entityType, values), values, expectedRevision);
 
     private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision) =>
-        Add(WriteKindEnum.Delete, entityType, FieldValues.NormalizeKey(entityType, key), null, expectedRevision);
+        Add(WriteKindEnum.Delete, entityType, FieldValues.NormalizeKey(entityType, key), null, expectedRevision, FieldValues.KeyWidths(key));
 
     // Checked before anything is kept, and encoded before the operation is kept: a refused operation leaves
     // the batch as it was. The refusals come in this order: the validation of the entity by the core,
@@ -156,12 +156,12 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // batch already addresses; then, as the engine encodes the root (IWriteBatchExecutor.EncodeRoot), a
     // database that was closed, ObjectDisposedException, and a List above its bound; last the memory of
     // the instance for the estimate of the member (Reserve).
-    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object key, object?[]? values, LatticeRevision? expectedRevision)
+    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object key, object?[]? values, LatticeRevision? expectedRevision, byte[]? keyWidths = null)
     {
         var entity = CheckIdentity(entityType, key);
         var root = _executor.EncodeRoot(entityType, values);
         Reserve(root.Length, key);
-        Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root));
+        Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root, KeyWidths: keyWidths));
     }
 
     private void AddUpdate(LatticeUpdate update, LatticeRevision? expectedRevision)
@@ -180,7 +180,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         var entity = CheckIdentity(entityType, key);
         var length = _executor.CheckUpdate(entityType, input);
         Reserve(length, key);
-        Keep(entity, new WriteBatchOperation(WriteKindEnum.Update, entityType, key, expectedRevision, default, input));
+        Keep(entity, new WriteBatchOperation(WriteKindEnum.Update, entityType, key, expectedRevision, default, input, input.KeyWidths));
         _hasUpdates = true;
         update.Consume();
     }

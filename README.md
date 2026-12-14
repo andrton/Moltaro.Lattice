@@ -84,7 +84,7 @@ fails with `InvalidConfiguration`. Even a valid `Durable` configuration gives
 | Data | Classes and records support all key types, scalar and enum fields, owned values, Lists, Maps, Sets and references. Both text comparisons work in UTF-8 and UTF-16. | An entity's fixed part, including owned fields, must fit in one block and a collection entry record in one chunk. Otherwise opening fails with `InvalidSchema` naming the entity type. |
 | Reads | Primary key reads return owned copies. By-name and generated typed views read one state in place. | View callbacks must be short and synchronous. Several reads do not share a snapshot. |
 | Indexes | Every node maintains declared indexes, including paths into owned values. Searches support paging in either direction and return each entity at most once. | `IndexKey.Equal` matches up to four leading fields. A range can follow on the next field. |
-| Writes | Write whole entities, assign fields or edit collections, individually or in atomic batches. The master enforces unique indexes. | Operation IDs and safe retries are planned. [Check the outcome](#write-outcomes) before repeating a write. |
+| Writes | Write whole entities, assign fields or edit collections, individually or in atomic batches. The master enforces unique indexes. Each write has an ID for [lookup and safe repeat](#write-outcomes). | The master retains outcomes for 15 minutes by default. Closing a MemoryOnly master ends recovery. |
 | Children | A child loads the whole database over TCP while the master keeps writing, builds local indexes, applies changes at their committed positions and forwards writes. | Children can lag. Use a session for dependent reads. Automatic reconnection is planned. |
 | Inspection | [Local status](#checking-local-status) reports lifecycle, connection, progress, memory and queued writes on either role. | A child cannot request live master status yet. |
 | Memory | Each instance budgets storage, write preparation, publication and active connections. Bounded background work compacts storage, releases empty segments and shrinks collection lookups. | Earlier readers keep their storage until they finish. The master budgets delivery history separately. |
@@ -717,10 +717,14 @@ for a local read after the master closes.
 
 ### Write outcomes
 
-Never retry a write blindly. The engine has no operation ID to recognize a
-resubmission, so a second call can apply the change twice. Even a delete
-can be dangerous. If the first call found no entity and another caller
-then created one at that key, a second delete could remove it.
+Suppose you delete a user and lose the reply. The key may have been
+absent at the time. If someone creates a user with that key, a second
+ordinary delete could remove the new user.
+
+Every ordinary write gets a fresh `OperationId` automatically, with or
+without a session. One batch has one ID. Keep the ID from the write
+result or from the exception if the reply was lost. Lattice never
+retries automatically.
 
 Check `CommittedPosition` first when handling a failed write through a
 child. If present, keep that position for your next read. The master has
@@ -730,9 +734,72 @@ already committed the write.
 | --- | --- |
 | Success | Use the returned position. `Changed` can be false even on success. |
 | `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
-| `Unavailable` on a forwarded write | The master did not execute it. Reconsider the write when a connection is available. |
-| `IndeterminateOutcome` | The write may have run or may still run. A missing result now cannot rule out a later commit. Reconcile the outcome before attempting it again. |
+| `Unavailable` | This attempt could not execute. Check the connection or admission delay. An earlier attempt with the same ID may still have run. |
+| `IndeterminateOutcome` | Use the exception's `OperationId` to check the outcome on the master or a connected child. Keep the original request for a possible repeat. |
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
+| `OperationConflict` | The request differs from the original. Check the inputs associated with this ID. |
+| `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding whether to make a new write. |
+
+**Looking up a write.** Call `await database.GetOperationStatusAsync(id)`
+with just the ID. A connected child asks the master. Lookup never advances
+a session or proves that a child has applied a write.
+
+| State | What it means |
+| --- | --- |
+| `Committed` | `Result` contains the original write result. `CommandChanges` lists each update command's outcome in order, even across a batch. For a dependent read, advance your session to the result's position and pass it to the read. |
+| `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when applicable. Repeating won't recheck the condition. |
+| `Pending` | The master admitted the write. It may still be running or require an explicit repeat to finish. |
+| `Unknown` | No answer is available, for example on a disconnected child or after a lost status reply. The write may have committed. Check again on a connected node. |
+| `Expired` | The ID can no longer resolve the outcome. Check application state before deciding on a new write. |
+
+**Repeating the original request.** For a pending or unknown outcome,
+you can explicitly resubmit with the same ID and exact inputs. The
+[master and child sample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Replication/OperationRetrySample.cs)
+discards the first reply and shows why this is safe. With the User schema
+above, try this on an unused key.
+
+```csharp
+const long key = 42;
+var original = await database.Set<User>().DeleteAsync(key);
+var session = new LatticeSession();
+await database.Set<User>().InsertAsync(new User { Id = key, Name = "Ada" }, session);
+
+var retry = LatticeSession.ForRetry(original.OperationId, session);
+var repeated = await database.Set("User").DeleteAsync(key, retry);
+Console.WriteLine(repeated.Changed); // False. The first delete found no user.
+Console.WriteLine((await database.Set<User>().GetAsync(key, session)).Entity!.Name); // Ada
+```
+
+The repeat returns the original position. On a child, success waits for
+both that position and the later insertion required by the session.
+Use the original session for new work. Every write using `retry` reuses
+the same ID. Preserve spelling, numeric types, revision conditions and
+command order, even for keys that compare equal. Rebuild a submitted
+update or batch from those original inputs. Cancelling a repeat cannot
+stop an earlier attempt.
+
+**Recovering after the caller exits.** If the caller might stop before
+receiving a reply, set `OperationSubmitting` on the calling node to save
+`id.ToString()` with each request outside the process. Use
+`LatticeOperationId.Parse` to recover it. The callback runs once per
+new write before submission, outside engine locks. Concurrent writes
+can overlap, so keep a separate record for each request. If the callback
+throws, that write fails before submission. The ID alone suffices for
+lookup. To repeat, save the original inputs separately.
+
+**Time and memory.** The master keeps outcomes under `MemoryLimit` for
+`OperationRetention`, by default 15 minutes from first admission. Repeats
+never extend that time. Increase it if an application needs longer to
+recover, at the cost of retaining more outcomes. Closing a MemoryOnly
+master loses those outcomes and a replacement starts a new history.
+
+`OperationAdmissionTimeout` defaults to 20 minutes. It bounds waiting
+for an earlier matching attempt or for space to retain a single delete
+at a full budget. On timeout, joining an unresolved write gives
+`IndeterminateOutcome`. A delete that could not start gives
+`Unavailable`. Allow more time if longer retention can delay reuse of
+that space. Both options accept one tick through one day. The master
+sets these intervals independently of transport and synchronization.
 
 **When a write through a child takes too long.** By default the child
 allows 30 seconds from queuing the write until it confirms the master's
@@ -744,6 +811,11 @@ If time runs out in the queue, the child removes just that write and reports
 the outcome of each affected write separately. Even a failed send may have
 reached the master. An answer confirmed in time stands, including an early
 refusal while the child is still sending the rest of a large request.
+
+A status lookup through a child uses the same deadline. A missed deadline
+leaves the outcome `Unknown`, even when the lookup timed out in the queue.
+A late reply cannot change the answer already returned. Check again on
+the master or a connected child.
 
 If a large batch routinely needs more time, increase the child's
 `SlowPeerTimeout` to a positive interval of at most one day. That also
@@ -809,7 +881,8 @@ var copy = child.Set<User>().Get(forwardedUser.Id);
 ### Instance memory
 
 `LatticeDatabaseOptions.MemoryLimit` covers the capacity the engine
-owns for storage, preparing and publishing mutations, and active connections. It counts
+owns for storage, preparing and publishing mutations, retained write outcomes
+and active connections. It counts
 whole native segments, including free space and the reserve, and backing kept for readers
 or index growth. A write that cannot fit returns `WriteRejected` with `Limit` set to
 `Memory`. A master keeps a small reserve for a single delete, one entity in one call,
@@ -901,7 +974,7 @@ path, from simple to complex.
 - One master executes all writes. Children load the whole database from the master,
   apply its changes and serve reads locally; a child can lag behind its master.
 - A revision identifies one state of one entity. A position says how far a database
-  history has been applied. Operation IDs to identify submitted writes are planned.
+  history has been applied. An operation ID identifies a submitted write.
 - Masters and children currently require explicit `MemoryOnly`. The engine refuses
   the default `Durable` mode for a master.
 
@@ -916,7 +989,9 @@ path, from simple to complex.
 | | `PrimaryKey`, `LatticeKeyPart` | An immutable composite identity or reference and the value of one part |
 | | `LatticeRevision` | Opaque token of one entity state, used for conditional writes |
 | | `LatticePosition` | How far a database history has been applied. Returned by writes, GetAsync, ViewAsync and FindAsync |
-| | `LatticeSession` | Consistency context of related operations: the position they depend on |
+| | `LatticeOperationId` | An opaque identity for a single write or a whole batch |
+| | `LatticeOperationStatus`, `LatticeOperationStateEnum` | The outcome known for an ID, returned by `GetOperationStatusAsync` |
+| | `LatticeSession` | The position related operations depend on. `ForRetry` binds a separate session to one submitted write |
 | | `LatticeException` | Failures, told apart by `LatticeErrorEnum` |
 | `Moltaro.Lattice.Schema` | `LatticeSchema` | Compiled schema: `Compile`, `Save`, `Load` |
 | | `LatticeEntityType`, `LatticeField`, `LatticeIndex` | Entity types, their fields and secondary indexes |
@@ -929,12 +1004,13 @@ path, from simple to complex.
 | | `LatticeViewAttribute`, `LatticeViewFieldAttribute`, `LatticeOptionalView<TView>` | Generated typed views for a .NET class and access to nullable borrowed values |
 | | `ILatticeIndex<TEntity>`, `IndexKey`, `IndexBound` | Finding entities through a declared secondary index |
 | | `LatticeUpdate`, `LatticeCommandResult` | Ordered field assignments and collection edits for one entity, with each command's result after commit |
+| | `LatticeWriteResult` | The operation ID, original position and whether the write changed any data |
 | | `ILatticeWriteBatch` | Several writes, also of different entity types, executed together or not at all |
 | `Moltaro.Lattice.DependencyInjection` | `AddLattice` | Registration in a dependency injection container; a separate package |
 | `Moltaro.Lattice.AspNet.Identity` | `AddLatticeStores`, `LatticeIdentitySchema` | Storage for ASP.NET Core Identity; contract only, not published yet |
 
 Durable persistence and automatic child reconnection are defined in the contract and await
-implementation. Safe write retries, schema migration and remote status are planned.
+implementation. Schema migration and remote instance status are planned.
 A query language is not planned for the first version.
 
 ## Repository layout

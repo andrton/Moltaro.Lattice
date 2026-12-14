@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -10,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
 
 public sealed class OperationPressureTests
 {
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -43,7 +42,7 @@ public sealed class OperationPressureTests
         }
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task A_capacity_waiter_cannot_reexecute_a_competing_commit_that_expired_in_an_open_generation()
     {
         var time = new ControlledTime();
@@ -84,7 +83,7 @@ public sealed class OperationPressureTests
         Assert.Equal(committed.Position, node.Position);
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task At_a_full_budget_independent_deletes_keep_their_own_results_and_wait_for_space_in_order()
     {
         var time = new ControlledTime();
@@ -137,7 +136,7 @@ public sealed class OperationPressureTests
         ExpectAtRest(node, allocator);
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]

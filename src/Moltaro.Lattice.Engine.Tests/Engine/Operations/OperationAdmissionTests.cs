@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -7,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
 
 public sealed class OperationAdmissionTests
 {
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task Matching_attempts_join_one_dispatch_and_cancelling_a_duplicate_only_ends_its_wait()
     {
         var storage = new HeldPersistence();
@@ -46,7 +45,7 @@ public sealed class OperationAdmissionTests
         }
     }
 
-    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -87,7 +86,7 @@ public sealed class OperationAdmissionTests
         }
     }
 
-    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    [Fact]
     public async Task An_expired_dispatch_finishes_but_neither_a_repeat_nor_a_prepared_write_can_start_effects()
     {
         var time = new ControlledTime();

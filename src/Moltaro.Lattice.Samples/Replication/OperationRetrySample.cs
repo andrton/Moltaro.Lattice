@@ -27,6 +27,7 @@ internal static class OperationRetrySample
         });
 
         // Discard the reply to show what we can recover with the ID alone.
+        var repeatOn = child;
         try
         {
             await child.Set<User>().DeleteAsync(key);
@@ -43,15 +44,12 @@ internal static class OperationRetrySample
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.IndeterminateOutcome)
         {
-            Console.WriteLine($"The reply was lost. Checking {error.OperationId} on the master.");
+            // A real disconnect would leave the original child unable to forward another call.
+            Console.WriteLine($"Checking {error.OperationId} on the master.");
+            repeatOn = master;
         }
 
-        if (savedId is null)
-        {
-            throw new NotSupportedException("The engine does not yet supply operation IDs.");
-        }
-
-        var id = LatticeOperationId.Parse(savedId);
+        var id = LatticeOperationId.Parse(savedId!);
         var status = await master.GetOperationStatusAsync(id);
         if (status.Result is not { } original)
         {
@@ -71,9 +69,9 @@ internal static class OperationRetrySample
         // A second caller may already be repeating the original request. A fresh delete
         // here would remove Ada. Repeating by ID returns the earlier absence instead.
         var repeat = LatticeSession.ForRetry(id, session);
-        var reply = await child.Set("User").DeleteAsync(key, repeat);
+        var reply = await repeatOn.Set("User").DeleteAsync(key, repeat);
         Console.WriteLine($"The repeat returned {reply.Position}. Changed = {reply.Changed}.");
-        var current = await child.Set<User>().GetAsync(key, session);
+        var current = await repeatOn.Set<User>().GetAsync(key, session);
         Console.WriteLine($"The session still sees {current.Entity}.");
         Console.WriteLine();
     }

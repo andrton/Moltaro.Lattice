@@ -64,7 +64,7 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
             throw Protocol.Invalid($"The master replied to the request {correlationId}, which this child has not sent or has had its reply for.");
         }
 
-        var reply = ForwardEncoding.ReadReply(body, call.CommandCount, call.OnlyUpdates);
+        var reply = ForwardEncoding.ReadReply(body, call.OperationId, call.IsStatus, call.CommandCount, call.OnlyUpdates);
         if (reply.Result is { } result)
         {
             if (result.Position.History != history)
@@ -72,9 +72,9 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
                 throw Protocol.Invalid($"The master replied with the position {result.Position}, of another history than this child's.");
             }
 
-            if (result.Position.Sequence <= applied)
+            if (result.Position.Sequence == 0 || (!reply.Replay && result.Position.Sequence <= applied))
             {
-                throw Protocol.Invalid($"The master replied with the position {result.Position}, which is not above the sequence {applied} this child has applied: the reply of a write comes before its transaction.");
+                throw Protocol.Invalid($"The master replied with the position {result.Position}, invalid for this reply at the applied sequence {applied}.");
             }
         }
 

@@ -36,6 +36,7 @@ internal sealed class AutomaticMaintenance(
 
     public MaintenanceTurnSample Step(DatabaseParts parts)
     {
+        parts.Coordinator.MaintainReceipts();
         var arena = parts.Arena;
         var segments = arena.Counters.Segments;
         // Text work gets one unit first, even when the drain of the retirement queue
