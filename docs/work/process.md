@@ -34,58 +34,42 @@ producing. Nobody checks their own work.
 
 ## Models and effort by role
 
-The table gives starting points. On 13 December 2026 the owner authorized
-the team lead to vary model and effort by role and evaluate the results.
-For the [three-sprint trial](#trial-for-s25w-s26-and-s27), start routine
-work at medium and keep critical decisions and independent checks of
-engine guarantees at high. The reviewer and breaker remain independent.
+On 14 December 2026 the owner set the following defaults for both
+Codex and Claude Code. Choose by the work the agent will do. A task
+that mixes documentation with any other work runs at `high`.
 
-| Role or work | Claude Code | OpenAI Codex |
+| Assignment | Claude Code | OpenAI Codex |
 | --- | --- | --- |
-| Planner carrying out the agreed plan | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Planner designing a contract or deciding a guarantee | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Coordinator assigning work, tracking progress and checking CI | Opus 5.5, xhigh | `gpt-6.3-astra`, `medium` |
-| Coordinator resolving a dispute, evaluating a failure or deciding acceptance or release | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Architect's review | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Breaker, only on a sprint that changes a guarantee of the engine | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Independent reviewer of a sprint of the engine core | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Independent reviewer of any other sprint, and of tooling such as the measurement program | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Implementer of a critical sprint of the engine (concurrency, storage, the lifetime of memory, replication, durability) | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Study before a critical sprint | Opus 5.5, xhigh | `gpt-6.3-astra`, `high` |
-| Difficult performance investigation | Opus 5.5, xhigh, for read scaling only, after three or four rounds without a cause | `gpt-6.3-astra`, `high` |
-| Implementer following an approved procedure outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Refactoring implementer following an approved plan outside the engine core | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Refactoring of the engine core and independent review of any refactoring | Opus 5.5, high | `gpt-6.3-astra`, `high` |
-| Light-track implementer (documents, samples, comments, small fixes) | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
-| Technical writer | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
-| Preparing or running approved checks and collecting results | Opus 5.5, high | `gpt-6.3-astra`, `medium` |
-| Designing measurements, preparing variants and interpreting results | Opus 5.5, high | `gpt-6.3-astra`, `high` |
+| Documentation only, including writing and reviewing guides and checking their examples as a reader | Opus 5.5, `medium` | `gpt-6.3-astra`, `medium` |
+| All other work, including planning, coordination, architecture, contract decisions, implementation, samples, tests, independent review, breaker probes, CI and measurements | Opus 5.5, `high` | `gpt-6.3-astra`, `high` |
 
-In Codex, set both the model ID and the effort explicitly when starting a role session
-or assigning a subagent where supported. Change one variable at a time.
-Compare on a bounded task with the same inputs and acceptance. Prefer
-ordinary work. At most one short duplicate probe per sprint, only to
-decide a role assignment. Never duplicate a full run for this purpose.
-Keep a line in the close record with role, model, effort, confirmed
-findings, rework and elapsed time. Include usage or cost only when
-available. A missed material case, unsupported conclusion or repeated
-correction returns the role to the stronger setting. Confirm any saving
-on a second comparable task before adopting it. A faster response alone
-is insufficient. Review the defaults at S27.
+A design decision or a change to a guarantee stays at `high` even if
+the only file changed is a document. Keep the reviewer and breaker
+independent. Set the model and effort explicitly where supported,
+including when starting a new coordinator or assigning a subagent.
 
-Claude Code sessions and agents run at most at xhigh. The
-Claude Code rows at high began as a trial with S15, part 2 of Epic 1, and became the
-standing rule after S15 to S17 (the owner, 23 November 2026). The engine core is the
-work of a critical sprint: concurrency, storage, the lifetime of memory, replication,
-durability. Review outside it moved to high, and the breaker to the engine core alone,
-on 4 December 2026, under [cost against value](#cost-against-value). An agent that stops on a
-usage limit is not retried in a loop. The coordinator tells the owner.
+**Exceptional use of `xhigh`.** Ask the owner for explicit approval for
+one consequential question that remains unresolved after work at `high`.
+State the competing explanations, what test or evidence failed to
+distinguish them and which decision depends on the answer. A race
+that could lose data or a performance cause that controls acceptance
+can qualify. Return to `high` as soon as the question is settled.
+No role or sprint runs at `xhigh` by default.
 
-The team lead may use Codex `xhigh` for one unresolved question.
-Give the competing outcomes and the test or evidence that failed to distinguish
-them. Typical cases are a race in a breaker probe, a disputed guarantee or a
-performance cause that controls acceptance. Return to `high` after that question.
-Claude Fable still requires the owner's explicit instruction.
+During the [three-sprint trial](#trial-for-s25w-s26-and-s27), record
+the role, model, effort, confirmed findings, rework and elapsed time.
+Include cost only when available. Compare like tasks with the same
+inputs and acceptance, changing one variable at a time. Use at most
+one short duplicate probe per sprint and never repeat a full run to
+compare effort. Before proposing a change at S27, confirm the saving
+and the same quality on two comparable tasks. Speed alone is insufficient.
+If a documentation check misses a material case or needs repeated
+correction, have the relevant decision reviewed at `high`. Experiments
+leave acceptance and the owner's authority over guarantees unchanged.
+
+Claude Fable still requires the owner's explicit instruction. If an
+agent stops on a usage limit, the coordinator tells the owner and
+does not retry in a loop.
 
 ## New sessions at a sprint boundary
 
