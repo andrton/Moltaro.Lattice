@@ -369,8 +369,8 @@ child or a root of a load, the retired items are drained by the periodic mainten
 worker, which frees a bounded prefix that no read can reach; by `DrainRetired`, which a
 test calls before it counts, and by the close after it waited for the reads; and by a
 write the arena refused, which drains, waits outside the lock for the reads that hold
-what is retired, and drains again before it is refused (`Writes.WriteCoordinator`, "The
-refusal").
+what is retired, and drains again before it is refused (see
+[the refusal](write-path.md#the-refusal) in `WriteCoordinator.MemoryRefusal`).
 A write that will retire something reserves its place in the list while it is prepared,
 beside the places of the writes prepared before it and not published yet, so that
 retiring it after its publication allocates nothing; the place is taken when it retires

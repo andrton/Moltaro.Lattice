@@ -15,45 +15,72 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The write coordinator of a master: it decides when each write is admitted, prepared, handed to the
-// persistence step and published. Writes are executed one at a time under one lock, the lock of the writes,
-// with a group commit at the boundary of the persistence step (docs/design/milestone-1-engine-contract.md,
-// "Write coordinator and revision semantics"). docs/design/write-path.md, "Inside the coordinator", walks
-// through the path: the group, the order of a call, cancellation, the refusal, unique values, what a write
-// allocates, children, forwarded writes and a fault.
+// A master admits writes, prepares them in entity order and publishes each committed group in order.
+// The coordinator dispatches ready work before unlocking unless a group is in flight.
+// The lock protects admission order, queues, the group, MemoryRefusal, receipts and the mutable
+// storage used by the executor. A child admits no writes here.
 //
-// The lock of the writes, given by the database, which takes it as well for its counters and its drain,
-// and for the start, the end and the acknowledgments of the children of a master (Children.Capture). It
-// protects the arena, the table of root entries, the primary indexes, the position clock, the retired
-// list (WriteExecutor) and the tail of the children (Delivery.DeliveryTail), and the state of this
-// class: the queue of the prepared writes, the group in the persistence step, the chains, the list of
-// the writes admitted that waited, the deferred list, the write being resolved, the admission number,
-// and the counters; and the mark of a fault of a master, which the coordinator sets in the lifecycle of
-// the instance under it (FaultGroup), so that writes, reads and State see it at once. It is held for
-// work in memory only: no I/O, no await, no code of the application; the persistence step is called
-// under it and only takes the group (IPersistence). Publication may take the position clock's gate or
-// a delivery cursor's gate inside the lock of the writes, never the reverse. What a hold decided for
-// other threads — the fault of the database, the outcomes of their writes, the end of a resolution, the
-// position notification — is carried out after the lock is released (CarryOutDecisions). A read takes no
-// write lock.
+// Publication can take the position clock or a delivery cursor's gate inside the write lock, never
+// the reverse. Persistence only takes the group under the lock. All I/O, waits, caller callbacks
+// and caller notifications run outside it. A fault is marked before releasing the lock.
+// The lock transfers pending writes between threads. ChangePublisher uses release stores
+// to make published data visible to readers, who never take the write lock.
 //
-// Why the hand-overs are ordered (the .NET memory model). Everything a write is and has passes between
-// threads only under the lock of the writes, which releases what a thread wrote before it and acquires
-// it on the thread that takes it next; the stores of a publication have release semantics
-// (Entities.ChangePublisher), so a read that sees them sees the blocks. The outcome of a write that
-// another thread completes is written under the lock and given after it, by its value source.
-//
-// What it guarantees. No prepared write is left with nobody to dispatch it: a holder that finds no group
-// in the persistence step and prepared writes in the queue hands them over before it releases the lock
-// (StartReadyAndCommit). A write is prepared only once every earlier write of its entities has
-// completed, and checked against the state they left; no two writes wait for each other. Until its
-// dispatch the token of a write is honored at every wait, and the thread that cancels never takes the
-// lock of the writes; from the dispatch on the call returns the real outcome. A write is refused for
-// memory only when it does not fit beside the stored data (docs/decisions/write-admission.md), and every
-// wait before the dispatch ends (exception X6). A write prepared and published in the hold of its call
-// reuses the pending record (_spare). The operation table owns the receipt after completion.
-internal sealed class WriteCoordinator
+// A call that completes in its first hold can reuse its pending record. Otherwise the record owns
+// the close barrier scope through delivery of the outcome. Cancellation can withdraw a write up to
+// dispatch. See docs/design/write-path.md, "Inside the coordinator".
+internal sealed partial class WriteCoordinator
 {
+    // One hold of the write lock. Local to the thread making the decisions, passed by reference.
+    // Only a maintenance fault hands the whole notification to the caller releasing the lock.
+    private struct Hold
+    {
+        // Execute or MemoryRefusal.Resolve names the submitting call's write. MarkCompleted
+        // sets OwnEnded so that call returns its own outcome instead of completing a task.
+        public PendingWrite? Own;
+
+        public bool OwnEnded;
+
+        // MemoryRefusal.BeginWaitForReads picks one owner of the last try. Execute passes
+        // ResolveHere to WaitForOutcome. CarryOutDecisions queues MemoryRefusal when scheduled.
+        public bool ResolveHere;
+
+        public bool ScheduleResolution;
+
+        // MemoryRefusal offers the first wait to the test switch. CarryOutDecisions runs it.
+        public PendingWrite? WaitSwitch;
+
+        // PublishGroup requests a position wake after publication and a child wake after
+        // an append to the delivery tail. CarryOutDecisions wakes each after unlocking.
+        public bool Published;
+
+        public bool Delivered;
+
+        // FaultMaintenance, FaultPreparation or FaultGroup marks the fault under the lock.
+        // CarryOutDecisions finishes notifying the database after unlocking.
+        public bool Faulted;
+
+        // AdvanceChain, ReleaseWaitersOf, RejectUndispatched and MemoryRefusal release waiters
+        // in FIFO order. StartReadyAndCommit drains them before unlocking. Until Start, each
+        // keeps its previous state but has left its queue or chain, hidden from Withdraw.
+        private WriteQueue _ready;
+
+        // MarkCompleted links the other calls here. CarryOutDecisions delivers each outcome once.
+        public PendingWrite? Ended;
+
+        public readonly bool HasReady => !_ready.IsEmpty;
+
+        public void AddReady(PendingWrite write) => _ready.Append(write);
+
+        public PendingWrite? TakeReady() => _ready.TakeFirst();
+
+        public void AddEnded(PendingWrite write)
+        {
+            write.NextEnded = Ended;
+            Ended = write;
+        }
+    }
+
     public static readonly TimeSpan GenerationDuration = TimeSpan.FromMinutes(1);
 
     private readonly OperationReceipts? _receipts;
@@ -68,12 +95,10 @@ internal sealed class WriteCoordinator
     // Gives back what a prepared write that is not published took and reserved.
     private readonly ChangePublisher _changes;
 
-    private readonly RetiredMemory _retired;
+    private readonly MemoryRefusal _memory;
 
     // The budget of the instance, which the estimates of ordinary writes are reserved in.
     private readonly MemoryBudget _budget;
-
-    private readonly ReadEpochs _epochs;
 
     // The lifecycle of the instance (the one of the protection of reads), which decides a write by the
     // precedence of docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance".
@@ -112,15 +137,8 @@ internal sealed class WriteCoordinator
 
     private PendingWrite? _newestWaiter;
 
-    // The writes deferred while a refused write is resolved, in the order they were deferred.
-    private WriteQueue _deferred;
-
     // The writes that wait for another write, in the order they began to wait (WaitForWrite).
     private WriteQueue _waitingForWrite;
-
-    // The write being resolved after the arena refused it twice, from step 2 of its resolution to its
-    // end; null otherwise (docs/design/write-path.md, "The refusal").
-    private PendingWrite? _resolving;
 
     // The number of the last write admitted.
     private long _admitted;
@@ -156,9 +174,8 @@ internal sealed class WriteCoordinator
         _executor = executor;
         _group = new CommitGroup();
         _changes = changes;
-        _retired = retired;
+        _memory = new MemoryRefusal(this, retired, epochs);
         _budget = retired.Budget;
-        _epochs = epochs;
         _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
         _durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
@@ -333,11 +350,6 @@ internal sealed class WriteCoordinator
                     DecideFailure(write, cancelled, ref hold);
                     break;
 
-                case PendingWriteStateEnum.Deferred:
-                    _deferred.Remove(write);
-                    DecideFailure(write, cancelled, ref hold);
-                    break;
-
                 case PendingWriteStateEnum.WaitingForWrite:
                     _waitingForWrite.Remove(write);
                     write.Holder = null;
@@ -350,28 +362,15 @@ internal sealed class WriteCoordinator
                     DecideFailure(write, cancelled, ref hold);
                     break;
 
+                case PendingWriteStateEnum.Deferred:
                 case PendingWriteStateEnum.WaitingForEarlier:
-                    DecideFailure(write, cancelled, ref hold);
-                    break;
-
-                case PendingWriteStateEnum.Resolving:
-                    _resolving = null;
-                    DecideFailure(write, cancelled, ref hold);
-                    ReleaseDeferred(ref hold);
+                case PendingWriteStateEnum.WaitingForPreparedWrites:
+                    _memory.Withdraw(write, cancelled, ref hold);
                     break;
             }
 
             StartReadyAndCommit(ref hold);
         }
-
-        CarryOutDecisions(ref hold);
-    }
-
-    // Step 3 of the resolution of a refused write (docs/design/write-path.md, "The refusal"), on a thread of
-    // the pool, once the writes it waited for in step 2 were published (PendingWrite.Execute).
-    public void EndResolution(PendingWrite write)
-    {
-        var hold = Resolve(write, own: false);
 
         CarryOutDecisions(ref hold);
     }
@@ -728,32 +727,18 @@ internal sealed class WriteCoordinator
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var slot = _receipts!.Admit(operation, submission, out var replay);
-            if (slot == 0)
+            duplicate = _receipts!.Admit(operation, submission, out var updates);
+            if (duplicate.HasValue)
             {
-                duplicate = replay;
                 return default;
             }
 
-            duplicate = null;
             write = _spare ?? new PendingWrite(this);
             _spare = null;
-            write.OperationId = operation.Id;
-            write.Updates = _receipts.Updates(slot);
-            write.Begin(submission.Table!, submission.Kind, submission.Key, submission.Values, forwarded,
-                submission.ExpectedRevision, session, cancellationToken, ++_admitted);
-
-            if (submission.Members is { } members)
-            {
-                write.BeginBatch(members, submission.Keys!);
-            }
-            else if (submission.Update is { } update)
-            {
-                write.Update = update;
-            }
-
+            write.Begin(submission, operation.Id, updates, session, cancellationToken, ++_admitted);
             _queued++;
             hold.Own = write;
+
             Start(write, ref hold);
             StartReadyAndCommit(ref hold);
 
@@ -768,10 +753,8 @@ internal sealed class WriteCoordinator
                 failure = write.Failure;
                 large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
-                // Nothing refers to the record any more: no other thread saw it, and it was never
-                // registered (docs/design/write-path.md, "What a write allocates"). Only a write that ended
-                // in the hold of its call comes here, and its record never held a scope: the scope stays
-                // with the call, which leaves the barrier below, so a reuse of the record cannot lose one.
+                // No task or registration escaped. The call still owns the barrier scope,
+                // so the next caller can reuse this record as soon as the lock is free.
                 write.ResetAfterItsCall();
                 _spare = write;
             }
@@ -779,42 +762,34 @@ internal sealed class WriteCoordinator
 
         CarryOutDecisions(ref hold);
 
-        if (hold.OwnEnded)
+        if (!hold.OwnEnded)
         {
-            // A write larger than a group gives its processor up once after it released the lock (see
-            // the class, "The lock of the writes"), so that a caller woken by that release can take the
-            // lock before this caller takes it again.
-            if (large)
-            {
-                Thread.Yield();
-            }
+            return WaitForOutcome(write, hold.ResolveHere);
+        }
 
-            var own = ReturnOwnOutcome(session, forwarded, result, failure);
+        // Give a caller woken by this release a chance before a large writer takes the lock again.
+        if (large)
+        {
+            Thread.Yield();
+        }
 
-            scope.Dispose();
+        var own = ReturnOwnOutcome(session, forwarded, result, failure);
+        scope.Dispose();
+        return own;
+    }
 
+    // After the lock: the pending record owns the barrier. A last try on this thread
+    // can still complete the write here, before any task or registration escapes.
+    private ValueTask<LatticeWriteResult> WaitForOutcome(PendingWrite write, bool resolveHere)
+    {
+        if (resolveHere && _memory.Resolve(own: true))
+        {
+            var own = ReturnOwnOutcome(write.Session, write.Forwarded, write.Outcome, write.Failure);
+            write.LeaveBarrier();
             return own;
         }
 
-        // A write refused twice with nothing to wait for is resolved on the thread of its call, which
-        // alone can end it while it waits for the reads here.
-        if (hold.WaitsForReadsHere is not null)
-        {
-            var resolved = Resolve(write, own: true);
-
-            CarryOutDecisions(ref resolved);
-
-            if (resolved.OwnEnded)
-            {
-                var own = ReturnOwnOutcome(session, forwarded, write.Outcome, write.Failure);
-
-                write.LeaveBarrier();
-
-                return own;
-            }
-        }
-
-        if (cancellationToken.CanBeCanceled)
+        if (write.Token.CanBeCanceled)
         {
             Register(write);
         }
@@ -919,15 +894,10 @@ internal sealed class WriteCoordinator
             return;
         }
 
-        if (_resolving is { } resolving && write.Admission > resolving.Admission)
+        if (!_memory.DeferIfLater(write))
         {
-            write.State = PendingWriteStateEnum.Deferred;
-            _deferred.Append(write);
-
-            return;
+            Prepare(write, ref hold);
         }
-
-        Prepare(write, ref hold);
     }
 
     // Under the lock: the latest write that shares an entity with the write (PendingWrite.SharesEntityWith),
@@ -983,15 +953,7 @@ internal sealed class WriteCoordinator
 
         if (preparation == PreparationEnum.RefusedForMemory)
         {
-            if (refusal!.Limit == LatticeLimitEnum.RootSlots && !CanReturnRootSlot())
-            {
-                DecideFailure(write, refusal, ref hold);
-            }
-            else
-            {
-                BeginResolution(write, ref hold);
-            }
-
+            _memory.Begin(write, refusal!, ref hold);
             return;
         }
 
@@ -1045,26 +1007,9 @@ internal sealed class WriteCoordinator
     {
         var preparation = TryPrepare(write, ref hold, out prepared, out refusal);
 
-        if (preparation != PreparationEnum.RefusedForMemory)
-        {
-            return preparation;
-        }
-
-        write.Token.ThrowIfCancellationRequested();
-
-        if (refusal!.Limit == LatticeLimitEnum.RootSlots && !CanReturnRootSlot())
-        {
-            return preparation;
-        }
-
-        // Refused once: what is retired is freed, and the write tries again.
-        _retired.Drain();
-
-        preparation = TryPrepare(write, ref hold, out prepared, out refusal);
-
         if (preparation == PreparationEnum.RefusedForMemory)
         {
-            write.Token.ThrowIfCancellationRequested();
+            preparation = _memory.Retry(write, ref hold, out prepared, ref refusal);
         }
 
         return preparation;
@@ -1331,52 +1276,6 @@ internal sealed class WriteCoordinator
         };
     }
 
-    // Under the lock: the resolution of a write refused twice begins (docs/design/write-path.md, "The
-    // refusal"): step 1 while a write admitted before it has not completed, step 2 when it is the oldest.
-    private void BeginResolution(PendingWrite write, ref Hold hold)
-    {
-        // The write of the call that holds the lock enters the list of the writes that waited now: every
-        // write in it was admitted before it.
-        AddWaiter(write);
-
-        if (write.Older is not null)
-        {
-            write.State = PendingWriteStateEnum.WaitingForEarlier;
-            OfferWaitSwitch(write, ref hold);
-
-            return;
-        }
-
-        BecomeResolved(write, ref hold);
-    }
-
-    // Under the lock: the oldest write, refused twice, becomes the write being resolved (step 2), and
-    // goes on to step 3 at once when no write holds prepared memory.
-    private void BecomeResolved(PendingWrite write, ref Hold hold)
-    {
-        _resolving = write;
-
-        if (HoldsPreparedMemory())
-        {
-            write.State = PendingWriteStateEnum.Resolving;
-            OfferWaitSwitch(write, ref hold);
-
-            return;
-        }
-
-        BeginWaitForReads(write, ref hold);
-    }
-
-    // Under the lock: the switch of the tests is offered to a write that begins to wait in its
-    // resolution, after the lock, unless it was offered at an earlier wait.
-    private static void OfferWaitSwitch(PendingWrite write, ref Hold hold)
-    {
-        if (!write.Waited)
-        {
-            hold.WaitSwitch = write;
-        }
-    }
-
     // Under the lock: the write enters the list of the writes admitted that waited, last, unless it is
     // in it.
     private void AddWaiter(PendingWrite write)
@@ -1453,192 +1352,6 @@ internal sealed class WriteCoordinator
         _receipts?.ReportHeld(held);
     }
 
-    private bool CanReturnRootSlot()
-    {
-        if (_retired.HasReusableRootSlot())
-        {
-            return true;
-        }
-
-        foreach (var prepared in PreparedNow)
-        {
-            foreach (ref readonly var change in prepared.Changes)
-            {
-                if (change.Handle.Generation < uint.MaxValue && change.Kind is ChangeKindEnum.Insert or ChangeKindEnum.Delete)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    // Under the lock: the write being resolved goes on to step 3, which waits outside every lock: on the
-    // thread of its call when that call holds the lock now, otherwise on a thread of the pool.
-    private void BeginWaitForReads(PendingWrite write, ref Hold hold)
-    {
-        write.State = PendingWriteStateEnum.WaitingForReads;
-
-        if (ReferenceEquals(write, hold.Own) && _retired.ReadsToWaitFor() == 0)
-        {
-            hold.WaitsForReadsHere = write;
-        }
-        else
-        {
-            write.ResolutionPending = 1;
-            hold.Scheduled = write;
-        }
-    }
-
-    // Step 3 of a resolution and its end (docs/design/write-path.md, "The refusal"), outside the lock until it
-    // takes it for the last try; for the write of the call that runs it when own is true.
-    private Hold Resolve(PendingWrite write, bool own)
-    {
-        var hold = default(Hold);
-        long epoch;
-        Exception? cancelled = null;
-
-        lock (_writes)
-        {
-            epoch = _lifecycle.Read().IsFaulted ? 0 : _retired.ReadsToWaitFor();
-        }
-
-        if (epoch != 0)
-        {
-            RunWaitSwitch(write);
-
-            try
-            {
-                // A protected view holds its read slot until the application callback returns.
-                // This wait has no timeout (exception X6) but honors the write's cancellation.
-                _epochs.WaitForReadsBefore(epoch, stopOnFault: true, write.Token);
-            }
-            catch (OperationCanceledException exception)
-            {
-                cancelled = exception;
-            }
-        }
-
-        lock (_writes)
-        {
-            if (own)
-            {
-                hold.Own = write;
-            }
-
-            _resolving = null;
-
-            if (_lifecycle.Read().IsFaulted)
-            {
-                DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
-            }
-            else if (cancelled is not null)
-            {
-                DecideFailure(write, cancelled, ref hold);
-            }
-            else
-            {
-                TryPrepareResolved(write, ref hold);
-            }
-
-            ReleaseDeferred(ref hold);
-            StartReadyAndCommit(ref hold);
-        }
-
-        // The write of the call, ended in this hold, gives its outcome itself (Admit) and does not serve the
-        // next write, and when it was published its group keeps its record until the next group is formed:
-        // it lets go of its inputs here, as a write does whose outcome another thread gives (GiveOutcome).
-        if (hold.OwnEnded)
-        {
-            write.LetGoOfInputs();
-        }
-
-        return hold;
-    }
-
-    // Under the lock: the last try of a resolved write, with no other write holding prepared memory:
-    // into the queue of the prepared writes, or refused for memory. A single delete that it refuses for
-    // memory has one try more, with the reserve for one delete (TryPrepareReserved).
-    private void TryPrepareResolved(PendingWrite write, ref Hold hold)
-    {
-        try
-        {
-            // The standing reserves of the indexes are never the reason of a refusal: every index gives
-            // back what its pool holds above the lesser bound of the writes prepared, none now, and the write
-            // takes its own with no top-up (docs/design/write-path.md, "The refusal").
-            _retired.Drain();
-            _changes.GiveBackReserves();
-
-            var preparation = TryPrepare(write, ref hold, out var prepared, out var refusal);
-
-            if (preparation == PreparationEnum.RefusedForMemory && write.Kind == WriteKindEnum.Delete && write.Members is null)
-            {
-                write.Token.ThrowIfCancellationRequested();
-                preparation = TryPrepareReserved(write, ref hold, out prepared, out refusal);
-            }
-
-            if (preparation == PreparationEnum.Prepared)
-            {
-                _ = TryQueue(write, prepared!, ref hold);
-
-                return;
-            }
-
-            if (preparation == PreparationEnum.DecidedByValue)
-            {
-                return;
-            }
-
-            // A token cancelled while it was tried ends it as cancelled, not refused. A single delete refused
-            // with the reserve open is refused as any write is: the bytes of the reserve bound what a single
-            // delete of the schema can charge, and the blocks the arena holds the nodes it can take
-            // (Headroom.DeleteReserveBytes, Storage.Arena.HoldNodeBlocks), so that only what they do not
-            // count can bring it here.
-            write.Token.ThrowIfCancellationRequested();
-            DecideFailure(write, refusal!, ref hold);
-        }
-        catch (RetirementInvariantException exception)
-        {
-            FaultPreparation(write, exception, ref hold);
-        }
-        catch (Exception exception)
-        {
-            DecideFailure(write, exception, ref hold);
-        }
-    }
-
-    // Under the lock, on the publishing thread: the one try of a single delete that the last ordinary try of
-    // its resolution refused for memory, with the reserve for one delete open (docs/design/write-path.md, "The
-    // refusal"): the budget lends this thread up to the bytes of the reserve beyond its limit
-    // (Storage.Budgeting.MemoryBudget.OpenReserve), and the arena gives its held blocks to the nodes of the
-    // indexes (Storage.Arena.HoldNodeBlocks). The reserve is closed in a finally, before anything else of
-    // the hold runs, so that no other write, and nothing of this one after its preparation, takes from it.
-    // It is whole again once the delete has ended and what it retired is freed, which a later delete that
-    // needs it waits for in its own resolution.
-    private PreparationEnum TryPrepareReserved(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
-    {
-        _budget.OpenReserve();
-
-        try
-        {
-            return TryPrepare(write, ref hold, out prepared, out refusal);
-        }
-        finally
-        {
-            _budget.CloseReserve();
-        }
-    }
-
-    // Under the lock: the deferred writes start, in their order, as the end of a resolution lets them.
-    private void ReleaseDeferred(ref Hold hold)
-    {
-        while (_deferred.TakeFirst() is { } deferred)
-        {
-            hold.AddReady(deferred);
-        }
-    }
-
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the
     // queue of the prepared writes is handed to the persistence step whenever no group is in it. The loop
     // is left only when no write is ready (see Hold). At the end a resolved write that no longer has
@@ -1674,10 +1387,7 @@ internal sealed class WriteCoordinator
             }
         }
 
-        if (_resolving is { State: PendingWriteStateEnum.Resolving } resolving && !HoldsPreparedMemory())
-        {
-            BeginWaitForReads(resolving, ref hold);
-        }
+        _memory.CheckPreparedWrites(ref hold);
     }
 
     // Under the lock: the next group, from the head of the queue of the prepared writes; false when no
@@ -1915,11 +1625,7 @@ internal sealed class WriteCoordinator
             DecideFailure(prepared, InstanceLifecycle.FaultedRefusal(), ref hold);
         }
 
-        if (_resolving is { State: PendingWriteStateEnum.Resolving } resolving)
-        {
-            _resolving = null;
-            DecideFailure(resolving, InstanceLifecycle.FaultedRefusal(), ref hold);
-        }
+        _memory.RejectWaitingForPreparedWrites(ref hold);
 
         for (var waiter = _oldestWaiter; waiter is not null;)
         {
@@ -1941,7 +1647,7 @@ internal sealed class WriteCoordinator
 
         // The deferred writes, the writes that wait for another write and the writes of every chain start, and
         // end with Unavailable (Start).
-        ReleaseDeferred(ref hold);
+        _memory.ReleaseDeferred(ref hold);
 
         while (_waitingForWrite.TakeFirst() is { } waiter)
         {
@@ -1996,7 +1702,7 @@ internal sealed class WriteCoordinator
         // of its resolution, it is resolved now (docs/design/write-path.md, "The refusal").
         if (RemoveWaiter(write) is { State: PendingWriteStateEnum.WaitingForEarlier } oldest && !_lifecycle.Read().IsFaulted)
         {
-            BecomeResolved(oldest, ref hold);
+            _memory.StartOldest(oldest, ref hold);
         }
 
         if (ReferenceEquals(write, hold.Own))
@@ -2047,14 +1753,14 @@ internal sealed class WriteCoordinator
             write = next;
         }
 
-        if (hold.Scheduled is { } scheduled)
+        if (hold.ScheduleResolution)
         {
-            ThreadPool.UnsafeQueueUserWorkItem(scheduled, preferLocal: false);
+            ThreadPool.UnsafeQueueUserWorkItem(_memory, preferLocal: false);
         }
 
         if (hold.WaitSwitch is { } offered)
         {
-            RunWaitSwitch(offered);
+            _memory.RunWaitSwitch(offered);
         }
     }
 
@@ -2083,69 +1789,6 @@ internal sealed class WriteCoordinator
         }
 
         write.LeaveBarrier();
-    }
-
-    // The switch of the tests, at the first wait of the resolution of a write, outside every lock
-    // (Protection.RetiredMemory.RunWaitSwitch).
-    private void RunWaitSwitch(PendingWrite write)
-    {
-        if (write.Waited)
-        {
-            return;
-        }
-
-        write.Waited = true;
-        _retired.RunWaitSwitch();
-    }
-
-    // What one hold of the lock of the writes decided, to be carried out after it (CarryOutDecisions),
-    // and the writes it has to start in the hold (StartReadyAndCommit). A value on the stack of the
-    // hold: nothing is allocated for it.
-    private struct Hold
-    {
-        // The write of the call that holds the lock, if a call does, and whether its outcome was decided.
-        public PendingWrite? Own;
-
-        public bool OwnEnded;
-
-        // A write being resolved whose step 3 runs on the thread of its call, which holds the lock.
-        public PendingWrite? WaitsForReadsHere;
-
-        // A write being resolved whose step 3 runs on a thread of the pool.
-        public PendingWrite? Scheduled;
-
-        // A write that begins to wait in step 2 of its resolution, for the switch of the tests.
-        public PendingWrite? WaitSwitch;
-
-        // Whether a group was published, whether its publication appended to the tail of the children, and
-        // whether the database faulted.
-        public bool Published;
-
-        public bool Delivered;
-
-        public bool Faulted;
-
-        // The writes to start in this hold, first in first out. A ready write keeps the state it waited
-        // in, Chained without the write before it, Deferred outside the deferred list or WaitingForWrite
-        // outside the list of the writes that wait for another write, which only Start may see; so
-        // StartReadyAndCommit starts every ready write before the hold ends, and Withdraw, which takes the
-        // lock, never finds one.
-        private WriteQueue _ready;
-
-        // The writes another thread's call waits for whose outcome this hold decided, linked by NextEnded.
-        public PendingWrite? Ended;
-
-        public readonly bool HasReady => !_ready.IsEmpty;
-
-        public void AddReady(PendingWrite write) => _ready.Append(write);
-
-        public PendingWrite? TakeReady() => _ready.TakeFirst();
-
-        public void AddEnded(PendingWrite write)
-        {
-            write.NextEnded = Ended;
-            Ended = write;
-        }
     }
 
     // The writes prepared and not published, those of the queue of the prepared writes in its order and

@@ -8,37 +8,20 @@ using Moltaro.Lattice.Replication.Forwarding;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// One write from its admission to its outcome (WriteCoordinator): what the caller gave, where it
-// stands, the links of the lists of the coordinator it is in, and the task of the call. The task the
-// call returns is a ValueTask over it, so that no Task is allocated for a write (the value source of
-// .NET, ManualResetValueTaskSourceCore), or the result itself when the write was published in the hold
-// of its call.
+// One admitted write, its queue links, prepared state and outcome. The write lock protects
+// these until the outcome is decided. A write completed in its first hold gives its result
+// directly. No task or registration escaped, so ResetAfterItsCall makes the record and its
+// PreparedWrite available for reuse (docs/design/write-path.md, "What a write allocates").
 //
-// One record serves one write at a time, from Begin to its outcome. A record whose write was prepared
-// and published in the hold of its call, which no other thread and no registration ever saw and whose
-// task was never given out, serves the next write (docs/design/write-path.md, "What a write allocates"):
-// ResetAfterItsCall clears what that write set, and Begin sets the inputs of the next. Every other
-// record is left to the collector once its write has its outcome, since its task, its registration or
-// another thread may still read it; it lets go of the inputs of its write before it gives the outcome
-// (LetGoOfInputs), because the caller may keep its task long after. It owns its PreparedWrite, which
-// serves each write it holds in the same way (Record; PreparedWrite.WriteChange and Set).
+// Otherwise the record takes the close barrier scope before unlocking and is never reused.
+// The deciding thread delivers the outcome after unlocking and leaves the barrier last.
+// LetGoOfInputs clears the inputs and prepared state before delivery because a caller may
+// keep the ValueTask long after completion. Its source is this record. Scheduling a
+// continuation can call a captured dispatcher synchronously (CompleteCall). A forwarded
+// write has a reply in place of a local caller and never completes the value source.
 //
-// Who touches what. The inputs are set by Begin and not changed until the write has its outcome; then
-// the thread that gives the outcome lets go of them and of the prepared state, after the lock, when
-// nothing reads them any more (LetGoOfInputs). The scope of the write in the barrier of the close is
-// taken over under the lock once another thread may give the outcome (HoldScope), and the thread that
-// gives it leaves the barrier with it, last (LeaveBarrier); a write that ends in the hold of its call
-// never holds it, since its call keeps it and its record serves the next write at once.
-// Every other field is written and read under the lock of the writes, except Outcome and Failure,
-// which the thread that decides the outcome writes under the lock and reads after it, and the
-// completion, which is set once for each write, outside every lock. RunContinuationsAsynchronously
-// schedules continuations on the pool by default. If the caller captured a SynchronizationContext,
-// the completing thread can call its Post method (CompleteCall). A write a child forwarded has no caller.
-// Its outcome is its reply, and its completion is never set (docs/design/write-path.md, "Forwarded writes").
-//
-// It is a work item of the thread pool, so that its withdrawal after a cancellation, and the end of
-// its resolution after a refusal of the arena, run on a thread of the pool without another allocation
-// (IThreadPoolWorkItem).
+// The record itself is the work item for withdrawal, so the thread that cancels never takes
+// the lock of the writes. MemoryRefusal runs the wait for readers separately.
 internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThreadPoolWorkItem
 {
     private readonly WriteCoordinator _coordinator;
@@ -80,11 +63,11 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // a write a child forwarded, which brings its root instead (Forwarded).
     public object?[]? Values { get; private set; }
 
-    public UpdateInput? Update { get; set; }
+    public UpdateInput? Update { get; private set; }
 
-    public LatticeOperationId OperationId { get; set; }
+    public LatticeOperationId OperationId { get; private set; }
 
-    public UpdateBitmap Updates { get; set; }
+    public UpdateBitmap Updates { get; private set; }
 
     // Where a write a child forwarded came from and the root it brings (ForwardedOrigin); null for a write
     // made on this instance.
@@ -145,12 +128,8 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     public CancellationTokenRegistration Registration { get; set; }
 
     // Whether the switch of the tests was offered at a wait of its resolution, which it is at the first
-    // only (WriteCoordinator.RunWaitSwitch).
+    // only (MemoryRefusal.RunWaitSwitch).
     public bool Waited { get; set; }
-
-    // Set when the coordinator handed the end of its resolution to the thread pool, and taken by the
-    // work item that runs it (Execute).
-    public int ResolutionPending;
 
     // Its outcome, decided under the lock and given after it: the result, or the failure.
     public LatticeWriteResult Outcome { get; set; }
@@ -162,34 +141,35 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     // Takes a write to hold.
     public void Begin(
-        EntityTable table,
-        WriteKindEnum kind,
-        in EntityKey key,
-        object?[]? values,
-        ForwardedOrigin? forwarded,
-        LatticeRevision? expectedRevision,
+        in WriteSubmission submission,
+        LatticeOperationId id,
+        UpdateBitmap updates,
         LatticeSession? session,
         CancellationToken token,
         long admission)
     {
-        Table = table;
-        Kind = kind;
-        Key = key;
-        Values = values;
-        Forwarded = forwarded;
-        ExpectedRevision = expectedRevision;
+        OperationId = id;
+        Updates = updates;
+        Table = submission.Table!;
+        Kind = submission.Kind;
+        Key = submission.Key;
+        Values = submission.Values;
+        Forwarded = submission.Forwarded;
+        ExpectedRevision = submission.ExpectedRevision;
         Session = session;
         Token = token;
         Admission = admission;
-    }
 
-    // For a write batch, after Begin: its members and their entities. Apart from Begin, so that a single write,
-    // whose record holds none (ResetAfterItsCall), stores nothing for them (JIT listing at full optimization:
-    // a store of a reference that is not a constant is a call of the write barrier).
-    public void BeginBatch(BatchMember[] members, BatchEntities keys)
-    {
-        Members = members;
-        Keys = keys;
+        // ResetAfterItsCall cleared these references. Skip the write barriers for an ordinary write.
+        if (submission.Members is { } members)
+        {
+            Members = members;
+            Keys = submission.Keys;
+        }
+        else if (submission.Update is { } update)
+        {
+            Update = update;
+        }
     }
 
     // The hash of its key, as its entity type hashes keys (Entities.PrimaryKeys.HashOf), computed once.
@@ -346,17 +326,5 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
         _completion.OnCompleted(continuation, state, token, flags);
 
-    // On a thread of the pool: the end of its resolution, when the coordinator handed it over, or its
-    // withdrawal, once its token was cancelled while it waited.
-    public void Execute()
-    {
-        if (Interlocked.Exchange(ref ResolutionPending, 0) == 1)
-        {
-            _coordinator.EndResolution(this);
-        }
-        else
-        {
-            _coordinator.Withdraw(this);
-        }
-    }
+    public void Execute() => _coordinator.Withdraw(this);
 }

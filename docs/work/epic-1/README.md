@@ -74,7 +74,7 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   approves it in two parts (the owner, 23 November 2026): S18 and S19 together, which add
   no type and no member, so that S18 does not wait; then S20, S21 and S22 together,
   written and checked as one, before S20. S23 to S25 add none.
-  During the trial, use [small approval units](stages.md#stage-6-durability)
+  Use [small approval units](stages.md#stage-6-durability)
   for the upcoming contracts.
 - A feature is delivered for entity classes and for records by name in the same sprint.
 - From S12 on, a sprint that changes what is stored also delivers what a child needs:
@@ -107,8 +107,8 @@ The corrections from S25C through S25D, the key format of S25K and
 the independent review and refactoring in S25KR are complete. The owner
 approved the revised plan on 13 December. [S25W](sprints/s25w.md#record),
 [S26](sprints/s26.md#record) and [S27](sprints/s27.md#implementation-record)
-are complete. The [process trial](../process.md#trial-for-s25w-s26-and-s27)
-is ready for the owner's assessment.
+are complete. The owner confirmed the [process rules](../process.md#trial-for-s25w-s26-and-s27)
+on 14 December after reviewing the three results.
 
 ### Three-sprint trial
 
@@ -121,8 +121,7 @@ is ready for the owner's assessment.
 S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
 [S26](sprints/s26.md) follows the owner's direction for all writes.
 The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
-At S27 stop to assess the process and
-the measured bottlenecks. The first acknowledged entity surviving restart
+The first acknowledged entity surviving restart
 belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
 coordinator's responsibilities before S28 changes the queue and measures
 a durable write. [S30L](sprints/s30l.md) owns the full startup
@@ -262,7 +261,7 @@ Why this order:
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
-| [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
+| [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
 | [S30](sprints/s30.md) | Saved base and background application | Full | Not started |

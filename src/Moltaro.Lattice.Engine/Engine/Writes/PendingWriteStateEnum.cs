@@ -1,8 +1,7 @@
 namespace Moltaro.Lattice.Engine.Writes;
 
-// Where a write stands between its admission and its completion (WriteCoordinator, which changes it
-// under the lock of the writes alone). A write that is prepared and published in the hold of its call
-// passes through none of these but Completed: it never waits.
+// WriteCoordinator and its MemoryRefusal change a write's state under the lock of the writes.
+// A write prepared and published in its own call passes through the queue without waiting.
 internal enum PendingWriteStateEnum
 {
     // Waits behind an earlier write of its entity that has not completed, first in first out: it is in
@@ -21,7 +20,7 @@ internal enum PendingWriteStateEnum
 
     // Refused by the arena twice and the oldest write, it is the write being resolved and waits for the
     // writes prepared and not published yet to be published (step 2). It holds nothing in the engine.
-    Resolving = 4,
+    WaitingForPreparedWrites = 4,
 
     // Refused by the arena twice and resolved: a thread waits, outside every lock, for the reads that
     // hold retired memory, and then tries it once more (step 3). It holds nothing in the engine.

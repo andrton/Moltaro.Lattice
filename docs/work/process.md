@@ -36,7 +36,7 @@ producing. Nobody checks their own work.
 
 The table gives starting points. On 13 December 2026 the owner authorized
 the team lead to vary model and effort by role and evaluate the results.
-On 14 December the owner set the following defaults for Codex during
+On 14 December the owner confirmed the Codex defaults after
 the [three-sprint trial](#trial-for-s25w-s26-and-s27). Use `high` for
 all roles, including the team lead, except for writing or reviewing
 documentation alone (`medium`). Mixed tasks, design decisions and changes
@@ -74,7 +74,7 @@ findings, rework and elapsed time. Include usage or cost only when
 available. A missed material case, unsupported conclusion or repeated
 correction at `medium` returns the task to `high`. Confirm any saving
 on a second comparable task before adopting it. A faster response alone
-is insufficient. Review the defaults at S27.
+is insufficient.
 
 Claude Code sessions and agents run at most at xhigh. The
 Claude Code rows at high began as a trial with S15, part 2 of Epic 1, and became the
@@ -620,15 +620,14 @@ early is worth it, polishing tooling and chasing noise are not.
 For a performance loss, find the cause with a profile or control,
 compare with established implementations, and measure alternatives.
 Report an understood cost within the target. Escalate an unresolved
-miss with the evidence and the requirement at risk. The following trial
-limits investigation before that decision.
+miss with the evidence and the requirement at risk. Use the investigation limits below before that decision.
 
 ### Trial for S25W, S26 and S27
 
-The owner asked for a shorter process on 13 December 2026. Apply these
-rules to the next three full sprints. At S27 close, compare the outcomes
-below with the cost and decide with the owner what to keep. Tests first,
-independent checks, failure handling and the release gates still apply.
+The owner adopted these rules on 14 December 2026 after the
+[three-sprint review](epic-1/sprints/s27.md#implementation-record).
+They continue after S27. Tests first, independent checks, failure
+handling and release gates still apply.
 
 - **One result per sprint.** Name the user-visible outcome, the most likely
   way it can fail and the check that decides it. Give the implementer only
@@ -637,6 +636,9 @@ independent checks, failure handling and the release gates still apply.
   test commits and totals, measurements, decisions and remaining risks.
   Keep full logs and raw measurements outside Git. Reuse verified results for
   identical inputs and binaries where the process does not require a fresh run.
+  When a full suite includes the provider, omit a separate run of the same
+  provider tests immediately beforehand. Keep focused checks during
+  development and the separate PostgreSQL CI job.
 - **Decide which boundaries matter before coding.** For a proposed extreme,
   give one valid input that reaches it or prove the existing bound excludes
   it. Drop unreachable cases. For a reachable size, first test the arithmetic
@@ -650,7 +652,7 @@ independent checks, failure handling and the release gates still apply.
 - **Investigate to decide.** Before running, state the baseline, cost, hypothesis,
   distinguishing observation and stopping rule. Compare affected operations
   with the exact parent and gauge. For cumulative drift keep one comparable
-  reference per workload across the trial. A new workload starts a new series.
+  reference per workload across comparable sprints. A new workload starts a new series.
   Use the existing rotation and evidence rules. After one confirmation,
   isolate the component with a profile, JIT listing or controlled input and
   try at most two discriminating variants. Include the price of keeping the
@@ -662,10 +664,9 @@ independent checks, failure handling and the release gates still apply.
   A missed acceptance, unexplained confirmed loss or a change of guarantee
   goes to the owner for a disposition before closure. A failed test follows
   the failure rule above. Keep the stricter read-scaling rule below.
-- **Review the trial.** Record the three results delivered, number of extra
-  measurement series and rented-machine minutes, material findings caught
-  independently and work added after the brief. If a repeat changed no
-  decision, name the duplicate check to remove. The trial ends after S27.
+- **Cut duplicate work.** Note material findings, added work, extra
+  measurement series and rented minutes in the close record. When a
+  duplicate check changed no decision, identify what to omit next time.
 
 ### Read scaling
 

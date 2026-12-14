@@ -163,11 +163,10 @@ at xhigh, no breaker.
 
 ## Stage 6. Durability
 
-For the trial, review and approve S25W separately, then the S26 retry
-contract, then the S27 provider and open contract. Treat each as a
-stage for approval. Keep the remaining S28–S32 contracts at planning
-depth until the S27 checkpoint. Each still needs review and owner
-approval before implementation.
+The owner approved S25W, S26 and S27 separately and accepted the trial
+results on 14 December. Continue with small approval units. Each of the
+remaining S28–S32 contracts needs review and owner approval before
+implementation. S27R changes no contract.
 
 The [approved S27 contract](sprints/s27.md#public-contract-for-review) names the
 provider option replacing `StorageConnectionString`. At the stage

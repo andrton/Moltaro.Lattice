@@ -24,6 +24,38 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S27C
+
+Independent review of `7bceb58d`, 14 December 2026. Keep the scheduling
+exception check at settlement. Siblings, forwarded replies and close
+release have separate responsibilities. No new refactoring task.
+
+**Refused.** Making `PendingWrite.Session` private would remove its
+second reader in S27R. `WriteCoordinator.WaitForOutcome` needs it when
+the submitting thread delivers its own result after resolving a memory
+refusal. Keep the private setter and avoid passing the same session
+through the wait a second time.
+
+## After S27
+
+Independent architectural review of `4e507d83`, 14 December 2026.
+The provider boundary, catalog validation, dedicated session, refusal
+before admission and separate heartbeat and reply paths looked sound.
+
+- **Done in [S27R](epic-1/sprints/s27r.md#record).** Keep U1 and U3 together
+  with [receipt ownership](#after-s26). The old `Pass` is now `Hold`
+  and `Reading` is already `WaitingForReads`. The remaining
+  `Resolving` state waits for prepared writes to release memory.
+  Keep admission and publication in the coordinator. Move ownership
+  of memory refusal, deferred writes and the reader wait together.
+  Preserve FIFO release, the delete reserve and one completion per
+  write. Keep waits outside the lock and `Hold` on the stack.
+- **Joined to [S28](epic-1/sprints/s28.md).** `StartMaster` builds the
+  tables and starts the listener together. A child can request a
+  capture as soon as the listener accepts connections. Separate
+  these steps in S28. No startup change is needed until journal
+  replay is introduced.
+
 ## After S26
 
 Independent architectural review of `3cc203b3`, 14 December 2026.
@@ -32,7 +64,7 @@ lifetimes, reply order, receipt retirement and the separation between
 delete admission and resolving a memory refusal looked sound. Both
 items below fit planned work. No separate S26R.
 
-- **Joined to [S27R](epic-1/sprints/s27r.md).** Keep movable receipt
+- **Done in [S27R](epic-1/sprints/s27r.md#record).** Keep movable receipt
   slots inside `OperationReceipts`. In `Admit` return the nullable
   duplicate task and give `WriteCoordinator` the admitted update
   bitmap directly. Remove `Updates(slot)`. Keep the reservation through
@@ -876,9 +908,9 @@ and a write through a child 4.
 
 | # | Place | What is hard | The simpler form | Status |
 | --- | --- | --- | --- | --- |
-| U1 | `Engine/Writes/WriteCoordinator.cs` (1,591 lines) | Eight jobs in one type: admission, the order of one entity, the prepared queue and the group, the resolution of a write refused for memory, cancellation, the fan-out of a fault, the delivery of outcomes, list plumbing. One write runs through twelve methods that pass a mutable `ref Pass` whose fields are instructions for a later method (596–689, 754–794, 1131–1166, 1437–1472, 1528–1590) | The resolution of a refused write (883–1125, `_resolving`, the held list) as a type of its own. `Pass` declared at the top with, per field, who sets it and who uses it. A short method for the common path that reads straight through | taken (S27R), beyond what A9 takes |
+| U1 | `Engine/Writes/WriteCoordinator.cs` (1,591 lines) | Eight jobs in one type: admission, the order of one entity, the prepared queue and the group, the resolution of a write refused for memory, cancellation, the fan-out of a fault, the delivery of outcomes, list plumbing. One write runs through twelve methods that pass a mutable `ref Pass` whose fields are instructions for a later method (596–689, 754–794, 1131–1166, 1437–1472, 1528–1590) | The resolution of a refused write (883–1125, `_resolving`, the held list) as a type of its own. `Pass` declared at the top with, per field, who sets it and who uses it. A short method for the common path that reads straight through | done (S27R, b79aff0e and 7781ac06) |
 | U2 | `Engine/Writes/PendingWrite.cs` 81–104; `WriteCoordinator.cs` 221–243, 429–498, 931–991 | Four intrusive lists through one record; `Next` serves three of them; one list has no name (`List`/`Unlist`/`Listed`); `Unlist` also starts another write's resolution | One small intrusive-queue type; a noun for the list of waiting writes; the side effect moved to the caller | done (b61c1d8) for the names and the side effect; the type of the queue is joined to A9 |
-| U3 | `WriteCoordinator.cs` 111–150, 883–1112; `PendingWrite.cs` 117–119, 212–222 | The states of the resolution: `Reading` means waiting for readers to leave; `PendingWrite.Execute` is one of two things by a flag | With U1: its own type, states named for what is waited for | taken (S27R), beyond what A9 takes |
+| U3 | `WriteCoordinator.cs` 111–150, 883–1112; `PendingWrite.cs` 117–119, 212–222 | The states of the resolution: `Reading` means waiting for readers to leave; `PendingWrite.Execute` is one of two things by a flag | With U1: its own type, states named for what is waited for | done (S27R, b79aff0e and 7781ac06) |
 | U4 | `Engine/Entities/EntityTable.cs` (917 lines) | Eight jobs: the layout, the seeded hashes of keys, a facade over the primary index, the read by key, the step of an enumeration, the reader's half of the stamp protocol, the wire format of keys (310–413), helpers for stored keys | The wire format of keys to `Replication/Transactions`; the hashes to a type of their own; the enumeration step beside `EntityPass` | joined to A6: the form of a key on the wire needs the key type and the seeded hash, which live in `Engine`, and `Replication` depends on nothing there |
 | U5 | `EntityTable.cs` 16–52, 801–916; `Engine/Writes/WriteExecutor.cs` 16–21, 631–731 | The stamp protocol of an entry is explained as differences from another project's lock, and its reader and writer halves are in two files; "0 means in progress" is a constant of one used by the other | One small type that holds mark, stamp and validation, with a description of ten lines that stands alone; the attribution in one line | done (ae446eb); what differs from a sequence lock moved to `docs/design/arena-protocol.md`, "The stamp of a root entry" |
 | U6 | `Engine/EngineDatabase.cs` (1,090 lines) | Seven jobs; the length comes from six test hooks with about 100 lines of comment (311–441) and from a header of 127 lines that documents the whole engine | The test hooks in a partial file; the open of a child (801–955) into `Engine/Loading`; the header reduced to the map of the parts and the lock order, the rest moved to the types that own it | done (S14R, part 2): the test hooks in the partial file `EngineDatabase.TestAccess.cs`, the body of a child's load in `Engine/Child/Loading`, and the head reduced to the map of the parts and the lock order |
