@@ -624,7 +624,7 @@ epoch, scanning the queue or contacting the peer. Lifecycle, connection
 and reason describe a compatible state. The counters may change separately.
 `ObservedAtUtc` records completion. Created and Closed have no budget
 figures. Opening and Faulted expose the known budget. Only Ready has a
-position and a queue count. The [guide](../../README.md#checking-local-status)
+position and a queue count. The [guide](../guide/replication.md#checking-local-status)
 explains the units and how to interpret each role's observations.
 
 A child reports a capacity pause only while waiting, including on frame
