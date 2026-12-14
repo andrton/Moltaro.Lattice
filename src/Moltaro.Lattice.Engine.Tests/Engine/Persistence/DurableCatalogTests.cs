@@ -1,0 +1,119 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Persistence;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+
+public sealed class DurableCatalogTests
+{
+    private const int IdentityOffset = 4;
+    private const int HistoryOffset = IdentityOffset + 16;
+    private const int SchemaOffset = HistoryOffset + 8;
+    private const int Digest = SHA256.HashSizeInBytes;
+
+    [Fact(Skip = PersistenceSkip.Pending)]
+    public async Task Only_open_with_a_schema_supplies_a_candidate_and_the_saved_history_wins()
+    {
+        var first = new ControlledProvider();
+        await using var master = LatticeDatabase.Create(first.Options(PieceSchema.Schema));
+        Assert.Equal(0, first.OpenCalls);
+        Assert.Equal(LatticeDatabaseStateEnum.Created, master.State);
+        await master.OpenAsync();
+        Assert.Equal(1, first.OpenCalls);
+        var catalog = Assert.IsType<byte[]>(first.Candidate);
+        Assert.Equal(1, BinaryPrimitives.ReadInt32LittleEndian(catalog));
+        Assert.NotEqual(Guid.Empty, new Guid(catalog.AsSpan(IdentityOffset, 16), bigEndian: true));
+        var history = BinaryPrimitives.ReadUInt64LittleEndian(catalog.AsSpan(HistoryOffset));
+        Assert.NotEqual(0UL, history);
+        Assert.Equal(new LatticePosition(history, 0), master.Position);
+        using var saved = new MemoryStream();
+        master.Schema.Save(saved);
+        Assert.Equal(saved.ToArray(), catalog[SchemaOffset..^Digest]);
+        Assert.Equal(SHA256.HashData(catalog[..^Digest]), catalog[^Digest..]);
+        await master.CloseAsync();
+
+        foreach (var schema in new[] { null, PieceSchema.Schema })
+        {
+            var next = new ControlledProvider { Saved = catalog };
+            await using var reopened = await LatticeDatabase.OpenAsync(next.Options(schema));
+            Assert.Equal(schema is null, next.Candidate is null);
+            Assert.Equal(new LatticePosition(history, 0), reopened.Position);
+            Assert.Equal(PieceSchema.Schema.Fingerprint, reopened.Schema.Fingerprint);
+        }
+    }
+
+    [Theory(Skip = PersistenceSkip.Pending)]
+    [InlineData("rename", 1)]
+    [InlineData("Note", 2)]
+    public async Task Equal_layout_does_not_authorize_a_different_catalog(string name, int version)
+    {
+        var original = Schema("Note", 1);
+        var changed = Schema(name, version);
+        Assert.Equal(original.Fingerprint, changed.Fingerprint);
+        var provider = new ControlledProvider { Saved = await CatalogAsync(original) };
+        var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+            LatticeDatabase.OpenAsync(provider.Options(changed)).AsTask());
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, failure.Error);
+        Assert.True(provider.Released);
+        Assert.Equal(1, provider.CloseCalls);
+
+        static LatticeSchema Schema(string name, int version) => LatticeSchema.Compile($$"""
+            { "SchemaVersion": {{version}}, "EntityTypes": [
+              { "Id": 1, "Name": "{{name}}", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] }
+            ] }
+            """);
+    }
+
+    [Fact(Skip = PersistenceSkip.Pending)]
+    public async Task Every_byte_is_protected_and_a_valid_digest_cannot_hide_invalid_metadata()
+    {
+        var catalog = await CatalogAsync(PieceSchema.Schema);
+        for (var index = 0; index < catalog.Length; index++)
+        {
+            var damaged = catalog.ToArray();
+            damaged[index] ^= 1;
+            await RefusedAsync(damaged);
+        }
+
+        await RefusedAsync([]);
+        await RefusedAsync(catalog[..(SchemaOffset + Digest - 1)]);
+        await RefusedAsync(catalog[..^1]);
+        await RefusedAsync([.. catalog, 0]);
+        await RefusedAsync(Seal([.. catalog[..^Digest], 0]));
+        await RefusedAsync(Seal(catalog[..SchemaOffset]));
+
+        var body = catalog[..^Digest];
+        body[0]++;
+        await RefusedAsync(Seal(body));
+        body = catalog[..^Digest];
+        body.AsSpan(IdentityOffset, 16).Clear();
+        await RefusedAsync(Seal(body));
+        body = catalog[..^Digest];
+        body.AsSpan(HistoryOffset, 8).Clear();
+        await RefusedAsync(Seal(body));
+        body = catalog[..^Digest];
+        body[SchemaOffset] ^= 1;
+        await RefusedAsync(Seal(body));
+
+        static byte[] Seal(byte[] bytes) => [.. bytes, .. SHA256.HashData(bytes)];
+
+        static async Task RefusedAsync(byte[] damaged)
+        {
+            var provider = new ControlledProvider { Saved = damaged };
+            await using var database = LatticeDatabase.Create(provider.Options(PieceSchema.Schema));
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => database.OpenAsync().AsTask());
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, database.State);
+            Assert.True(provider.Released);
+            Assert.Equal(1, provider.CloseCalls);
+        }
+    }
+
+    internal static async Task<byte[]> CatalogAsync(LatticeSchema schema)
+    {
+        var provider = new ControlledProvider();
+        await using var database = await LatticeDatabase.OpenAsync(provider.Options(schema));
+        return provider.Catalog.ToArray();
+    }
+}
