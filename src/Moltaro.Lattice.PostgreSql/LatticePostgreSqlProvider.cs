@@ -12,6 +12,11 @@ namespace Moltaro.Lattice.PostgreSql;
 /// must contain a complete store, even when the application supplies a Lattice schema.
 /// Leadership requires a direct PostgreSQL session for the lifetime of the master.
 /// A proxy that pools connections per transaction cannot provide this guarantee.
+/// <para>
+/// If opening is cancelled during connection negotiation, Npgsql may retain the socket
+/// until the server replies or the finite driver connection timeout expires. The provider
+/// disposes any late connection without issuing store commands or taking leadership.
+/// </para>
 /// </remarks>
 public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 {
@@ -190,6 +195,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         await using var layout = new NpgsqlCommand("""
             SELECT count(*) = 2 AND bool_and(
                 c.relkind = 'r' AND c.relpersistence = 'p' AND c.relnatts = 1 AND a.attnotnull AND
+                NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = c.oid OR inhrelid = c.oid) AND
                 (c.relname, a.attname, a.atttypid) IN (
                     ('catalog', 'data', 'bytea'::regtype), ('leadership', 'number', 'bigint'::regtype)))
             FROM pg_namespace n
@@ -204,10 +210,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
 
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
+        // ONLY confines both operations to this store even if inheritance changes after validation.
         // Any failure rolls back the advance, including bigint overflow.
         await using var read = new NpgsqlCommand($"""
-            WITH advanced AS (UPDATE {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
-            SELECT (SELECT data FROM {_quotedSchema}.catalog), (SELECT number FROM advanced)
+            WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
+            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced)
             """, connection);
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
