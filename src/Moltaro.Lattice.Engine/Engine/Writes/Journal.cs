@@ -24,6 +24,9 @@ internal static class Journal
     public const int EffectSize = 25;
     public const byte Update = 4;
 
+    // 2: an inserted or replaced root is its image (BlockExport), not its field values.
+    public const int Version = 2;
+
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
         int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
@@ -69,7 +72,7 @@ internal static class Journal
         long payloadLength, int count)
     {
         "LATJ"u8.CopyTo(header);
-        BinaryPrimitives.WriteInt32LittleEndian(header[4..], 1);
+        BinaryPrimitives.WriteInt32LittleEndian(header[4..], Version);
         BinaryPrimitives.WriteInt32LittleEndian(header[8..], schemaVersion);
         BinaryPrimitives.WriteUInt64LittleEndian(header[12..], sequence);
         BinaryPrimitives.WriteUInt64LittleEndian(header[20..], id.History);
@@ -118,15 +121,11 @@ internal static class Journal
         }
         else if (change.Kind != ChangeKindEnum.Delete)
         {
-            // Read only this prepared root. It has the stored spelling of a
-            // replaced key even for a batch or a write forwarded by a child.
-            var type = change.Table.EntityType;
-            var values = new object?[type.FieldsByOrdinal.Length];
-            RootValues.Read(new RootReader(arena, layout, change.Root), type, values);
-            foreach (var field in type.FieldsByOrdinal)
-            {
-                UpdateOperands.Write(output, layout.Structure, field.Ordinal, values[field.Ordinal], rfcGuids: true);
-            }
+            // The prepared root in the image children load (BlockExport). It has the
+            // stored spelling of a replaced key even for a batch or a forwarded write.
+            BinaryPrimitives.WriteInt64LittleEndian(output.GetSpan(sizeof(long)), BlockExport.Length(arena, layout, change.Root));
+            output.Advance(sizeof(long));
+            BlockExport.Write(output, arena, layout, change.Root);
         }
     }
 }

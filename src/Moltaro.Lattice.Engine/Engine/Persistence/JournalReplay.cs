@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Sets;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Hashing;
@@ -30,6 +31,7 @@ internal sealed class JournalReplay(DatabaseParts parts)
             static pair => pair.Id.GetHashCode());
 
     private readonly ChargedSet<(long Id, RootHandle Handle)> _live = new(ById, parts.Arena.Budget);
+    private readonly BlockImport _import = new(parts.Arena);
     private long _lastRootId;
 
     public static async Task ReplayAsync(ILatticePersistenceSession session, DatabaseParts parts, CancellationToken cancellationToken)
@@ -84,6 +86,7 @@ internal sealed class JournalReplay(DatabaseParts parts)
         {
             seen.Release();
             replay._live.Release();
+            replay._import.Dispose();
         }
     }
 
@@ -218,7 +221,6 @@ internal sealed class JournalReplay(DatabaseParts parts)
         }
 
         RootUpdate? update = null;
-        object?[]? values = null;
         if (code == Journal.Update)
         {
             kind = ChangeKindEnum.Replace;
@@ -234,38 +236,60 @@ internal sealed class JournalReplay(DatabaseParts parts)
         }
         else if (kind is ChangeKindEnum.Insert or ChangeKindEnum.Replace)
         {
-            var type = table.EntityType;
-            values = new object?[type.FieldsByOrdinal.Length];
-            foreach (var field in type.FieldsByOrdinal)
-            {
-                values[field.Ordinal] = UpdateOperands.Read(ref input, type, table.Layout.Structure, field.Ordinal, rfcGuids: true);
-            }
-
-            var decoded = KeyArgument.OfValues(table, values);
-            if (kind == ChangeKindEnum.Insert)
-            {
-                if (table.TryFind(decoded, out _, out _))
-                {
-                    throw Damaged();
-                }
-
-                key = decoded;
-                handle = parts.Roots.Add((uint)typeId);
-                parts.Roots.Entry(handle).StoredRootId = id;
-                _live.Add((id, handle));
-            }
-            else if (!key.AttemptedKey().Equals(decoded.AttemptedKey()))
-            {
-                // Equality under the schema would also allow another spelling.
-                throw Damaged();
-            }
+            return PlaceImage(ref input, kind, table, typeId, member, id, key, handle, previous);
         }
         else
         {
             throw Damaged();
         }
 
-        var root = RootValues.Place(parts.Arena, table.Layout, handle, values, out _, out _, update);
+        var root = RootValues.Place(parts.Arena, table.Layout, handle, null, out _, out _, update);
+        if (root.IsNull)
+        {
+            throw NoMemory();
+        }
+
+        return new PreparedChange(kind, table, key, handle, root, previous) { Member = (uint)member };
+    }
+
+    // An inserted or replaced root travels as the image a child loads: it is checked
+    // whole against the layout before any of it reaches the arena.
+    private PreparedChange PlaceImage(ref SequenceReader<byte> input, ChangeKindEnum kind, EntityTable table,
+        int typeId, int member, long id, EntityKey key, RootHandle handle, ArenaAddress previous)
+    {
+        if (!input.TryReadLittleEndian(out long length) || length < 0 || length > input.Remaining)
+        {
+            throw Damaged();
+        }
+
+        var body = new SequenceReader<byte>(input.UnreadSequence.Slice(0, length));
+        input.Advance(length);
+        var received = _import.Check(ref body, table.Layout);
+        if (!body.End)
+        {
+            throw Damaged();
+        }
+
+        var decoded = ReceivedKey.Of(table, _import, received);
+        if (kind == ChangeKindEnum.Insert)
+        {
+            if (table.TryFind(decoded, out _, out _))
+            {
+                throw Damaged();
+            }
+
+            key = decoded;
+            handle = parts.Roots.Add((uint)typeId);
+            parts.Roots.Entry(handle).StoredRootId = id;
+            _live.Add((id, handle));
+        }
+        else if (!key.AttemptedKey().Equals(decoded.AttemptedKey()))
+        {
+            // Equality under the schema would also allow another spelling.
+            throw Damaged();
+        }
+
+        var root = _import.Place(received, handle, out _);
         if (root.IsNull)
         {
             throw NoMemory();

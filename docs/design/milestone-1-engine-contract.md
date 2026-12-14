@@ -540,25 +540,22 @@ reinsertions allocate a new ID. Background application addresses the stored ID, 
 SQL text collation. Primary-key uniqueness/equality is enforced by the engine's
 schema comparer; preserve the stored spelling on updates through equivalent keys.
 
-Saved units use `(stored root ID, unit ordinal)` and exactly 256 payload bytes; the
-root length removes final padding. Each encoded root contains a versioned header,
-null bitmap, schema-ordered fixed values and relative offsets/lengths for variable
-values. Owned trees have no external native pointers. Persist actual string bytes;
-rebuild the database dictionary and all indexes on load. On-disk text duplication is
-allowed; it does not force duplicate in-memory text. References encode target type/key.
-
-Durable logical values use explicit little-endian numeric encoding, .NET
-Decimal's four UInt32 components, Guid's documented RFC byte order, UTC ticks for
-DateTimeOffset, day number for DateOnly and ticks for TimeOnly/TimeSpan. The replication
-stream carries stored bytes in the layout and byte order the Hello has checked (decided
-after the studies of S10 and S11). The layout is one version for the node, carried in
-every block header and root envelope and in the low 16 bits of the Hello's layout format,
-and raised when the same schema would compile to bytes an earlier build reads otherwise:
-2 since a field that is part of an index stores a value longer than 64 bytes as a text
-entry, so builds of the two forms refuse each other at the handshake. Validate declared ranges and Unicode. The format header carries magic, format version, schema
-version, payload length and checksum. No CLR object image, package node or native
-segment address is a durable format. Fixed layout offsets derive deterministically
-from the compiled schema; unit/chunk placement is internal.
+A journal effect that inserts or replaces a root carries the root image a child loads
+([one root image](../decisions/checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena),
+the owner, 14 December 2026): the layout version, the payload and the values out of
+line, in the stored byte order, as [Transfer order and checks](arena-protocol.md#transfer-order-and-checks)
+describes. Dictionary text travels as bytes for each reference and is shared again on
+load. Replay checks each image against the layout and checks its key, as a child does;
+the SHA-256 of the entry protects the rest. An update carries its commands, a delete its
+key. A change of layout version makes the journal of the earlier version unreadable
+until a conversion exists; none is built yet. The stream of replication carries stored
+bytes in the layout and byte order the Hello has checked (decided after the studies of
+S10 and S11). The layout is one version for the node, carried in every block header and
+root envelope and in the low 16 bits of the Hello's layout format, and raised when the
+same schema would compile to bytes an earlier build reads otherwise: 2 since a field
+that is part of an index stores a value longer than 64 bytes as a text entry, so builds
+of the two forms refuse each other at the handshake. No CLR object image or native
+address is a durable format.
 
 Use SHA-256 for persisted-root and complete journal payload integrity. A frame of the
 replication transport carries a CRC32C over its header and body (decided after the
@@ -567,37 +564,26 @@ the digest over header identity/version/length plus payload, excluding the diges
 field itself. This avoids machine-dependent checksums or checksum-algorithm negotiation
 in format 1; its CPU cost belongs in readiness/write measurements.
 
-A foreground journal transaction contains complete binary logical effects, token,
+A foreground journal transaction contains complete effects, token,
 position and transaction boundaries. Large payloads are fragmented with length and
 digest; header/fragments/receipt/cursor commit atomically. Schema-invalid or incomplete
 transactions are never replayed partially. Positions come from provider control inside
 the commit transaction, not a nontransactional SQL sequence.
 
-The in-process base applier reads bounded complete journal transactions after its
-cursor, up to the master's published boundary. Coalesce each touched root to its final
-state, fetching prior saved roots in bounded SQL batches when needed. Apply commands
-in order; do not reduce non-idempotent collection edits to an unsafe last assignment.
-Encode changed roots, compare/store changed 256-byte units, remove obsolete units,
-update directories and advance the base cursor in **one transaction**. This unit
-comparison is background storage work, not an automatic Save diff at the API.
+What exists: a master reopens by replaying the whole journal into a new arena under the
+write lock, then becomes Ready. No base is saved yet, so the time to reopen grows with
+the journal.
 
-Keep a bounded working set; materialize/encode large touched roots one at a time
-within the same SQL transaction, flushing bounded unit batches without advancing
-the cursor early. Reduce the coalescing window when needed. The workspace must hold
-the largest accepted root, transaction effects and driver buffers, not simultaneous
-decoded copies of every root in a WriteBatch. Cleanup removes only transactions covered
-by the committed base cursor. Receipts have independent retention. Failures retry with
-bounded pauses; healthy foreground appends continue until the journal hard limit.
+Planned, by the same decision: a background checkpoint writes the images of the roots
+changed since the last checkpoint, read from the live arena under the protection of
+reads, one row per root, and then moves its position in the same transaction. Images
+written while writes go on may be newer than the position; recovery loads the images,
+replays the journal after the position and skips an entry whose root image is already
+at or past its sequence, the same rule a child uses on load. Indexes are built in bulk
+after the images are placed, before Ready. The journal is partitioned by sequence; a
+partition wholly behind the checkpoint position is dropped. Receipts keep their own
+retention.
 
-The base-applied cursor has its own provider row. The applier does not hold the
-foreground admission/commit control row while writing units. Advance its own cursor
-in the unit transaction; cleanup consults that committed cursor. This keeps a long
-background unit batch from serializing ordinary receipt/journal commits behind it.
-
-Ordinary master reopen is offline: stop applier/cleanup, read catalog + base cursor +
-base + committed tail consistently, validate checksums/lengths/schema and rebuild the
-arena, dictionary and indexes, then replay complete transactions and become Ready.
-No rereading SQL on a resident read and no concurrent applier during this recovery.
 Use one arena; on failure dispose it after readers drain and report recovery failure.
 
 ## Replication transport and initial loading

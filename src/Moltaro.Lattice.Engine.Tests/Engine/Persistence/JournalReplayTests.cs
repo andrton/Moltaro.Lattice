@@ -285,7 +285,8 @@ public sealed class JournalReplayTests
             };
             await entries.InsertAsync(entry);
             var journal = Assert.Single(provider.Journal).Effects.ToArray();
-            Assert.True(journal.AsSpan().IndexOf(id.ToByteArray(bigEndian: true)) >= 0);
+            // The journal holds the root as its image: the Guid in the order the arena stores it.
+            Assert.True(journal.AsSpan().IndexOf(id.ToByteArray()) >= 0);
         }
 
         await using (var reopened = await LatticeDatabase.OpenAsync(provider.Options()))

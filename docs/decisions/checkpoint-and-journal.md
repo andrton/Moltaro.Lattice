@@ -16,6 +16,38 @@ retained-consumer coordination remain open.
 
 [Decision index](README.md) · [Question register](../design/questions.md) · [Remaining discussion](../design/questions/checkpoint-and-journal.md)
 
+<a id="one-root-image-and-a-checkpoint-from-the-arena"></a>
+
+## One root image and a checkpoint from the arena
+
+**Accepted by the owner on 14 December 2026.** This replaces, where they differ, the
+background application with coalescing and the 256-byte saved units below, the
+independent persisted base of [Q16](physical-storage.md#independent-persisted-base-and-arena-reconstruction)
+and the two durable transitions of the
+[operation retry protocol](../design/operation-retry-protocol.md).
+
+- **One root image.** A root has one serialized form: the image a child loads
+  (`BlockExport`). The journal, the saved base and the replication stream all carry it.
+  The image keeps the stored byte order and layout version; a reader checks its
+  structure, its keys and the SHA-256 of the entry, as a child checks what its master
+  sends. Implemented for the journal.
+- **One loader.** A restarting master and a loading child place images the same way
+  and build their indexes in bulk before Ready.
+- **Checkpoint from the arena.** A background thread writes the images of the roots
+  changed since the last checkpoint, read from the live arena, one row per root, and
+  then moves the checkpoint position. Recovery loads the saved images and replays the
+  journal after the position; an entry older than the image it would change is skipped.
+  Nothing is read back from PostgreSQL to build the base. Planned.
+- **One durable transaction per group.** Admission, effects and receipts of a commit
+  group go to PostgreSQL in one transaction and one round trip. Planned.
+- **Journal cleanup by partitions.** The journal is partitioned by sequence; a
+  partition wholly behind the checkpoint is dropped, not deleted row by row. Planned.
+
+Why: the three forms of a root cost a decoding step per field on every restart, the
+applier rebuilt in PostgreSQL what the arena already holds, and a restart replayed the
+whole journal. The cost is that a saved image is tied to its layout version; a change
+of layout converts images when it is loaded.
+
 <a id="q09.2-postgresql-base-and-compact-journal"></a>
 
 ## Q09.2: PostgreSQL base and compact journal

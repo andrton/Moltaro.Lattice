@@ -15,11 +15,10 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
   concurrently in 1.44 and 1.26 s. These are separate workloads.
   Keep the [measurements and limitations](sprints/s28.md#restart-results)
   as the comparison point for the next change.
-- **Next · [S29](sprints/s29.md).** One sprint covers saved objects,
-  startup from a base and tail, background cleanup, failure handling
-  and proof of recovery. The former S30, S30L, S31 and S32 documents
-  are supporting checks within S29. Start with the architect's review
-  and one combined contract proposal. Later sprint IDs stay unchanged.
+- **Now · [S29](sprints/s29.md).** Fast start of a master and a child, one durable
+  transaction per commit group, a saved base written from the arena and journal
+  partitions, then failure handling, by the owner's decision of 14 December 2026.
+  Later sprint IDs stay unchanged.
 
 ## Goal
 
@@ -169,7 +168,7 @@ S01 ground
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
-                                                 └─ S29 saved objects, cleanup and recovery under failure
+                                                 └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery
                                                          └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
                                                              └─ S36 restore ── S37 ── S38
@@ -276,7 +275,7 @@ Why this order:
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
 | [S28](sprints/s28.md) | Save, restart and replicate | Full | Done on 14 December 2026. [Results](sprints/s28.md#restart-results) |
-| [S29](sprints/s29.md) | Saved objects, background cleanup and recovery under failure | Full | Next. Contract pending. |
+| [S29](sprints/s29.md) | Fast start, one durable transaction per group, saved base from the arena, recovery under failure | Full | In progress. |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
