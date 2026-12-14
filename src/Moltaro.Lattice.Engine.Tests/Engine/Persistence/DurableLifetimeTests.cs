@@ -6,6 +6,51 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableLifetimeTests
 {
+    [Theory(Skip = "The open currently checks only its linked cancellation token.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Caller_cancellation_prevents_ready_even_while_another_notification_is_blocked(bool duringAcquisition)
+    {
+        using var caller = new CancellationTokenSource();
+        using var acquired = new HeldEngineCallback();
+        using var beforeReady = new HeldEngineCallback();
+        using var notification = new HeldEngineCallback();
+        var provider = new ControlledProvider { Acquiring = _ => acquired.HoldAsync() };
+        await using var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema),
+            new EngineTestInputs { BeforeMasterReady = duringAcquisition ? null : beforeReady.Hold });
+        var opening = master.OpenAsync(caller.Token).AsTask();
+        await acquired.ReachedAsync(opening);
+        if (!duringAcquisition)
+        {
+            acquired.Release();
+            await beforeReady.ReachedAsync(opening);
+        }
+
+        // A later registration runs first. While it waits, linked tokens have
+        // received no notification even though the caller has already cancelled.
+        using var registration = caller.Token.Register(notification.Hold);
+        var cancelling = caller.CancelAsync();
+        try
+        {
+            await notification.ReachedAsync(cancelling);
+            Assert.True(caller.IsCancellationRequested);
+            acquired.Release();
+            beforeReady.Release();
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening.WaitAsync(Bound));
+            Assert.Equal(caller.Token, failure.CancellationToken);
+            Assert.True(provider.CancelledAtClose);
+            Assert.True(provider.Released);
+            Assert.Equal(1, provider.CloseCalls);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+            Assert.False(notification.HasContinued);
+        }
+        finally
+        {
+            notification.Release();
+            await cancelling.WaitAsync(Bound);
+        }
+    }
+
     [Fact]
     public async Task A_failed_acquisition_returns_its_original_error_and_transfers_no_session()
     {
