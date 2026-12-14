@@ -71,8 +71,9 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
 
                 slots.Release();
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
+                // Report the caller's token below, never the linked token.
             }
         }
 
