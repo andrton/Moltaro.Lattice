@@ -37,6 +37,24 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         return this;
     }
 
+    public LatticePersistenceHead HeadAtOpen => default;
+
+    public ValueTask<bool> AdmitAsync(
+        ReadOnlyMemory<byte> admissionState,
+        ReadOnlyMemory<LatticePersistenceAdmission> admissions,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public ValueTask<ulong> CommitAsync(
+        ulong expectedSequence, long lastRootId,
+        ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
+        LatticeOperationId operationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
+        ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
         CloseCalls++;
