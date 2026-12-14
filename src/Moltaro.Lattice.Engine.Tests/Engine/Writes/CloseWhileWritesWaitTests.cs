@@ -37,7 +37,7 @@ public sealed class CloseWhileWritesWaitTests
             var first = pieces.InsertAsync(PieceSchema.Of(1, name: 10)).AsTask();
             var held = await storage.NextAsync();
             var sibling = pieces.InsertAsync(PieceSchema.Of(2, name: 10)).AsTask();
-            var caller = pieces.InsertAsync(PieceSchema.Of(3, name: 10)).GetAwaiter();
+            var caller = pieces.InsertAsync(PieceSchema.Of(3, name: 10));
             held.Release();
             var group = await storage.NextAsync();
 
@@ -48,7 +48,7 @@ public sealed class CloseWhileWritesWaitTests
 
             // Register and consume separately so even a dispatcher that drops the
             // notification cannot prevent the test from observing the write's outcome.
-            context.Run(() => caller.OnCompleted(() => Interlocked.Increment(ref callbacks)));
+            context.Run(() => caller.GetAwaiter().OnCompleted(() => Interlocked.Increment(ref callbacks)));
             closing = database.CloseAsync().AsTask();
             Assert.False(closing.IsCompleted);
 
@@ -72,14 +72,14 @@ public sealed class CloseWhileWritesWaitTests
 
             if (failCommit)
             {
-                var failure = Assert.Throws<LatticeException>(() => caller.GetResult());
+                var failure = await Assert.ThrowsAsync<LatticeException>(() => caller.AsTask());
                 var other = await Assert.ThrowsAsync<LatticeException>(() => sibling);
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, other.Error);
             }
             else
             {
-                var result = caller.GetResult();
+                var result = await caller;
                 var other = await sibling;
                 Assert.True(result.Changed);
                 Assert.True(other.Changed);
