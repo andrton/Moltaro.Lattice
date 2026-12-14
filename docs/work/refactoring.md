@@ -24,6 +24,26 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S27
+
+Independent architectural review of `4e507d83`, 14 December 2026.
+The provider boundary, catalog validation, dedicated session, refusal
+before admission and separate heartbeat and reply paths looked sound.
+
+- **Taken in [S27R](epic-1/sprints/s27r.md).** Keep U1 and U3 together
+  with [receipt ownership](#after-s26). The old `Pass` is now `Hold`
+  and `Reading` is already `WaitingForReads`. The remaining
+  `Resolving` state waits for prepared writes to release memory.
+  Keep admission and publication in the coordinator. Move ownership
+  of memory refusal, deferred writes and the reader wait together.
+  Preserve FIFO release, the delete reserve and one completion per
+  write. Keep waits outside the lock and `Hold` on the stack.
+- **Joined to [S28](epic-1/sprints/s28.md).** `StartMaster` builds the
+  tables and starts the listener together. A child can request a
+  capture as soon as the listener accepts connections. Separate
+  these steps in S28. No startup change is needed until journal
+  replay is introduced.
+
 ## After S26
 
 Independent architectural review of `3cc203b3`, 14 December 2026.
