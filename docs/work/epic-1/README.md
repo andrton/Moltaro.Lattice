@@ -261,7 +261,7 @@ Why this order:
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
-| [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | In progress |
+| [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
 | [S30](sprints/s30.md) | Saved base and background application | Full | Not started |
