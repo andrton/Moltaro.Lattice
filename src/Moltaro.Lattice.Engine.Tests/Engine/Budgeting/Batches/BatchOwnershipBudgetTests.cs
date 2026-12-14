@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Batches;
 public sealed class BatchOwnershipBudgetTests
 {
     // A delete has no encoded root. Only the first member pays for the builder and unit.
-    private const long Member = 1_280;
+    private const long Member = 1_664;
     private const long First = 640 + 2_048 + Member;
 
     [Theory]
