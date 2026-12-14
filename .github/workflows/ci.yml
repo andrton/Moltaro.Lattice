@@ -33,7 +33,7 @@ jobs:
       # lists them in another order.
       - run: dotnet run --project Moltaro.Lattice.Samples --configuration Release --no-build
 
-  # The same default lane on Windows. Only "build" is a required check of main.
+  # The same default lane on Windows.
   windows:
     runs-on: windows-latest
     steps:
@@ -43,6 +43,28 @@ jobs:
           global-json-file: src/global.json
       - run: dotnet build --configuration Release
       - run: dotnet test --configuration Release --no-build
+
+  postgresql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: src/global.json
+      - run: dotnet build --configuration Release
+      - name: Run PostgreSQL scenarios and reopen the sample catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          db=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:18)
+          trap 'docker stop "$db" >/dev/null' EXIT
+          timeout 60s bash -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done' _ "$db"
+          addr=$(docker port "$db" 5432/tcp)
+          export LATTICE_TEST_POSTGRES="Host=127.0.0.1;Port=${addr##*:};Username=postgres;Password=$POSTGRES_PASSWORD;Database=postgres"
+          dotnet test --project Moltaro.Lattice.PostgreSql.Tests --configuration Release --no-build
+          LATTICE_SAMPLE_POSTGRES="$LATTICE_TEST_POSTGRES" dotnet run --project Moltaro.Lattice.Samples --configuration Release --no-build
 
   # The same default lane on Linux ARM64. Reads take no lock and a write is published by one
   # store, and the memory ordering of x64 hides a class of faults that ARM64 does not; this job
