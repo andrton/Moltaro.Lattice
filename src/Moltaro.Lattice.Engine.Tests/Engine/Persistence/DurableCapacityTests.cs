@@ -82,6 +82,46 @@ public sealed class DurableCapacityTests
     }
 
     [Fact]
+    public async Task A_slot_freed_after_close_publication_cannot_start_a_waiting_write_before_notification()
+    {
+        var provider = new ControlledProvider();
+        var ids = new List<LatticeOperationId>();
+        using var notification = new HeldEngineCallback();
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            Schema = PieceSchema.Schema,
+            PersistenceProvider = provider,
+            OperationSubmitting = ids.Add,
+        }, new EngineTestInputs
+        {
+            AfterCloseStatePublication = notification.Hold,
+            DisableBackgroundMaintenance = true,
+        });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        using var held = new HeldEngineCallback();
+        var writes = await FillAsync(master, provider, held);
+        var later = master.Set("Piece").DeleteAsync(100L).AsTask();
+        var closing = Task.Run(() => master.CloseAsync().AsTask());
+        await notification.ReachedAsync(closing);
+        held.Release();
+
+        try
+        {
+            await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+            await Task.WhenAll(writes).WaitAsync(Bound);
+            Assert.False(notification.HasContinued);
+            Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
+            Assert.DoesNotContain(ids[^1], provider.Admissions.SelectMany(group => group));
+        }
+        finally
+        {
+            notification.Release();
+        }
+
+        await closing.WaitAsync(Bound);
+    }
+
+    [Fact]
     public async Task Waiting_for_room_uses_the_admission_deadline_without_faulting_the_master()
     {
         var provider = new ControlledProvider();
