@@ -12,12 +12,19 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
     private Action? _afterNextTimestamp = afterFirstTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private long _timestamp;
+    private long _utcAdjustment;
     private int _armCount;
 
     // Distinguish the next wait from an earlier one on the same connection.
     public int ArmCount => Volatile.Read(ref _armCount);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override DateTimeOffset GetUtcNow() =>
+        DateTimeOffset.UnixEpoch.AddTicks(Volatile.Read(ref _timestamp) + Volatile.Read(ref _utcAdjustment));
+
+    // Correct the wall clock without changing the elapsed time of pending waits.
+    public void AdjustUtc(TimeSpan adjustment) => Interlocked.Add(ref _utcAdjustment, adjustment.Ticks);
 
     public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
 
