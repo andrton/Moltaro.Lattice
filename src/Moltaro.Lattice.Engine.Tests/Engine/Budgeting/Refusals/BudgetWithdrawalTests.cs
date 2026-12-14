@@ -14,6 +14,47 @@ public sealed class BudgetWithdrawalTests
 {
     private const int Mebibyte = 1024 * 1024;
 
+    [Fact]
+    public async Task A_full_budget_keeps_overlapping_writes_in_order_when_the_queue_grows_and_then_drains()
+    {
+        var storage = new HeldPersistence();
+        var allocator = new CountingNativeAllocator();
+        await using var node = await OpenAsync(8L * Segment, allocator, persistence: storage);
+        var pieces = node.Set<PieceSchema.Piece>();
+
+        try
+        {
+            var held = pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+            await storage.NextAsync();
+            var queued = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
+
+            // Build the input before exhausting the budget. The batch must wait for
+            // entity 1 while registering its new keys without room to grow the index.
+            var batch = node.CreateWriteBatch();
+            batch.Replace(PieceSchema.Of(1, 12));
+            batch.Insert(PieceSchema.Of(3, 12));
+            batch.Insert(PieceSchema.Of(4, 12));
+            using var full = LeaveAbout(node, 0, out _);
+            var waiting = batch.CommitAsync().AsTask();
+            var later = pieces.ReplaceAsync(PieceSchema.Of(4, 16)).AsTask();
+            Assert.Equal(4, node.Counters.QueuedWrites);
+            Assert.False(later.IsCompleted);
+
+            full.Dispose();
+            storage.ReleaseAll();
+            await Task.WhenAll(held, queued, waiting, later).WaitAsync(Bound);
+
+            Assert.Equal(12, pieces.Get(1L)!.Name.Length);
+            Assert.Equal(16, pieces.Get(4L)!.Name.Length);
+            Assert.Equal(0, node.Counters.QueuedWrites);
+            ExpectAtRest(node, allocator);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -37,6 +37,10 @@ internal sealed class EngineTestInputs
     // (IPersistence). Null: the persistence of MemoryOnly, which completes at once.
     public IPersistence? Persistence { get; init; }
 
+    // Seed the durable reservation counter after replay so a small fixture can
+    // exercise exhaustion of stored root IDs without synthesizing the journal.
+    public long? InitialStoredRootId { get; init; }
+
     // The master's UTC admission clock and monotonic timeout clock. Null uses system time.
     public TimeProvider? OperationTime { get; init; }
 

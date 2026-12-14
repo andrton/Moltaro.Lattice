@@ -6,10 +6,11 @@ specification. The rule itself is in the
 an animated version of this page is [write-path.html](write-path.html). How reads are
 protected while writes run is explained in [epoch-protection.md](epoch-protection.md).
 
-**Status.** Decided by the owner on 17 November 2026 and built in Epic 1, sprint S09,
-part 2; the write batch on a master in sprint S17, part 2, and the batch a child forwards in
-part 3. Persistence in PostgreSQL is not built yet; where this page speaks of a slow
-persistence step, it describes what the path is prepared for.
+The engine supports MemoryOnly and PostgreSQL. The
+[held step](#writes-when-the-persistence-step-is-slow) used in tests
+makes the order of waiting writes observable. A
+[Durable master](#postgresql-admission-and-commit) adds a separate
+transaction before preparing a write.
 
 ## What a write has to guarantee
 
@@ -26,10 +27,10 @@ Any number of threads may write. What is single is that point.
 > A write is prepared and published under one lock, one write at a time. Writes are
 > gathered into a group only where something slow has to happen: at the persistence step.
 
-When the persistence step takes no time, as in a database kept in memory only, a write goes
-straight through: one lock, taken once, by the thread that made the call. When the
-persistence step is slow, the writes that arrive meanwhile are prepared and form the next
-group, and one commit of the persistence step serves the whole group.
+A MemoryOnly write can go straight through in one hold of the lock.
+A Durable master collects arrivals for admission while the previous
+group waits for storage. It can share the cost of each transaction
+across several calls.
 
 ## The parts
 
@@ -53,7 +54,47 @@ group, and one commit of the persistence step serves the whole group.
 
 Nothing is handed to another thread, and nothing waits.
 
+## PostgreSQL admission and commit
+
+The master serializes access to the provider session. At most 32
+durable operations are active across admission, preparation and
+commit. With no room, the submitting call waits outside admission
+using the admission deadline and the caller's cancellation token.
+A retry can join its active operation. The limit covers admitted
+attempts. An outstanding caller still retains its submission. A
+forwarded request that the master has already decoded still counts
+against the memory budget while waiting. The master never waits to fill
+a group. It resolves existing IDs, then records new IDs,
+fingerprints and expiry times in one transaction. See the
+[retry protocol](operation-retry-protocol.md#two-durable-transitions).
+
+After confirmation the master prepares admitted requests under the
+write lock. The next turn can commit a group of prepared writes. The
+master checks cancellation and expiry at the handoff of the effects.
+It releases the lock before waiting for PostgreSQL. Commit records
+journal entries, positions and terminal receipts in one transaction.
+A rejection gets a receipt without advancing the position.
+
+The PostgreSQL provider sends up to 32 rows per statement using
+array parameters. It assigns positions in decision order and writes
+the journal fragments at those positions. A statement carries at most
+2 MiB of journal payload. Further statements stay in the same
+transaction. Before committing, the provider checks the control row
+and the number of receipts and fragments changed. A short admission
+insert counts as a duplicate only if every requested ID is present.
+In that case the provider rolls back the entire admission group.
+
+The master publishes successful writes in position order only after
+confirmation. If the result is uncertain it stops serving and the caller
+can reopen the store and check the operation ID. A new master rebuilds
+state from the journal before opening the listener.
+
 ## Writes when the persistence step is slow
+
+The following example uses `HeldPersistence` in the tests and
+measurement program. Holding a group after preparation lets the
+next group prepare concurrently with that wait. It isolates the
+ordering rules from the PostgreSQL admission transaction.
 
 1. A group is in the persistence step. The lock of the writes is free meanwhile: the wait
    for persistence happens outside it.
@@ -143,10 +184,11 @@ as a whole, before anything is written.
   latest earlier write of its entity is a batch waits for that batch; two single writes
   keep their chain. Batches of the same entities in opposite orders never wait for each
   other in a cycle.
-- **Asked through its claims.** A batch that is prepared and not published answers a later
-  write that asks who claims or who frees a value through its claims sorted by the order of
-  each unique index, by a binary search, not by a scan of its members
-  (`Engine/Entities/UniqueClaims.cs`). The claims are sorted on the first question.
+- **Asked through its claims.** Validation sorts the values set in each unique index
+  and the handles of the owners it frees. A batch that can wait for persistence
+  keeps the sorted root addresses and handles before validation reuses its scratch.
+  Later writes use binary search from the first question (`Engine/Entities/UniqueClaims.cs`).
+  A batch with only one change answers directly, even if it also has no-op members.
 - **Published whole.** Its changes are published at one sequence as one publication (below),
   and its transaction carries one effect for each change, with the number of its member.
   A partial effect carries the commands that changed the entity and the sequence of the
@@ -158,19 +200,19 @@ as a whole, before anything is written.
   ([milestone contract](milestone-1-engine-contract.md#write-coordinator-and-revision-semantics)).
 
 **Why a write that starts again never chains behind the wrong write, and why the waits end.**
-The argument rests on two facts of the coordinator (`Engine/Writes/WriteCoordinator.cs`). Every
-write admitted and not completed whose call has left the lock is in one list, in the order of
-admission; the one write not in it yet is the write of the call that holds the lock, which is
-admitted, started and added in that one hold. And a write that starts, at its admission or
-again after the write it waited for has ended, looks for the latest write of that list that
-shares an entity with it and was admitted before it, searching back from its own place
-(`FindLastSharing`).
+The coordinator keeps writes waiting for preparation or publication in the
+order in which it admitted them to the write path. A new write looks up the latest
+waiting write of each of its entities. When a write wakes, later writes may be waiting
+behind it. It follows the predecessor link at its own place for each entity instead.
+The latest of those earlier admissions is the next one to wait for (`FindLastSharing`).
+For example, after a batch of A and B loses its predecessor on B to cancellation,
+it must still wait for the older write on A, even if a later batch now covers both.
 
 - *It never chains behind a write that already has a later one.* Chains link single writes of
   one entity only. Say a single write W starts and finds the single write L, and L already has a
   write X behind it in its chain. X is a single write of the same entity, admitted after L. If X
-  was admitted before W, X lies between L and W in the list, so the search back from W meets X
-  before L and does not find L. If X was admitted after W, then W was in the list when X started,
+  was admitted before W, X lies between L and W in the list, so W has a predecessor
+  later than L. If X was admitted after W, then W was in the list when X started,
   later than L and of the same entity, so X found W, not L, and chained behind W or waited for
   it. Either way L has nothing behind it when W finds it, so W takes the place right behind L,
   and the writes that were chained behind W, while it waited, stay behind it.
@@ -345,28 +387,39 @@ take consecutive positions from `CommitOutcome.FirstSequence`, in its order.
 
 ### The order of writes to one entity
 
-A call takes its place in the order when it takes the lock: a call made after an earlier
-call returned its task takes the lock after it, and the earlier write was by then
-published, or prepared and in the queue or in the persistence step, or waiting in a chain,
-in the deferred list or in a resolution. The chain of an entity
+The master establishes order at admission under the write lock. In
+Durable mode a caller waiting for room may already have returned a
+task. It has no place in that order yet. A caller that needs one
+change to precede another awaits completion of the first write.
+After admission a write may be prepared, dispatched or waiting for
+a predecessor. The chain of an entity
 (`PendingWrite.EarlierOfEntity`, `LaterOfEntity`) holds the writes that wait behind its
-latest write, first in first out. The earlier writes are found in the list of the writes
-admitted that waited (`FindLastSharing`); when that list is empty, as in MemoryOnly except
-while the writes a resolution deferred are started, nothing is looked at and no key is
-hashed. Every way a write completes — published when its persistence step completes (the
-persistence step has no timeout yet), refused, cancelled, failed, or ended by a fault —
-starts the next write of its chain under the same lock (`AdvanceChain`). A write with a
+latest write, first in first out. `WaitingEntities` uses the schema comparison for each
+key. Its hash set indexes the last waiting member per entity. Earlier and later links
+are held on the record for a single write or in an array for a batch. Removing a
+member reconnects its neighbors. The global list still orders memory refusals.
+
+A call with no earlier waiter skips the lookup. The last departure releases the
+hash set. If its array cannot grow, or a memory refusal reaches its last try, the
+coordinator returns the index and follows the global list backwards from the same
+place until the list drains. This costs a linear search under pressure and lets a
+write that can free memory keep its place.
+
+Publication, refusal, cancellation and failure all start the next write in the
+chain under the same lock (`AdvanceChain`). A write with a
 session takes its place when the wait for its position ends. It enters the barrier of the
 close before that wait, so that a close waits for it as for every write admitted; the
 close ends the wait first (`EngineDatabase.CloseAsync`, `PositionClock.WakeAll`).
 
 ### One way to wait for another write
 
-The one wait for another write (`PendingWriteStateEnum.WaitingForWrite`,
-`PendingWrite.Holder`), of a batch for the write it shares an entity with or of a write for
-the holder of a unique value, stands in the list of the writes that wait for another write,
-first in first out. The end of the write it waits for makes it ready (`MarkCompleted`,
-`ReleaseWaitersOf`), and it is started again from the beginning (`Start`).
+A batch that shares an entity with an earlier write and a write that needs a
+unique value held by another both join the holder's queue
+(`PendingWriteStateEnum.WaitingForWrite`, `PendingWrite.Holder`).
+The holder's completion makes its waiters ready in the order they joined
+(`MarkCompleted`, `ReleaseWaitersOf`). Each starts again from the beginning
+(`Start`). The prepared, deferred and holder queues each link a write to both
+neighbors for direct withdrawal.
 
 ### A large write and the unfair lock
 
@@ -383,8 +436,12 @@ measurements, and why a gate that hands the lock over first in first out is not 
 ### Cancellation
 
 The rule is in [mutation commands](../decisions/mutation-commands.md), "Cancellation at the
-commit boundary". Until its dispatch, the call of `IPersistence.CommitAsync` for its group,
-the token of a write is honored at every wait — chained, deferred, waiting for another
+commit boundary". In MemoryOnly dispatch is the call to
+`IPersistence.CommitAsync`. In Durable mode the master settles an
+admission already handed to the provider even if the caller cancels.
+A cancelled write can leave a pending receipt for an explicit retry.
+Dispatch of the effects ends the caller's ability to cancel.
+Until dispatch the token of a write is honored at every wait — chained, deferred, waiting for another
 write, prepared and in the queue, waiting in a resolution for the writes admitted before it,
 for the writes in flight or for the reads that hold retired memory — and when its
 preparation ends, also a preparation the arena refused. The cancellation of a write that
@@ -512,7 +569,7 @@ entity's key. A write that waits for the write that claims or frees its value
 ([two writes to one entity](#two-writes-to-one-entity)) gives back its root, its handle and
 what it reserved first. The prepared writes are looked at only while prepared memory is
 held, so in MemoryOnly an ordinary write looks at none; each search is linear in them
-(`FindClaimant`, `FindWriteThatFrees`), as the search of the chain of an entity is. A write
+(`FindClaimant`, `FindWriteThatFrees`). A write
 that does not fit the memory and would take a value held may end refused for memory, since
 its root is encoded before the check.
 
@@ -552,15 +609,19 @@ at once adds the task of its completion.
 A write batch adds, for its call, the array of its members (`BatchMember[]`), which holds
 the roots encoded when they were added, and the set of its entities
 (`Entities.BatchEntities`), outside the lock; for its preparation, once for the batch and
-used again by each try, the array of its changes (`PreparedWrite.BatchChanges`); and, only
-when a later write asks it while it is prepared, its sorted claims
-(`Entities.UniqueClaims`). A record lets go of all of them, and of the values of a single
-write, at the outcome of its write (`PendingWrite.LetGoOfInputs`): when it serves the next
-write (`ResetAfterItsCall`), when a resolution on the thread of the call ends the write
-(`Resolve`), and before an outcome another thread decided is given (`GiveOutcome`), since
-the caller may keep the task, whose source is the record, long after. An unsubmitted
+used again by each try, the array of its changes (`PreparedWrite.BatchChanges`); and, when
+other writes can prepare beside it, its sorted claims (`Entities.UniqueClaims`).
+A waiting batch also has one pair of admission links per member until it leaves
+the index. The record releases its inputs and prepared state when the outcome is
+decided (`PendingWrite.LetGoOfInputs`). A caller may keep the task and its source
+record long after receiving that outcome. An unsubmitted
 batch holds its copies until disposal or collection. On submission the builder
 keeps neither the operation array nor a replacement set of keys.
+
+The engine tests and the measurement program share `HeldPersistence` in
+`Moltaro.Lattice.Measurements/Scenarios/Writes`. Tests can step through the
+recorded groups. Measurements disable recording so the fixture keeps no log
+during loading and repeated writes.
 
 ### When a caller's dispatcher stops
 

@@ -1,10 +1,25 @@
 # Epic 1: Core
 
-**Status:** planned and reviewed · 14 November 2026. The owner's answers to the questions
-of the plan and of its reviews are recorded below. Seven independent reviews followed one
-another until the last found nothing that blocks. The owner approved the plan by merging
-it into `main`. The sprints are being carried out; [Status](#status) says where each one
-stands.
+**Handoff · 14 December 2026.** [S28](sprints/s28.md#restart-results)
+completed the PostgreSQL save, restart and replication scenario. Start
+from `main`. See the [current contract](contract-today.md), [architecture](../../design/architecture.md#journal-replay-and-the-planned-saved-base)
+and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
+
+- **Keep the measured path.** One master session records admission,
+  then commits outcomes and journal effects before publication. Up to
+  32 independent attempts can be active. More submissions can wait.
+  A restart replays the entire journal. Both journal and receipts grow.
+- **Reference run on ARM64.** Independent inserts reached 2,653/s
+  with 32 callers and 2,685/s with 64. With 100,000 products in batches
+  of 500, the master reopened in 1.96 s and two new children opened
+  concurrently in 1.44 and 1.26 s. These are separate workloads.
+  Keep the [measurements and limitations](sprints/s28.md#restart-results)
+  as the comparison point for the next change.
+- **Next · [S29](sprints/s29.md).** One sprint covers saved objects,
+  startup from a base and tail, background cleanup, failure handling
+  and proof of recovery. The former S30, S30L, S31 and S32 documents
+  are supporting checks within S29. Start with the architect's review
+  and one combined contract proposal. Later sprint IDs stay unchanged.
 
 ## Goal
 
@@ -69,17 +84,16 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   members"; the owner approves them with the plan, and the implementer of the sprint puts
   them into code as written. A later brief says what its contract must be able to do, and the
   planner writes its types and members before its stage begins: S13–S17, S18–S25,
-  S26–S32, S33–S36, S37–S39. The owner approves the contract of each stage before its
+  S26–S29, S33–S36, S37–S39. The owner approves the contract of each stage before its
   first sprint, as the [development process](../process.md#the-plan) says. For stage 5 he
   approves it in two parts (the owner, 23 November 2026): S18 and S19 together, which add
   no type and no member, so that S18 does not wait; then S20, S21 and S22 together,
   written and checked as one, before S20. S23 to S25 add none.
-  Use [small approval units](stages.md#stage-6-durability)
-  for the upcoming contracts.
+  See [remaining approvals](stages.md#stage-6-durability).
 - A feature is delivered for entity classes and for records by name in the same sprint.
 - From S12 on, a sprint that changes what is stored also delivers what a child needs:
   the transfer of the new structure in the initial load, its live application, and a
-  test in which a child loads it and follows changes to it. From S30 on, the same holds
+  test in which a child loads it and follows changes to it. From S29 on, the same holds
   for the saved base, the journal and recovery.
 - A sprint that adds a public behavior adds or extends its sample.
 - A timeout or a limit that an application can observe is an option with a default,
@@ -121,13 +135,13 @@ on 14 December after reviewing the three results.
 S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
 [S26](sprints/s26.md) follows the owner's direction for all writes.
 The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
-The first acknowledged entity surviving restart
-belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
-coordinator's responsibilities before S28 changes the queue and measures
-a durable write. [S30L](sprints/s30l.md) owns the full startup
-measurement once the saved base exists. S32 checks recovery under failure,
-S34 checks reconnect, then S25Q adds both query features before final tests.
-Do not start a separate performance campaign for the two historical losses.
+[S27R](sprints/s27r.md) separated coordinator responsibilities.
+[S28](sprints/s28.md#one-restart-scenario) verified restart with a full
+journal. Keep serial preparation and prioritize startup, reads and
+delivery to children in [S29](sprints/s29.md). S33 and S34 cover bounded
+delivery and reconnect. S25Q then adds both query features before final
+verification. Keep the two historical performance losses documented
+without opening a separate investigation.
 
 - Before a measured change, pin the parent, candidate and second parent build,
   workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
@@ -135,7 +149,7 @@ Do not start a separate performance campaign for the two historical losses.
   A refactoring needs no measured regression. Resolve uncertain comparisons
   before accepting a simplification. Keep the S25L control separate.
 - Close locally after tests-first review, independent review, breaker where
-  applicable and the complete local checks. Require build, windows and arm64
+  applicable and the complete local checks. Require build, windows, postgresql and arm64
   green before merge. Reopen on failure and fix the cause. Record status in
   the table and evidence in the owning brief before merge.
 
@@ -154,13 +168,12 @@ S01 ground
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
-                                             └─ S27 provider ── S27C completion ── S27R coordinator ── S28 durable commit
-                                                 └─ S29 storage failures ── S30 saved base ── S30L startup
-                                                     └─ S31 journal limits ── S32 recovery
-                                                         └─ S33 bounded delivery
-                                                             └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
-                                                                 └─ S36 restore ── S37 ── S38
-                                                                     └─ S39 ── S40 ── S41 ── S42
+                                             └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
+                                                 └─ S29 saved objects, cleanup and recovery under failure
+                                                     └─ S33 bounded delivery
+                                                         └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
+                                                             └─ S36 restore ── S37 ── S38
+                                                                 └─ S39 ── S40 ── S41 ── S42
 ```
 
 Why this order:
@@ -262,12 +275,8 @@ Why this order:
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
-| [S28](sprints/s28.md) | Durable commit | Full | Not started |
-| [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
-| [S30](sprints/s30.md) | Saved base and background application | Full | Not started |
-| [S30L](sprints/s30l.md) | Startup from a saved base and child load (Q79) | Full | Not started |
-| [S31](sprints/s31.md) | Journal limits, cleanup and receipt retirement | Full | Not started |
-| [S32](sprints/s32.md) | Recovery under failure | Full | Not started |
+| [S28](sprints/s28.md) | Save, restart and replicate | Full | Done on 14 December 2026. [Results](sprints/s28.md#restart-results) |
+| [S29](sprints/s29.md) | Saved objects, background cleanup and recovery under failure | Full | Next. Contract pending. |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |

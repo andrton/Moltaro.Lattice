@@ -21,7 +21,7 @@ public sealed class LatticeOperationStatus
         LatticeErrorEnum? error = null,
         int? operationIndex = null,
         string? indexName = null,
-        IReadOnlyList<bool>? commandChanges = null)
+        bool[]? commandChanges = null)
     {
         State = state;
         Result = result;
@@ -30,7 +30,8 @@ public sealed class LatticeOperationStatus
         IndexName = indexName;
         if (state == LatticeOperationStateEnum.Committed)
         {
-            CommandChanges = commandChanges is { Count: > 0 } ? Array.AsReadOnly(commandChanges.ToArray()) : [];
+            // The decoder and the master each transfer a fresh array to this observation.
+            CommandChanges = commandChanges is { Length: > 0 } ? new ReadOnlyArray<bool>(commandChanges) : [];
         }
     }
 

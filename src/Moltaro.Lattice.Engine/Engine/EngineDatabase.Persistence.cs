@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Persistence;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine;
@@ -59,9 +60,18 @@ internal sealed partial class EngineDatabase
             CheckDeadline();
             var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
             CheckDeadline();
+            var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
+            CheckDeadline();
+            await JournalReplay.ReplayAsync(session, parts, token).ConfigureAwait(false);
+            CheckDeadline();
+            var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
+                _options.PersistenceAttemptTimeout, _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId);
+            await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
+            parts.Coordinator.Attach(store);
+            CheckDeadline();
             var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
             CheckDeadline();
-            StartMaster(catalog.Layout.Schema, catalog.History, catalog.Id, resolved, catalog.Layout);
+            StartListener(parts, catalog.Id, resolved);
             lock (_stateLock)
             {
                 CheckDeadline();

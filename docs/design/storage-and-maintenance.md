@@ -265,6 +265,12 @@ a test has an unlimited one.
   builds and the separator of a split, charged when the index opens and kept while it is
   open. Their length follows the schema, up to the widest entry a node holds, so no fixed
   part of the headroom covers them.
+- *The index of waiting writes*: the hash set of active entity keys is charged
+  by its allocated array. It holds a write reference and member number for
+  each distinct key. The last departure releases the array. The coordinator
+  also releases it under [memory pressure](write-path.md#the-order-of-writes-to-one-entity).
+  The write record holds its queue links. A batch's per-member estimate covers
+  its additional links and the sorted claims kept while waiting for publication.
 - *A write unit*: an ordinary write, a batch, a child transaction, a write a child forwards
   and the request it arrives as on the master. Every unit reserves one estimate by one
   rule: `BatchInputCharge.PerUnitBytes` (2,048 bytes) once, the base of the unit;

@@ -40,7 +40,7 @@ structure of secondary indexes with the fate of `Arc.Collections`, and the form 
 `IndexKey` and `IndexBound` if a measurement changes it, both in S14. The planner's pass
 over the open questions on the same day found none that the stage touches: Q31 and Q33
 are decided with S24; of Q35 the open points are 4 (S20), 5 (S37) and 7 (S18, S19); Q40
-is S26 to S36; Q52 is the owner's after the first durable write measurements in S28.
+is S26 to S36; [Q52](../open-questions.md#q52-does-the-write-path-need-the-parallel-form) retains serial preparation after S28.
 
 - [S13 · Text entries and Dictionary strings](sprints/s13.md)
 - [After S13 · Findings of the outside review](sprints/after-s13.md)
@@ -163,27 +163,24 @@ at xhigh, no breaker.
 
 ## Stage 6. Durability
 
-The owner approved S25W, S26 and S27 separately and accepted the trial
-results on 14 December. Continue with small approval units. Each of the
-remaining S28–S32 contracts needs review and owner approval before
-implementation. S27R changes no contract.
+The owner approved S25W, S26 and S27 separately. S27R changed no
+contract. The [S28 contract](sprints/s28.md#public-contract-for-review)
+now supports [restart from the journal](sprints/s28.md#restart-results).
+The remaining stage is one sprint. Review and obtain owner approval
+for its combined contract before implementation.
 
 The [approved S27 contract](sprints/s27.md#public-contract-for-review) names the
 provider option replacing `StorageConnectionString`. At the stage
 checkpoint, evaluate [Q78](../open-questions.md#q78-fields-that-are-usually-null-still-take-their-whole-width)
-before fixing the saved layout in S30. Measure read cost before
+before fixing the saved layout in S29. Measure read cost before
 proposing any change to how absent fields are stored.
 
 - [S26 · Operation identity and safe retry](sprints/s26.md)
 - [S27 · Provider contract, PostgreSQL provider and Durable open](sprints/s27.md)
 - [S27C · Finish pending writes when a caller cannot receive a notification](sprints/s27c.md)
 - [S27R · Isolate write coordination](sprints/s27r.md)
-- [S28 · Durable commit](sprints/s28.md)
-- [S29 · Storage failures and the loss of leadership](sprints/s29.md)
-- [S30 · Saved base and background application](sprints/s30.md)
-- [S30L · Startup and child load](sprints/s30l.md)
-- [S31 · Journal limits, cleanup and receipt retirement](sprints/s31.md)
-- [S32 · Recovery under failure](sprints/s32.md)
+- [S28 · Save, restart and replicate](sprints/s28.md)
+- [S29 · Saved objects, background cleanup and recovery under failure](sprints/s29.md)
 
 ## Stage 7. Replication to release level
 

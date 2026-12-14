@@ -75,7 +75,7 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including cleanup after failure. Expiry
+    /// A Durable master has this long to open, including journal replay and cleanup after failure. Expiry
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted
@@ -102,6 +102,21 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// </remarks>
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a Durable master allows one provider attempt after opening. The default
+    /// is five seconds. Increase it if storage regularly takes longer to confirm a commit.
+    /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
+    /// </summary>
+    /// <remarks>
+    /// A write that times out reports <see cref="LatticeErrorEnum.Unavailable"/> if
+    /// noncommit is certain or <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if
+    /// the provider may have committed. The master sets this deadline independently of
+    /// caller cancellation. For status lookup it includes queue time and expiry of the
+    /// deadline gives <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// <see cref="Validate"/> requires a positive value of at most one day.
+    /// </remarks>
+    public TimeSpan PersistenceAttemptTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How many bytes of changes a listening master keeps for a child in addition to
@@ -227,18 +242,21 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer
     /// window keeps more receipts in the master's <see cref="MemoryLimit"/> in MemoryOnly
-    /// mode. Closing that master ends recovery. Only the master's setting governs retention.
+    /// mode. Closing that master ends recovery. Durable receipts survive reopening with
+    /// their original expiry, even if the configured window changes. Only the master's
+    /// setting governs retention.
     /// <see cref="Validate"/> accepts one tick through one day on either role.
     /// </remarks>
     public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// How long the master waits for a matching attempt to finish or for space to retain
-    /// a single delete's outcome when memory is full. The default is 20 minutes.
+    /// How long the master waits for room to start a durable write, for a matching attempt to
+    /// finish or for space to retain a single delete's outcome when memory is full.
+    /// The default is 20 minutes.
     /// </summary>
     /// <remarks>
     /// Allow more time if a longer <see cref="OperationRetention"/> delays release of the
-    /// last receipt slot. On timeout, a waiting delete that could not start reports
+    /// last receipt slot. On timeout, a write that could not start reports
     /// <see cref="LatticeErrorEnum.Unavailable"/>. A repeat still waiting for the original
     /// attempt reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/> and leaves it
     /// running. Transport and synchronization deadlines remain independent.
@@ -423,6 +441,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(OpenTimeout))
         {
             throw Invalid($"{nameof(OpenTimeout)} must be finite and positive.");
+        }
+
+        if (!IsFiniteTimeout(PersistenceAttemptTimeout))
+        {
+            throw Invalid($"{nameof(PersistenceAttemptTimeout)} must be positive and at most one day.");
         }
 
         if (PendingDeliveryByteLimit is <= 0)

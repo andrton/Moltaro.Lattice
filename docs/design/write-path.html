@@ -72,9 +72,10 @@
     animation is in <a href="write-path.md">write-path.md</a>; the rule is in the
     <a href="milestone-1-engine-contract.md#write-coordinator-and-revision-semantics">milestone contract</a>.
     How reads are protected meanwhile: <a href="epoch-protection.html">epochs</a>.</p>
-  <p class="status"><b>Status.</b> Decided on 17 November 2026 and built in Epic 1, sprint S09, part 2;
-    the write batch on a master in sprint S17, part 2, and the batch a child forwards in part 3.
-    Persistence in PostgreSQL is not built yet.</p>
+  <p class="status">The animation compares MemoryOnly with the held persistence step used in
+    tests. A PostgreSQL master first queues incoming writes for durable admission. It
+    prepares them after admission succeeds, then commits the effects.
+    See <a href="write-path.md#postgresql-admission-and-commit">PostgreSQL admission and commit</a>.</p>
 
   <h2>The idea</h2>
   <blockquote>A write is prepared and published under one lock, one write at a time. Writes are
@@ -159,7 +160,7 @@
       read that begins once its node has reached that position sees all of it. A search or an enumeration
       that runs while the batch is published may return some members as they were before it and others as
       after, as separate reads may.</td></tr>
-    <tr><td>Cancellation is honest</td><td>Before a write is handed to the persistence step, cancelling it withdraws it and leaves nothing behind. After that, the call returns what really happened.</td></tr>
+    <tr><td>Cancellation is honest</td><td>Before a write is handed to the persistence step, cancelling it withdraws the changes. A durable admission can leave a pending receipt. After that, the call returns what really happened.</td></tr>
     <tr><td>Nothing is refused for being busy</td><td>Writes that arrive faster than they complete wait their turn. A write is refused only when it does not fit into the memory of the database beside the stored data.</td></tr>
     <tr><td>Reads are not held up</td><td>A read takes no lock and goes on while writes run.</td></tr>
   </table>
@@ -199,7 +200,7 @@
   var GROUP = [[395, 58], [395, 92]];
   var STORE = [[570, 58], [570, 92]];
   var DONE = [[750, 58], [750, 92], [750, 126], [750, 160], [750, 194]];
-  var FAST = "completes at once (memory only)", SLOW = "slow: a commit to PostgreSQL";
+  var FAST = "completes at once (memory only)", SLOW = "held commit in a test";
 
   var steps = [
     { title: "At rest.", text: "The position of the database is 41. Nobody is writing. In this first part the persistence step takes no time: the database is kept in memory only.",
@@ -208,7 +209,7 @@
       at: { w1: LOCK }, hide: ["w2"], lock: "held by A", park: "nobody", group: "empty", store: "idle", mode: FAST, pos: 41 },
     { title: "Published in the same hold.", text: "The persistence step completes at once and gives the write position 42. Still holding the lock, A publishes the write: readers can find it now. A releases the lock and its call returns the result. Nothing was handed to another thread, and nothing waited.",
       at: { w1: DONE[0] }, hide: ["w2"], lock: "free", park: "nobody", group: "empty", store: "idle", mode: FAST, pos: 42 },
-    { title: "Now let the persistence step be slow.", text: "With PostgreSQL the persistence step is a commit, which takes time. A writes key 8: it prepares under the lock as before.",
+    { title: "Now let the persistence step be slow.", text: "In this test the persistence step waits for release. A writes key 8: it prepares under the lock as before.",
       at: { w1: DONE[0], w2: LOCK }, hide: [], lock: "held by A", park: "nobody", group: "empty", store: "idle", mode: SLOW, pos: 42 },
     { title: "A's write is in the persistence step. The lock is free.", text: "No group was in the persistence step, so the write goes there at once, as a group of one. The wait for persistence happens outside the lock: other callers can prepare meanwhile.",
       at: { w1: DONE[0], w2: STORE[0] }, hide: [], lock: "free", park: "nobody", group: "empty", store: "committing", mode: SLOW, pos: 42 },

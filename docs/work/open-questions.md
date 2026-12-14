@@ -70,7 +70,7 @@ in the meantime.
 | **Found** | 15 November 2026, the owner's decision O18 on the limits of a write batch |
 | **Question** | A batch has no limit of its own, and a bounded buffer never refuses one transaction for its own size. The briefs of S09 and S17 say what follows for the queued write input and for the batch. Three places wait for the contracts of their stages: the journal and the application of the base, where one transaction larger than a batch of base application is applied alone, within bounded memory; replication, where one transaction larger than the pending replication buffer is delivered, and a child that cannot hold it pauses as Q14 says and reloads by S34; and the hard limit of the journal as the one storage bound a batch can meet. |
 | **Until answered** | The engine contract states the rule under its table of settings; nothing before S09 depends on it |
-| **Decides** | The planner, with the contracts of the stages of S26 to S32 and of S33 to S36 |
+| **Decides** | The planner, with the contracts of the stages of S26 to S29 and of S33 to S36 |
 
 ### Q52. Does the write path need the parallel form?
 
@@ -79,7 +79,8 @@ in the meantime.
 | **Found** | 17 November 2026, the study of Epic 1, sprint S09, part 2 |
 | **Question** | Writes are prepared one at a time under the lock of the writes, so several calling threads write less in total than one, and one write of a large entity holds the lock while it is encoded. The form that scales writers in established systems fixes the order first and lets each caller encode in parallel, which needs an arena that allocates on several threads. Does the write path need it? |
 | **Until answered** | Writes are prepared one at a time under the lock of the writes. The owner chose on 17 November 2026, through the planner's session, not to build the parallel form now |
-| **Decides** | The owner, on the planner's proposal, with the durable write figures of [S28](epic-1/sprints/s28.md) and with the measurement of S09, part 2 of what an entity of 32 MiB costs other writers. Measured on 17 November 2026: one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
+| **Disposition, 14 December 2026** | Keep serial preparation. The owner accepted the current architecture and [S28 results](epic-1/sprints/s28.md#restart-results) as the handoff point. Propose parallel preparation to the owner only if a representative workload misses its target and traces attribute the shortfall to preparation. The milestone targets still apply. |
+| **Earlier evidence** | S09, part 2, measured on 17 November 2026. one write of 32 MiB holds the lock of the writes 2.6 to 2.7 ms (p99 5 to 7 ms); small writes of another caller beside a caller that writes such entities one after another fall to 1,500 to 4,300 a second with waits of up to 112 ms, against 0.57 to 0.91 million a second on S08 and 1.24 to 1.44 million on S09, which encoded outside its lock. The ordinary profile has no such entities. The figures and what was tried are in the [document of Epic 1](epic-1/README.md), "Measured results" |
 
 ### Q71. Should a write refused at a full budget wait for compaction after deletes?
 
@@ -124,7 +125,7 @@ in the meantime.
 | **Found** | 5 December 2026, the owner's trial of Lattice on a real dataset of an application, a partial measurement of load speed |
 | **Question** | One thread loaded 440,646 entities through the access by name, in write batches of 2,000, into a MemoryOnly master with 15 indexes. Most of the entities hold a list of about ten elements of 28 fields, with several Dictionary texts and a small Map in each element. Storing them took about 62 µs an entity, 27.3 s in all; the mapping of the application's objects to `LatticeRecord` is inside that figure and was not timed apart. Reading the serialized data into the application's objects took about 7 s, so storing was about three quarters of the load. The write lanes of the engine measure small entities. What does a write of a large nested entity cost, part by part: the record's mapping, the copy of values, collections and texts into the arena, the indexes? Which part is waste? The runs shared a loaded workstation, three runs each. |
 | **Until answered** | Nothing changes. The figure is a hint, not a measurement of the engine. |
-| **Decides** | Start in [S27](epic-1/sprints/s27.md) with a PostgreSQL transfer and open baseline. The dedicated load sprint [S30L](epic-1/sprints/s30l.md) compares import, master reopen and child load after S30 provides the saved base. The owner raised startup again on 13 December 2026. Preserve read latency and write targets. |
+| **Decides** | Start in [S27](epic-1/sprints/s27.md) with a PostgreSQL transfer and open baseline. [S28](epic-1/sprints/s28.md#one-restart-scenario) checks master and child startup from the journal. [S29 startup checks](epic-1/sprints/s30l.md) compares import, master reopen and child load with a saved base. The owner raised startup again on 13 December 2026. Preserve read latency and write targets. |
 
 ### Q80. Two shifts the criterion of an ARM64 run cannot see
 

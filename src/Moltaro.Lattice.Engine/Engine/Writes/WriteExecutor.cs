@@ -134,7 +134,7 @@ internal sealed class WriteExecutor
     // failed condition is the refusal of TryPrepare with the place of its member among the members
     // (LatticeException.OperationIndex). Whatever ends it other than Reserved, every member has given back
     // what it took, its root and its root entry, so nothing of the batch is left.
-    public ReservationEnum TryPrepareBatch(PendingWrite write, out PreparedWrite? prepared, out LatticeException? refusal, out TakenValue taken, out int failing)
+    public ReservationEnum TryPrepareBatch(PendingWrite write, bool keepClaims, out PreparedWrite? prepared, out LatticeException? refusal, out TakenValue taken, out int failing)
     {
         var members = write.Members!;
         var record = write.Record;
@@ -229,11 +229,12 @@ internal sealed class WriteExecutor
                 record.Updates = updates;
             }
 
-            var reservation = _changes.TryReserve(changes[..count], checksUnique: true, out taken);
+            var claims = keepClaims && count > 1 ? new UniqueClaims(_changes, _arena) : null;
+            var reservation = _changes.TryReserve(changes[..count], checksUnique: true, out taken, claims);
 
             if (reservation == ReservationEnum.Reserved)
             {
-                prepared = record.SetBatch(count, size);
+                prepared = record.SetBatch(count, size, claims);
             }
             else if (reservation == ReservationEnum.RefusedForMemory)
             {
@@ -272,7 +273,14 @@ internal sealed class WriteExecutor
             // enough was retired (RetiredMemory.AfterWrite).
             while (published < writes.Count)
             {
-                PublishOne(writes[published], firstSequence + (ulong)published);
+                if (writes[published].Write.Failure is not null)
+                {
+                    // A terminal rejection occupies a receipt, never a position.
+                    published++;
+                    continue;
+                }
+
+                PublishOne(writes[published], firstSequence++);
                 published++;
                 _retired.AfterWrite();
             }

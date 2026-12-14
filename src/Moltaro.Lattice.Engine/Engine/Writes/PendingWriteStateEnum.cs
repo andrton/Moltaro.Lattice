@@ -43,4 +43,9 @@ internal enum PendingWriteStateEnum
     // of the chain of its entity, and holds nothing in the engine. It is started again from the beginning
     // once that write completes, whatever it completes as.
     WaitingForWrite = 9,
+
+    // The first can be withdrawn immediately. The second must settle the
+    // provider's admission before acknowledging a cancellation.
+    AwaitingAdmission = 10,
+    Admitting = 11,
 }

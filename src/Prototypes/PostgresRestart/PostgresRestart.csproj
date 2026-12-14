@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Moltaro.Lattice.Engine/Moltaro.Lattice.Engine.csproj" />
+    <ProjectReference Include="../../Moltaro.Lattice.PostgreSql/Moltaro.Lattice.PostgreSql.csproj" />
+  </ItemGroup>
+</Project>
