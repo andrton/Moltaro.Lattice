@@ -20,7 +20,7 @@ public sealed class RecoveryTests
     // with the SHA-256 of all before it.
     private const int StateLayoutOffset = 4;
 
-    [Theory(Skip = SavedBase.NotBuilt)]
+    [Theory]
     [InlineData("flipped")]
     [InlineData("truncated")]
     [InlineData("duplicated")]
@@ -62,7 +62,7 @@ public sealed class RecoveryTests
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_base_whose_state_was_saved_for_another_schema_fails_the_open()
     {
         var provider = new ControlledProvider();
@@ -86,7 +86,7 @@ public sealed class RecoveryTests
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
     }
 
-    [Theory(Skip = SavedBase.NotBuilt)]
+    [Theory]
     [InlineData("flipped")]
     [InlineData("other layout")]
     [InlineData("missing")]

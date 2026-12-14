@@ -3,7 +3,9 @@
 The design of the saved base and of loading that the
 [owner's decision of 14 December 2026](../decisions/checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena)
 calls for, after a study of established systems. **[E]** marks established practice,
-**[O]** a choice of our own. Planned; nothing here is built yet unless it says so.
+**[O]** a choice of our own. The checkpoint, the base in PostgreSQL and recovery from it
+are built. Of fast loading, the presizing of the primary tables and the bulk build of the
+indexes are built; the rest is planned, and the text says so where it is.
 
 ## Checkpoint
 
@@ -14,46 +16,86 @@ or delayed freeing in the arena; building the base from the log (Hekaton) would 
 back the decoding the decision removed. A full snapshot rewrites everything each time;
 a set of changed roots writes only what changed, which suits hot data changed now and then.
 
-1. Under the writes lock, take the published sequence P and swap the set of roots
-   changed since the last checkpoint.
+1. Under the writes lock, take the published sequence P, the end of the used slots of
+   the root table, and what the base is missing: the journal bytes since its position
+   and the stored root IDs of the roots deleted since. **[O]** The changed roots are not
+   kept in a set: a root whose last mutation sequence is past the position has changed,
+   so the checkpoint finds them by a scan of the root table, and a write records only
+   the ID of a root it deletes.
 2. Copy each changed root's image under the protection of reads, as a capture does.
-   A root that is gone now has its row deleted. An image newer than P is allowed.
-3. Write in bounded PostgreSQL transactions. Move the checkpoint position to P only
-   after the last of them committed: the position is written last, as every system
-   studied does. After a crash between batches, newer rows lie under the old position,
-   and replay from it with the skip rule below is still exact.
+   An image newer than P is allowed. Under the writes lock again, take the IDs deleted
+   meanwhile and the new end of the used slots; copy the slots between the two ends,
+   which writes after P filled, and remove the rows of the deleted IDs.
+3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
+   images and 16,384 removals. Move the checkpoint position to P only after the last of
+   them committed: the position is written last, as every system studied does. After a
+   crash between batches, newer rows lie under the old position, and replay from it with
+   the skip rule below is still exact. The deleted IDs are forgotten only after the
+   move: a checkpoint that fails leaves them, and its journal bytes, missing again, and
+   is started again after a pause that doubles from 100 ms up to the age trigger.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
-5. A checkpoint starts on journal bytes since the position or on age (the accepted size
-   and age triggers) and paces its batches so journal commits are not starved
-   (Tarantool's `snap_io_rate_limit` is the precedent).
+5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
+   written since the position, or `CheckpointAge` (five seconds) after the oldest change
+   the base is missing; both are options of the instance, validated when it opens. After
+   each transaction it pauses as long as the transaction took, so it never holds the store
+   for more than half the time and journal commits are not starved (Tarantool's
+   `snap_io_rate_limit` is the precedent **[E]**; **[O]** a share of time instead of a rate
+   needs no figure of the disk to tune).
 
 Recovery loads the base, then replays the journal after the position. An entry whose
 root already holds an image at or past its sequence is skipped; a write batch that
 straddles the position is applied whole, with the members already in the base skipped.
-A damaged image fails recovery; it is never skipped.
+A damaged image fails recovery; it is never skipped. The position is saved with a state
+that names the layout version, the fingerprint of the catalog, the last stored root ID
+and the root count of each entity type at P: a base saved for another catalog or by
+another layout fails recovery too, and the counts size the primary tables before the
+first image is placed.
 
 ## Base in PostgreSQL
 
-- One row per root, keyed by (type id, key) **[E]**, holding the last mutation sequence,
-  the layout version and the image. A key longer than a B-tree entry may hold (about a
-  third of a page) is keyed by the SHA-256 of its canonical form **[O]**; the loader
-  reads the key from the image.
+- One row per root, keyed by (type id, key) **[E]**, holding the stored root ID and the
+  image with a header of its type, root ID, last mutation sequence and place in a write
+  batch, sealed by a SHA-256 over both. The layout version and the schema fingerprint are
+  saved once, in the state of the position. A key longer than 2,048 bytes, about the
+  third of a page a B-tree entry may hold, is keyed by the SHA-256 of its canonical form
+  **[O]**; a first byte tells the two forms apart, so a short key never equals a digest.
+  The loader reads the key from the image.
 - Writes are one statement per batch: `INSERT … SELECT FROM unnest(…) ON CONFLICT … DO
-  UPDATE` with binary array parameters; COPY into a temporary table only if measured
-  faster. Deletes are by key, so a handle reused within one interval cannot leave the
-  old key's row behind. The image column has no index and the table a fillfactor below
-  100, so updates can be HOT; the table gets its own autovacuum settings.
-- Storage of the image is decided by measurement between keeping rows inline
-  (`toast_tuple_target`), `COMPRESSION lz4`, and `STORAGE EXTERNAL`. The default (pglz,
-  out of line) costs a TOAST index probe per root on load.
-- Load reads with `COPY … TO STDOUT (FORMAT BINARY)`; ranges over several connections
-  only if one stream becomes the floor.
-- The journal is partitioned by sequence range. A partition wholly at or below the
-  position is detached with `DETACH PARTITION … CONCURRENTLY` and then dropped;
-  `DROP` or `CREATE … PARTITION OF` on the parent would take an exclusive lock that
-  stalls commits. Future partitions are created as plain tables with a matching CHECK
-  and attached. Maintenance DDL runs with a `lock_timeout`.
+  UPDATE` with binary array parameters. COPY into a temporary table is not built; it
+  would be taken only if measured faster. **[O]** Deletes are by stored root ID, which an
+  index on it serves, not by key as first designed: the engine no longer holds the key of
+  a deleted root when the checkpoint runs. A stored root ID is never reused, so a slot
+  reused within one interval cannot leave the old key's row behind, and a removal never
+  removes a later lifetime of the same key. The image column has no index and the table
+  a fillfactor of 90, so updates can be HOT; the table vacuums after a twentieth of its
+  rows changed.
+- Saves and moves of the position run on a second connection of the provider, so that
+  they neither wait for a journal commit on the connection of the leader nor delay one.
+- Storage of the image was decided by measurement: `COMPRESSION lz4` **[O]**. Images of
+  the reference fixture, about 190 bytes, stay inline in every form, and every form is
+  the same. For images of 8 KiB and 64 KiB, read with a binary COPY, five rounds
+  interleaved:
+
+  | Form | Space, 8 KiB | Read time, 8 KiB | Space, 64 KiB | Read time, 64 KiB |
+  | --- | --- | --- | --- | --- |
+  | Default (pglz, out of line) | 1 | 1 | 1 | 1 |
+  | `COMPRESSION lz4` | 1.34 | 0.59 | 1.11 | 0.59 |
+  | `STORAGE EXTERNAL` | 2.73 | 0.56 | 2.99 | 0.54 |
+  | Inline (`STORAGE MAIN`, `toast_tuple_target`) | 1.30 | 0.77 | cannot hold it | — |
+
+  lz4 reads as fast as uncompressed storage in a third of its space.
+- Load reads with `COPY … TO STDOUT (FORMAT BINARY)` in one stream; ranges over several
+  connections only if one stream becomes the floor.
+- The journal is partitioned by sequence range, 262,144 sequences a partition. A
+  partition wholly at or below the position is detached with `DETACH PARTITION …
+  CONCURRENTLY` and then dropped, after each move of the position; `DROP` or `CREATE …
+  PARTITION OF` on the parent would take an exclusive lock that stalls commits. A
+  partition is created when a commit first needs it, as a plain table with a matching
+  CHECK, and attached. Every statement that changes the partitions runs with a
+  `lock_timeout` of one second: a removal that gives up, or a detach that stopped
+  halfway, is finished after a later move; a creation that gives up fails the commit that
+  needed it.
 
 ## Fast loading
 
@@ -62,15 +104,17 @@ The same loader serves a child and a reopened master.
 1. **Pipeline [E].** One reader (PostgreSQL or the replication connection) feeds workers
    that do the pure work: digests, the structure check, key and text hashes, extraction
    of secondary keys. One placer allocates, resolves texts and inserts handles, since
-   the arena, the text table and the primary table have one writer.
+   the arena, the text table and the primary table have one writer. Planned: today one
+   task reads and places, in the order the images arrive.
 2. **Presize [E, Redis].** The checkpoint position records the root count per type, the
-   distinct text count and the image bytes; a master sends the same before a child's
-   load. The primary tables, the text table and the arena are reserved once.
+   distinct text count and the image bytes; a master announces its root counts before a
+   child's load. The primary tables are reserved once from the counts, on a reopen and on
+   a child. Planned: reserving the text table and the arena the same way.
 3. **Texts [E].** Workers deduplicate the texts of a batch; the placer looks up each
-   distinct text once per batch.
+   distinct text once per batch. Planned.
 4. **Indexes [E: Tarantool, PostgreSQL `nbtsort.c`].** Secondary indexes are built after
    placement: sort, fill leaves left to right, build upper levels bottom-up, publish the
-   root once. A unique index finds equal keys side by side while it builds.
+   root once. A unique index finds equal keys side by side while it builds. Built.
 5. **Parallel placement [O]** (regions of the arena or a text table per thread) changes
    who owns the allocator and is a separate design step, taken only if 1–4 miss the target.
 

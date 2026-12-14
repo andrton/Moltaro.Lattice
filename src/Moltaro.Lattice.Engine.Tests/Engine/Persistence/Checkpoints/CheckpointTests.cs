@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 // (docs/design/checkpoint-and-load.md).
 public sealed class CheckpointTests
 {
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_reopened_master_loads_the_saved_base_and_replays_only_the_journal_after_its_position()
     {
         var provider = new ControlledProvider();
@@ -66,7 +66,7 @@ public sealed class CheckpointTests
         Assert.Equal(3, reopenedItems.Index("ByCity").Find(IndexKey.Equal("Oslo")).Count());
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_checkpoint_saves_only_the_roots_changed_since_the_last_one_and_removes_the_rows_of_deleted_roots()
     {
         var provider = new ControlledProvider();
@@ -100,7 +100,7 @@ public sealed class CheckpointTests
         Assert.Equal([3UL, 5UL, 6UL], provider.Moves);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_database_without_a_write_saves_nothing_and_an_emptied_one_reopens_empty_at_its_position()
     {
         var provider = new ControlledProvider();
@@ -128,7 +128,7 @@ public sealed class CheckpointTests
         Assert.Empty(reopened.Set<PieceSchema.Piece>().Enumerate());
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task One_root_is_one_row_that_reopens_with_its_revision_and_without_a_journal_entry()
     {
         var provider = new ControlledProvider();
@@ -150,7 +150,7 @@ public sealed class CheckpointTests
         Assert.Equal(70_000, piece.Data!.Length);
     }
 
-    [Theory(Skip = SavedBase.NotBuilt)]
+    [Theory]
     [InlineData(4, 1)]
     [InlineData(5, 2)]
     public async Task Exactly_one_batch_of_roots_is_one_save_and_one_root_more_takes_a_second(int roots, int saves)
@@ -175,7 +175,7 @@ public sealed class CheckpointTests
             reopened.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order());
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task Null_index_values_and_dictionary_texts_survive_the_base_and_the_build_of_the_indexes()
     {
         var provider = new ControlledProvider();
@@ -205,7 +205,7 @@ public sealed class CheckpointTests
         Assert.Equal(2, reopened.Counters.TextEntries);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task Two_spellings_the_key_comparison_holds_equal_share_one_row()
     {
         var provider = new ControlledProvider();
@@ -229,7 +229,7 @@ public sealed class CheckpointTests
         Assert.Equal("ADA", item.Id);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_delete_replayed_at_reopen_removes_its_row_at_the_next_checkpoint()
     {
         var provider = new ControlledProvider();
@@ -256,7 +256,7 @@ public sealed class CheckpointTests
         Assert.Equal(2L, Assert.Single(again.Set<PieceSchema.Piece>().Enumerate()).Id);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_checkpoint_after_a_reopen_saves_the_roots_the_replayed_journal_changed()
     {
         var provider = new ControlledProvider();

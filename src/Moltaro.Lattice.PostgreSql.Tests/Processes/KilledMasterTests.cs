@@ -33,7 +33,7 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
         Assert.Equal(DurableSchema.Saved(DurableSchema.Compile()), reopened.Schema);
     }
 
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task A_master_killed_between_the_saves_of_a_checkpoint_reopens_exactly_with_the_writes_that_followed()
     {
         await using var master = Start("checkpoint", "between_saves");

@@ -14,10 +14,12 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 //
 // Writes: 16 callers insert the users by name, each its own share, each insert awaited before its next, so
 // that the master forms groups of several writes; then one caller inserts 2,000 more. Each is timed and
-// reported as inserts per second.
+// reported as inserts per second. Then one checkpoint saves the base, timed, so that every reopen loads
+// the whole base and no journal after it.
 //
 // Reopen: the master is closed and opened again five times from the same store, each timed from the call
-// of OpenAsync to its end, which is Ready, and checked to hold every user.
+// of OpenAsync to its end, which is Ready, and checked to hold every user; each reports what it loaded
+// from the base and from the journal.
 //
 // The database is the one LATTICE_MEASURE_POSTGRES names, which the caller provides and discards; each run
 // writes into a PostgreSQL schema of its own.
@@ -74,6 +76,11 @@ internal static class DurableReopenScenario
 
             one.Stop();
             report.Add($"Writes: 1 caller inserted {ReadSeries.Number(SingleCallerInserts)} users in {ReadSeries.Seconds(one.Elapsed)} s, {Rate(SingleCallerInserts, one.Elapsed)} inserts/s");
+
+            var checkpoint = Stopwatch.StartNew();
+            var saved = await ((EngineDatabase)master).CheckpointAsync();
+            checkpoint.Stop();
+            report.Add($"Checkpoint: position {saved.Position}, {ReadSeries.Number(saved.Roots)} roots in {saved.Saves} saves, {saved.Removed} removed, in {ReadSeries.Seconds(checkpoint.Elapsed)} s");
         }
 
         var expected = users.Count + SingleCallerInserts;
@@ -99,8 +106,10 @@ internal static class DurableReopenScenario
                 throw new InvalidOperationException($"Reopen {reopen} holds {held} users of {expected}.");
             }
 
+            var recovery = ((EngineDatabase)reopened).Recovery!.Value;
             times.Add(time);
-            report.Add($"Reopen {reopen}: Ready in {Milliseconds(time)} ms; managed {Mebibytes(allocated)} MiB allocated during the open");
+            report.Add($"Reopen {reopen}: Ready in {Milliseconds(time)} ms; managed {Mebibytes(allocated)} MiB allocated during the open; " +
+                $"base {ReadSeries.Number(recovery.BaseRoots)} roots of {Mebibytes(recovery.BaseBytes)} MiB, journal {ReadSeries.Number(recovery.Entries)} entries");
         }
 
         times.Sort();

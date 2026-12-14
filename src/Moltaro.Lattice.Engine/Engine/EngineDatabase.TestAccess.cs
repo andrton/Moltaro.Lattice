@@ -492,9 +492,21 @@ internal sealed partial class EngineDatabase
     internal CatchUpReport? CatchUp { get; private set; }
 
     // For the tests of the engine and the measurement program: runs one checkpoint of a Durable master
-    // now and returns what it did. NotSupportedException until the saved base is built.
-    internal Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("The saved base is not built yet.");
+    // now and returns what it did. Inside the close barrier, so that the close waits for it and ends it.
+    internal async Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_barrier.TryEnter(out var scope))
+        {
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+
+        using (scope)
+        {
+            var checkpoint = _checkpoint ?? throw new InvalidOperationException("Only a Durable master that is Ready saves a base.");
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+            return await checkpoint.RunAsync(either.Token).ConfigureAwait(false);
+        }
+    }
 
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.

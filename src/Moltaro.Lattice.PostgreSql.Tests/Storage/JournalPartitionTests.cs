@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 // move. Receipts keep their own retention (docs/design/checkpoint-and-load.md).
 public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task A_move_removes_each_partition_wholly_at_or_below_the_position_and_keeps_the_journal_after_it_and_every_receipt()
     {
         var provider = database.Provider("partitions");
@@ -54,11 +54,13 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         });
     }
 
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task A_lock_held_on_the_journal_makes_the_removal_give_up_and_a_later_move_finishes_it()
     {
         var provider = database.Provider("held_partition");
-        await ProviderWrites.InSessionAsync(provider, (_, _) => Task.CompletedTask, create: true);
+        // A store that has committed holds an admission state; only then may its sequence be moved ahead.
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
         var span = Assert.Single(await PartitionsAsync("held_partition")).Upper;
         await ExecuteAsync($"UPDATE held_partition.control SET sequence = {span}");
 
@@ -88,11 +90,13 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         });
     }
 
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task The_last_partition_ends_at_the_last_unsigned_position()
     {
         var provider = database.Provider("last_partition");
-        await ProviderWrites.InSessionAsync(provider, (_, _) => Task.CompletedTask, create: true);
+        // A store that has committed holds an admission state; only then may its sequence be moved ahead.
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
         await ExecuteAsync("UPDATE last_partition.control SET sequence = 18446744073709551613");
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {

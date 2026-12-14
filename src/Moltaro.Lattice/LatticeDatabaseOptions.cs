@@ -75,7 +75,7 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including journal replay and cleanup after failure. Expiry
+    /// A Durable master has this long to open, including loading its saved base, journal replay and cleanup after failure. Expiry
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted

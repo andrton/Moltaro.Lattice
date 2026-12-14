@@ -514,6 +514,126 @@ internal readonly struct PrimaryKeys
         }
     }
 
+    // The saved form of the key a root stores, by which the saved base of a Durable master keeps one row for
+    // each key (Engine.Persistence.Checkpoint): equal for two keys exactly when the schema holds them equal,
+    // and never decoded, since the loader reads the key from the image. An integer is its eight bytes of bits,
+    // a Guid its sixteen bytes, a text its code units as its comparison maps them (TextComparison.ToUpper
+    // without case), two bytes each; all little-endian. In a composite key a text part has its byte count
+    // first, a UInt32, so that two keys cannot run into each other. Inside the protection of reads.
+    public int SavedKeyLength(in RootReader stored)
+    {
+        if (KeyKind == KeyKindEnum.Text)
+        {
+            return checked(2 * TextLength(stored.ReadText(Field)));
+        }
+
+        if (KeyKind != KeyKindEnum.Composite)
+        {
+            return KeyKind == KeyKindEnum.Guid ? 16 : sizeof(long);
+        }
+
+        var length = 0;
+        foreach (var field in _entityType.PrimaryKey)
+        {
+            length = checked(length + field.Declaration.Type switch
+            {
+                LatticeFieldTypeEnum.String => sizeof(uint) + checked(2 * TextLength(stored.ReadText(field))),
+                LatticeFieldTypeEnum.Guid => 16,
+                _ => sizeof(long),
+            });
+        }
+
+        return length;
+    }
+
+    // Writes the saved form of the key, SavedKeyLength bytes, at the start of the destination.
+    public void WriteSavedKey(in RootReader stored, Span<byte> destination)
+    {
+        if (KeyKind == KeyKindEnum.Composite)
+        {
+            var written = 0;
+            foreach (var field in _entityType.PrimaryKey)
+            {
+                written += WriteSavedPart(stored, field, destination[written..], prefixed: true);
+            }
+
+            return;
+        }
+
+        WriteSavedPart(stored, Field, destination, prefixed: false);
+    }
+
+    private int WriteSavedPart(in RootReader stored, LatticeField field, Span<byte> destination, bool prefixed)
+    {
+        switch (field.Declaration.Type)
+        {
+            case LatticeFieldTypeEnum.String:
+                var start = prefixed ? sizeof(uint) : 0;
+                var bytes = WriteSavedText(stored.ReadText(field), field.Declaration.TextComparison!.IgnoresCase, destination[start..]);
+                if (prefixed)
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(destination, (uint)bytes);
+                }
+
+                return start + bytes;
+
+            case LatticeFieldTypeEnum.Guid:
+                stored.GetGuid(field).TryWriteBytes(destination);
+                return 16;
+
+            default:
+                BinaryPrimitives.WriteInt64LittleEndian(destination, StoredInteger(stored, field));
+                return sizeof(long);
+        }
+    }
+
+    private static int TextLength(StoredTextReader text)
+    {
+        Span<char> piece = stackalloc char[SavedTextPiece];
+        var length = 0;
+        int read;
+        while ((read = text.Read(piece)) != 0)
+        {
+            length += read;
+        }
+
+        return length;
+    }
+
+    private static int WriteSavedText(StoredTextReader text, bool ignoresCase, Span<byte> destination)
+    {
+        Span<char> piece = stackalloc char[SavedTextPiece];
+        Span<char> mapped = stackalloc char[SavedTextPiece];
+        var written = 0;
+        int read;
+        while ((read = text.Read(piece)) != 0)
+        {
+            var left = piece[..read];
+            while (!left.IsEmpty)
+            {
+                var length = ignoresCase ? TextComparison.ToUpper(left, mapped) : Copy(left, mapped);
+                foreach (var unit in mapped[..length])
+                {
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[written..], unit);
+                    written += sizeof(char);
+                }
+
+                left = left[length..];
+            }
+        }
+
+        return written;
+
+        static int Copy(ReadOnlySpan<char> source, Span<char> target)
+        {
+            source.CopyTo(target);
+            return source.Length;
+        }
+    }
+
+    // The code units of a text read or mapped at a time while a key is saved.
+    private const int SavedTextPiece = 256;
+
     // The kind of key a key field needs: the schema allows the eight integers, String and Guid.
     private static KeyKindEnum KeyKindOf(LatticeField key) => key.Declaration.Type switch
     {

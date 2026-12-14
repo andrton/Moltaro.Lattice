@@ -30,18 +30,18 @@ and the two durable transitions of the
   (`BlockExport`). The journal, the saved base and the replication stream all carry it.
   The image keeps the stored byte order and layout version; a reader checks its
   structure, its keys and the SHA-256 of the entry, as a child checks what its master
-  sends. Implemented for the journal.
+  sends. Implemented for the journal and the saved base.
 - **One loader.** A restarting master and a loading child place images the same way
   and build their indexes in bulk before Ready.
 - **Checkpoint from the arena.** A background thread writes the images of the roots
   changed since the last checkpoint, read from the live arena, one row per root, and
   then moves the checkpoint position. Recovery loads the saved images and replays the
   journal after the position; an entry older than the image it would change is skipped.
-  Nothing is read back from PostgreSQL to build the base. Planned.
+  Nothing is read back from PostgreSQL to build the base. Implemented.
 - **One durable transaction per group.** Admission, effects and receipts of a commit
   group go to PostgreSQL in one transaction and one round trip. Implemented.
 - **Journal cleanup by partitions.** The journal is partitioned by sequence; a
-  partition wholly behind the checkpoint is dropped, not deleted row by row. Planned.
+  partition wholly behind the checkpoint is dropped, not deleted row by row. Implemented.
 
 Why: the three forms of a root cost a decoding step per field on every restart, the
 applier rebuilt in PostgreSQL what the arena already holds, and a restart replayed the

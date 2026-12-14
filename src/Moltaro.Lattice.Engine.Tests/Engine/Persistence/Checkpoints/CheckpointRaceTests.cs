@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 // position by the skip rule (docs/design/checkpoint-and-load.md, "Checkpoint").
 public sealed class CheckpointRaceTests
 {
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_delete_and_a_delete_then_insert_of_the_same_key_between_the_swap_and_the_copy_leave_exact_rows()
     {
         var provider = new ControlledProvider();
@@ -47,7 +47,7 @@ public sealed class CheckpointRaceTests
         Assert.Equal(2, reopenedItems.Enumerate().Count());
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_handle_reused_within_one_interval_leaves_no_row_of_the_key_it_held_before()
     {
         var provider = new ControlledProvider();
@@ -72,7 +72,7 @@ public sealed class CheckpointRaceTests
         Assert.Equal(2L, Assert.Single(reopened.Set<PieceSchema.Piece>().Enumerate()).Id);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_write_batch_that_straddles_the_position_is_applied_whole_with_its_members_in_the_base_skipped()
     {
         var provider = new ControlledProvider();
@@ -120,7 +120,7 @@ public sealed class CheckpointRaceTests
         Assert.Equal([3, 2, 2, 3], names);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_checkpoint_that_ends_between_its_saves_reopens_exactly_from_the_old_position()
     {
         var provider = new ControlledProvider();
@@ -165,7 +165,7 @@ public sealed class CheckpointRaceTests
         Assert.Equal([(1L, 3), (3L, 2), (4L, 2), (5L, 2), (6L, 2)], names);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_sparse_update_of_a_root_missing_from_the_base_and_of_a_newer_image_replays_exactly()
     {
         var provider = new ControlledProvider();

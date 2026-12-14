@@ -9,8 +9,8 @@ namespace Moltaro.Lattice.PostgreSql;
 // closes once. A group is one transaction sent with its COMMIT in one round trip: every check
 // raises an error inside it, and PostgreSQL skips the COMMIT after an error in the pipeline.
 internal sealed partial class PostgreSqlSession(
-    NpgsqlConnection connection, string schema, byte[] catalog, long leadershipNumber,
-    LatticePersistenceHead head) : ILatticePersistenceSession
+    NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
+    LatticePersistenceHead head, HashSet<ulong> partitions) : ILatticePersistenceSession
 {
     // The engine groups up to 32 operations. One statement handles that ordinary
     // group and at most 2 MiB of journal payload, well below PostgreSQL's array
@@ -72,6 +72,12 @@ internal sealed partial class PostgreSqlSession(
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
+        if (successes != 0)
+        {
+            await EnsurePartitionsAsync(expectedSequence + 1, expectedSequence + (uint)successes, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         await ExecuteAsync(batch, cancellationToken).ConfigureAwait(false);
         return expectedSequence + (uint)successes;
     }
@@ -286,6 +292,7 @@ internal sealed partial class PostgreSqlSession(
         finally
         {
             await connection.DisposeAsync().ConfigureAwait(false);
+            await DropMaintenanceAsync().ConfigureAwait(false);
         }
     }
 }

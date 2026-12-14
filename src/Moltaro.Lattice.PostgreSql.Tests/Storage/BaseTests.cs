@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 // moves that a superseded master cannot make (docs/design/checkpoint-and-load.md).
 public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task The_base_is_keyed_by_type_and_key_finds_rows_by_root_id_and_leaves_room_for_updates_in_place()
     {
         var provider = database.Provider("base_layout");
@@ -44,7 +44,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         Assert.Contains(settings, setting => setting.StartsWith("autovacuum_", StringComparison.Ordinal));
     }
 
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task A_superseded_master_can_neither_save_the_base_nor_move_its_position()
     {
         var provider = database.Provider("base_fence");
@@ -76,7 +76,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         });
     }
 
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task Saving_the_base_does_not_wait_for_a_journal_commit_in_progress()
     {
         var provider = database.Provider("base_beside");

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 // a journal, again after a failure, and never past its close (LatticeDatabaseOptions).
 public sealed class CheckpointTriggerTests
 {
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_checkpoint_starts_once_the_journal_after_the_base_reaches_its_size()
     {
         var provider = new ControlledProvider();
@@ -21,7 +21,7 @@ public sealed class CheckpointTriggerTests
         Assert.Single(provider.Base);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_checkpoint_starts_once_the_oldest_change_missing_from_the_base_reaches_its_age()
     {
         var provider = new ControlledProvider();
@@ -47,7 +47,7 @@ public sealed class CheckpointTriggerTests
         }
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_reopen_that_replayed_a_journal_after_the_base_starts_a_checkpoint_at_once()
     {
         var provider = new ControlledProvider();
@@ -63,12 +63,14 @@ public sealed class CheckpointTriggerTests
         Assert.Single(provider.Base);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_failed_checkpoint_leaves_the_master_ready_and_is_started_again()
     {
+        // Only the first save fails: a failed save is not counted among the saves.
+        var attempts = 0;
         var provider = new ControlledProvider
         {
-            Saving = (saves, _) => saves == 0
+            Saving = (_, _) => Interlocked.Increment(ref attempts) == 1
                 ? throw new LatticeException(LatticeErrorEnum.Unavailable, "The store went away.")
                 : Task.CompletedTask,
         };
@@ -82,7 +84,7 @@ public sealed class CheckpointTriggerTests
         Assert.Single(provider.Saves);
     }
 
-    [Fact(Skip = SavedBase.NotBuilt)]
+    [Fact]
     public async Task A_close_during_a_checkpoint_ends_it_before_the_session_and_leaves_the_position()
     {
         var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -91,6 +92,7 @@ internal sealed partial class WriteCoordinator
                     }
                 }
 
+                var wake = false;
                 lock (_writes)
                 {
                     if (_lifecycle.Read().IsFaulted)
@@ -100,10 +102,16 @@ internal sealed partial class WriteCoordinator
                     else
                     {
                         store.LastRootId = lastRoot;
+                        wake = RecordUnsaved(store, decisions.AsSpan(0, count));
                         PublishGroup(_clock.Sequence + 1, ref hold);
                     }
 
                     StartReadyAndCommit(ref hold);
+                }
+
+                if (wake)
+                {
+                    store.Unsaved.Wake();
                 }
 
                 return hold;
@@ -140,6 +148,7 @@ internal sealed partial class WriteCoordinator
     private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
         ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
+        var deletes = 0;
         for (var index = 0; index < _group.Writes.Count;)
         {
             var prepared = _group.Writes[index];
@@ -157,8 +166,11 @@ internal sealed partial class WriteCoordinator
                     var answer = new OperationAnswer(result, write.Updates, default, null, null);
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
+                    var withDeletes = deletes + DeletesOf(prepared);
+                    store.Unsaved.Reserve(withDeletes);
                     var effects = Journal.Encode(prepared, write.OperationId, next, store.SchemaVersion, store.Arena,
                         store.Roots, ref lastRoot);
+                    deletes = withDeletes;
                     decisions[index] = new(Admit(attempt), outcome, effects);
                     sequence = next;
                 }
@@ -181,6 +193,49 @@ internal sealed partial class WriteCoordinator
             attempt.Expires = admission.ExpiresAt.UtcTicks;
             return admission;
         }
+    }
+
+    private static int DeletesOf(PreparedWrite prepared)
+    {
+        var deletes = 0;
+        foreach (ref readonly var change in prepared.Changes)
+        {
+            if (change.Kind == ChangeKindEnum.Delete)
+            {
+                deletes++;
+            }
+        }
+
+        return deletes;
+    }
+
+    // Under the lock, before the group publishes: the stored root IDs of the roots its successes delete, in
+    // the room EncodeGroup reserved, and its journal bytes. True when the checkpoint is to be woken.
+    private bool RecordUnsaved(DurableStore store, ReadOnlySpan<LatticePersistenceDecision> decisions)
+    {
+        var bytes = 0L;
+        foreach (var decision in decisions)
+        {
+            bytes += decision.Effects?.Length ?? 0;
+        }
+
+        foreach (var prepared in _group.Writes)
+        {
+            if (prepared.Write.Failure is not null)
+            {
+                continue;
+            }
+
+            foreach (ref readonly var change in prepared.Changes)
+            {
+                if (change.Kind == ChangeKindEnum.Delete)
+                {
+                    store.Unsaved.Record(store.Roots.Entry(change.Handle).StoredRootId);
+                }
+            }
+        }
+
+        return store.Unsaved.Published(bytes);
     }
 
     // A generation the confirmed state refuses is expired now. One that only the

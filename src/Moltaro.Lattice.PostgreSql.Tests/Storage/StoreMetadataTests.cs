@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 
 public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlFact]
     public async Task Control_receipts_journal_and_base_are_persistent_and_separate_from_leadership_and_catalog()
     {
         var provider = database.Provider("durable_layout");
@@ -145,7 +145,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     public Task Damaged_durable_metadata_cannot_be_replaced_on_reopen(string name, string damage) =>
         CheckDamageAsync(name, damage);
 
-    [PostgreSqlTheory(Skip = SavedBase.NotBuilt)]
+    [PostgreSqlTheory]
     [InlineData("volatile_partition", "ALTER TABLE volatile_partition.journal_0 SET UNLOGGED")]
     [InlineData("missing_base", "DROP TABLE missing_base.base")]
     [InlineData("unbound_base", "ALTER TABLE unbound_base.base DROP CONSTRAINT base_pkey")]
