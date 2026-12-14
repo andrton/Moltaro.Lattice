@@ -49,20 +49,7 @@ internal sealed partial class WriteCoordinator
             var operation = Identity(submission, id);
             lock (_writes)
             {
-                var state = _lifecycle.Read();
-                if (state.IsFaulted)
-                {
-                    throw InstanceLifecycle.FaultedRefusal();
-                }
-
-                // Close publishes its mark before it wakes capacity waiters.
-                // A concurrent completion can return a slot in that interval.
-                if (waited && state.IsClosed)
-                {
-                    throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before durable admission.");
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
+                CheckDurableAdmission(waited, cancellationToken);
                 if (admissions.Find(id) is { } existing)
                 {
                     var now = store.Now;
@@ -113,6 +100,28 @@ internal sealed partial class WriteCoordinator
 
         CarryOutDecisions(ref hold);
         return WaitForOutcome(write, resolveHere: false);
+    }
+
+    // Close and fault publish their marks before waking waiters. Whether a
+    // slot or cancellation wakes the caller first, the marks take precedence.
+    private void CheckDurableAdmission(bool waited, CancellationToken cancellationToken)
+    {
+        var cancelled = cancellationToken.IsCancellationRequested;
+        var state = _lifecycle.Read();
+        if (waited && state.IsClosed)
+        {
+            throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before durable admission.");
+        }
+
+        if (state.IsFaulted)
+        {
+            throw InstanceLifecycle.FaultedRefusal();
+        }
+
+        if (cancelled)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
     }
 
     // Under Writes. A single delete can still proceed when the ordinary
@@ -211,6 +220,7 @@ internal sealed partial class WriteCoordinator
                     store.Admissions.Leave();
                 }
 
+                CheckDurableAdmission(waited: true, cancellationToken);
                 throw;
             }
 
