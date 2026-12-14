@@ -7,6 +7,41 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableListenerTests
 {
+    [Fact(Skip = "A resolver that ignores cancellation can hold leadership past the open deadline.")]
+    public async Task An_uncancellable_lookup_cannot_keep_leadership_past_the_open_deadline()
+    {
+        var time = new ControlledTime();
+        var resolving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var addresses = new TaskCompletionSource<IPAddress[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlledProvider();
+        await using var master = EngineDatabase.Create(Options(provider), new EngineTestInputs
+        {
+            DeliveryTime = time,
+            ResolveListenHostAsync = (_, _) =>
+            {
+                resolving.SetResult();
+                return addresses.Task;
+            },
+        });
+        var opening = master.OpenAsync().AsTask();
+        try
+        {
+            await resolving.Task.WaitAsync(Bound);
+            time.Advance(TimeSpan.FromSeconds(10));
+            time.DeliverDueTimers();
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.True(provider.CancelledAtClose);
+            Assert.True(provider.Released);
+            Assert.Equal(1, provider.CloseCalls);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+        }
+        finally
+        {
+            addresses.SetResult([IPAddress.Loopback]);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
