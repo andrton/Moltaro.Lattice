@@ -9,6 +9,7 @@ using Moltaro.Lattice.Measurements.Scenarios.Collections;
 using Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 using Moltaro.Lattice.Measurements.Scenarios.Footprint;
 using Moltaro.Lattice.Measurements.Scenarios.Indexes;
+using Moltaro.Lattice.Measurements.Scenarios.Persistence;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
 using Moltaro.Lattice.Measurements.Scenarios.Remote;
 using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
@@ -165,6 +166,7 @@ IReadOnlyList<string>? results = scenario switch
     BatchWritesScenario.Name => BatchWritesScenario.Run(),
     ReadsBesideBatchesScenario.Name => ReadsBesideBatchesScenario.Run(),
     FullFormUsersScenario.Name => FullFormUsersScenario.Run(),
+    DurableReopenScenario.Name => await DurableReopenScenario.RunAsync(),
     ChurnScenario.Name => await ChurnScenario.RunAsync(maintenance: true),
     ChurnScenario.OffName => await ChurnScenario.RunAsync(maintenance: false),
     _ when churn => await BudgetChurnScenario.RunAsync(scenario, arguments == 3 ? args[2] : null),
