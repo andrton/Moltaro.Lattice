@@ -36,7 +36,7 @@ public sealed class CloseWhileWritesWaitTests
             // Hold the first write so the next two reach persistence in one group.
             var first = pieces.InsertAsync(PieceSchema.Of(1, name: 10)).AsTask();
             var held = await storage.NextAsync();
-            var sibling = pieces.InsertAsync(PieceSchema.Of(2, name: 10)).AsTask();
+            var sibling = pieces.InsertAsync(PieceSchema.Of(2, name: 10));
             var caller = pieces.InsertAsync(PieceSchema.Of(3, name: 10));
             held.Release();
             var group = await storage.NextAsync();
@@ -73,7 +73,7 @@ public sealed class CloseWhileWritesWaitTests
             if (failCommit)
             {
                 var failure = await Assert.ThrowsAsync<LatticeException>(() => caller.AsTask());
-                var other = await Assert.ThrowsAsync<LatticeException>(() => sibling);
+                var other = await Assert.ThrowsAsync<LatticeException>(() => sibling.AsTask());
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, other.Error);
             }
