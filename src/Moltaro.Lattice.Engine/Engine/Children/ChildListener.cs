@@ -78,11 +78,11 @@ internal sealed class ChildListener
     // or a name that the system resolves, whose first address is taken. A failure to listen, a port in
     // use for one or a name that resolves to no address, is the SocketException the system reports, and
     // nothing is left open.
-    public static ChildListener Start(Uri listenUri, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
-        EngineTestInputs? testInputs)
+    public static ChildListener Start(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites writes,
+        TimeSpan helloTimeout, EngineTestInputs? testInputs)
     {
         var host = listenUri.DnsSafeHost;
-        var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(host);
+        var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(resolved ?? Dns.GetHostAddresses(host));
         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         ChildListener listener;
 
@@ -110,8 +110,8 @@ internal sealed class ChildListener
 
     // The first address the system resolves the name to; a name it resolves to none is refused as one it
     // does not know.
-    private static IPAddress FirstAddress(string host) =>
-        Dns.GetHostAddresses(host) is [var first, ..] ? first : throw new SocketException((int)SocketError.HostNotFound);
+    private static IPAddress FirstAddress(IPAddress[] addresses) =>
+        addresses is [var first, ..] ? first : throw new SocketException((int)SocketError.HostNotFound);
 
     // Close stops the listener once admitted writes have ended. An integrity fault
     // can stop it earlier, by reset, because outstanding replies cannot be promised.

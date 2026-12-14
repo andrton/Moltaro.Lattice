@@ -7,9 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableListenerTests
 {
-    private const string Pending = "The Durable listener still resolves addresses synchronously.";
-
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_stalled_lookup_obeys_the_original_open_deadline_and_caller_cancellation(bool cancel)
@@ -57,7 +55,7 @@ public sealed class DurableListenerTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_name_with_no_address_reports_configuration_failure_and_releases_leadership(bool throws)
@@ -76,7 +74,7 @@ public sealed class DurableListenerTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_resolved_listener_announces_the_configured_host_and_accepts_a_child()
     {
         await using var master = await LatticeDatabase.OpenAsync(Options(new ControlledProvider()));
@@ -85,7 +83,7 @@ public sealed class DurableListenerTests
         Assert.Equal(master.Position, child.Position);
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Expiry_before_ready_still_wins_when_the_caller_cancels_during_listener_cleanup()
     {
         using var caller = new CancellationTokenSource();

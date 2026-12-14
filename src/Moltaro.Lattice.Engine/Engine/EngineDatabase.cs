@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -801,7 +802,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
-    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId)
+    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId, IPAddress[]? resolved = null)
     {
         var parts = Build(schema, history, child: false);
 
@@ -810,7 +811,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0);
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena);
-            var listener = Listen(listenUri, capture, forwarded);
+            var listener = Listen(listenUri, resolved, capture, forwarded);
 
             lock (_stateLock)
             {
@@ -824,17 +825,20 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Starts the listener of a master at its address. A master that cannot listen there, because the
     // address is in use for one, fails its open with InvalidConfiguration, whose message gives the reason
     // the system reports.
-    private ChildListener Listen(Uri listenUri, Capture capture, ForwardedWrites forwarded)
+    private ChildListener Listen(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites forwarded)
     {
         try
         {
-            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _testInputs);
         }
         catch (SocketException exception)
         {
-            throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, $"The master cannot listen at {listenUri}: {exception.Message}", exception);
+            throw ListenFailure(listenUri, exception);
         }
     }
+
+    private static LatticeException ListenFailure(Uri listenUri, SocketException exception) =>
+        new(LatticeErrorEnum.InvalidConfiguration, $"The master cannot listen at {listenUri}: {exception.Message}", exception);
 
     // The open of a child (LoadFromMasterAsync). Every failure, a timeout and a cancellation close the
     // instance, and the call completes once the close has completed: no connection, no task and no memory

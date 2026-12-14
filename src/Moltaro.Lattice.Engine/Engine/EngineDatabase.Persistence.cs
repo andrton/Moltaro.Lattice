@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Persistence;
 
 namespace Moltaro.Lattice.Engine;
@@ -12,86 +14,135 @@ internal sealed partial class EngineDatabase
     {
         try
         {
-            using var scope = _barrier.Enter();
-            var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
-            var started = time.GetTimestamp();
-            using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
-            using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
-            var token = opening.Token;
+            if (!_barrier.TryEnter(out var scope))
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
 
-            token.ThrowIfCancellationRequested();
-            var candidate = DurableCatalog.Create(_options.Schema);
-            CheckDeadline();
-            var session = await provider.OpenAsync(candidate, token).ConfigureAwait(false);
+            using (scope)
+            {
+                await AcquireMasterAsync(provider, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
             try
             {
-                CheckDeadline();
-                var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
-                CheckDeadline();
-                StartMaster(catalog.Schema, catalog.History, catalog.Id);
-                lock (_stateLock)
-                {
-                    ObjectDisposedException.ThrowIf(_lifecycle.Read().IsClosed, this);
-                    CheckDeadline();
-                    BecomeReady();
-                    _persistenceSession = session;
-                }
+                await CloseAsync().ConfigureAwait(false);
             }
             catch
             {
-                // A failed startup never gives its session to shared close. A concurrent
-                // close cancels the same token and waits for this release at the barrier.
-                if (time.GetElapsedTime(started) >= _options.OpenTimeout)
-                {
-                    deadline.Cancel();
-                }
+                // Shared close reports its own failure to close waiters. The open must
+                // preserve the earlier failure that prevented startup.
+            }
 
+            throw;
+        }
+    }
+
+    private async ValueTask AcquireMasterAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
+    {
+        var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
+        var started = time.GetTimestamp();
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
+        using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
+        var token = opening.Token;
+        ILatticePersistenceSession? session = null;
+
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var candidate = DurableCatalog.Create(_options.Schema);
+            CheckDeadline();
+            session = await provider.OpenAsync(candidate, token).ConfigureAwait(false);
+            CheckDeadline();
+            var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
+            CheckDeadline();
+            var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
+            CheckDeadline();
+            StartMaster(catalog.Schema, catalog.History, catalog.Id, resolved);
+            lock (_stateLock)
+            {
+                ObjectDisposedException.ThrowIf(IsClosed, this);
+                CheckDeadline();
+                BecomeReady();
+                _persistenceSession = session;
+                session = null;
+            }
+        }
+        catch (ObjectDisposedException) when (IsClosed)
+        {
+            throw new OperationCanceledException(_closing.Token);
+        }
+        catch (OperationCanceledException exception)
+        {
+            // Decide before release. A caller cancelling during cleanup cannot replace
+            // an open timeout that has already occurred.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsClosed)
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
+
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                $"The durable store could not be opened within {_options.OpenTimeout}.", exception);
+        }
+        finally
+        {
+            if (session is not null)
+            {
                 if (_listener is not null)
                 {
                     _aborting = _listener.StopAsync(abort: true);
                 }
 
+                // Even if timer delivery or close notification is delayed, discard
+                // immediately once the deadline or close has been observed.
+                var release = IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
+                    ? new CancellationToken(canceled: true)
+                    : token;
                 try
                 {
-                    await session.CloseAsync(token).ConfigureAwait(false);
+                    await session.CloseAsync(release).ConfigureAwait(false);
                 }
                 catch
                 {
-                    // The provider must discard the connection even on failure. Report
-                    // the earlier failure that prevented this instance becoming Ready.
-                }
-
-                throw;
-            }
-
-            // A timer callback can arrive late while synchronous schema and layout work
-            // runs. Check elapsed time before handing off to the provider or the caller.
-            void CheckDeadline()
-            {
-                token.ThrowIfCancellationRequested();
-                if (time.GetElapsedTime(started) >= _options.OpenTimeout)
-                {
-                    throw new OperationCanceledException(token);
+                    // The provider must discard the connection even on failure. Preserve
+                    // the earlier error or cancellation.
                 }
             }
         }
-        catch (Exception exception)
-        {
-            var closed = _lifecycle.Read().IsClosed;
-            await CloseAsync().ConfigureAwait(false);
-            if (exception is OperationCanceledException || (closed && exception is ObjectDisposedException))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (closed)
-                {
-                    throw new OperationCanceledException(_closing.Token);
-                }
 
-                throw new LatticeException(LatticeErrorEnum.Unavailable,
-                    $"The durable store could not be opened within {_options.OpenTimeout}.", exception);
+        // A timer callback can arrive late while synchronous schema and layout work
+        // runs. Check elapsed time before handing off to the provider or the caller.
+        void CheckDeadline()
+        {
+            if (time.GetElapsedTime(started) >= _options.OpenTimeout)
+            {
+                throw new OperationCanceledException(token);
             }
 
-            throw;
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
+    // Only the Durable path has a deadline for the whole open. Resolve a host name
+    // before binding so the provider's leadership is never held across an unbounded lookup.
+    private async ValueTask<IPAddress[]?> ResolveListenerAsync(CancellationToken cancellationToken)
+    {
+        if (_options.ListenUri is not { } address || IPAddress.TryParse(address.DnsSafeHost, out _))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
+            return await resolve(address.DnsSafeHost, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SocketException exception)
+        {
+            throw ListenFailure(address, exception);
         }
     }
 }
