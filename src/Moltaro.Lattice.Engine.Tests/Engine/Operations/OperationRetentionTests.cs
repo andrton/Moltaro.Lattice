@@ -9,6 +9,49 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
 
 public sealed class OperationRetentionTests
 {
+    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task The_master_starts_issuing_the_next_generation_at_sixty_seconds(int ticks)
+    {
+        var time = new ControlledTime();
+        await using var node = await OperationMaster.OpenAsync(time);
+        var items = node.Set("Piece");
+        var first = (await items.DeleteAsync(1L)).OperationId;
+        time.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromTicks(ticks));
+        var next = (await items.DeleteAsync(2L)).OperationId;
+        Assert.Equal(ticks < 0 ? first.Generation : first.Generation + 1, next.Generation);
+    }
+
+    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    public async Task A_new_window_closes_both_open_generations_and_preserves_every_previous_promise()
+    {
+        var time = new ControlledTime();
+        await using var node = await OperationMaster.OpenAsync(time);
+        var items = node.Set("Piece");
+        var first = await items.DeleteAsync(1L);
+        time.Advance(TimeSpan.FromMinutes(1));
+        var second = await items.DeleteAsync(1L);
+        Assert.NotEqual(first.OperationId.Generation, second.OperationId.Generation);
+        var unused = new[] { first, second }.Select(result =>
+            new LatticeOperationId(result.OperationId.History, result.OperationId.Generation, Guid.NewGuid())).ToArray();
+        foreach (var id in unused)
+        {
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(id)).State);
+        }
+
+        node.ChangeOperationRetention(TimeSpan.FromSeconds(1));
+        foreach (var id in unused)
+        {
+            await ExpectExpiredAsync(node, id, 1L);
+        }
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(first, await items.DeleteAsync(1L, LatticeSession.ForRetry(first.OperationId)));
+        Assert.Equal(second, await items.DeleteAsync(1L, LatticeSession.ForRetry(second.OperationId)));
+    }
+
     [Fact(Skip = OperationTestSkips.NotImplemented)]
     public async Task An_attempt_delayed_before_admission_cannot_revive_a_competing_commit_in_an_open_generation()
     {

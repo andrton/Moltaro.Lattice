@@ -1,8 +1,12 @@
+using System.Security.Cryptography;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
@@ -12,6 +16,32 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 public sealed class ForwardedRetryTests
 {
+    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    public async Task The_first_request_format_hashes_the_schema_and_the_supplied_delete_without_session_or_transport_fields()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        var session = new LatticeSession(child.Position);
+        var result = await child.Set("Piece").DeleteAsync(42, session);
+
+        // Delete, type 1, no revision, supplied Int32 and the Int64 key.
+        byte[] body = [3, 1, 0, 0, 0, 0, 6, 42, 0, 0, 0, 0, 0, 0, 0];
+        var frame = Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
+        var request = ForwardPayload.BodyOf([frame]);
+        const int Identity = 32;
+        const int MinimumPosition = 1 + (2 * sizeof(ulong));
+        Assert.Equal(1, request[Identity]);
+        Assert.Equal(body, request[(Identity + MinimumPosition)..]);
+
+        var schema = PieceSchema.Schema.Fingerprint;
+        byte[] expected = [1, .. Convert.FromHexString(schema.ToString()), .. body];
+        var local = RequestEncoding.Fingerprint(schema, master.Parts!.Tables.Stored(1), WriteKindEnum.Delete,
+            EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, 42), null, null, null, [(byte)LatticeFieldTypeEnum.Int32]);
+        Assert.Equal(SHA256.HashData(expected), local);
+        Assert.Equal(result, await master.Set("Piece").DeleteAsync(42, LatticeSession.ForRetry(result.OperationId)));
+    }
+
     [Fact(Skip = OperationTestSkips.NotImplemented)]
     public async Task Same_id_on_two_children_joins_one_commit_and_status_can_see_the_pending_write()
     {
@@ -122,13 +152,20 @@ public sealed class ForwardedRetryTests
         using var repeat = Batch(child, out var existing, out var added);
         var writing = repeat.CommitAsync(LatticeSession.ForRetry(id)).AsTask();
         await AwaitApplicationAsync(local, writing);
+        var dependency = new LatticeSession(known.Result!.Value.Position);
+        var reading = child.Set<UpdateItem>().GetAsync("bob", dependency).AsTask();
+        Assert.False(reading.IsCompleted);
         Assert.Throws<InvalidOperationException>(() => added.Changed);
         time.Advance(TimeSpan.FromMinutes(16));
         Assert.Equal(LatticeOperationStateEnum.Expired, (await child.GetOperationStatusAsync(id)).State);
         Assert.False(writing.IsCompleted);
+        Assert.False(reading.IsCompleted);
         hold.Release();
         await child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
         var result = await writing.WaitAsync(Bound);
+        var observed = await reading.WaitAsync(Bound);
+        Assert.Equal(committed, observed.Position);
+        Assert.Equal("bob", observed.Entity?.Id);
         Assert.Equal(id, result.OperationId);
         Assert.Equal(committed, result.Position);
         Assert.Equal(committed, master.Position);
@@ -147,6 +184,63 @@ public sealed class ForwardedRetryTests
             batch.Update(update);
             return batch;
         }
+    }
+
+    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    public async Task A_status_lookup_expiring_in_the_queue_returns_unknown_and_leaves_the_connection_usable()
+    {
+        var delivery = new ControlledTime();
+        using var held = new HeldEngineCallback();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
+        var result = await master.Set("Piece").DeleteAsync(4L);
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
+        {
+            DeliveryTime = delivery,
+            BeforeChildFollowing = held.Hold,
+        });
+        using (held)
+        {
+            await held.ReachedAsync();
+            var lookup = child.GetOperationStatusAsync(result.OperationId).AsTask();
+            delivery.Advance(Interval - Tick);
+            Assert.Equal(0, delivery.DeliverDueTimers());
+            Assert.False(lookup.IsCompleted);
+            delivery.Advance(Tick);
+            Assert.Equal(1, delivery.DeliverDueTimers());
+            var answer = await lookup.WaitAsync(Bound);
+            Assert.Equal(LatticeOperationStateEnum.Unknown, answer.State);
+            Assert.Null(answer.Result);
+            Assert.False(held.HasContinued);
+        }
+
+        var current = await child.GetOperationStatusAsync(result.OperationId).AsTask().WaitAsync(Bound);
+        Assert.Equal(LatticeOperationStateEnum.Committed, current.State);
+        Assert.Equal(result, current.Result);
+        Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
+    }
+
+    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    public async Task A_status_reply_lost_in_transit_leaves_the_result_unknown_when_the_timer_fires()
+    {
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
+        var result = await master.Set("Piece").DeleteAsync(4L);
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.WriteReply ? [] : [frame]);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs { DeliveryTime = delivery });
+        var lookup = child.GetOperationStatusAsync(result.OperationId).AsTask();
+        await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.WriteReply),
+            "The master did not answer the status request.");
+        delivery.Advance(Interval - Tick);
+        Assert.Equal(0, delivery.DeliverDueTimers());
+        Assert.False(lookup.IsCompleted);
+        delivery.Advance(Tick);
+        Assert.Equal(1, delivery.DeliverDueTimers());
+        var answer = await lookup.WaitAsync(Bound);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, answer.State);
+        Assert.Null(answer.Result);
+        await child.FollowingTask!.WaitAsync(Bound);
+        Assert.Equal(result, (await master.GetOperationStatusAsync(result.OperationId)).Result);
     }
 
     [Theory(Skip = OperationTestSkips.NotImplemented)]

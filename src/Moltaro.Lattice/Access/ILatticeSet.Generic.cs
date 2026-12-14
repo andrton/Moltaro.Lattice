@@ -34,8 +34,16 @@ namespace Moltaro.Lattice.Access;
 /// from queuing the write through validation of the master's reply. On expiry or
 /// disconnection it reports <see cref="LatticeErrorEnum.Unavailable"/> if it knows the
 /// write could not execute. If it might have executed and the outcome is unknown, it
-/// reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. Check before retrying.
+/// reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>. Check
+/// <see cref="LatticeException.OperationId"/> with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>.
 /// A confirmed refusal stands.
+/// </para>
+/// <para>
+/// Every ordinary write gets its own <see cref="LatticeWriteResult.OperationId"/>.
+/// To repeat the same request use <see cref="LatticeSession.ForRetry"/>. A different
+/// request with the same ID gives <see cref="LatticeErrorEnum.OperationConflict"/>.
+/// An expired ID gives <see cref="LatticeErrorEnum.OperationExpired"/>. A successful
+/// repeat returns the original position, even if the session requires a later one.
 /// </para>
 /// <para>
 /// An uncancelled write with valid arguments called after the database reaches
@@ -77,8 +85,8 @@ namespace Moltaro.Lattice.Access;
 /// key field. A different key addresses a different entity.
 /// </para>
 /// <para>
-/// Cancellation takes effect only while an operation is waiting or has not started
-/// executing: an <see cref="OperationCanceledException"/> means that a write was not executed.
+/// Cancellation can withdraw an attempt only before execution. Cancelling a repeat
+/// leaves any earlier attempt running.
 /// Through a child, cancellation withdraws a queued write only until the sender takes it.
 /// After that the caller waits for the outcome even if cancellation is requested.
 /// </para>

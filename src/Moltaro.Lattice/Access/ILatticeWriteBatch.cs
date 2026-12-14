@@ -95,7 +95,10 @@ namespace Moltaro.Lattice.Access;
 /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>. Cancellation can withdraw it
 /// until the sender takes it. If the master might have received the whole batch and
 /// its outcome is unknown, the child reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
-/// Check what happened before submitting another batch.
+/// Use <see cref="LatticeException.OperationId"/> with
+/// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> to check the whole batch.
+/// To repeat it, rebuild the original batch in order and pass the session returned by
+/// <see cref="LatticeSession.ForRetry"/> to its commit.
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application. If it
@@ -103,8 +106,8 @@ namespace Moltaro.Lattice.Access;
 /// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
 /// <see cref="LatticeException.CommittedPosition"/> set. If you supplied a session, it advances
 /// even on this error. The message explains why the wait ended when known.
-/// Do not submit those changes again. Command outcomes are
-/// available only on success.
+/// Do not submit those changes again. The original command handles require success.
+/// A lookup of a committed batch also reports <see cref="LatticeOperationStatus.CommandChanges"/>.
 /// </para>
 /// </remarks>
 public interface ILatticeWriteBatch : IDisposable
@@ -414,8 +417,9 @@ public interface ILatticeWriteBatch : IDisposable
     /// </exception>
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(CancellationToken)"/>, and
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> when the session belongs to another
-    /// database history.
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for another history. A repeat
+    /// can also report <see cref="LatticeErrorEnum.OperationConflict"/> for changed input
+    /// or <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID.
     /// </exception>
     ValueTask<LatticeWriteResult> CommitAsync(LatticeSession session, CancellationToken cancellationToken = default);
 }

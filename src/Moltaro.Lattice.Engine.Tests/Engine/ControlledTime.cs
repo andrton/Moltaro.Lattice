@@ -28,6 +28,8 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
 
     public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
 
+    public void OnNextTimer(Action callback) => Interlocked.Exchange(ref _afterFirstTimer, callback);
+
     public override long GetTimestamp()
     {
         var timestamp = Volatile.Read(ref _timestamp);

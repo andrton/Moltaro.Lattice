@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -9,6 +10,80 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
 
 public sealed class OperationPressureTests
 {
+    [Theory(Skip = OperationTestSkips.NotImplemented)]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task With_a_delayed_timer_only_capacity_reclaimed_before_the_deadline_admits_the_delete(int ticks)
+    {
+        var time = new ControlledTime();
+        var timeout = TimeSpan.FromSeconds(5);
+        await using var node = await OpenAsync(time, timeout: timeout);
+        var items = node.Set<PieceSchema.Piece>();
+        using var holder = LeaveAbout(node, 0, out _);
+        var waiting = await FillUntilWaitingAsync(items, CancellationToken.None);
+        var before = node.Position;
+
+        // Make the receipts reclaimable at the chosen elapsed time. Only maintenance
+        // wakes the waiter here. The timeout callback has not run.
+        time.Advance(timeout + TimeSpan.FromTicks(ticks));
+        time.AdjustUtc(TimeSpan.FromMinutes(15));
+        Assert.True(node.TryRunMaintenanceTurn());
+        if (ticks < 0)
+        {
+            var result = await waiting.WaitAsync(Bound);
+            Assert.False(result.Changed);
+            Assert.Equal(before.Sequence + 1, result.Position.Sequence);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(before, node.Position);
+        }
+    }
+
+    [Fact(Skip = OperationTestSkips.NotImplemented)]
+    public async Task A_capacity_waiter_cannot_reexecute_a_competing_commit_that_expired_in_an_open_generation()
+    {
+        var time = new ControlledTime();
+        await using var node = await OpenAsync(time, retention: TimeSpan.FromSeconds(1));
+        var items = node.Set<PieceSchema.Piece>();
+        var first = (await items.DeleteAsync(0L)).OperationId;
+        using var holder = LeaveAbout(node, 0, out _);
+        using var cancel = new CancellationTokenSource();
+        var waiting = await FillUntilWaitingAsync(items, cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
+
+        // The previous generation is still open, so none of its expired entries
+        // can be forgotten. Submit the same as-yet-unseen ID from the next generation twice.
+        time.Advance(TimeSpan.FromMinutes(1));
+        var id = new LatticeOperationId(first.History, first.Generation + 1, Guid.NewGuid());
+        var earlier = items.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
+        Assert.False(earlier.IsCompleted);
+        using var pause = new ViewerPause();
+        time.OnNextTimer(pause.Hold);
+        var delayed = Task.Run(() => items.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask());
+        await pause.EnteredAsync(delayed);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(id)).State);
+
+        // Closing the previous generation releases the first slot. The second
+        // caller cannot resume until after that commit expires and cleanup runs.
+        time.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(node.TryRunMaintenanceTurn());
+        var committed = await earlier.WaitAsync(Bound);
+        Assert.False(committed.Changed);
+        Assert.Equal(id, committed.OperationId);
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(node.TryRunMaintenanceTurn());
+        pause.Release();
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => delayed.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.OperationExpired, failure.Error);
+        await ExpectExpiredAsync(node, id, 2L);
+        Assert.Equal(committed.Position, node.Position);
+    }
+
     [Fact(Skip = OperationTestSkips.NotImplemented)]
     public async Task At_a_full_budget_independent_deletes_keep_their_own_results_and_wait_for_space_in_order()
     {

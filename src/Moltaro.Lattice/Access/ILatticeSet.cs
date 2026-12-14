@@ -16,7 +16,9 @@ namespace Moltaro.Lattice.Access;
 /// the position of a <see cref="LatticeSession"/>. A child gives each write
 /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> to obtain a validated reply.
 /// Cancellation can withdraw it only until the sender takes it. If the answer is lost
-/// and execution was possible, check the outcome before retrying. After a confirmed
+/// and execution was possible, check <see cref="LatticeException.OperationId"/> with
+/// <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. Only a session from
+/// <see cref="LatticeSession.ForRetry"/> repeats an earlier request. After a confirmed
 /// commit, failure to confirm local application gives
 /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
 /// The message explains why the wait ended when known. A supplied session

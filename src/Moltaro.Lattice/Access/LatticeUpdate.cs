@@ -171,12 +171,14 @@ public sealed class LatticeUpdate
     /// <see cref="LatticeErrorEnum.ValidationFailed"/> before checking cancellation, the
     /// database state or write conditions. On a child, cancellation can withdraw the update until
     /// the sender takes it. <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> bounds
-    /// the wait for the master's answer. Check an
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> before retrying. After a known
-    /// commit, failure to confirm local application gives
+    /// the wait for the master's answer. On <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
+    /// check the ID with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. To repeat,
+    /// rebuild the commands in order and use <see cref="LatticeSession.ForRetry"/>.
+    /// After a known commit, failure to confirm local application gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
-    /// If you supplied a session, it advances even on this error. Command outcomes are
-    /// unavailable. The message explains why the wait ended when known.
+    /// If you supplied a session, it advances even on this error. The original command
+    /// handles remain unavailable. Look up <see cref="LatticeOperationStatus.CommandChanges"/>
+    /// by ID. The message explains why the wait ended when known.
     /// Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">
