@@ -10,11 +10,14 @@ using PostgresRestart;
 // restart PostgreSQL, launch master, then both children when master.ready appears.
 // Run verify once all three processes have exited successfully.
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-if (args is not [var phase, var store, var port, var rows, var size] ||
+int concurrency = 1;
+if (args is not [var phase, var store, var port, var rows, var size, ..] || args.Length > 6 ||
     phase is not ("seed" or "master" or "child1" or "child2" or "verify") ||
-    !int.TryParse(rows, out var count) || count < 3 || !int.TryParse(size, out var batchSize) || batchSize < 1)
+    !int.TryParse(rows, out var count) || count < 3 || !int.TryParse(size, out var batchSize) || batchSize < 1 ||
+    (args.Length == 6 && (batchSize != 1 || !int.TryParse(args[5], out concurrency) || concurrency < 1 || concurrency > count)))
 {
-    throw new ArgumentException("Expected seed|master|child1|child2|verify <store> <port> <count >= 3> <batchSize >= 1>");
+    throw new ArgumentException("Expected seed|master|child1|child2|verify <store> <port> <count >= 3> <batchSize >= 1> " +
+        "[concurrency from 1 to count for batchSize 1]");
 }
 
 var address = new Uri($"lattice://127.0.0.1:{port}");
@@ -38,37 +41,44 @@ var options = phase is "child1" or "child2"
         OpenTimeout = openTimeout,
     };
 
-var timer = Stopwatch.StartNew();
+var timer = new Stopwatch();
+long beforeOpen = GC.GetTotalAllocatedBytes(precise: true);
+timer.Start();
 await using var database = await LatticeDatabase.OpenAsync(options);
 timer.Stop();
+long openBytes = GC.GetTotalAllocatedBytes(precise: true) - beforeOpen;
 if (database.State != LatticeDatabaseStateEnum.Ready)
 {
     throw new InvalidOperationException($"Open returned in state {database.State}.");
 }
 
-Console.WriteLine($"{phase} ready_ms={timer.Elapsed.TotalMilliseconds:F2} position={database.Position}");
+Console.WriteLine($"{phase} ready_ms={timer.Elapsed.TotalMilliseconds:F2} position={database.Position} ready_allocated_bytes={openBytes}");
 var products = database.Set<Product>();
 if (phase == "seed")
 {
     timer.Restart();
-    for (long first = 1; first <= count; first += batchSize)
+    if (batchSize == 1)
     {
-        if (batchSize == 1)
+        await Task.WhenAll(Enumerable.Range(1, concurrency).Select(InsertSinglesAsync));
+    }
+    else
+    {
+        for (long first = 1; first <= count; first += batchSize)
         {
-            await products.InsertAsync(Product.Create(first));
-            continue;
-        }
+            using var batch = database.CreateWriteBatch();
+            for (long id = first; id <= count && id < first + batchSize; id++)
+            {
+                batch.Insert(Product.Create(id));
+            }
 
-        using var batch = database.CreateWriteBatch();
-        for (long id = first; id <= count && id < first + batchSize; id++)
-        {
-            batch.Insert(Product.Create(id));
+            await batch.CommitAsync();
         }
-
-        await batch.CommitAsync();
     }
 
-    Console.WriteLine($"seed inserts={count} batch_size={batchSize} insert_ms={timer.Elapsed.TotalMilliseconds:F2}");
+    timer.Stop();
+    Console.WriteLine($"seed inserts={count} batch_size={batchSize} insert_ms={timer.Elapsed.TotalMilliseconds:F2} " +
+        $"concurrency={concurrency} insert_seconds={timer.Elapsed.TotalSeconds:F6} " +
+        $"confirmed_inserts_per_second={count / timer.Elapsed.TotalSeconds:F2}");
     await products.ReplaceAsync(Product.Create(1, revised: true));
     var deletion = await products.DeleteAsync((long)count);
     if (!deletion.Changed)
@@ -107,9 +117,14 @@ if (phase == "master")
 else if (phase is "child1" or "child2")
 {
     Publish($"{phase}.ready", initial);
+    timer.Restart();
     await WaitAsync("live.position");
     var target = ReadPosition("live.position");
+    double markerWait = timer.Elapsed.TotalMilliseconds;
+    timer.Restart();
     await database.WaitForPositionAsync(target);
+    timer.Stop();
+    Console.WriteLine($"{phase} marker_wait_ms={markerWait:F2} position_wait_ms={timer.Elapsed.TotalMilliseconds:F3}");
     if (target == initial || database.Position != target)
     {
         throw new InvalidOperationException($"{phase} did not advance from {initial} to {target}.");
@@ -117,6 +132,15 @@ else if (phase is "child1" or "child2")
 
     Verify(live: true);
     Publish($"{phase}.done", target);
+}
+
+async Task InsertSinglesAsync(int first)
+{
+    // Each producer owns a disjoint stride and waits for confirmation before submitting again.
+    for (long id = first; id <= count; id += concurrency)
+    {
+        await products.InsertAsync(Product.Create(id));
+    }
 }
 
 void Verify(bool live)
