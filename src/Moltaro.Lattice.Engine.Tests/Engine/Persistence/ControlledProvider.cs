@@ -4,13 +4,18 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
-// One store, reopened by the same test. The engine serializes session calls.
+// One store, reopened by the same test. The engine serializes session calls, except that
+// it saves the base while other calls may run: base calls have a flag of their own, and
+// the gate keeps the head and the base whole between the two kinds of call.
 // Hooks pause before a transaction or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
 {
+    private readonly Lock _gate = new();
     private byte[]? _catalog;
     private int _busy;
+    private int _saving;
+    private LatticePersistenceHead _head;
 
     public byte[]? Saved { get; init; }
     public byte[]? Candidate { get; private set; }
@@ -23,20 +28,58 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
     public ReadOnlyMemory<byte> Catalog => _catalog ?? throw new InvalidOperationException();
     public LatticePersistenceHead HeadAtOpen { get; private set; }
-    public LatticePersistenceHead Head { get; set; }
+
+    public LatticePersistenceHead Head
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _head;
+            }
+        }
+
+        set
+        {
+            lock (_gate)
+            {
+                _head = value;
+            }
+        }
+    }
+
     public Dictionary<LatticeOperationId, LatticePersistenceReceipt> Receipts { get; } = [];
     public List<LatticeJournalEntry> Journal { get; } = [];
+
+    // The saved base: one row per entity type and canonical key, as a store keeps it.
+    public Dictionary<(int TypeId, string Key), SavedRow> Base { get; } = [];
 
     // Every commit with operations, in call order. A commit without operations only counts.
     public List<LatticeOperationId[]> Commits { get; } = [];
     public int StateCommits { get; private set; }
     public List<LatticeOperationId> Lookups { get; } = [];
 
+    // Every save of the base that reached the store, with what it removed and stored, and
+    // every move of its position.
+    public List<(long[] Removed, LatticeSavedRoot[] Roots)> Saves { get; } = [];
+    public List<ulong> Moves { get; } = [];
+
+    // What the last open read: the images of the base and the interval of the journal.
+    public int BaseImagesRead { get; private set; }
+    public (ulong After, ulong Through) JournalRead { get; private set; }
+    public int JournalEntriesRead { get; private set; }
+
     public Func<CancellationToken, Task>? Reading { get; set; }
     public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
     public Func<CancellationToken, Task>? LookingUp { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
     public Action? Committed { get; set; }
+
+    // Called with the number of saves that reached the store before this one. A failure
+    // leaves the base unchanged.
+    public Func<int, CancellationToken, Task>? Saving { get; set; }
+    public Func<CancellationToken, Task>? Moving { get; set; }
+    public Action? Moved { get; set; }
 
     public LatticeDatabaseOptions Options(LatticeSchema? schema = null, TimeSpan? timeout = null) => new()
     {
@@ -58,6 +101,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Released = false;
         _catalog ??= Saved ?? Candidate;
         HeadAtOpen = Head;
+        BaseImagesRead = 0;
+        JournalEntriesRead = 0;
         return this;
     }
 
@@ -70,8 +115,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Enter();
         try
         {
-            Assert.Equal(Head.Sequence, expectedSequence);
-            Assert.True(lastRootId >= Head.LastRootId);
+            var head = Head;
+            Assert.Equal(head.Sequence, expectedSequence);
+            Assert.True(lastRootId >= head.LastRootId);
             Assert.False(admissionState.IsEmpty);
             var state = admissionState.ToArray();
             var group = decisions.ToArray();
@@ -97,6 +143,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             }
 
             var sequence = expectedSequence;
+            var entries = new List<LatticeJournalEntry>();
             foreach (var decision in group)
             {
                 var admission = decision.Admission;
@@ -110,7 +157,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                     Assert.False(effects.IsEmpty);
                     receipt = LatticeOperationStateEnum.Committed;
                     position = checked(++sequence);
-                    Journal.Add(new(sequence, admission.OperationId, new ReadOnlySequence<byte>(effects.ToArray())));
+                    entries.Add(new(sequence, admission.OperationId, new ReadOnlySequence<byte>(effects.ToArray())));
                 }
 
                 var owned = admission with { Fingerprint = admission.Fingerprint.ToArray() };
@@ -119,10 +166,15 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
             if (sequence == expectedSequence)
             {
-                Assert.Equal(Head.LastRootId, lastRootId);
+                Assert.Equal(head.LastRootId, lastRootId);
             }
 
-            Head = new LatticePersistenceHead(sequence, lastRootId, state);
+            lock (_gate)
+            {
+                Journal.AddRange(entries);
+                _head = _head with { Sequence = sequence, LastRootId = lastRootId, AdmissionState = state };
+            }
+
             Committed?.Invoke();
             return sequence;
         }
@@ -158,22 +210,127 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Enter();
         try
         {
-            Assert.Equal(0UL, afterSequence);
+            Assert.Equal(HeadAtOpen.BaseSequence, afterSequence);
             Assert.Equal(HeadAtOpen.Sequence, throughSequence);
+            JournalRead = (afterSequence, throughSequence);
             if (Reading is not null)
             {
                 await Reading(cancellationToken);
             }
 
-            foreach (var entry in BorrowedJournal ?? Journal)
+            foreach (var entry in BorrowedJournal ?? Journal.ToList())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return entry;
+                if (entry.Sequence > afterSequence)
+                {
+                    JournalEntriesRead++;
+                    yield return entry;
+                }
             }
         }
         finally
         {
             Leave();
+        }
+    }
+
+    public async IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        Enter();
+        try
+        {
+            await Task.Yield();
+            List<SavedRow> rows;
+            lock (_gate)
+            {
+                rows = [.. Base.Values];
+            }
+
+            foreach (var row in rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                BaseImagesRead++;
+                yield return new ReadOnlySequence<byte>(row.Image);
+            }
+        }
+        finally
+        {
+            Leave();
+        }
+    }
+
+    public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
+        CancellationToken cancellationToken)
+    {
+        EnterSaving();
+        try
+        {
+            var removed = removedRootIds.ToArray();
+            var saved = roots.ToArray().Select(root => root with
+            {
+                Key = root.Key.ToArray(),
+                Image = new ReadOnlySequence<byte>(root.Image.ToArray()),
+            }).ToArray();
+            Assert.Equal(saved.Length, saved.Select(root => root.RootId).Distinct().Count());
+            if (Saving is not null)
+            {
+                await Saving(Saves.Count, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                foreach (var (key, row) in Base.ToList())
+                {
+                    if (removed.Contains(row.RootId))
+                    {
+                        Base.Remove(key);
+                    }
+                }
+
+                foreach (var root in saved)
+                {
+                    Base[(root.TypeId, Convert.ToHexString(root.Key.Span))] = new SavedRow(root.RootId, root.Image.ToArray());
+                }
+
+                Saves.Add((removed, saved));
+            }
+        }
+        finally
+        {
+            LeaveSaving();
+        }
+    }
+
+    public async ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken)
+    {
+        EnterSaving();
+        try
+        {
+            var owned = state.ToArray();
+            if (Moving is not null)
+            {
+                await Moving(cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (sequence < _head.BaseSequence || sequence > _head.Sequence)
+                {
+                    throw new LatticeException(LatticeErrorEnum.Unavailable, "The base position cannot move there.");
+                }
+
+                _head = _head with { BaseSequence = sequence, BaseState = owned };
+                Moves.Add(sequence);
+            }
+
+            Moved?.Invoke();
+        }
+        finally
+        {
+            LeaveSaving();
         }
     }
 
@@ -184,6 +341,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         CancelledAtClose = cancellationToken.IsCancellationRequested;
         try
         {
+            Assert.Equal(0, Volatile.Read(ref _saving));
             if (Releasing is not null)
             {
                 await Releasing(cancellationToken);
@@ -196,6 +354,15 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
+    // The row of a key, by the bytes the engine gave for it.
+    public SavedRow? RowOf(int typeId, ReadOnlySpan<byte> key)
+    {
+        lock (_gate)
+        {
+            return Base.TryGetValue((typeId, Convert.ToHexString(key)), out var row) ? row : null;
+        }
+    }
+
     private void Enter()
     {
         Assert.False(Released);
@@ -203,4 +370,14 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     private void Leave() => Volatile.Write(ref _busy, 0);
+
+    private void EnterSaving()
+    {
+        Assert.False(Released);
+        Assert.Equal(0, Interlocked.Exchange(ref _saving, 1));
+    }
+
+    private void LeaveSaving() => Volatile.Write(ref _saving, 0);
+
+    internal sealed record SavedRow(long RootId, byte[] Image);
 }

@@ -42,6 +42,40 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
+    public void Checkpoints_start_at_64_MiB_of_journal_or_five_seconds_and_refuse_triggers_out_of_range()
+    {
+        var defaults = new LatticeDatabaseOptions();
+        Assert.Equal(64L * 1024 * 1024, defaults.CheckpointJournalBytes);
+        Assert.Equal(TimeSpan.FromSeconds(5), defaults.CheckpointAge);
+        var day = TimeSpan.FromDays(1);
+        var tick = TimeSpan.FromTicks(1);
+
+        AssertInvalid(Bytes(0));
+        AssertInvalid(Bytes(-1));
+        Bytes(1).Validate();
+        Bytes(long.MaxValue).Validate();
+
+        AssertInvalid(Age(TimeSpan.Zero));
+        AssertInvalid(Age(-tick));
+        AssertInvalid(Age(Timeout.InfiniteTimeSpan));
+        Age(tick).Validate();
+        Age(day).Validate();
+        AssertInvalid(Age(day + tick));
+
+        static LatticeDatabaseOptions Bytes(long bytes) => new()
+        {
+            PersistenceProvider = Provider,
+            CheckpointJournalBytes = bytes,
+        };
+
+        static LatticeDatabaseOptions Age(TimeSpan age) => new()
+        {
+            PersistenceProvider = Provider,
+            CheckpointAge = age,
+        };
+    }
+
+    [Fact]
     public void Durable_master_with_provider_is_valid()
     {
         new LatticeDatabaseOptions { PersistenceProvider = Provider }.Validate();

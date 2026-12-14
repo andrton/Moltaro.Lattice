@@ -140,7 +140,9 @@ internal sealed class EngineTestInputs
     // changes. A test can fail this allocation and inspect the resources the rollback must return.
     public Action<int, uint, Arena, RootTable>? BeforeReceivedRootListGrowth { get; init; }
 
-    // Lets a test drive the ordinary bounded turn without the background cadence.
+    // Lets a test drive the ordinary bounded turn without the background cadence, and start each
+    // checkpoint of a Durable master itself (EngineDatabase.CheckpointAsync) without the worker that
+    // starts them on their triggers.
     public bool DisableBackgroundMaintenance { get; init; }
 
     // Invoked after Ready, outside the writes lock and close barrier, before the cadence waits.
@@ -204,4 +206,16 @@ internal sealed class EngineTestInputs
     // On the master sender, once per nonempty reply drain, outside the storage and
     // queue locks and before the first recorded reply can be taken.
     public Func<CancellationToken, ValueTask>? BeforeMasterReplyDrain { get; init; }
+
+    // The most roots one save of a checkpoint holds, so that a test reaches the boundary of a batch
+    // with a few roots. Null: the bound of Persistence.Checkpoint.
+    public int? CheckpointBatchRoots { get; init; }
+
+    // After a checkpoint has taken its position and the roots deleted before it, before it copies the
+    // first root: a test writes there to change what the copy finds.
+    public Func<CancellationToken, Task>? AfterCheckpointSwap { get; init; }
+
+    // The clock of the age that starts a checkpoint, and of the pause after a failed one. Null uses
+    // system time.
+    public TimeProvider? CheckpointTime { get; init; }
 }

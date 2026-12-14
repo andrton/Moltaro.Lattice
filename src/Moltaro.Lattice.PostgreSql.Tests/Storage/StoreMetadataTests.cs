@@ -6,33 +6,37 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 
 public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact]
-    public async Task Control_receipts_and_journal_are_persistent_and_separate_from_leadership_and_catalog()
+    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    public async Task Control_receipts_journal_and_base_are_persistent_and_separate_from_leadership_and_catalog()
     {
         var provider = database.Provider("durable_layout");
         var session = await provider.OpenAsync(new byte[] { 1 }, default);
         await session.CloseAsync(default);
         await using var connection = await ConnectAsync();
         await using var layout = new NpgsqlCommand("""
-            SELECT c.relname, c.relpersistence::text, string_agg(a.attname, ',' ORDER BY a.attnum)
+            SELECT c.relname, c.relkind::text, c.relpersistence::text, string_agg(a.attname, ',' ORDER BY a.attnum)
             FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_attribute a ON c.oid = a.attrelid AND a.attnum > 0
-            WHERE c.relnamespace = 'durable_layout'::regnamespace AND c.relkind = 'r'
+            JOIN pg_catalog.pg_attribute a ON c.oid = a.attrelid AND a.attnum > 0 AND NOT a.attisdropped
+            WHERE c.relnamespace = 'durable_layout'::regnamespace AND c.relkind IN ('r', 'p')
             GROUP BY c.oid ORDER BY c.relname
             """, connection);
-        var tables = new List<(string, string, string)>();
+        var tables = new List<(string, string, string, string)>();
         await using var reader = await layout.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            tables.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+            tables.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
         }
 
+        // The journal is partitioned by sequence; its first partition is created with it.
         Assert.Equal([
-            ("catalog", "p", "data"),
-            ("control", "p", "sequence,last_root_id,admission_state"),
-            ("journal", "p", "sequence,ordinal,operation_id,length,effects"),
-            ("leadership", "p", "number"),
-            ("receipts", "p", "operation_id,fingerprint,admitted_at,expires_at,sequence,outcome")
+            ("base", "r", "p", "type_id,key,root_id,data"),
+            ("base_position", "r", "p", "sequence,state"),
+            ("catalog", "r", "p", "data"),
+            ("control", "r", "p", "sequence,last_root_id,admission_state"),
+            ("journal", "p", "p", "sequence,ordinal,operation_id,length,effects"),
+            ("journal_0", "r", "p", "sequence,ordinal,operation_id,length,effects"),
+            ("leadership", "r", "p", "number"),
+            ("receipts", "r", "p", "operation_id,fingerprint,admitted_at,expires_at,sequence,outcome")
         ], tables);
     }
 
@@ -134,12 +138,23 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     [InlineData("two_controls", "INSERT INTO two_controls.control SELECT * FROM two_controls.control")]
     [InlineData("missing_receipts", "DROP TABLE missing_receipts.receipts")]
     [InlineData("missing_journal", "DROP TABLE missing_journal.journal")]
-    [InlineData("volatile_journal", "ALTER TABLE volatile_journal.journal SET UNLOGGED")]
     [InlineData("wrong_ticks", "ALTER TABLE wrong_ticks.receipts ALTER COLUMN expires_at TYPE numeric")]
     [InlineData("unbound_id", "ALTER TABLE unbound_id.receipts DROP CONSTRAINT receipts_pkey")]
     [InlineData("unbound_entry", "ALTER TABLE unbound_entry.journal DROP CONSTRAINT journal_pkey")]
     [InlineData("wrong_comparison", "ALTER TABLE wrong_comparison.receipts ALTER COLUMN operation_id TYPE text COLLATE \"POSIX\"")]
     public Task Damaged_durable_metadata_cannot_be_replaced_on_reopen(string name, string damage) =>
+        CheckDamageAsync(name, damage);
+
+    [PostgreSqlTheory(Skip = SavedBase.NotBuilt)]
+    [InlineData("volatile_partition", "ALTER TABLE volatile_partition.journal_0 SET UNLOGGED")]
+    [InlineData("missing_base", "DROP TABLE missing_base.base")]
+    [InlineData("unbound_base", "ALTER TABLE unbound_base.base DROP CONSTRAINT base_pkey")]
+    [InlineData("volatile_base", "ALTER TABLE volatile_base.base SET UNLOGGED")]
+    [InlineData("missing_position", "DROP TABLE missing_position.base_position")]
+    [InlineData("no_position", "DELETE FROM no_position.base_position")]
+    [InlineData("two_positions", "INSERT INTO two_positions.base_position SELECT * FROM two_positions.base_position")]
+    [InlineData("position_past_head", "UPDATE position_past_head.base_position SET sequence = 1")]
+    public Task A_damaged_base_or_journal_partition_cannot_be_replaced_on_reopen(string name, string damage) =>
         CheckDamageAsync(name, damage);
 
     private async Task CheckDamageAsync(string name, string damage)

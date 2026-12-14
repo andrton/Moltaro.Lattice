@@ -58,4 +58,20 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening).WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    public Task A_saved_base_keeps_one_row_per_type_and_key_and_its_position_reopens_with_its_state() =>
+        ProviderBase.SaveReadAndMoveAsync(database.Provider("saved_base"));
+
+    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    public Task A_base_position_never_moves_back_nor_past_the_committed_sequence() =>
+        ProviderBase.RefusedMovesAsync(database.Provider("base_moves"));
+
+    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    public Task Keys_at_and_beyond_the_indexed_length_stay_distinct_and_equal_keys_share_a_row() =>
+        ProviderBase.KeysOfAnyLengthAsync(database.Provider("base_keys"));
+
+    [PostgreSqlFact(Skip = SavedBase.NotBuilt)]
+    public Task An_image_larger_than_a_fragment_given_in_segments_reads_back_whole() =>
+        ProviderBase.LargeImagesAsync(database.Provider("base_images"));
 }
