@@ -29,7 +29,10 @@ public sealed class BuilderChargeTests
         var building = new[] { Build(node, start, 0), Build(node, start, 1) };
         start.SignalAndWait(Bound);
         var writes = 0;
-        while (!building.All(task => task.IsCompleted))
+        // A delayed builder must not turn this race into a test of
+        // receipt exhaustion. Keep at least two ordinary slots for the
+        // commits while competing for the last bytes of input capacity.
+        for (var attempt = 0; attempt < 64 && !building.All(task => task.IsCompleted); attempt++)
         {
             try
             {
