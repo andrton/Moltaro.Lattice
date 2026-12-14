@@ -118,6 +118,9 @@ A missing store without a definition gives `InvalidConfiguration`.
 If the schema already exists but its contents are incomplete, opening
 fails with `Unavailable`. Check the selected database and schema before
 attempting recovery. Never drop a schema to work around an open error.
+If the connection failed during creation, the server may already have
+committed the catalog. Restore connectivity and open the same store
+with the original schema.
 
 Only one master can hold a store. Stop the old master before starting
 its replacement. Use a direct PostgreSQL session. A proxy that pools
@@ -130,7 +133,7 @@ connection if needed. A larger timeout can delay reporting a failed open.
 Durable writes are disabled until the journal is implemented. A direct
 write reports `NotSupportedException`. A child that receives the master's
 refusal reports `Unavailable`. Neither advances the position. See the
-[executable sample](src/Moltaro.Lattice.Samples/Hosting/PostgreSqlSample.cs).
+[executable sample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Hosting/PostgreSqlSample.cs).
 
 ### Engine features
 
@@ -1080,7 +1083,7 @@ A query language is not planned for the first version.
 | `src/Moltaro.Lattice.Engine` | The engine depends only on the core library and .NET. It includes the native arena, root table and layouts that store owned values, Lists, Maps, Sets and references. It serves reads by primary and secondary index, executes writes and batches on a master and handles the transport for child loading, replication and forwarding. `LatticeDatabase` opens an instance. |
 | `src/Moltaro.Lattice.Engine.Tests` | Tests of the engine, including its internal mechanisms |
 | `src/Moltaro.Lattice.PostgreSql` | Provider for opening PostgreSQL catalogs |
-| `src/Moltaro.Lattice.PostgreSql.Tests` | Provider tests and shared [persistence scenarios](docs/work/epic-1/test-lanes.md) |
+| `src/Moltaro.Lattice.PostgreSql.Tests` | Provider tests and shared [persistence scenarios](https://github.com/andrton/Moltaro.Lattice/blob/main/docs/work/epic-1/test-lanes.md) |
 | `src/Moltaro.Lattice.TestNode` | Unshipped process for restart and shutdown tests |
 | `src/Moltaro.Lattice.DependencyInjection` | Dependency injection support |
 | `src/Moltaro.Lattice.DependencyInjection.Tests` | Tests of the dependency injection support |
