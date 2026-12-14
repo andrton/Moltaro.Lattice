@@ -24,6 +24,29 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S26
+
+Independent architectural review of `3cc203b3`, 14 December 2026.
+Dependency direction, shared request encoding, sender and caller
+lifetimes, reply order, receipt retirement and the separation between
+delete admission and resolving a memory refusal looked sound. Both
+items below fit planned work. No separate S26R.
+
+- **Joined to [S27R](epic-1/sprints/s27r.md).** Keep movable receipt
+  slots inside `OperationReceipts`. In `Admit` return the nullable
+  duplicate task and give `WriteCoordinator` the admitted update
+  bitmap directly. Remove `Updates(slot)`. Keep the reservation through
+  admission under the write lock, the ID across waits and the original
+  bitmap on resume. Check admission, pressure, recovery, retention
+  and forwarded updates. Compare fresh writes and replay.
+- **Joined to [S28](epic-1/sprints/s28.md).** When adding durable status
+  lookup, transfer ownership of a fresh command array to
+  `LatticeOperationStatus` and wrap it read-only once. `OperationAnswer`
+  and `ForwardEncoding` already give up their arrays. Preserve null,
+  empty and immutable results. Check identity, replay and forwarded
+  retry. Compare allocations for a nonempty command status and check
+  that retained receipts do not grow.
+
 ## After S25W
 
 Independent architectural review of `3df33918`, 13 December 2026.
@@ -263,7 +286,7 @@ puts the cancellation defect ahead of structural work.
   layout selected for restoration and returns the charge for that layout's
   history wrapper when it reinstalls the layout. The [S24R work counts](epic-1/sprints/s24r.md#s24r--capacity-wait-and-ownership-cleanup)
   report the equivalent work on the same input.
-- **Measure workspace retirement with a durable queue** *(joined S27)*.
+- **Measure workspace retirement with a durable queue** *(joined S28)*.
   `WriteExecutor.FinishWorkspace` and `ReleaseUnusedWorkspace` can scan the
   outstanding borrowers for each ordered publication. Quantify the work at
   increasing queue depth with delayed persistence and check exact physical
@@ -872,7 +895,7 @@ and a write through a child 4.
 | --- | --- | --- | --- |
 | N1 | "S" and "R" of a load, used before they are defined, with other names in the fields (`Start`/`End`, `readiness`, `CaptureStart.Sequence`) | One pair of names everywhere, for example `captureStart` and `readinessPosition` | done (f5bd4d6) |
 | N2 | `Protocol.EndsARoot` marks the last frame of any message | `EndsAMessage` | done (70b7798), as `EndsABody` |
-| N3 | `Storage` (the arena and the root layout) beside "the storage step", `ICommitStorage`, `MemoryOnlyStorage` (durability) | Decide one word for each of the two | done in part (S14R, part 2): "storage" is the form of the entities in memory, and "persistence" what makes a write durable, the contract's own word (`LatticePersistenceModeEnum`): `IPersistence`, `MemoryOnlyPersistence` and the persistence step in the engine, the measurement program, `TestSupport` and `docs/design`. The word of the public contract for the durable store of a provider, "storage" (`LatticeDatabaseOptions` with its `StorageConnectionString`, and the documentation of four other public types), is decided with the contract of stage 6, before S26. The rest done (S15R, 61b647e, 5f96523, bee8693): the message of `IndeterminateOutcome` says "persistence step", and so do the comments and the names of the tests. Left: about fifteen string literals of tests that say "storage step", assertion messages, the text of an injected `IOException` and a value `TallyTests` stores, since they are data of a test; for the next sprint that touches those tests |
+| N3 | `Storage` (the arena and the root layout) beside "the storage step", `ICommitStorage`, `MemoryOnlyStorage` (durability) | Decide one word for each of the two | done in part (S14R, part 2): "storage" is the form of the entities in memory, and "persistence" what makes a write durable, the contract's own word (`LatticePersistenceModeEnum`): `IPersistence`, `MemoryOnlyPersistence` and the persistence step in the engine, the measurement program, `TestSupport` and `docs/design`. The word of the public contract for the durable store of a provider, "storage" (`LatticeDatabaseOptions` with its `StorageConnectionString`, and the documentation of four other public types), is proposed in the [S27 contract](epic-1/sprints/s27.md#public-contract-for-review). The rest done (S15R, 61b647e, 5f96523, bee8693): the message of `IndeterminateOutcome` says "persistence step", and so do the comments and the names of the tests. Left: about fifteen string literals of tests that say "storage step", assertion messages, the text of an injected `IOException` and a value `TallyTests` stores, since they are data of a test; for the next sprint that touches those tests |
 | N4 | Two folders `Forwarding`; "Forwarded…" types in five places; `RecordedReplies` in `Delivery` | One home for what belongs to a forwarded write on each side | done (S14R, part 2), with A12: what belongs to a forwarded write on the child's side is in `Engine/Child/Forwarding` |
 | N5 | One word with several meanings: `Pass` (three), `Capture` (two), `Deliver` (two), "hold" (three); `Reading` and `ReadsHere` for "waiting for readers" | A word of its own for each meaning | done (S14R, part 2): the decisions of a hold are `WriteCoordinator.Hold`, a fault point is reached by `ReachFaultPoint` and released bytes advance by `AdvanceReleased`, so that a pass is only that of an enumeration; the values of a write are `ValuesForWrite`, so that a capture is only the master's for a load; an outcome another thread decided is given by `GiveOutcome`, so that delivery is only to the children; the writes held back while a refused write is resolved are deferred, and the switches the tests arm are the read, growth and wait switches (`ArmReadSwitch`, `ArmGrowthSwitch`, `ArmWaitSwitch`), so that a hold is only one of the lock of the writes; the verb keeps its plain sense in the names of test doubles, as the Words say; and the wait for readers is `WaitingForReads` |
 | N6 | Method names too general to search for or to tell apart in `WriteCoordinator`: `List`, `Outcome`, `TryLast`, `Offer`, `Drive`, `Finish`, `End`, `Complete`, `Succeed` | Names that say what is done to what | done (S14R, part 2): `ReturnOwnOutcome`, `TryPrepareResolved`, `OfferWaitSwitch`, `StartReadyAndCommit`, `CarryOutDecisions`, `DecideFailure`, `DecideFailureAndAdvanceChain`, `MarkCompleted` and `DecideSuccess`; `List` went with A9 |
