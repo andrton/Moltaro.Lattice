@@ -39,7 +39,8 @@ public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
     public static bool TryParse([NotNullWhen(true)] string? text, out LatticeOperationId operationId)
     {
         operationId = default;
-        if (text is not { Length: 66 } || text[16] != '-' || text[33] != '-'
+        // Integer parsing accepts trailing NULs, which would let a shorter field alias an ID.
+        if (text is not { Length: 66 } || text[16] != '-' || text[33] != '-' || text.Contains('\0')
             || !ulong.TryParse(text.AsSpan(0, 16), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var history)
             || !long.TryParse(text.AsSpan(17, 16), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var generation)
             || !Guid.TryParseExact(text.AsSpan(34), "N", out var value))
