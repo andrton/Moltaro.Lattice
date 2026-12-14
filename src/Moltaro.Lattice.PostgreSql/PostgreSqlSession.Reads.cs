@@ -49,7 +49,7 @@ internal sealed partial class PostgreSqlSession
         cancellationToken.ThrowIfCancellationRequested();
         await using var select = new NpgsqlCommand($"""
             SELECT sequence, ordinal, operation_id, length, effects
-            FROM ONLY {schema}.journal
+            FROM {schema}.journal
             WHERE sequence > $1 AND sequence <= $2 ORDER BY sequence, ordinal
             """, connection);
         select.Parameters.AddWithValue((decimal)afterSequence);

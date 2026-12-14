@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.TestNode;
@@ -21,6 +23,12 @@ internal static class Program
             return;
         }
 
+        if (args[0] == "checkpoint")
+        {
+            await RunCheckpointAsync(args[1]);
+            return;
+        }
+
         await RunMasterAsync(args[0], args[1]);
     }
 
@@ -34,12 +42,66 @@ internal static class Program
             {
                 "create" or "interrupt" => DurableSchema.Compile(),
                 "reopen" => null,
-                _ => throw new ArgumentException("Expected create, interrupt or reopen.")
+                _ => throw new ArgumentException("Expected create, interrupt, reopen or checkpoint.")
             },
             PersistenceProvider = provider
         });
-        var report = new MasterReport(master.Position.ToString(), DurableSchema.Saved(master.Schema), provider.Catalog);
-        Console.WriteLine(JsonSerializer.Serialize(report));
+        Console.WriteLine(JsonSerializer.Serialize(Report(master, provider.Catalog)));
         Console.ReadLine();
+    }
+
+    // Writes more items than one save of a checkpoint holds, so that the checkpoint started at once
+    // saves some of them and then waits in its second save. Writes that change saved and unsaved
+    // items follow while it waits; the parent then kills this process.
+    private static async Task RunCheckpointAsync(string store)
+    {
+        var provider = new HeldSaveProvider(Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store);
+        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            Schema = DurableSchema.Compile(),
+            PersistenceProvider = provider,
+            CheckpointJournalBytes = 1,
+        });
+        var items = master.Set("Item");
+        using (var batch = master.CreateWriteBatch())
+        {
+            for (var product = 1; product <= 3000; product++)
+            {
+                batch.Insert(Item(items, product, product));
+            }
+
+            await batch.CommitAsync();
+        }
+
+        await provider.Held.WaitAsync(TestWait.Bound);
+        await items.ReplaceAsync(Item(items, 1, 5000));
+        await items.ReplaceAsync(Item(items, 3000, 7000));
+        await items.DeleteAsync(PrimaryKey.Create(1, 10));
+        await items.DeleteAsync(PrimaryKey.Create(1, 2500));
+        await items.InsertAsync(Item(items, 3001, 11));
+        using (var batch = master.CreateWriteBatch())
+        {
+            batch.Replace(Item(items, 5, 1));
+            batch.Replace(Item(items, 2999, 1));
+            batch.Insert(Item(items, 10, 13));
+            await batch.CommitAsync();
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(Report(master, provider.Catalog)));
+        Console.ReadLine();
+    }
+
+    private static LatticeRecord Item(ILatticeSet items, int product, int quantity) => new(items.EntityType)
+    {
+        ["Warehouse"] = 1,
+        ["Product"] = product,
+        ["Quantity"] = quantity,
+    };
+
+    private static MasterReport Report(ILatticeDatabase master, byte[] catalog)
+    {
+        var records = master.Set("Item").Enumerate().ToList();
+        return new MasterReport(master.Position.ToString(), DurableSchema.Saved(master.Schema), catalog,
+            records.Count, records.Sum(record => (long)record.Get<int>("Quantity")));
     }
 }

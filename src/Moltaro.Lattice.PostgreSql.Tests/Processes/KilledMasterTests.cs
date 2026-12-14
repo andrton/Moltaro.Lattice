@@ -33,6 +33,34 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
         Assert.Equal(DurableSchema.Saved(DurableSchema.Compile()), reopened.Schema);
     }
 
+    [PostgreSqlFact]
+    public async Task A_master_killed_between_the_saves_of_a_checkpoint_reopens_exactly_with_the_writes_that_followed()
+    {
+        await using var master = Start("checkpoint", "between_saves");
+        var written = await master.ReadAsync<MasterReport>();
+        await KillAndWaitAsync(master);
+
+        // The first save reached the base; the position never moved.
+        await using (var observer = new NpgsqlConnection(database.ConnectionString))
+        {
+            await observer.OpenAsync();
+            await using var saved = new NpgsqlCommand("""
+                SELECT (SELECT count(*) FROM between_saves.base), (SELECT sequence FROM between_saves.base_position)
+                """, observer);
+            await using var row = await saved.ExecuteReaderAsync();
+            Assert.True(await row.ReadAsync());
+            Assert.InRange(row.GetInt64(0), 1, 2999);
+            Assert.Equal(0m, row.GetDecimal(1));
+        }
+
+        await using var successor = new Node("reopen", database.ConnectionString, "between_saves");
+        var reopened = await successor.ReadAsync<MasterReport>();
+        RestartTests.AssertSameStore(written, reopened);
+        Assert.Equal(3000, written.Items);
+        Assert.Equal(written.Items, reopened.Items);
+        Assert.Equal(written.Quantity, reopened.Quantity);
+    }
+
     private Node Start(string command, string store)
     {
         var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = "killed_master" };

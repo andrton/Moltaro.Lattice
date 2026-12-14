@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // barrier and the child senders. Each transaction installs its admission state once it commits
 // (docs/design/operation-retry-protocol.md#one-durable-transition).
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
-    TimeProvider time, TimeSpan timeout, long lastRootId)
+    TimeProvider time, TimeSpan timeout, long lastRootId, UnsavedChanges unsaved)
 {
     private readonly SemaphoreSlim _turn = new(1, 1);
     private volatile AdmissionState _state = null!;
@@ -21,6 +21,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public RootTable Roots => parts.Roots;
     public int SchemaVersion => parts.Schema.Version;
     public long LastRootId { get; set; } = lastRootId;
+
+    // Under the coordinator's write lock: what the saved base is missing.
+    public UnsavedChanges Unsaved => unsaved;
     public long Generation => _state.Generation;
     public long Now => Math.Max(_state.Floor, time.GetUtcNow().UtcTicks);
     public bool RotationDue => _state.Due(Now);

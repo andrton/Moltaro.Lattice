@@ -75,7 +75,7 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including journal replay and cleanup after failure. Expiry
+    /// A Durable master has this long to open, including loading its saved base, journal replay and cleanup after failure. Expiry
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted
@@ -117,6 +117,35 @@ public sealed class LatticeDatabaseOptions
     /// <see cref="Validate"/> requires a positive value of at most one day.
     /// </remarks>
     public TimeSpan PersistenceAttemptTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How many bytes of journal a Durable master lets accumulate after its saved base
+    /// before it starts a checkpoint. The default is 64 MiB. MemoryOnly saves no base.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A checkpoint runs in the background and saves the entities changed since the last
+    /// one, so that a reopen loads the saved base and replays only the journal after it.
+    /// Writes go on while it runs. A checkpoint starts when either this size or
+    /// <see cref="CheckpointAge"/> is reached, whichever comes first.
+    /// </para>
+    /// <para>
+    /// Lower it to shorten the replay at reopen after bursts of writes, at the cost of more
+    /// frequent checkpoints. <see cref="Validate"/> requires a positive value.
+    /// </para>
+    /// </remarks>
+    public long CheckpointJournalBytes { get; init; } = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// How old the oldest change missing from the saved base of a Durable master may become
+    /// before a checkpoint starts. The default is five seconds.
+    /// </summary>
+    /// <remarks>
+    /// Lower it to keep the base closer to the journal, raise it to save a frequently
+    /// changed entity less often. A reopen counts the journal it replays as due at once.
+    /// <see cref="Validate"/> requires a positive value of at most one day.
+    /// </remarks>
+    public TimeSpan CheckpointAge { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How many bytes of changes a listening master keeps for a child in addition to
@@ -446,6 +475,16 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(PersistenceAttemptTimeout))
         {
             throw Invalid($"{nameof(PersistenceAttemptTimeout)} must be positive and at most one day.");
+        }
+
+        if (CheckpointJournalBytes <= 0)
+        {
+            throw Invalid($"{nameof(CheckpointJournalBytes)} must be positive.");
+        }
+
+        if (!IsFiniteTimeout(CheckpointAge))
+        {
+            throw Invalid($"{nameof(CheckpointAge)} must be positive and at most one day.");
         }
 
         if (PendingDeliveryByteLimit is <= 0)

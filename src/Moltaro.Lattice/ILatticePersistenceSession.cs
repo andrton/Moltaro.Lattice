@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Moltaro.Lattice;
 
 /// <summary>
@@ -5,10 +7,13 @@ namespace Moltaro.Lattice;
 /// The engine closes the session once, including when startup fails after acquisition.
 /// </summary>
 /// <remarks>
-/// The engine serializes calls, including enumeration, and supplies IDs from this
-/// store's history. Compare IDs exactly. Borrow inputs only until the call completes.
-/// The engine alone interprets admission state, outcomes and effects. Each commit
-/// checks the session's leadership number under a shared lock held through commit.
+/// The engine serializes calls, including enumeration, with one exception: it saves the
+/// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>, one call at a time)
+/// while another call may be in progress. It supplies IDs from this store's history.
+/// Compare IDs exactly. Borrow inputs only until the call completes.
+/// The engine alone interprets admission state, outcomes, effects and saved roots. Each
+/// commit checks the session's leadership number under a shared lock held through commit,
+/// and so does every transaction that saves the base.
 /// Access database control, generation state and receipts in that order.
 /// </remarks>
 public interface ILatticePersistenceSession
@@ -80,6 +85,58 @@ public interface ILatticePersistenceSession
     /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
     IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Streams the image of every root of the saved base once, in any order: every root
+    /// saved and not removed, including roots a checkpoint saved without moving the base
+    /// position. Consume each image before advancing or disposing the enumerator. The
+    /// engine reads the base at open, before the journal.
+    /// </summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if the base cannot be read in full.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
+    IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves part of a checkpoint in one transaction that checks leadership: removes the
+    /// row of every root ID given, then stores each root as the row of its entity type and
+    /// key, replacing the row of an equal key whichever lifetime wrote it. Within one call
+    /// a later root of a key replaces an earlier one. The base position does not move.
+    /// </summary>
+    /// <remarks>
+    /// A removal names a lifetime, not a key: it never removes the row of a later lifetime
+    /// of the same key, so the order of removals and roots does not matter.
+    /// </remarks>
+    /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
+    /// <param name="roots">Roots to store, with distinct root IDs.</param>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed, including lost
+    /// leadership. <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction
+    /// may have committed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing changed.</exception>
+    ValueTask SaveBaseAsync(
+        ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the base position once every root of a checkpoint is saved, in one transaction
+    /// that checks leadership, and stores the state with it. The position never moves back
+    /// and never passes the committed sequence. Afterwards the provider may discard journal
+    /// entries at or below the position; receipts keep their own retention.
+    /// </summary>
+    /// <param name="sequence">The new base position.</param>
+    /// <param name="state">Opaque engine metadata that replaces the stored base state.</param>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the position did not move, including
+    /// lost leadership, a position below the stored one or past the committed sequence.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the move may have committed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Cancelled with certainty that the position did not move.</exception>
+    ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken);
 
     /// <summary>
     /// Releases leadership and all session resources before completing. On cancellation,

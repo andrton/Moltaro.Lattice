@@ -117,10 +117,16 @@ Console.WriteLine(reopened.Set("Setting").Get("ui.theme")!["Value"]);
 Console.WriteLine(reopened.Position == saved.Position);
 ```
 
-With no intervening writes this prints `dark` and `True`. The master
-rebuilds the data and indexes from the entire journal before serving
-requests. The journal and receipts grow with use. A compact saved
-base and physical cleanup are still planned.
+With no intervening writes this prints `dark` and `True`. Before
+serving requests the master loads its saved base, replays the journal
+written after it and builds the indexes. In the background it saves the
+entities that changed into the base and removes the journal behind it,
+262,144 positions at a time.
+That starts once 64 MiB of journal has been written since the last save
+(`CheckpointJournalBytes`) or five seconds after the first change
+(`CheckpointAge`). Lower either to shorten a reopen after heavy writes,
+at the cost of more writing to PostgreSQL. Stored receipts are not yet
+removed when they expire.
 
 On first open let the provider create its own PostgreSQL schema.
 The role needs permission to create it. On subsequent opens omit the Lattice schema or supply the
@@ -138,8 +144,8 @@ its replacement. Use a direct PostgreSQL session. A proxy that pools
 transactions cannot preserve the session lock. After a crash, the
 server's dead connection detection settings determine how soon it
 releases leadership. A second master gets `Unavailable` with the reason.
-The default open timeout is 30 seconds, including journal replay.
-Increase `OpenTimeout` when a longer journal needs more time to load.
+The default open timeout is 30 seconds, including loading the base and replaying the journal.
+Increase `OpenTimeout` when a larger database needs more time to load.
 A larger timeout can delay reporting a failed open.
 
 If cancellation or the open deadline interrupts the initial PostgreSQL
@@ -1081,8 +1087,8 @@ path, from simple to complex.
 | --- | --- | --- |
 | `Moltaro.Lattice` | `LatticeDatabase` | Entry point: `OpenAsync`, or `Create` and open later. It ships in the engine package `Moltaro.Lattice.Engine`; every other type of this namespace is in the core library |
 | | `LatticeDatabaseOptions` | Role, persistence mode, schema and addresses of one instance, its timeouts, its memory budget and the limits of a read |
-| | `ILatticePersistenceProvider`, `ILatticePersistenceSession` | Open one store, hold leadership, record outcomes and stream committed changes |
-| | `LatticePersistenceHead`, `LatticePersistenceAdmission`, `LatticePersistenceDecision`, `LatticePersistenceReceipt`, `LatticeJournalEntry` | Exchange the starting position, request identity, decisions, receipts and journal entries with the engine |
+| | `ILatticePersistenceProvider`, `ILatticePersistenceSession` | Open one store, hold leadership, record outcomes, stream committed changes and keep the saved base |
+| | `LatticePersistenceHead`, `LatticePersistenceAdmission`, `LatticePersistenceDecision`, `LatticePersistenceReceipt`, `LatticeJournalEntry`, `LatticeSavedRoot` | Exchange the starting position, request identity, decisions, receipts, journal entries and saved entities with the engine |
 | | `ILatticeDatabase` | Access to sets and batches, state, `GetLocalStatus()`, the address a master listens at, open and close |
 | | `LatticeDatabaseStatus` | One immutable observation of this instance, including its connection, current reason for a pause or loss and any automatic maintenance failure |
 | | `PrimaryKey`, `LatticeKeyPart` | An immutable composite identity or reference and the value of one part |
@@ -1122,7 +1128,7 @@ A query language is not planned for the first version.
 | `src/Moltaro.Lattice.Tests` | Tests of the public contract: the schema, and scenario tests of reads, writes, master and child, which run on the engine |
 | `src/Moltaro.Lattice.Engine` | The engine depends only on the core library and .NET. It includes the native arena, root table and layouts that store owned values, Lists, Maps, Sets and references. It serves reads by primary and secondary index, executes writes and batches on a master and handles the transport for child loading, replication and forwarding. `LatticeDatabase` opens an instance. |
 | `src/Moltaro.Lattice.Engine.Tests` | Tests of the engine, including its internal mechanisms |
-| `src/Moltaro.Lattice.PostgreSql` | PostgreSQL catalog, write journal and operation receipts |
+| `src/Moltaro.Lattice.PostgreSql` | PostgreSQL catalog, write journal, saved base and operation receipts |
 | `src/Moltaro.Lattice.PostgreSql.Tests` | Provider tests and shared [persistence scenarios](https://github.com/andrton/Moltaro.Lattice/blob/main/docs/work/epic-1/test-lanes.md) |
 | `src/Moltaro.Lattice.TestNode` | Unshipped process for restart and shutdown tests |
 | `src/Moltaro.Lattice.DependencyInjection` | Dependency injection support |

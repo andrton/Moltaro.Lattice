@@ -163,9 +163,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// exclusive leadership and creates a new store with the configured schema or reopens
     /// the saved catalog. On reopen omit the schema or supply an exact match, including
     /// names and version. An exact match keeps the supplied schema's record and field
-    /// handles valid. A new master starts at position zero. A reopened master replays
-    /// the committed journal and rebuilds indexes before accepting children or serving
-    /// reads. Recovery shares the original <see cref="LatticeDatabaseOptions.OpenTimeout"/>.
+    /// handles valid. A new master starts at position zero. A reopened master loads
+    /// its saved base, replays the committed journal after it and rebuilds indexes before
+    /// accepting children or serving reads. Recovery shares the original <see cref="LatticeDatabaseOptions.OpenTimeout"/>.
     /// </para>
     /// <para>
     /// With

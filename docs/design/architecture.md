@@ -225,16 +225,18 @@ independent writes to PostgreSQL in one transaction. Each keeps its
 own outcome and each success takes its own position. Only an explicit
 batch gives the caller atomicity across multiple changes.
 
-### Journal replay and the planned saved base
+### The saved base and journal replay
 
-Each successful write currently appends one logical journal entry,
-including a no-op or a whole batch. Recovery reads the journal from
-the beginning. The journal and receipts have no physical retirement yet.
-
-A planned worker inside the master will coalesce a bounded committed
-prefix into an independent saved base and advance its cursor atomically.
-Recovery will load the base and replay the suffix. Native compaction
-does not relocate persisted units.
+Each successful write appends one logical journal entry, including a
+no-op or a whole batch. A background checkpoint inside the master
+copies the images of the roots changed since its last position from
+the arena into the saved base, in bounded transactions, and then moves
+the position. It starts on journal bytes or on age. Recovery loads the
+base, replays the journal after its position, skipping what the base
+already holds, and builds the indexes once. Journal partitions wholly
+behind the position are dropped; stored receipts are not yet removed.
+The base holds images, never arena addresses, so compaction of the
+arena does not touch it ([checkpoint and loading](checkpoint-and-load.md)).
 
 If committed publication fails, the instance stops serving data until reopen/recovery.
 

@@ -347,14 +347,17 @@ the batch as they were before and others as after
 independent writes to PostgreSQL in one transaction. Each keeps its
 own outcome and each success takes its own position. Only an explicit
 batch gives the caller atomicity across multiple changes.</p>
-<h3 id="journal-replay-and-the-planned-saved-base">Journal replay and the planned saved base</h3>
-<p>Each successful write currently appends one logical journal entry,
-including a no-op or a whole batch. Recovery reads the journal from
-the beginning. The journal and receipts have no physical retirement yet.</p>
-<p>A planned worker inside the master will coalesce a bounded committed
-prefix into an independent saved base and advance its cursor atomically.
-Recovery will load the base and replay the suffix. Native compaction
-does not relocate persisted units.</p>
+<h3 id="the-saved-base-and-journal-replay">The saved base and journal replay</h3>
+<p>Each successful write appends one logical journal entry, including a
+no-op or a whole batch. A background checkpoint inside the master
+copies the images of the roots changed since its last position from
+the arena into the saved base, in bounded transactions, and then moves
+the position. It starts on journal bytes or on age. Recovery loads the
+base, replays the journal after its position, skipping what the base
+already holds, and builds the indexes once. Journal partitions wholly
+behind the position are dropped; stored receipts are not yet removed.
+The base holds images, never arena addresses, so compaction of the
+arena does not touch it (<a href="checkpoint-and-load.md">checkpoint and loading</a>).</p>
 <p>If committed publication fails, the instance stops serving data until reopen/recovery.</p>
 <p><strong>Write retries.</strong> A write has an automatic operation ID,
 including a delete of an absent key. One batch has one ID. After a lost

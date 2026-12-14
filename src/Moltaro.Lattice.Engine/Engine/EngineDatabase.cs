@@ -633,12 +633,14 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? loaded;
         Task? following;
         Task? maintaining;
+        Task? checkpointing;
 
         lock (_stateLock)
         {
             listener = _listener;
             loaded = _loaded?.Task;
             maintaining = _maintaining;
+            checkpointing = _checkpointing;
         }
 
         try
@@ -651,6 +653,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         catch (Exception exception)
         {
             failure = exception;
+        }
+
+        // The checkpoint reads the arena and calls the session: it ends before either is let go.
+        if (checkpointing is not null)
+        {
+            await checkpointing.ConfigureAwait(false);
         }
 
         try
@@ -778,6 +786,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _follower = null;
             _following = null;
             _maintaining = null;
+            _checkpointing = null;
+            _checkpoint = null;
         }
 
         _budget.Close();

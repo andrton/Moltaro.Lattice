@@ -2,7 +2,7 @@
 
 **Handoff · 14 December 2026.** [S28](sprints/s28.md#restart-results)
 completed the PostgreSQL save, restart and replication scenario. Start
-from `main`. See the [current contract](contract-today.md), [architecture](../../design/architecture.md#journal-replay-and-the-planned-saved-base)
+from `main`. See the [current contract](contract-today.md), [architecture](../../design/architecture.md#the-saved-base-and-journal-replay)
 and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
 
 - **Keep the measured path.** One master session commits admissions,

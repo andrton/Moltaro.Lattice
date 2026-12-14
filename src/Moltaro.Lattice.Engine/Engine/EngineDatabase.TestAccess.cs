@@ -3,6 +3,7 @@ using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
@@ -489,4 +490,25 @@ internal sealed partial class EngineDatabase
     // master and on a child that is not Ready yet. Set before the state becomes Ready and never changed
     // afterwards.
     internal CatchUpReport? CatchUp { get; private set; }
+
+    // For the tests of the engine and the measurement program: runs one checkpoint of a Durable master
+    // now and returns what it did. Inside the close barrier, so that the close waits for it and ends it.
+    internal async Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_barrier.TryEnter(out var scope))
+        {
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+
+        using (scope)
+        {
+            var checkpoint = _checkpoint ?? throw new InvalidOperationException("Only a Durable master that is Ready saves a base.");
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+            return await checkpoint.RunAsync(either.Token).ConfigureAwait(false);
+        }
+    }
+
+    // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
+    // null on any other instance. Set before the state becomes Ready and never changed afterwards.
+    internal RecoveryReport? Recovery { get; private set; }
 }

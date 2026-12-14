@@ -45,8 +45,8 @@ with recovery within 60 seconds at ordinary load. These remain unproven product 
 | Arena | Native segments, owned blocks, string storage, root entries and lifetime protection; depends on compiled schema |
 | Index owner | The primary hash table and the copy-on-write B+trees of the secondary indexes, both the engine's own, comparison, capacity and node reservations; depends on the arena and its text entries |
 | Mutation coordinator | Admission, per-root ordering, preparation, ordered commit/publication and results; owns reservations, never application callbacks inside publication |
-| Durable storage | The engine's part of durability: the encoded format, the journal and its receipts, the coalescing of the journal into the base, the comparison of saved units, the order of recovery, the policy of cleanup and retirement. It reaches a store only through the public provider contract |
-| Storage provider | The storage operations of the public provider contract, each with the guarantee the contract states, among them the leadership of a store, journal transactions with their receipts and positions, saved units with the base cursor, the streamed base, cleanup. It stores versioned encoded effects and units, never native pointers, and passes the conformance tests of the contract. Only PostgreSQL is due in this milestone. SQL Server follows later ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)) |
+| Durable storage | The engine's part of durability: the encoded format, the journal and its receipts, the checkpoint of the arena into the base, the order of recovery, the policy of cleanup and retirement. It reaches a store only through the public provider contract |
+| Storage provider | The storage operations of the public provider contract, each with the guarantee the contract states, among them the leadership of a store, journal transactions with their receipts and positions, the saved base with its position, the streamed base, cleanup. It stores versioned encoded effects and root images, never native pointers, and passes the conformance tests of the contract. Only PostgreSQL is due in this milestone. SQL Server follows later ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)) |
 | Replication session | Binary framing, initial capture and ordered application; consumes the same prepared-effect application path; no SQL dependency on children |
 | Facade/bindings | Typed copies, generated/protected views, dynamic schema access, explicit indexes and session context; delegates all mutations to coordinator |
 | Diagnostics | Read engine counters/state; host mounts DI/HTTP services; child may forward master status over the internal connection |
@@ -504,7 +504,7 @@ the task it returns. It assigns positions transactionally and, in Durable, await
 PostgreSQL. Independent operations in one commit retain their own tokens and positions;
 they do not become an application transaction. Publish each operation in order, with a
 whole WriteBatch at one position. A committed-publication failure stops the instance,
-including background application, until close/reopen recovers every committed operation.
+including the checkpoint, until close/reopen recovers every committed operation.
 The host process need not exit.
 
 Each logical root change receives the operation position as its new revision component.
@@ -522,22 +522,24 @@ automatic diff or automatic retry are added.
 
 ## Independent base, journal and recovery
 
-The engine does the work this section describes: encoding, background application,
-coalescing, the comparison of units, recovery and cleanup. It reaches the store through
+The engine does the work this section describes: encoding, the checkpoint, recovery and
+cleanup. It reaches the store through
 the public provider contract
 ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider),
 the owner, 27 November 2026). The tables and transactions named here are the content
 the PostgreSQL provider keeps for those operations. Another provider keeps the same
 content in a form of its own.
 
-The PostgreSQL provider has tables for database/catalog metadata, root directory, saved units,
-journal transactions/fragments, base-applied position and operation receipts. A root
-directory row maps `(type ID, canonical primary key)` to a provider-local Int64 stored
-root ID, layout/schema version, root revision, encoded byte length and unit count.
+The PostgreSQL provider has tables for the catalog, the leadership, the control row
+(position, last stored root ID, admission state), the journal partitioned by sequence,
+the saved base with its position, and operation receipts. A base row is keyed by
+`(type ID, canonical primary key)`, a key longer than 2,048 bytes by its SHA-256, and
+holds a provider-local Int64 stored root ID and the root image with its last mutation
+sequence; the layout version and the schema fingerprint are saved once, with the position.
 Stored root IDs are not public keys or native handles. The master reserves IDs for
 insertions from a transactional counter and records them in journal effects;
-reinsertions allocate a new ID. Background application addresses the stored ID, not
-SQL text collation. Primary-key uniqueness/equality is enforced by the engine's
+reinsertions allocate a new ID. A checkpoint removes the row of a deleted root by its
+stored ID, not by SQL text collation. Primary-key uniqueness/equality is enforced by the engine's
 schema comparer; preserve the stored spelling on updates through equivalent keys.
 
 A journal effect that inserts or replaces a root carries the root image a child loads
@@ -570,22 +572,22 @@ digest; header/fragments/receipt/cursor commit atomically. Schema-invalid or inc
 transactions are never replayed partially. Positions come from provider control inside
 the commit transaction, not a nontransactional SQL sequence.
 
-What exists: a master reopens by replaying the whole journal into a new arena under the
-write lock, keeping no secondary index meanwhile; it then builds each index once from the
+What exists, by the same decision: a background checkpoint writes the images of the
+roots changed since the last checkpoint, read from the live arena under the protection
+of reads, one row per root, in bounded transactions that check the leadership, and moves
+its position only after the last of them committed. It starts after
+`CheckpointJournalBytes` of journal since its position or `CheckpointAge` after the first
+change, both options of the instance. Images written while writes go on may be newer
+than the position. A master reopens into a new arena, keeping no secondary index
+meanwhile: it loads the images of the base, checking each as a child does, replays the
+journal after the position and skips an entry whose root image is already at or past its
+sequence, the same rule a child uses on load. It then builds each index once from the
 live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.
-A value of a unique index held twice after the replay is a damaged journal. No base is
-saved yet, so the time to reopen grows with the journal.
-
-Planned, by the same decision: a background checkpoint writes the images of the roots
-changed since the last checkpoint, read from the live arena under the protection of
-reads, one row per root, in bounded transactions that check the leadership, and moves its
-position only after the last of them committed. Images written while writes go on may be
-newer than the position; recovery loads the images,
-replays the journal after the position and skips an entry whose root image is already
-at or past its sequence, the same rule a child uses on load. Indexes are built in bulk
-after the images are placed, before Ready. The journal is partitioned by sequence; a
-partition wholly behind the checkpoint position is dropped. Receipts keep their own
-retention. [Checkpoint and loading](checkpoint-and-load.md) has the design.
+A damaged image, a base that does not match the catalog or the layout, and a value of a
+unique index held twice after the replay are a damaged store. The journal is partitioned
+by sequence; a partition wholly behind the checkpoint position is dropped. Receipts keep
+their own retention. [Checkpoint and loading](checkpoint-and-load.md) has the design and
+says which of its loading steps are built.
 
 Use one arena; on failure dispose it after readers drain and report recovery failure.
 
@@ -1617,7 +1619,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
 | Base application | Up to 256 transactions / 8 MiB effects per batch, 32 MiB working set; <=100 ms idle cadence, immediate continuation when behind |
-| Journal trigger / hard limit | 64 MiB or 5 s oldest unapplied; no hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused. Without one the time of a recovery grows with the unapplied tail |
+| Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
