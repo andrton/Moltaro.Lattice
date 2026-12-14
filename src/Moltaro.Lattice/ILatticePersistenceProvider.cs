@@ -17,8 +17,11 @@ public interface ILatticePersistenceProvider
     /// </param>
     /// <param name="cancellationToken">Bounds acquisition, including provider I/O.</param>
     /// <remarks>
-    /// Release all acquired resources before reporting failure or cancellation. A lost
+    /// Release acquired resources before reporting failure or cancellation. A lost
     /// reply to initialization may leave a complete store for a later open.
+    /// Only initial connection negotiation may outlive cancellation, up to a finite
+    /// driver timeout. In that case issue no store commands, acquire no leadership,
+    /// execute no work and discard the connection as soon as negotiation ends.
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a catalog.

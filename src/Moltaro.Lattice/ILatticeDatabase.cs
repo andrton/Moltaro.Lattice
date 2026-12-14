@@ -187,8 +187,11 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeErrorEnum.Unavailable"/> as other operations in flight do: the caller has
     /// no instance yet that could be unavailable, and closing it withdraws the request to open.
     /// An open called on a closed instance is <see cref="ObjectDisposedException"/>. An open that
-    /// fails, times out or is cancelled leaves nothing of the instance behind: no connection, no
-    /// work that still runs and no memory it holds.
+    /// fails, times out or is cancelled releases the instance's resources. Only the
+    /// provider's initial connection negotiation may continue after cancellation or
+    /// expiry, up to the driver's finite timeout. It executes no work, sends no store
+    /// commands and acquires no leadership. The provider discards the connection as
+    /// soon as negotiation ends.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">

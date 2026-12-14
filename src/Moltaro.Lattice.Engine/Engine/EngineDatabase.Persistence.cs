@@ -51,7 +51,7 @@ internal sealed partial class EngineDatabase
 
         try
         {
-            token.ThrowIfCancellationRequested();
+            CheckDeadline();
             var candidate = DurableCatalog.Create(_options.Schema);
             CheckDeadline();
             session = await provider.OpenAsync(candidate, token).ConfigureAwait(false);
@@ -63,7 +63,6 @@ internal sealed partial class EngineDatabase
             StartMaster(catalog.Schema, catalog.History, catalog.Id, resolved);
             lock (_stateLock)
             {
-                ObjectDisposedException.ThrowIf(IsClosed, this);
                 CheckDeadline();
                 BecomeReady();
                 _persistenceSession = session;
@@ -98,7 +97,7 @@ internal sealed partial class EngineDatabase
 
                 // Even if timer delivery or close notification is delayed, discard
                 // immediately once the deadline or close has been observed.
-                var release = IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
+                var release = cancellationToken.IsCancellationRequested || IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
                     ? new CancellationToken(canceled: true)
                     : token;
                 try
@@ -113,16 +112,17 @@ internal sealed partial class EngineDatabase
             }
         }
 
-        // A timer callback can arrive late while synchronous schema and layout work
-        // runs. Check elapsed time before handing off to the provider or the caller.
+        // The linked token wakes I/O. Its notification can trail a cancellation,
+        // close or timer, so check the sources themselves at each handoff.
         void CheckDeadline()
         {
-            if (time.GetElapsedTime(started) >= _options.OpenTimeout)
+            if (IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout)
             {
                 throw new OperationCanceledException(token);
             }
 
             token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 

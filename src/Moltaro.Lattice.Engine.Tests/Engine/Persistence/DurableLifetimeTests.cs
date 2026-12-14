@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableLifetimeTests
 {
-    [Theory(Skip = "The open currently checks only its linked cancellation token.")]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Caller_cancellation_prevents_ready_even_while_another_notification_is_blocked(bool duringAcquisition)
