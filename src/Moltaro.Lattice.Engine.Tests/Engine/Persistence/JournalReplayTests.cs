@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Net;
+using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -61,15 +63,36 @@ public sealed class JournalReplayTests
 
         // Split the header, a large value and the digest. The provider may
         // overwrite all three as soon as the engine advances its enumerator.
-        using var buffer = new TransferBuffer();
-        var entry = provider.Journal[0];
-        var bytes = entry.Effects.ToArray();
-        buffer.Write(bytes.AsSpan(0, 1));
-        buffer.GetSpan(TransferBuffer.PieceSize);
-        buffer.Write(bytes.AsSpan(1, bytes.Length - 2));
-        buffer.GetSpan(TransferBuffer.PieceSize);
-        buffer.Write(bytes.AsSpan(^1));
-        provider.Journal[0] = entry with { Effects = buffer.Sequence };
+        var released = 0;
+        provider.BorrowedJournal = BorrowEntries();
+
+        IEnumerable<LatticeJournalEntry> BorrowEntries()
+        {
+            using var buffer = new TransferBuffer();
+            foreach (var entry in provider.Journal)
+            {
+                var bytes = entry.Effects.ToArray();
+                buffer.Write(bytes.AsSpan(0, 1));
+                buffer.GetSpan(TransferBuffer.PieceSize);
+                buffer.Write(bytes.AsSpan(1, bytes.Length - 2));
+                buffer.GetSpan(TransferBuffer.PieceSize);
+                buffer.Write(bytes.AsSpan(^1));
+                try
+                {
+                    yield return entry with { Effects = buffer.Sequence };
+                }
+                finally
+                {
+                    foreach (var piece in buffer.Pieces)
+                    {
+                        piece.Bytes.AsSpan().Clear();
+                    }
+
+                    buffer.Clear();
+                    released++;
+                }
+            }
+        }
 
         await using var reopened = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -77,10 +100,7 @@ public sealed class JournalReplayTests
             ListenUri = MasterAndChild.Loopback,
         }, new EngineTestInputs());
         await reopened.OpenAsync();
-        foreach (var piece in buffer.Pieces)
-        {
-            piece.Bytes.AsSpan().Clear();
-        }
+        Assert.Equal(provider.Journal.Count, released);
 
         Check(reopened);
         await using var child = await ReplicationNodes.OpenChildAsync(reopened.ListenUri!);
@@ -115,6 +135,78 @@ public sealed class JournalReplayTests
             Assert.Equal("Grace", Assert.Single(items.Index("ByLogin").Find(IndexKey.Equal("ada"))).Id);
             Assert.Equal("Ada", Assert.Single(items.Index("ByCity").Find(IndexKey.Equal("Łódź"))).Id);
             Assert.Empty(items.Index("ByCity").Find(IndexKey.Equal("Oslo")));
+        }
+    }
+
+    [Theory(Skip = PersistenceSkip.DurableCommit)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task No_child_can_connect_until_replay_has_verified_the_whole_prefix(bool damaged)
+    {
+        var provider = new ControlledProvider();
+        LatticePosition position;
+        await using (var original = await LatticeDatabase.OpenAsync(provider.Options(PieceSchema.Schema)))
+        {
+            var items = original.Set<PieceSchema.Piece>();
+            await items.InsertAsync(PieceSchema.Of(1, 1));
+            position = (await items.ReplaceAsync(PieceSchema.Of(1, 20))).Position;
+        }
+
+        if (damaged)
+        {
+            provider.Journal.RemoveAt(1);
+        }
+
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Reading = token =>
+        {
+            reading.SetResult();
+            return resume.Task.WaitAsync(TestWait.Bound, token);
+        };
+        using var port = new ClosedPort();
+        var address = port.Address;
+        await using var master = LatticeDatabase.Create(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = provider,
+            ListenUri = address,
+            OpenTimeout = TestWait.Bound,
+        });
+        port.Dispose();
+        var opening = master.OpenAsync().AsTask();
+        try
+        {
+            await reading.Task.WaitAsync(TestWait.Bound);
+            await ExpectClosedPortAsync();
+            Assert.False(opening.IsCompleted);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        if (damaged)
+        {
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(TestWait.Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+            Assert.True(provider.Released);
+            await ExpectClosedPortAsync();
+            return;
+        }
+
+        await opening.WaitAsync(TestWait.Bound);
+        await using var child = await ReplicationNodes.OpenChildAsync(address);
+        Assert.Equal(position, child.Position);
+        Assert.Equal(new string('n', 20), child.Set<PieceSchema.Piece>().Get(1)!.Name);
+
+        async Task ExpectClosedPortAsync()
+        {
+            using var connection = new TcpClient();
+            using var deadline = new CancellationTokenSource(TestWait.Bound);
+            var refusal = await Assert.ThrowsAsync<SocketException>(() =>
+                connection.ConnectAsync(IPAddress.Loopback, address.Port, deadline.Token).AsTask());
+            Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
         }
     }
 

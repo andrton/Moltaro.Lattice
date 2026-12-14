@@ -31,6 +31,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public List<LatticeOperationId> Lookups { get; } = [];
 
     public Func<CancellationToken, Task>? Reading { get; set; }
+    public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
     public Func<CancellationToken, Task>? LookingUp { get; set; }
     public Func<CancellationToken, Task>? Admitting { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
@@ -184,7 +185,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 await Reading(cancellationToken);
             }
 
-            foreach (var entry in Journal)
+            foreach (var entry in BorrowedJournal ?? Journal)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return entry;

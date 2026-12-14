@@ -89,7 +89,7 @@ public sealed class ScalarContextTransferTests(ITestOutputHelper output)
         }
     }
 
-    private static LatticeSchema Compile(ScalarContextSamples samples, string encoding)
+    internal static LatticeSchema Compile(ScalarContextSamples samples, string encoding)
     {
         var value = samples.Declaration;
         var equalityFields = samples.HasEquality ? $$"""
@@ -123,7 +123,7 @@ public sealed class ScalarContextTransferTests(ITestOutputHelper output)
             """);
     }
 
-    private static LatticeRecord Record(EngineDatabase database, long id, object value, object? optional, bool equality)
+    internal static LatticeRecord Record(EngineDatabase database, long id, object value, object? optional, bool equality)
     {
         var type = database.Set("Item").EntityType;
         Assert.True(database.Schema.TryGetOwnedType("Row", out var row));
@@ -170,7 +170,7 @@ public sealed class ScalarContextTransferTests(ITestOutputHelper output)
         }
     }
 
-    private static LatticeRevision Expect(ILatticeSet set, long id, object expected, object? optional, bool equality)
+    internal static LatticeRevision Expect(ILatticeSet set, long id, object expected, object? optional, bool equality)
     {
         Assert.True(set.TryGet(id, out var record, out var revision));
         Equal(expected, record["Direct"]);
