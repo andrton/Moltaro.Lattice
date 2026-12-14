@@ -57,7 +57,13 @@ to that submission. Preserve their original changed bits.
 
 The master issues a generation every 60 seconds. A new ID may first
 enter in its generation or the next, covering refresh in flight.
-Admission ends at the second boundary. An admitted request carries
+The generation closes for new work at the second boundary. An ID of a
+closed generation without a receipt can still be admitted once until the
+retention window, counted from the start of its generation, ends: every
+receipt of that generation expires no earlier, so until then an absent
+receipt proves that the ID never committed. The rule is checked against the saved
+nondecreasing clock floor, and a refusal saves its floor first, so a clock set back
+cannot admit the ID again. An admitted request carries
 its own deadline from first admission. A window change closes earlier
 generations for new work. After expiry a dispatched attempt may finish,
 but a repeat cannot start effects. Keep evidence through generation
@@ -111,12 +117,13 @@ replaced the earlier separate admission transaction.
 1. Validate token/history, structural input and capacity. Under operation coordination
    the ID becomes one active attempt in the master's memory. A retry or a forwarded
    request first looks up its receipt and replays a Committed or Rejected one without
-   executing. Otherwise the generation of the ID must still accept new IDs. Nothing is
+   executing. Otherwise the ID must still be admissible: its generation is open, or the
+   retention window from the start of its generation has not ended. Nothing is
    written yet.
 2. Prepare the accepted mutation, reserve publication capacity and recheck current
    existence/revision conditions through the ordered writer. Prepared operations form
    a commit group. At the handoff recheck cancellation and that the admission state the
-   group will commit still accepts each generation; persist a newer clock floor first
+   group will commit still admits each ID; persist a newer clock floor first
    when only that newer time refuses an ID.
 3. In one PostgreSQL transaction, sent with its COMMIT in one round trip: check
    leadership and the committed position, replace the admission state, insert one
@@ -133,8 +140,9 @@ replaced the earlier separate admission transaction.
 
 A transient resource or storage failure commits nothing for its operation: no receipt,
 no promise, no effect. The operation was never durably admitted, so its retry window
-has not started. A repeat is a new first admission and must arrive while its
-generation still accepts new IDs; after that it is Expired. MemoryOnly, which has no
+has not started. A repeat is a new first admission and executes once if it arrives
+before the retention window from the start of its generation ends; after that it is
+Expired. MemoryOnly, which has no
 transaction, instead keeps such a request bound in memory for the whole window.
 
 The receipt is the durable admission. Because the transaction is atomic, a receipt
@@ -170,8 +178,8 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 | Committed, unexpired | Return the original compact result/position; satisfy publication and calling-child application before ordinary write success |
 | Rejected, unexpired | Return the stored rejection; do not re-evaluate against newer objects |
 | Existing token, different fingerprint | OperationConflict, no execution |
-| No visible receipt | Unknown; not proof of rollback while a commit of that ID might be in flight. A repeat executes it once as a new first admission |
-| Missing token in a closed generation | Refuse new admission; do not silently obtain a new token |
+| No visible receipt | Unknown; not proof of rollback while a commit of that ID might be in flight. A repeat executes it once as a new first admission until the retention window from the start of its generation ends |
+| No receipt after the retention window from the start of its generation | Expired; refuse new admission and do not silently obtain a new token |
 | Expired receipt or retired generation | Expired/Unknown, no new effects; application reconciliation is required |
 | Different history | HistoryMismatch; never execute against the restored/replacement history |
 
@@ -191,8 +199,10 @@ SDK transport retry policy in milestone 1.
 Use 60-second admission generations as an initial internal setting. The retry
 window is the accepted configurable **15 minutes from first durable admission**,
 not from generation creation. In Durable mode the first durable admission is the
-commit of the group that holds the operation. Closing a generation refuses only new
-operation IDs; retained unexpired operations remain resolvable/resubmittable. New
+commit of the group that holds the operation. Closing a generation refuses IDs the
+master would issue now. An ID of it without a receipt is still admitted once until
+the window from the start of the generation ends, so a write that never committed
+keeps the whole window; retained unexpired operations remain resolvable. New
 configuration applies to new generations; it cannot shorten old receipts.
 
 Check the generation of every operation against the admission state of its group
@@ -204,7 +214,8 @@ the stored outcome while the receipt is unexpired and reports Expired afterwards
 even when the old receipt is still physically present.
 
 Retire generations in order. Under the same provider ordering, verify that admission
-is closed, every promised expiry has passed, and any SQL transition has settled.
+is closed, the window from its start and every promised expiry have passed, and any
+SQL transition has settled.
 Advance the durable retired-generation boundary **before or atomically with** receipt
 deletion. Production cleanup deletes rows in bounded batches after that boundary is
 durable; a crash between marking and deletion only retains excess rows. The experiment

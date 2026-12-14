@@ -90,8 +90,9 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// Cancellation can withdraw an attempt only before execution. Cancelling a repeat
 /// leaves any earlier attempt running. On a Durable master a request withdrawn before
-/// dispatch leaves nothing stored. A repeat executes it once if it arrives within about
-/// one to two minutes of the issue of its ID; later it is expired. Once the master dispatches the effects,
+/// dispatch leaves nothing stored. A repeat executes it once if it arrives within
+/// <see cref="LatticeDatabaseOptions.OperationRetention"/>, counted from up to two minutes before its
+/// ID was issued; later it is expired. Once the master dispatches the effects,
 /// cancellation cannot replace the actual outcome or an indeterminate result.
 /// Through a child, cancellation withdraws a queued write only until the sender takes it.
 /// After that the caller waits for the outcome even if cancellation is requested.

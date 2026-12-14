@@ -71,8 +71,8 @@ prepared writes is then committed in one transaction: the admission
 state, a receipt for every operation, the journal entry of every
 success and the counters. There is no separate admission transaction;
 the receipt is the durable admission. The master never waits to fill a
-group. At the handoff it checks cancellation and that each operation's
-generation still accepts new IDs. It releases the lock before waiting
+group. At the handoff it checks cancellation and that the ID of each
+operation is still admissible. It releases the lock before waiting
 for PostgreSQL. A rejection gets a receipt without advancing the
 position. See the
 [retry protocol](operation-retry-protocol.md#one-durable-transition).
@@ -441,7 +441,8 @@ The rule is in [mutation commands](../decisions/mutation-commands.md), "Cancella
 commit boundary". In MemoryOnly dispatch is the call to
 `IPersistence.CommitAsync`. In Durable mode it is the dispatch of the
 transaction of the group. A write cancelled before it leaves nothing
-stored, and a retry executes it once while its generation admits new IDs.
+stored, and a retry executes it once until the retention window from the start of its
+generation ends.
 Dispatch ends the caller's ability to cancel.
 Until dispatch the token of a write is honored at every wait — chained, deferred, waiting for another
 write, prepared and in the queue, waiting in a resolution for the writes admitted before it,

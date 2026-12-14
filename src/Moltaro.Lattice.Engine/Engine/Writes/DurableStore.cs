@@ -106,7 +106,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     }
 
     // A retry or a forwarded request reads its receipt before preparation. Without
-    // one, its generation must still accept new IDs at the time this turn observed.
+    // one, the ID must still be admissible at the time this turn observed.
     public async ValueTask ResolveAsync(List<DurableAttempt> attempts)
     {
         foreach (var attempt in attempts)

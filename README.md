@@ -878,8 +878,9 @@ lookup. To repeat, save the original inputs separately.
 
 **Time and memory.** `OperationRetention` defaults to 15 minutes from
 first admission. On a Durable master that is the commit of the write. A
-write that never committed can be repeated with its ID only within about
-one to two minutes of the issue of the ID. Repeats never extend that time.
+write that never committed can be repeated with its ID for the retention,
+counted from up to two minutes before the ID was issued. Repeats never
+extend that time.
 Increase the retention if an
 application needs longer to recover. MemoryOnly keeps results under
 `MemoryLimit`. Closing the master loses them and a replacement starts
