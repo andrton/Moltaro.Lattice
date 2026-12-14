@@ -120,7 +120,7 @@ The [process trial](../process.md#trial-for-s25w-s26-and-s27) runs through S27.
 
 S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
 [S26](sprints/s26.md) follows the owner's direction for all writes.
-Review the S27 contract with the owner before implementation.
+The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
 At S27 stop to assess the process and
 the measured bottlenecks. The first acknowledged entity surviving restart
 belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
@@ -260,7 +260,7 @@ Why this order:
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
-| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Draft |
+| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | In progress |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |

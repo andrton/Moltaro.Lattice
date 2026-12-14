@@ -169,7 +169,7 @@ stage for approval. Keep the remaining S28–S32 contracts at planning
 depth until the S27 checkpoint. Each still needs review and owner
 approval before implementation.
 
-The [S27 draft](sprints/s27.md#public-contract-for-review) proposes the
+The [approved S27 contract](sprints/s27.md#public-contract-for-review) names the
 provider option replacing `StorageConnectionString`. At the stage
 checkpoint, evaluate [Q78](../open-questions.md#q78-fields-that-are-usually-null-still-take-their-whole-width)
 before fixing the saved layout in S30. Measure read cost before
