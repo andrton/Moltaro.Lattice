@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableListenerTests
 {
-    [Fact(Skip = "A resolver that ignores cancellation can hold leadership past the open deadline.")]
+    [Fact]
     public async Task An_uncancellable_lookup_cannot_keep_leadership_past_the_open_deadline()
     {
         var time = new ControlledTime();

@@ -144,7 +144,7 @@ internal sealed partial class EngineDatabase
         try
         {
             var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
-            return await resolve(address.DnsSafeHost, cancellationToken).ConfigureAwait(false);
+            return await resolve(address.DnsSafeHost, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (SocketException exception)
         {
