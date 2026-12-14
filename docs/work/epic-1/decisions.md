@@ -1,5 +1,9 @@
 # Open questions
 
+The dated decisions retain their original sprint numbers. Since
+14 December 2026, [S29](sprints/s29.md) owns the remaining storage
+work previously assigned to S29 through S32, including S30L.
+
 Everything raised while planning was answered by the owner on 14 November 2026; the
 answers are recorded below and the sprints are written to them. The first
 independent review raised seven questions, which the owner answered on the same day. The

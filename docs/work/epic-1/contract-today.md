@@ -3,7 +3,7 @@
 The state after the last closed sprint; the coordinator keeps it current.
 
 **In the contract and working.** Opening and closing; master and child;
-MemoryOnly. The compiled schema: the closed JSON descriptor with identities of entity
+MemoryOnly and Durable with PostgreSQL. The compiled schema: the closed JSON descriptor with identities of entity
 types, fields, indexes, enum types and owned types, scalar fields, enum and Flags types,
 text policies and the string encoding, owned values, Lists, Maps, Sets and references,
 index parts that are paths into owned values; binary save and load with a digest; both
@@ -37,14 +37,13 @@ with generations (S04); the root layout compiled from an entity type of scalar f
 with the writer and the reader of a root — fixed fields at their declared width, String
 and Binary values inline, in a block of their own or in chunks (S05). The measurement
 program `Moltaro.Lattice.Measurements` holds the reference fixture, its first scenario
-and the development manifest (S05). The engine database: a MemoryOnly master that
+and the development manifest (S05). The first engine database was a MemoryOnly master that
 inserts, reads, replaces, upserts and deletes entities of scalar fields by primary key,
 by class and by name, with revisions, positions and sessions; layouts compiled at open;
 the lookup claim and the protection of a root, with no code of the application inside
 a gate; reads that allocate the returned copy and nothing else. The scenario tests of
-reads and writes run on it (S06; through `LatticeDatabase` since S12). By the owner's decisions of 15 November 2026 an entity, a write
-batch and the queue of writes have no limit of their own, and the validation of the core
-refuses text that is not well-formed on both implementations. From S07 the engine
+reads and writes run on it (S06; through `LatticeDatabase` since S12). The instance budget applies to
+engine-owned pending work. The core refuses malformed text. From S07 the engine
 stores every key type of the catalog — the eight integers, String with either
 comparison, Guid —, a String field compared without case, Enum fields and a schema in
 UTF-16, through one comparison and hash service of the schema; the validation of the
@@ -71,8 +70,8 @@ call carries limits of its own; every hash of the primary index uses a seed the 
 draws when it opens. Since S09, part 2 a write of the engine is prepared and published
 under one lock of the writes, one write at a time, and handed to a storage step in
 groups of at most 32 writes or 8 MiB; in MemoryOnly that step completes at once and the
-call publishes in the same hold. Writes to one entity are executed in the order of their
-calls. A token can withdraw a write until dispatch. A publication failure leaves the
+call publishes in the same hold. The master orders conflicting writes at admission.
+Calls still waiting for room have no FIFO guarantee. A token can withdraw a write until dispatch. A publication failure leaves the
 instance `Faulted`. Later close calls join the same operation. The token of an asynchronous read
 is honored in every wait of its step; a key is given by name without a box. From S10 a master of the engine listens on its `ListenUri` and a child of the engine
 connects over TCP, loads the schema and every entity with its revision, and becomes Ready;
@@ -116,25 +115,40 @@ its position; a batch committed through a child reaches the master as one reques
 S18, owned values and Lists live in the root's storage tree and references are keys. S19
 adds compact Map and Set storage through eight entries and a local hash lookup above eight.
 Placement checks collection uniqueness under the declaration, as does a child skipping a
-received state during catch-up. Wire format 7 carries the entries, partial update
+received state during catch-up. Wire format 9 carries the entries, partial update
 commands, their effects and command outcomes. The receiving node builds its own
 lookup. The layout version stays at 2.
 Whole-entity operations support the collections through either API.
 
-**In the contract, not implemented.** The engine refuses Durable mode with
-`NotSupportedException`.
+**Durable writes and recovery.** A master defaults to Durable. Set
+`LatticeDatabaseOptions.PersistenceProvider` to an implementation of
+`ILatticePersistenceProvider`. The separate PostgreSQL package supplies
+`LatticePostgreSqlProvider`. Each store has its own PostgreSQL schema,
+catalog, history and exclusive master session. Multiple stores can
+share one physical database. Children use MemoryOnly and load from
+the master.
 
-| Feature | Contract | Tests waiting | Sprint |
-| --- | --- | --- | --- |
-| Durable mode | `LatticePersistenceModeEnum.Durable`, the default | None; one test asserts the refusal | S27–S32 |
+Direct and forwarded calls use the same [write path](../../design/write-path.md#postgresql-admission-and-commit).
+Up to 32 operations are active. Callers waiting for room still hold
+their inputs. The master persists new operation identities first.
+A second transaction checks leadership and commits outcomes, journal
+changes and positions before publication. A semantic refusal retains
+its result without advancing the position. Resolve uncertain outcomes
+with the same operation ID under the [retry rules](../../design/operation-retry-protocol.md).
+A faulted instance requires reopening.
 
-**Accepted for the milestone, not in the contract yet.** Each gets its contract, sample
-and tests in the sprint named.
+The master loads its catalog and replays the full journal before
+listening. Consume each borrowed `ReadJournalAsync` entry before
+advancing the enumerator. Reopen rebuilds data and indexes, verifies
+the recovered position and root counter, and preserves history.
+Journal rows and receipts still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
+
+**Planned work**
 
 | Feature | Sprint |
 | --- | --- |
-| Operation identities, retained outcomes and safe retry | S26 |
-| The storage provider as an object of its own package | S27 |
+| Saved base, tail replay, cleanup, receipt retirement and storage failure recovery | [S29](sprints/s29.md) |
+| Bounded delivery and child reconnect | S33–S34 |
 | Activation of a restored database | S36 |
 | Schema migration | S37–S38 |
 | Diagnostics | S39 |

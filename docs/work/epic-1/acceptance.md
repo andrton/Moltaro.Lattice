@@ -25,12 +25,12 @@ is closed by one sprint; the sprints listed as contributing deliver their part e
 | --- | --- | --- | --- |
 | Q07.3.6 Binding and comparison | Every scalar and key family, overflow, null, NaN, Unicode and composite ranges agree between key lookup, index search, typed access and access by name | S20 | S07, S14, S15, S19 |
 | Q08.1.3 Replication | A real topology of 5–10 processes; a child loads while single writes and batches continue; gaps, duplicates, disconnection and a change of history; bounded buffers | S35 | S10–S11, S12, S33–S34 |
-| Q09.2 Base and journal | Foreground, applier, cleanup and reopen interrupted at every boundary; operation expiry; bounded storage; the recovered state equals the acknowledged one | S32 | S28–S29, S30–S31 |
+| Q09.2 Base and journal | Foreground, applier, cleanup and reopen interrupted at every boundary; operation expiry; bounded storage; the recovered state equals the acknowledged one | S29 | S28 |
 | Q09.4 Restore | Restore into an isolated target; a damaged or incompatible target is refused; children reload on the new history | S36 | S27 |
 | Q10.1 Targets | The same data in an optimized managed reference; the ordinary and the burst profile; no prototype timing reused | S41 | S25, S40 |
 | Q13 Writes and retry | Typed, by-name and remote submission agree; cancellation, an unknown outcome and a repeat never apply an effect twice | S35 | S20, S26, S28–S29 |
-| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | S39 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S30–S31, S32, S33–S34 |
-| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | S37 | S05, S10–S11, S13, S18, S19, S30–S31, S32 |
+| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | S39 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S33–S34 |
+| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | S37 | S05, S10–S11, S13, S18, S19, S29 |
 | Q17 Lifetime and compaction | Churn with a constant live set, including deletes and reinserts. Move data referenced by indexes and preserve primary and secondary search results. Retained memory stabilizes. | S23 | S04, S13 |
 
 **Numeric gates.** The targets are those of the
