@@ -36,7 +36,7 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // inside the protection; everything else from the publishing thread, under the lock of the writes, which is
 // safe because only the holder of that lock changes, retires or frees what the tree holds, and all but the
 // root is its alone.
-internal sealed class OrderedTree
+internal sealed partial class OrderedTree
 {
     private readonly IndexLayout _layout;
 
@@ -52,7 +52,8 @@ internal sealed class OrderedTree
 
     // The address of the root as its number, 0 for an empty tree (see the class), and the height. Every
     // store to either is made inside Insert, Remove or Rewrite, each of which ends in AfterPublication,
-    // which keeps the height and the room of the root the pool holds current (NodePool).
+    // or inside Build, which ends in NodePool.AfterBuild; both keep the height and the room of the root the
+    // pool holds current (NodePool).
     private ulong _root;
 
     // For the tests of the engine: the packed root of the tree.
@@ -358,12 +359,11 @@ internal sealed class OrderedTree
         AfterPublication();
     }
 
-    // For a child at the position it becomes ready at, under the lock of the writes: whether two entries next
-    // to each other in the order of the tree have keys equal by the order, neither with a null part, which a
-    // unique index may not hold. Entries of one key lie next to each other in that order, whatever lies
-    // between other keys, so one walk of every leaf in order, each entry compared with the last one before
-    // it that has no null part, finds every value held twice; no descent for an entry, and nothing is
-    // allocated.
+    // After a build, under the lock of the writes: whether two entries next to each other in the order of the
+    // tree have keys equal by the order, neither with a null part, which a unique index may not hold. Entries
+    // of one key lie next to each other in that order, whatever lies between other keys, so one walk of every
+    // leaf in order, each entry compared with the last one before it that has no null part, finds every value
+    // held twice; no descent for an entry, and nothing is allocated.
     public bool HoldsAKeyTwice()
     {
         if (_root == 0)

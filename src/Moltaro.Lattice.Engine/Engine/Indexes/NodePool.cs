@@ -322,6 +322,27 @@ internal sealed class NodePool
         _reservedForOneDelete = false;
     }
 
+    // Before the build of the tree (OrderedTree.Build): room for the progress of the levels given.
+    public void HoldLevels(int levels)
+    {
+        if (_progress.Length < levels)
+        {
+            GrowLevels(levels);
+        }
+    }
+
+    // The end of the build of the tree, which reserved nothing and told the pool of every node (Added): the tree
+    // has the height and its root the room given, and the base of the ledger moves to it. The standing reserve
+    // is taken by the first preparation that touches the index, as for a tree no write touched.
+    public void AfterBuild(int height, int room)
+    {
+        _height = height;
+        _room = room;
+        _reserve = StandingReserve(height, room);
+        MoveBase();
+        AssertReserved();
+    }
+
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next growth of the arrays of the
     // levels, in a reservation, throws OutOfMemoryException in place of its last allocation, once, after the
     // others were made, as the managed heap can. A growth when no test armed it loads one field more, and

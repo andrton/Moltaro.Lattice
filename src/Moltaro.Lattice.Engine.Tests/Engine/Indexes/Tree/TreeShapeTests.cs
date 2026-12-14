@@ -25,7 +25,6 @@ public sealed class TreeShapeTests
     {
         using var parts = new StandaloneIndex(IndexSchema.Utf8, "Counted", "ByNumber");
         var index = parts.Index;
-        var order = new IndexOrder(index.Layout, parts.Item.Arena);
         var random = new Random(seed);
         var held = new List<byte[]>();
 
@@ -52,11 +51,11 @@ public sealed class TreeShapeTests
 
             if (held.Count < 200 || change % 16 == 0)
             {
-                ExpectShape(index, order, held);
+                ExpectShape(index, held);
             }
         }
 
-        ExpectShape(index, order, held);
+        ExpectShape(index, held);
 
         Assert.True(index.Tree.Height >= 3, $"{held.Count} entries made a tree of {index.Tree.Height} levels.");
 
@@ -73,55 +72,12 @@ public sealed class TreeShapeTests
         Assert.Equal(0, parts.Item.Arena.Counters.RetiredBytes);
     }
 
-    // The tree holds exactly the entries given, in the order of the index, in the shape of a B+tree.
-    private static void ExpectShape(SecondaryIndex index, IndexOrder order, List<byte[]> held)
+    // The tree holds exactly the entries given, in the order of the index, in the shape of a B+tree
+    // (TreeShape).
+    private static void ExpectShape(SecondaryIndex index, List<byte[]> held)
     {
-        var nodes = index.Tree.Nodes();
-        var entries = new List<byte[]>();
-        var next = 0;
-
-        if (nodes.Count > 0)
-        {
-            Assert.Equal(index.Tree.Height - 1, nodes[0].Level);
-            Walk(nodes, ref next, order, lower: null, upper: null, entries);
-        }
-
-        Assert.Equal(nodes.Count, next);
-
         var expected = held.Select(Convert.ToHexString).Order(StringComparer.Ordinal);
 
-        Assert.Equal(expected, entries.Select(Convert.ToHexString).Order(StringComparer.Ordinal));
-
-        for (var place = 1; place < entries.Count; place++)
-        {
-            Assert.True(order.Compare(entries[place - 1], entries[place]) < 0, $"The entries at {place - 1} and {place} are out of order.");
-        }
-    }
-
-    // The node at next of the walk and its subtree, every entry of which lies at or above lower and below
-    // upper.
-    private static void Walk(List<(int Level, List<byte[]> Items, int RunLength)> nodes, ref int next, IndexOrder order, byte[]? lower, byte[]? upper, List<byte[]> entries)
-    {
-        var (level, items, _) = nodes[next++];
-
-        foreach (var item in items)
-        {
-            Assert.True(lower is null || order.Compare(lower, item) <= 0, "An entry or a separator lies below its lower bound.");
-            Assert.True(upper is null || order.Compare(item, upper) < 0, "An entry or a separator lies at or above its upper bound.");
-        }
-
-        if (level == 0)
-        {
-            Assert.NotEmpty(items);
-            entries.AddRange(items);
-
-            return;
-        }
-
-        for (var child = 0; child <= items.Count; child++)
-        {
-            Assert.Equal(level - 1, nodes[next].Level);
-            Walk(nodes, ref next, order, child == 0 ? lower : items[child - 1], child == items.Count ? upper : items[child], entries);
-        }
+        Assert.Equal(expected, TreeShape.EntriesOf(index).Select(Convert.ToHexString).Order(StringComparer.Ordinal));
     }
 }

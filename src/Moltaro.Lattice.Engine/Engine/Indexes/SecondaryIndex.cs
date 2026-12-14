@@ -44,16 +44,17 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // unpublished writes that claim a value are the write coordinator's to know (Entities.ChangePublisher,
 // Writes.WriteCoordinator). A key with a null in any part is not compared.
 //
-// A child builds its indexes while it loads, an entry for each root it places, through the same members,
-// before it is ready, and keeps them while it follows. An entry its stream contradicts, one to add that
-// the index holds or one to take away that it does not hold, is a divergence: the publication fails and
-// faults the child (OrderedTree.Insert, Remove).
+// A child that loads and a master that replays its journal keep no index while they do; each index is then
+// built once from the live roots, before the node is ready (Build), and kept by every change from then on.
+// An entry the stream of a child contradicts, one to add that the index holds or one to take away that it
+// does not hold, is a divergence: the publication fails and faults the child (OrderedTree.Insert, Remove).
 //
 // Memory. The nodes are blocks of the arena, counted in its live, prepared and retired bytes and so in
 // the budget of the instance. The close frees them with the arena. An entry of a write is made in
 // scratch of the publishing thread that the index holds, of the widest entry, charged to the budget and
-// allocated when the database opens, as the separator of a split is in the tree (ReportHeld). Readers take no
-// lock; only the holder of the lock of the writes calls the members of a write.
+// allocated when the database opens, as the separator of a split is in the tree (ReportHeld); the sorted
+// entries of a build are charged for the build alone (SortedEntries). Readers take no lock; only the holder
+// of the lock of the writes calls the members of a write.
 internal sealed class SecondaryIndex
 {
     private readonly RootLayout _roots;
@@ -196,9 +197,36 @@ internal sealed class SecondaryIndex
     public bool IsValueOf(in RootReader root, in RootReader other) =>
         !Layout.HasNull(root) && _order.SameKey(root, other);
 
-    // For a child at the position it becomes ready at, under the lock of the writes: whether the tree holds
-    // one value of this unique index twice (OrderedTree.HoldsAKeyTwice).
+    // After the build, under the lock of the writes: whether the tree holds one value of this unique index
+    // twice (OrderedTree.HoldsAKeyTwice).
     public bool HoldsAValueTwice() => Tree.HoldsAKeyTwice();
+
+    // Under the lock of the writes, once a node has loaded and before it is ready, on an index no change has
+    // kept: builds its tree from the live roots of its entity type in the table given, count of them
+    // (OrderedTree.Build). BudgetRefusedException when the budget cannot hold their sorted entries or the arena
+    // the nodes. An index of no root stays empty.
+    public void Build(RootTable roots, uint typeId, int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        using var entries = new SortedEntries(_arena.Budget, Layout, count);
+
+        for (var slot = 0u; slot < (uint)roots.SlotExtent; slot++)
+        {
+            ref readonly var root = ref roots.EntryOfSlot(slot);
+
+            if (root.State == RootStateEnum.Live && root.TypeId == typeId)
+            {
+                entries.Add(new RootReader(_arena, _roots, root.Root), new RootHandle(root.Generation, slot));
+            }
+        }
+
+        entries.Sort(_order);
+        Tree.Build(entries);
+    }
 
     // Under the lock of the writes, in the hold that prepares changes: reserves what the inserts and the
     // removes the changes of one publication make to the index need, summed over them

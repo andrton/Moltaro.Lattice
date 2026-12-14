@@ -58,7 +58,7 @@ internal sealed class ReceivedScratchFixture
         var seed = new SequenceReader<byte>(Encode(0));
         _received.Place(_table, lastMutation: 1, member: 0, seed, received: 0);
         _received.EndLoad(captureStart: 1);
-        _received.ValidateUniqueIndexes();
+        _received.BuildIndexes();
         ExpectState(1, members: 0);
         ScratchAllocations = 0;
     }
