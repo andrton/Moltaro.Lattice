@@ -66,7 +66,7 @@ forwarded request that the master has already decoded still counts
 against the memory budget while waiting. The master never waits to fill
 a group. It resolves existing IDs, then records new IDs,
 fingerprints and expiry times in one transaction. See the
-[retry protocol](operation-retry-protocol.md#two-durable-transitions).
+[retry protocol](operation-retry-protocol.md#one-durable-transition).
 
 After confirmation the master prepares admitted requests under the
 write lock. The next turn can commit a group of prepared writes. The
