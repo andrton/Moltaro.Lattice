@@ -42,7 +42,15 @@ internal static class ProviderConformance
         {
             Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error!.Error);
             Assert.Contains(store, refused.Error.Message);
+            Assert.Contains("master", refused.Error.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(leader.Bytes, leader.Session!.Catalog.ToArray());
+
+            var again = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, token).AsTask())
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(LatticeErrorEnum.Unavailable, again.Error);
+            Assert.Contains(store, again.Message);
+            Assert.Contains("master", again.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(leader.Bytes, leader.Session.Catalog.ToArray());
         }
         finally
         {

@@ -26,14 +26,15 @@ internal static class Program
 
     private static async Task RunMasterAsync(string command, string store)
     {
-        var provider = new ReportingProvider(Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store);
+        var provider = new ReportingProvider(
+            Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store, command == "interrupt");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             Schema = command switch
             {
-                "create" => DurableSchema.Compile(),
+                "create" or "interrupt" => DurableSchema.Compile(),
                 "reopen" => null,
-                _ => throw new ArgumentException("Expected create or reopen.")
+                _ => throw new ArgumentException("Expected create, interrupt or reopen.")
             },
             PersistenceProvider = provider
         });

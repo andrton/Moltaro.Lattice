@@ -59,6 +59,8 @@ internal static class DurableOpening
         {
             position = first.Position;
             await RefusedAsync(provider, store);
+            await RefusedAsync(provider, store);
+            Assert.Equal(position, first.Position);
             Assert.Equal(LatticeDatabaseStateEnum.Ready, first.State);
             await first.WaitForPositionAsync(position);
         }
@@ -73,6 +75,7 @@ internal static class DurableOpening
             .WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         Assert.Contains(store, error.Message);
+        Assert.Contains("master", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     public static async Task UnreachableAsync(ILatticePersistenceProvider provider)
