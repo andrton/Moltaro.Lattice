@@ -407,31 +407,35 @@ and the call returns the real outcome.
 The rule is in [write admission](../decisions/write-admission.md): a write is refused for
 memory only when it does not fit beside the stored data, never for memory other writes hold
 for a time or that is retired and not freed yet. A write the arena refuses has given back
-everything it prepared (`WriteExecutor.TryPrepare`); it frees what is retired and tries
-again. Refused again, it is resolved alone, holding nothing:
+everything it prepared (`WriteExecutor.TryPrepare`). It frees what is
+retired and tries again. If refused again, it proceeds alone and holds
+no prepared memory.
 
-1. It waits for every write admitted before it to complete (`WaitingForEarlier`). The writes
-   that concern it are those of the list of the writes admitted that waited
-   (`_oldestWaiter`, `PendingWrite.Older`): a write enters that list when its call leaves
-   the lock with the write not completed, and leaves it when it completes, so the list is in
-   the order of admission, and a write that completed in the hold of its call, which no
-   other write could wait for, never enters it. Meanwhile later writes go on as any write.
-   The end of the last write before it makes it the oldest and goes on to step 2
-   (`MarkCompleted`).
-2. It becomes the write being resolved (`_resolving`). From then on no write admitted after
-   it begins to be prepared: a later write whose entity has an earlier write that has not
-   completed waits in its chain as any write does, and every other later write waits in the
-   deferred list, first in first out. It waits while any write is prepared and not
-   published (`Resolving`): in the queue or in the group, all of them later than it,
-   prepared before it became the oldest. Each of them ends: a write that holds the lock
-   hands the queue over, and the persistence step completes. When none is left the wait
-   ends (end of `StartReadyAndCommit`).
-3. Then, on a thread of its own outside every lock — the thread of its call when it never
-   had to wait before, otherwise a thread of the pool (`EndResolution`) — it waits for the
-   reads then in progress that hold retired memory to leave the protection, frees what is
-   retired, and tries once more, with no other write holding prepared memory: every index
-   first gives back its standing reserve, and the write takes what its publication can
-   take, the lesser bound of the reservation, and no top-up.
+Each coordinator owns one `MemoryRefusal`. The write lock protects the
+active write and the FIFO of deferred writes. This object also runs the
+reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
+The coordinator keeps the admission list, preparation and publication
+order. It passes the actions to perform after unlocking in a stack-local
+`Hold`.
+
+1. In `WaitingForEarlier` it waits for all earlier admissions to complete.
+   The coordinator lists unfinished calls in admission order
+   (`_oldestWaiter`, `PendingWrite.Older`). A write completed before its
+   first unlock never joins this list. Later writes may still prepare.
+   When the last earlier write finishes, `MarkCompleted` advances the
+   oldest waiter to the next step.
+2. The write becomes active (`MemoryRefusal._active`). Later writes now
+   wait in their entity chains or in the deferred FIFO. Writes prepared
+   before this one became the oldest may still hold memory in the queue
+   or the group. In `WaitingForPreparedWrites` it waits for them to
+   finish. `StartReadyAndCommit` checks for this after dispatch.
+3. In `WaitingForReads`, only `MemoryRefusal.Resolve` may clear the active
+   write, even on cancellation or fault. The submitting thread can finish
+   this step directly if it still owns the call and no read holds retired
+   memory. Otherwise a thread pool worker waits outside the lock for
+   those readers to leave. Under the lock, the resolver frees retired
+   memory and tries again. Every index gives back its standing reserve.
+   The write reserves only what publication can take, without a top-up.
 4. If the arena has room it goes on as any write. If not, and the write is a single delete,
    one entity in one call, it tries once more in the same hold, on the publishing thread,
    with the reserve for one delete open (`TryPrepareReserved`): the budget lends this thread
