@@ -178,10 +178,9 @@ proposing any change to how absent fields are stored.
 - [S27 · Provider contract, PostgreSQL provider and Durable open](sprints/s27.md)
 - [S27C · Finish pending writes when a caller cannot receive a notification](sprints/s27c.md)
 - [S27R · Isolate write coordination](sprints/s27r.md)
-- [S28 · Durable commit](sprints/s28.md)
+- [S28 · Save, restart and replicate](sprints/s28.md)
 - [S29 · Storage failures and the loss of leadership](sprints/s29.md)
-- [S30 · Saved base and background application](sprints/s30.md)
-- [S30L · Startup and child load](sprints/s30l.md)
+- [S30 · Saved base, background application and startup](sprints/s30.md)
 - [S31 · Journal limits, cleanup and receipt retirement](sprints/s31.md)
 - [S32 · Recovery under failure](sprints/s32.md)
 

@@ -60,7 +60,10 @@ The master serializes access to the provider session. At most 32
 durable operations are active across admission, preparation and
 commit. With no room, the submitting call waits outside admission
 using the admission deadline and the caller's cancellation token.
-A retry can join its active operation. The master never waits to fill
+A retry can join its active operation. The limit covers admitted
+attempts. An outstanding caller still retains its submission. A
+forwarded request that the master has already decoded still counts
+against the memory budget while waiting. The master never waits to fill
 a group. It resolves existing IDs, then records new IDs,
 fingerprints and expiry times in one transaction. See the
 [retry protocol](operation-retry-protocol.md#two-durable-transitions).
@@ -384,10 +387,12 @@ take consecutive positions from `CommitOutcome.FirstSequence`, in its order.
 
 ### The order of writes to one entity
 
-A call takes its place in the order when it takes the lock: a call made after an earlier
-call returned its task takes the lock after it, and the earlier write was by then
-published, or prepared and in the queue or in the persistence step, or waiting in a chain,
-in the deferred list or in a resolution. The chain of an entity
+The master establishes order at admission under the write lock. In
+Durable mode a caller waiting for room may already have returned a
+task. It has no place in that order yet. A caller that needs one
+change to precede another awaits completion of the first write.
+After admission a write may be prepared, dispatched or waiting for
+a predecessor. The chain of an entity
 (`PendingWrite.EarlierOfEntity`, `LaterOfEntity`) holds the writes that wait behind its
 latest write, first in first out. `WaitingEntities` uses the schema comparison for each
 key. Its hash set indexes the last waiting member per entity. Earlier and later links

@@ -125,8 +125,8 @@ The first acknowledged entity surviving restart
 belongs to [S28](sprints/s28.md). The [journal study](sprints/s28.md#direct-journal-measurements)
 precedes integration. Prioritize master and child startup and steady
 delivery to children when comparing designs. [S27R](sprints/s27r.md) separates the
-coordinator's responsibilities before durable integration. [S30L](sprints/s30l.md) owns the full startup
-measurement once the saved base exists. S32 checks recovery under failure,
+coordinator's responsibilities before durable integration. [S28](sprints/s28.md#one-restart-scenario) now includes master and
+child startup. [S30](sprints/s30.md) repeats that check against a saved base. S32 checks recovery under failure,
 S34 checks reconnect, then S25Q adds both query features before final tests.
 Do not start a separate performance campaign for the two historical losses.
 
@@ -155,8 +155,8 @@ S01 ground
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
-                                             └─ S27 provider ── S27C completion ── S27R coordinator ── S28 durable commit
-                                                 └─ S29 storage failures ── S30 saved base ── S30L startup
+                                             └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
+                                                 └─ S29 storage failures ── S30 saved base and startup
                                                      └─ S31 journal limits ── S32 recovery
                                                          └─ S33 bounded delivery
                                                              └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
@@ -263,10 +263,9 @@ Why this order:
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
-| [S28](sprints/s28.md) | Durable commit | Full | In progress. [Journal first](sprints/s28.md#journal-first) |
+| [S28](sprints/s28.md) | Save, restart and replicate | Full | In progress. [End-to-end check](sprints/s28.md#one-restart-scenario) |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
-| [S30](sprints/s30.md) | Saved base and background application | Full | Not started |
-| [S30L](sprints/s30l.md) | Startup from a saved base and child load (Q79) | Full | Not started |
+| [S30](sprints/s30.md) | Saved base, background application and [startup](sprints/s30l.md) (Q79) | Full | Not started |
 | [S31](sprints/s31.md) | Journal limits, cleanup and receipt retirement | Full | Not started |
 | [S32](sprints/s32.md) | Recovery under failure | Full | Not started |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
