@@ -576,13 +576,14 @@ the journal.
 
 Planned, by the same decision: a background checkpoint writes the images of the roots
 changed since the last checkpoint, read from the live arena under the protection of
-reads, one row per root, and then moves its position in the same transaction. Images
-written while writes go on may be newer than the position; recovery loads the images,
+reads, one row per root, in bounded transactions that check the leadership, and moves its
+position only after the last of them committed. Images written while writes go on may be
+newer than the position; recovery loads the images,
 replays the journal after the position and skips an entry whose root image is already
 at or past its sequence, the same rule a child uses on load. Indexes are built in bulk
 after the images are placed, before Ready. The journal is partitioned by sequence; a
 partition wholly behind the checkpoint position is dropped. Receipts keep their own
-retention.
+retention. [Checkpoint and loading](checkpoint-and-load.md) has the design.
 
 Use one arena; on failure dispose it after readers drain and report recovery failure.
 
