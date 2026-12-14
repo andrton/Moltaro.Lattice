@@ -13,8 +13,7 @@ milestone requires PostgreSQL durability and replication to 5–10 children with
 the memory and latency targets. It is for applications that keep a read-dominated working
 set in memory on every node and need writes that are durable, ordered and atomic.
 
-The [product status](../../../README.md#status) lists what the native MemoryOnly
-engine delivers today.
+The [product status](../../../README.md#status) lists what works in each mode.
 
 ## Scope
 
