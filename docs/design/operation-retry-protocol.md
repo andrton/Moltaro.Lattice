@@ -68,8 +68,8 @@ Receipt storage counts against the instance budget. Keep space for
 single-delete receipts separate from temporary delete workspace. At
 saturation a fresh direct delete waits for space before taking an ID.
 A repeat looks up the existing entry before paying for another.
-`OperationAdmissionTimeout` bounds waiting for a receipt or joining an
-active attempt. A timeout before execution reports `Unavailable` for
+`OperationAdmissionTimeout` bounds waiting for room to start a durable
+write, waiting for a receipt or joining an active attempt. A timeout before execution reports `Unavailable` for
 that attempt. A join that times out reports `IndeterminateOutcome`
 and leaves the original running. A withdrawn attempt never runs in
 the background. An admitted transient refusal remains bound to its

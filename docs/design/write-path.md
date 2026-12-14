@@ -56,9 +56,12 @@ Nothing is handed to another thread, and nothing waits.
 
 ## PostgreSQL admission and commit
 
-The master serializes access to the provider session. A call arriving
-while PostgreSQL is busy queues for admission. One turn takes up to
-32 arrivals. The master resolves existing IDs, then records new IDs,
+The master serializes access to the provider session. At most 32
+durable operations are active across admission, preparation and
+commit. With no room, the submitting call waits outside admission
+using the admission deadline and the caller's cancellation token.
+A retry can join its active operation. The master never waits to fill
+a group. It resolves existing IDs, then records new IDs,
 fingerprints and expiry times in one transaction. See the
 [retry protocol](operation-retry-protocol.md#two-durable-transitions).
 

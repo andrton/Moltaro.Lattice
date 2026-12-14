@@ -250,12 +250,13 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// How long the master waits for a matching attempt to finish or for space to retain
-    /// a single delete's outcome when memory is full. The default is 20 minutes.
+    /// How long the master waits for room to start a durable write, for a matching attempt to
+    /// finish or for space to retain a single delete's outcome when memory is full.
+    /// The default is 20 minutes.
     /// </summary>
     /// <remarks>
     /// Allow more time if a longer <see cref="OperationRetention"/> delays release of the
-    /// last receipt slot. On timeout, a waiting delete that could not start reports
+    /// last receipt slot. On timeout, a write that could not start reports
     /// <see cref="LatticeErrorEnum.Unavailable"/>. A repeat still waiting for the original
     /// attempt reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/> and leaves it
     /// running. Transport and synchronization deadlines remain independent.

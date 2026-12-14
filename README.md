@@ -884,9 +884,10 @@ An expired receipt no longer authorizes a repeat. Its row can still
 occupy storage until physical cleanup is available.
 
 `OperationAdmissionTimeout` defaults to 20 minutes. It bounds waiting
-for an earlier matching attempt or for space to retain a single delete
-at a full budget. On timeout, joining an unresolved write gives
-`IndeterminateOutcome`. A delete that could not start gives
+for room to start a durable write, for an earlier matching attempt or
+for space to retain a single delete at a full budget. On timeout,
+joining an unresolved write gives `IndeterminateOutcome`. A write
+that could not start gives
 `Unavailable`. Allow more time if longer retention can delay reuse of
 that space. Both options accept one tick through one day. The master
 sets these intervals independently of transport and synchronization.

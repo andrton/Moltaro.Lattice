@@ -3,6 +3,9 @@
 These standalone experiments measure individual costs. None is the database engine
 or evidence that its concurrent allocator, replication or recovery is complete.
 
+[PostgresRestart](PostgresRestart/README.md) exercises the public API
+across a PostgreSQL restart and independent master and child processes.
+
 [PostgresJournal](PostgresJournal/README.md) measures direct single-row
 PostgreSQL commits and ordered scans for the S28 journal study.
 
