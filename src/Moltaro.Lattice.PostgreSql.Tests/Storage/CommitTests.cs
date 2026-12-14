@@ -455,6 +455,73 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         });
     }
 
+    [PostgreSqlFact]
+    public async Task Each_journal_payload_stays_complete_until_the_next_move_across_fragment_boundaries()
+    {
+        var provider = database.Provider("borrowed_entries");
+        const int boundary = 64 * 1024;
+        int[] lengths = [boundary - 1, boundary, 3, 0, boundary + 1, 1];
+        var admissions = new LatticePersistenceAdmission[lengths.Length];
+        var decisions = new LatticePersistenceDecision[lengths.Length];
+        var random = new Random(11);
+        for (var index = 0; index < lengths.Length; index++)
+        {
+            var bytes = new byte[lengths[index]];
+            random.NextBytes(bytes);
+            admissions[index] = ProviderWrites.Admission((byte)(index + 1));
+            decisions[index] = new LatticePersistenceDecision(admissions[index].OperationId,
+                new byte[] { 1 }, new ReadOnlySequence<byte>(bytes));
+        }
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
+            var end = (ulong)decisions.Length;
+            Assert.Equal(end, await session.CommitAsync(0, 1, decisions, token));
+            await using (var entries = session.ReadJournalAsync(0, end, token).GetAsyncEnumerator())
+            {
+                foreach (var decision in decisions)
+                {
+                    Assert.True(await entries.MoveNextAsync());
+                    var entry = entries.Current;
+                    await Task.Yield();
+                    Assert.Equal(decision.OperationId, entry.OperationId);
+                    Assert.Equal(decision.Effects!.Value.ToArray(), entry.Effects.ToArray());
+                }
+
+                Assert.False(await entries.MoveNextAsync());
+            }
+
+            using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(token);
+            await using var scan = session.ReadJournalAsync(0, end, interrupted.Token).GetAsyncEnumerator();
+            Assert.True(await scan.MoveNextAsync());
+            interrupted.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan.MoveNextAsync().AsTask());
+        }, create: true);
+    }
+
+    [PostgreSqlTheory]
+    [InlineData("short_field", "substring(effects from 1 for 65535)")]
+    [InlineData("long_field", "effects || decode('01', 'hex')")]
+    public async Task A_short_or_overlong_field_cannot_replay_as_a_complete_entry(string name, string damage)
+    {
+        var provider = database.Provider(name);
+        var admissions = new[] { ProviderWrites.Admission(1), ProviderWrites.Admission(2) };
+        var decisions = admissions.Select(ProviderWrites.Success).ToArray();
+        decisions[1] = decisions[1] with { Effects = new ReadOnlySequence<byte>(new byte[64 * 1024]) };
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 1, decisions, token));
+            await ExecuteAsync($"UPDATE {name}.journal SET effects = {damage} WHERE sequence = 2", token);
+            await using var entries = session.ReadJournalAsync(0, 2, token).GetAsyncEnumerator();
+            Assert.True(await entries.MoveNextAsync());
+            Assert.Equal(1ul, entries.Current.Sequence);
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => entries.MoveNextAsync().AsTask());
+            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        }, create: true);
+    }
+
     [PostgreSqlTheory]
     [InlineData("gap", "DELETE FROM gap.journal WHERE sequence = 1")]
     [InlineData("short_tail", "DELETE FROM short_tail.journal WHERE sequence = 2")]
