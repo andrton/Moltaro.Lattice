@@ -256,7 +256,7 @@ Why this order:
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
-| [S26](sprints/s26.md) | Operation identity and safe retry | Full | Draft |
+| [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | In progress |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full | Draft |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
