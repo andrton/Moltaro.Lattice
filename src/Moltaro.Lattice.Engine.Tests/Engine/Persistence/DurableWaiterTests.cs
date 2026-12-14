@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -109,5 +110,68 @@ public sealed class DurableWaiterTests
         Assert.Equal(results[0], await pieces.DeleteAsync(1L, LatticeSession.ForRetry(unused)));
         Assert.Single(provider.Journal, entry => entry.OperationId == unused);
         Assert.Equal(2, provider.Journal.Count);
+    }
+
+    [Fact]
+    public async Task A_retry_waiting_for_its_lookup_is_answered_before_the_next_group_while_fresh_writes_keep_arriving()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, new ControlledTime());
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        var turns = new List<string>();
+        var groups = Channel.CreateUnbounded<TaskCompletionSource>();
+        provider.LookingUp = _ =>
+        {
+            Record("lookup");
+            return Task.CompletedTask;
+        };
+        provider.Committing = _ =>
+        {
+            var group = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Record("group");
+            groups.Writer.TryWrite(group);
+            return group.Task;
+        };
+
+        var key = 100L;
+        var writes = new List<Task> { pieces.InsertAsync(PieceSchema.Of(key++, 1)).AsTask() };
+        var held = await groups.Reader.ReadAsync().AsTask().WaitAsync(Bound);
+        writes.Add(pieces.InsertAsync(PieceSchema.Of(key++, 1)).AsTask());
+        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), LatticeSession.ForRetry(original.OperationId)).AsTask();
+        Record("retry");
+
+        // Every group that reaches the provider has a fresh write prepared behind it.
+        for (var group = 0; group < 4; group++)
+        {
+            writes.Add(pieces.InsertAsync(PieceSchema.Of(key++, 1)).AsTask());
+            held.SetResult();
+            held = await groups.Reader.ReadAsync().AsTask().WaitAsync(Bound);
+        }
+
+        provider.Committing = null;
+        held.SetResult();
+        Assert.Equal(original, await retry.WaitAsync(Bound));
+        await Task.WhenAll(writes).WaitAsync(Bound);
+
+        string[] order;
+        lock (turns)
+        {
+            order = [.. turns];
+        }
+
+        var submitted = Array.IndexOf(order, "retry");
+        var lookedUp = Array.IndexOf(order, "lookup");
+        Assert.True(lookedUp > submitted, string.Join(", ", order));
+        Assert.DoesNotContain("group", order[submitted..lookedUp]);
+        Assert.Equal(4, order[lookedUp..].Count(turn => turn == "group"));
+
+        void Record(string turn)
+        {
+            lock (turns)
+            {
+                turns.Add(turn);
+            }
+        }
     }
 }

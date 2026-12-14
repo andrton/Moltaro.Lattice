@@ -40,11 +40,15 @@ public sealed class DurableDispatchTests
         Assert.Equal(result, (await master.GetOperationStatusAsync(operation)).Result);
     }
 
+    // The ID belongs to the generation the master opens with, at 0 s. That generation stops admitting
+    // new IDs at 120 s; the retention window of 15 minutes from its start ends at 900 s.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_write_cancelled_before_dispatch_stores_nothing_and_a_retry_executes_it_once_while_its_generation_admits(
-        bool late)
+    [InlineData(60, true)]
+    [InlineData(121, true)]
+    [InlineData(899, true)]
+    [InlineData(900, false)]
+    public async Task A_write_cancelled_before_dispatch_stores_nothing_and_a_retry_executes_it_once_until_the_window_from_the_start_of_its_generation_ends(
+        int seconds, bool executes)
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
@@ -68,24 +72,32 @@ public sealed class DurableDispatchTests
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(id)).State);
         await master.CloseAsync();
 
-        time.Advance(TimeSpan.FromMinutes(late ? 3 : 1));
-        await using var next = await OpenAsync(provider, time);
+        time.Advance(TimeSpan.FromSeconds(seconds));
         var retry = LatticeSession.ForRetry(id);
-        var repeat = next.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask();
-        if (late)
+        await using (var next = await OpenAsync(provider, time))
         {
+            var repeat = next.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask();
+            if (executes)
+            {
+                var result = await repeat.WaitAsync(Bound);
+                Assert.Contains(id, provider.Lookups);
+                Assert.Equal(id, result.OperationId);
+                Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, retry));
+                Assert.Single(provider.Journal, entry => entry.OperationId == id);
+                return;
+            }
+
             await FailureAsync(repeat, LatticeErrorEnum.OperationExpired, id);
+            Assert.Contains(id, provider.Lookups);
             Assert.Null(next.Set<PieceSchema.Piece>().Get(1L));
         }
-        else
-        {
-            var result = await repeat.WaitAsync(Bound);
-            Assert.Equal(id, result.OperationId);
-            Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, retry));
-            Assert.Single(provider.Journal, entry => entry.OperationId == id);
-        }
 
-        Assert.Contains(id, provider.Lookups);
+        // The refusal rests on a saved clock floor: a wall clock set back cannot make the ID usable again.
+        time.AdjustUtc(TimeSpan.FromSeconds(-2));
+        await using var reversed = await OpenAsync(provider, time);
+        await FailureAsync(reversed.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask(),
+            LatticeErrorEnum.OperationExpired, id);
+        Assert.DoesNotContain(provider.Journal, entry => entry.OperationId == id);
     }
 
     [Fact]
