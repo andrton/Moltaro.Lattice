@@ -1,0 +1,153 @@
+using System.Transactions;
+using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
+
+namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
+
+public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
+{
+    [PostgreSqlFact]
+    public async Task The_only_stored_values_are_the_catalog_and_a_separate_advancing_leadership_number()
+    {
+        var provider = database.Provider("metadata");
+        byte[] catalog = [0, 1, 255];
+        var first = await provider.OpenAsync(catalog, default);
+        await first.CloseAsync(default);
+
+        await using var connection = await ConnectAsync();
+        await using var layout = new NpgsqlCommand("""
+            SELECT table_name, column_name, data_type, is_nullable
+            FROM information_schema.columns WHERE table_schema = 'metadata'
+            ORDER BY table_name, ordinal_position
+            """, connection);
+        var columns = new List<(string, string, string, string)>();
+        await using (var reader = await layout.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                columns.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+            }
+        }
+
+        Assert.Equal([("catalog", "data", "bytea", "NO"), ("leadership", "number", "bigint", "NO")], columns);
+        await using var number = new NpgsqlCommand("SELECT number FROM metadata.leadership", connection);
+        Assert.Equal(1L, await number.ExecuteScalarAsync());
+
+        var next = await provider.OpenAsync(new byte[] { 4 }, default);
+        await next.CloseAsync(default);
+        await using var state = new NpgsqlCommand("""
+            SELECT data, number FROM metadata.catalog CROSS JOIN metadata.leadership
+            """, connection);
+        await using var row = await state.ExecuteReaderAsync();
+        Assert.True(await row.ReadAsync());
+        Assert.Equal(catalog, row.GetFieldValue<byte[]>(0));
+        Assert.Equal(2L, row.GetInt64(1));
+        Assert.False(await row.ReadAsync());
+    }
+
+    [PostgreSqlFact]
+    public async Task Quoted_names_select_exactly_one_schema_even_with_a_different_search_path_and_ambient_transaction()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString)
+        {
+            SearchPath = "inventory, public",
+            Pooling = true,
+            Multiplexing = true,
+            Enlist = true,
+        };
+        var first = database.Provider("inventory");
+        var other = new LatticePostgreSqlProvider(settings.ConnectionString, " Inventory.\"west\"; ");
+        var leader = await first.OpenAsync(new byte[] { 1 }, default);
+        try
+        {
+            using (var transaction = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
+            {
+                var store = await other.OpenAsync(new byte[] { 2 }, default);
+                await store.CloseAsync(default);
+            }
+
+            await using var connection = await ConnectAsync();
+            await using var read = new NpgsqlCommand("""
+                SELECT data FROM " Inventory.""west""; ".catalog
+                """, connection);
+            Assert.Equal(new byte[] { 2 }, Assert.IsType<byte[]>(await read.ExecuteScalarAsync()));
+            var reopened = await other.OpenAsync(null, default);
+            await reopened.CloseAsync(default);
+        }
+        finally
+        {
+            await leader.CloseAsync(default);
+        }
+    }
+
+    [PostgreSqlTheory]
+    [InlineData("empty_schema", "DROP TABLE empty_schema.catalog, empty_schema.leadership")]
+    [InlineData("missing_catalog", "DROP TABLE missing_catalog.catalog")]
+    [InlineData("missing_leader", "DROP TABLE missing_leader.leadership")]
+    [InlineData("no_catalog", "DELETE FROM no_catalog.catalog")]
+    [InlineData("no_leader", "DELETE FROM no_leader.leadership")]
+    [InlineData("two_catalogs", "INSERT INTO two_catalogs.catalog SELECT * FROM two_catalogs.catalog")]
+    [InlineData("two_leaders", "INSERT INTO two_leaders.leadership VALUES (2)")]
+    [InlineData("overflow", "UPDATE overflow.leadership SET number = 9223372036854775807")]
+    [InlineData("volatile_catalog", "ALTER TABLE volatile_catalog.catalog SET UNLOGGED")]
+    [InlineData("wrong_type", "ALTER TABLE wrong_type.leadership ALTER COLUMN number TYPE numeric")]
+    [InlineData("extra_column", "ALTER TABLE extra_column.catalog ADD COLUMN version integer")]
+    public async Task An_incomplete_or_incompatible_store_is_never_reinitialized(string name, string damage)
+    {
+        var provider = database.Provider(name);
+        var first = await provider.OpenAsync(new byte[] { 1 }, default);
+        await first.CloseAsync(default);
+
+        await using var connection = await ConnectAsync();
+        await using var command = new NpgsqlCommand(damage, connection);
+        await command.ExecuteNonQueryAsync();
+
+        var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
+            await provider.OpenAsync(new byte[] { 2 }, default));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        var stillDamaged = await Assert.ThrowsAsync<LatticeException>(async () =>
+            await provider.OpenAsync(null, default));
+        Assert.Equal(LatticeErrorEnum.Unavailable, stillDamaged.Error);
+    }
+
+    [PostgreSqlFact]
+    public async Task Damage_is_preserved_and_does_not_affect_another_store_in_the_same_database()
+    {
+        var damaged = new LatticeDatabaseOptions
+        {
+            Schema = DurableSchema.Compile(),
+            PersistenceProvider = database.Provider("damaged"),
+        };
+        var healthy = database.Provider("healthy");
+        await using var other = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            Schema = damaged.Schema,
+            PersistenceProvider = healthy,
+        });
+        var originalPosition = other.Position;
+        await using var original = await LatticeDatabase.OpenAsync(damaged);
+        await original.CloseAsync();
+
+        await using var connection = await ConnectAsync();
+        await using var corrupt = new NpgsqlCommand("""
+            UPDATE damaged.catalog SET data = set_byte(data, 0, get_byte(data, 0) # 1) RETURNING data
+            """, connection);
+        var bytes = Assert.IsType<byte[]>(await corrupt.ExecuteScalarAsync());
+        var failure = await Assert.ThrowsAsync<LatticeException>(async () => await LatticeDatabase.OpenAsync(damaged));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+
+        await using var read = new NpgsqlCommand("SELECT data FROM damaged.catalog", connection);
+        Assert.Equal(bytes, Assert.IsType<byte[]>(await read.ExecuteScalarAsync()));
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, other.State);
+        await other.CloseAsync();
+        await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = healthy });
+        Assert.Equal(originalPosition, reopened.Position);
+    }
+
+    private async Task<NpgsqlConnection> ConnectAsync()
+    {
+        var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+}
