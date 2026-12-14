@@ -6,38 +6,32 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 public sealed class DurableClockTests
 {
     [Fact]
-    public async Task An_expired_id_in_a_duplicate_group_stays_expired_after_clock_reversal()
+    public async Task An_expiry_found_by_a_queued_retry_stays_expired_after_clock_reversal()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
-        var ids = new List<LatticeOperationId>();
         var tick = TimeSpan.FromTicks(1);
-        await using var master = await OpenAsync(provider, time, ids.Add, 2 * tick);
+        await using var master = await OpenAsync(provider, time, retention: 2 * tick);
         var pieces = master.Set("Piece");
         var old = await pieces.DeleteAsync(1L);
         time.Advance(tick);
-        var template = await pieces.DeleteAsync(2L);
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
         var blocker = pieces.DeleteAsync(3L).AsTask();
         await held.ReachedAsync(blocker);
         var expired = pieces.DeleteAsync(1L, LatticeSession.ForRetry(old.OperationId)).AsTask();
-        var collision = pieces.DeleteAsync(2L).AsTask();
-        var id = ids[^1];
-        var admission = provider.Receipts[template.OperationId].Admission with { OperationId = id };
-        provider.Receipts.Add(id, new(admission, LatticeOperationStateEnum.Pending, null, default));
 
         time.Advance(tick);
-        provider.Admitting = _ =>
+        provider.Committing = _ =>
         {
-            provider.Admitting = null;
+            provider.Committing = null;
             time.AdjustUtc(-tick);
             return Task.CompletedTask;
         };
         held.Release();
         await blocker.WaitAsync(Bound);
         await FailureAsync(expired, LatticeErrorEnum.OperationExpired, old.OperationId);
-        await collision.WaitAsync(Bound);
+        Assert.Equal(2, provider.Journal.Count);
         await master.CloseAsync();
 
         await using var next = await OpenAsync(provider, time, retention: 2 * tick);
@@ -59,7 +53,7 @@ public sealed class DurableClockTests
         };
 
         using var held = new HeldEngineCallback();
-        provider.Admitting = token => held.HoldAsync().WaitAsync(token);
+        provider.Committing = token => held.HoldAsync().WaitAsync(token);
         var status = master.GetOperationStatusAsync(original.OperationId).AsTask();
         await held.ReachedAsync(status);
         time.Advance(second);

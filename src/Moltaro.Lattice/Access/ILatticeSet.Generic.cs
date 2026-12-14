@@ -30,8 +30,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
 /// completes successfully only after the master has published the change and, in Durable
-/// mode, the provider has acknowledged it. A Durable master first saves the operation
-/// ID and request fingerprint. It then commits the effects, position and result together
+/// mode, the provider has acknowledged it. A Durable master commits the operation ID,
+/// request fingerprint, effects, position and result together in one transaction
 /// before publication. A semantic refusal records the error without advancing the position.
 /// A child uses <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>
 /// from queuing the write through validation of the master's reply. On expiry or
@@ -89,9 +89,10 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// Cancellation can withdraw an attempt only before execution. Cancelling a repeat
-/// leaves any earlier attempt running. On a Durable master cancellation during admission
-/// waits for that transaction to settle. If admitted, a withdrawn request remains pending
-/// and only an explicit repeat can resume it. Once the master dispatches the effects,
+/// leaves any earlier attempt running. On a Durable master a request withdrawn before
+/// dispatch leaves nothing stored. A repeat executes it once if it arrives within
+/// <see cref="LatticeDatabaseOptions.OperationRetention"/>, counted from up to two minutes before its
+/// ID was issued; later it is expired. Once the master dispatches the effects,
 /// cancellation cannot replace the actual outcome or an indeterminate result.
 /// Through a child, cancellation withdraws a queued write only until the sender takes it.
 /// After that the caller waits for the outcome even if cancellation is requested.

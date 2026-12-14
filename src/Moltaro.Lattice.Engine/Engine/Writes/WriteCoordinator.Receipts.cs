@@ -82,10 +82,10 @@ internal sealed partial class WriteCoordinator
         lock (_writes)
         {
             _lifecycle.Read().ThrowIfNotReady();
-            if (_store.Admissions.Find(id) is { } attempt)
+            // Nothing is durable before the group of an active attempt commits.
+            if (_store.Admissions.Find(id) is not null)
             {
-                var state = attempt.Expires == 0 ? LatticeOperationStateEnum.Unknown : LatticeOperationStateEnum.Pending;
-                return ValueTask.FromResult(new LatticeOperationStatus(state));
+                return ValueTask.FromResult(new LatticeOperationStatus(LatticeOperationStateEnum.Unknown));
             }
         }
 
@@ -150,9 +150,9 @@ internal sealed partial class WriteCoordinator
                     return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
                 }
 
-                if (receipt is not { } value || value.State == LatticeOperationStateEnum.Pending)
+                if (receipt is not { } value)
                 {
-                    return new LatticeOperationStatus(receipt?.State ?? LatticeOperationStateEnum.Unknown);
+                    return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
                 }
 
                 return DurableOutcome.Decode(value).Status();

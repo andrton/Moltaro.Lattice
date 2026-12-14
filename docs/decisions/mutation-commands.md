@@ -1452,7 +1452,7 @@ Durable master the receipt budget is an option that is not set by default.
 
 Receipts establish durable commit. Normal write success still requires coherent
 master publication or recovery; they do not prove replica freshness. An absent
-receipt while the original transaction may still complete means Pending/Unknown,
+receipt while the original transaction may still complete means Unknown,
 not definite rollback. Same-token resubmission must coordinate with an unresolved
 first attempt. A status read from a lagging replica cannot establish non-commit.
 

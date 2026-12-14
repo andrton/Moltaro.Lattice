@@ -30,7 +30,8 @@
          engine and reads its counters, under the same exception X3. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Measurements" />
     <!-- The scenario tests of the contract hold back the application of a child to check the
-         consistency guarantees (EngineDatabase.SuspendApplying); nothing else of the engine. -->
+         consistency guarantees (EngineDatabase.SuspendApplying), and open a master that takes the
+         port a test holds (EngineTestInputs.Listener); nothing else of the engine. See X1. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Tests" />
   </ItemGroup>
 </Project>

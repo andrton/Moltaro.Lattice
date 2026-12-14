@@ -17,8 +17,7 @@ public sealed class DurableCapacityTests
         var writes = await FillAsync(master, provider, held);
         var pieces = master.Set("Piece");
         var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(ids[0])).AsTask();
-        await FailureAsync(pieces.DeleteAsync(2L, LatticeSession.ForRetry(ids[0])).AsTask(),
-            LatticeErrorEnum.OperationConflict, ids[0]);
+        var conflicting = pieces.DeleteAsync(2L, LatticeSession.ForRetry(ids[0])).AsTask();
 
         using var caller = new CancellationTokenSource();
         var cancelled = pieces.DeleteAsync(100L, caller.Token).AsTask();
@@ -30,13 +29,15 @@ public sealed class DurableCapacityTests
         await caller.CancelAsync();
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
         Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.False(conflicting.IsCompleted);
         Assert.False(held.HasContinued);
         held.Release();
 
         var results = await Task.WhenAll(writes).WaitAsync(Bound);
         Assert.Equal(results[0], await retry.WaitAsync(Bound));
+        await FailureAsync(conflicting, LatticeErrorEnum.OperationConflict, ids[0]);
         Assert.Equal(laterId, (await later.WaitAsync(Bound)).OperationId);
-        Assert.DoesNotContain(cancelledId, provider.Admissions.SelectMany(group => group));
+        Assert.False(provider.Receipts.ContainsKey(cancelledId));
         Assert.Equal(CommitGroup.MaxOperations + 1, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
     }
@@ -78,7 +79,7 @@ public sealed class DurableCapacityTests
             Assert.Single(provider.Journal);
         }
 
-        Assert.DoesNotContain(ids[^1], provider.Admissions.SelectMany(group => group));
+        Assert.False(provider.Receipts.ContainsKey(ids[^1]));
     }
 
     [Fact]
@@ -111,7 +112,7 @@ public sealed class DurableCapacityTests
             await Task.WhenAll(writes).WaitAsync(Bound);
             Assert.False(notification.HasContinued);
             Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
-            Assert.DoesNotContain(ids[^1], provider.Admissions.SelectMany(group => group));
+            Assert.False(provider.Receipts.ContainsKey(ids[^1]));
         }
         finally
         {
@@ -175,7 +176,7 @@ public sealed class DurableCapacityTests
         Assert.False(held.HasContinued);
         held.Release();
         await Task.WhenAll(writes).WaitAsync(Bound);
-        Assert.DoesNotContain(ids[^1], provider.Admissions.SelectMany(group => group));
+        Assert.False(provider.Receipts.ContainsKey(ids[^1]));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 

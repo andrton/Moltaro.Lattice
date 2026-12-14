@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests;
@@ -33,11 +34,13 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         }
     }
 
+    // Creating or dropping a database waits for an immediate checkpoint, which on a busy machine can outlast
+    // the 30 seconds a command of Npgsql gets by default.
     private static async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(Administration);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = (int)TestWait.Bound.TotalSeconds };
         await command.ExecuteNonQueryAsync();
     }
 }

@@ -5,9 +5,10 @@ using Xunit;
 namespace Moltaro.Lattice.TestSupport.Persistence;
 
 // Each scenario starts with a fresh store. The provider treats all engine bytes as opaque.
+// A failed commit may end its session, so every refusal is checked in a session of its own.
 internal static class ProviderWrites
 {
-    public static async Task AdmissionAsync(ILatticePersistenceProvider provider)
+    public static async Task StateAsync(ILatticePersistenceProvider provider)
     {
         var original = Admission(1);
         var fresh = Admission(2);
@@ -17,33 +18,38 @@ internal static class ProviderWrites
         {
             AssertHead(session, 0, 0, []);
             Assert.Null(await session.FindReceiptAsync(original.OperationId, token));
-            var candidate = original with { Fingerprint = fingerprint };
-            Assert.True(await session.AdmitAsync(state, new[] { candidate }, token));
-            Array.Clear(fingerprint);
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, state, default, token));
             Array.Clear(state);
+            var candidate = Success(original with { Fingerprint = fingerprint });
+            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 2 }, new[] { candidate }, token));
+            Array.Clear(fingerprint);
             AssertHead(session, 0, 0, []);
-
-            var duplicate = original with { Fingerprint = fresh.Fingerprint, ExpiresAt = original.ExpiresAt.AddDays(1) };
-            Assert.False(await session.AdmitAsync(new byte[] { 7 }, new[] { fresh, duplicate }, token));
-            Assert.False(await session.AdmitAsync(new byte[] { 8 }, new[] { fresh, fresh }, token));
-            Assert.Null(await session.FindReceiptAsync(fresh.OperationId, token));
         }, create: true);
 
         await InSessionAsync(provider, async (session, token) =>
         {
-            AssertHead(session, 0, 0, [1, 0, 255]);
-            Assert.Null(await session.FindReceiptAsync(fresh.OperationId, token));
+            AssertHead(session, 1, 1, [2]);
             AssertReceipt(await session.FindReceiptAsync(original.OperationId, token), original,
-                LatticeOperationStateEnum.Pending, null, []);
-            Assert.True(await session.AdmitAsync(new byte[] { 9 }, default, token));
-            AssertHead(session, 0, 0, [1, 0, 255]);
+                LatticeOperationStateEnum.Committed, 1, [1]);
+            var duplicate = original with { Fingerprint = fresh.Fingerprint, ExpiresAt = original.ExpiresAt.AddDays(1) };
+            var error = await Assert.ThrowsAsync<LatticeException>(() => session.CommitAsync(
+                1, 2, new byte[] { 7 }, new[] { Success(fresh), Success(duplicate) }, token).AsTask());
+            Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         });
 
         await InSessionAsync(provider, async (session, token) =>
         {
-            AssertHead(session, 0, 0, [9]);
+            AssertHead(session, 1, 1, [2]);
+            Assert.Null(await session.FindReceiptAsync(fresh.OperationId, token));
             AssertReceipt(await session.FindReceiptAsync(original.OperationId, token), original,
-                LatticeOperationStateEnum.Pending, null, []);
+                LatticeOperationStateEnum.Committed, 1, [1]);
+            Assert.Equal(1ul, await session.CommitAsync(1, 1, new byte[] { 9 }, default, token));
+        });
+
+        await InSessionAsync(provider, (session, _) =>
+        {
+            AssertHead(session, 1, 1, [9]);
+            return Task.CompletedTask;
         });
     }
 
@@ -53,8 +59,8 @@ internal static class ProviderWrites
         var invalid = Admission(2) with { Fingerprint = new byte[length] };
         await InSessionAsync(provider, async (session, token) =>
         {
-            await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                session.AdmitAsync(new byte[] { 1 }, new[] { original, invalid }, token).AsTask());
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => session.CommitAsync(
+                0, 2, new byte[] { 1 }, new[] { Success(original), Success(invalid) }, token).AsTask());
         }, create: true);
 
         await InSessionAsync(provider, async (session, token) =>
@@ -71,34 +77,31 @@ internal static class ProviderWrites
         var rejected = Admission(2);
         var noChange = Admission(3);
         var another = Admission(4);
-        LatticePersistenceReceipt? pending = null;
         LatticePersistenceReceipt? committed = null;
         await InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 7 }, new[] { batch, rejected, noChange, another }, token));
-            pending = await session.FindReceiptAsync(batch.OperationId, token);
             byte[] outcome = [3, 0, 255];
             byte[] first = [1, 2];
             byte[] last = [3, 4, 5];
             LatticePersistenceDecision[] group =
             [
-                new(batch.OperationId, outcome, JournalSegment.Pair(first, last)),
-                new(rejected.OperationId, new byte[] { 6 }, null),
-                new(noChange.OperationId, new byte[] { 7 }, ReadOnlySequence<byte>.Empty),
+                new(batch, outcome, JournalSegment.Pair(first, last)),
+                new(rejected, new byte[] { 6 }, null),
+                new(noChange, new byte[] { 7 }, ReadOnlySequence<byte>.Empty),
             ];
-            Assert.Equal(2ul, await session.CommitAsync(0, 2, group, token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 2, new byte[] { 7 }, group, token));
             Array.Clear(first);
             Array.Clear(last);
             Array.Clear(outcome);
             committed = await session.FindReceiptAsync(batch.OperationId, token);
-            var refusal = new LatticePersistenceDecision(another.OperationId, new byte[] { 8 }, null);
-            Assert.Equal(2ul, await session.CommitAsync(2, 2, new[] { refusal }, token));
+            var refusal = new LatticePersistenceDecision(another, new byte[] { 8 }, null);
+            Assert.Equal(2ul, await session.CommitAsync(2, 2, new byte[] { 8 }, new[] { refusal }, token));
             AssertHead(session, 0, 0, []);
         }, create: true);
 
         await InSessionAsync(provider, async (session, token) =>
         {
-            AssertHead(session, 2, 2, [7]);
+            AssertHead(session, 2, 2, [8]);
             AssertReceipt(await session.FindReceiptAsync(batch.OperationId, token), batch,
                 LatticeOperationStateEnum.Committed, 1, [3, 0, 255]);
             AssertReceipt(await session.FindReceiptAsync(noChange.OperationId, token), noChange,
@@ -128,8 +131,7 @@ internal static class ProviderWrites
             }
         });
 
-        // Even after both sessions have closed, each lookup owns the bytes it returned.
-        AssertReceipt(pending, batch, LatticeOperationStateEnum.Pending, null, []);
+        // Even after both sessions have closed, a lookup owns the bytes it returned.
         AssertReceipt(committed, batch, LatticeOperationStateEnum.Committed, 1, [3, 0, 255]);
     }
 
@@ -137,59 +139,56 @@ internal static class ProviderWrites
     {
         var done = Admission(1);
         var waiting = Admission(2);
-        var missing = Admission(3);
         var success = Success(waiting);
         await InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 9 }, new[] { done, waiting }, token));
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                session.CommitAsync(0, 0, default, token).AsTask());
-            await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                session.CommitAsync(0, 1, new[] { success, success }, token).AsTask());
-            Assert.Equal(1ul, await session.CommitAsync(0, 3, new[] { Success(done) }, token));
+                session.CommitAsync(0, 1, new byte[] { 5 }, new[] { success, success }, token).AsTask());
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => session.CommitAsync(
+                0, 1, new byte[] { 5 }, new[] { success, success with { Effects = null } }, token).AsTask());
+            Assert.Equal(1ul, await session.CommitAsync(0, 3, new byte[] { 9 }, new[] { Success(done) }, token));
         }, create: true);
 
         await RefusedAsync(0, 4, success);
         await RefusedAsync(2, 4, success);
         await RefusedAsync(1, 2, success);
-        await RefusedAsync(1, 4, new LatticePersistenceDecision(waiting.OperationId, new byte[] { 1 }, null));
-        await RefusedAsync(1, 4, success, Success(missing));
+        await RefusedAsync(1, 4, new LatticePersistenceDecision(waiting, new byte[] { 1 }, null));
         await RefusedAsync(1, 4, success, Success(done));
+        await RefusedAsync(0, 3);
+        await RefusedAsync(1, 4);
 
         await InSessionAsync(provider, async (session, token) =>
         {
             AssertHead(session, 1, 3, [9]);
             AssertReceipt(await session.FindReceiptAsync(done.OperationId, token), done,
                 LatticeOperationStateEnum.Committed, 1, [1]);
-            AssertReceipt(await session.FindReceiptAsync(waiting.OperationId, token), waiting,
-                LatticeOperationStateEnum.Pending, null, []);
-            Assert.Null(await session.FindReceiptAsync(missing.OperationId, token));
-            Assert.Equal(2ul, await session.CommitAsync(1, 4, new[] { success }, token));
+            Assert.Null(await session.FindReceiptAsync(waiting.OperationId, token));
+            Assert.Equal(2ul, await session.CommitAsync(1, 4, new byte[] { 10 }, new[] { success }, token));
         });
 
         Task RefusedAsync(ulong sequence, long root, params LatticePersistenceDecision[] group) =>
             InSessionAsync(provider, async (session, token) =>
             {
                 var error = await Assert.ThrowsAsync<LatticeException>(() =>
-                    session.CommitAsync(sequence, root, group, token).AsTask());
+                    session.CommitAsync(sequence, root, new byte[] { 5 }, group, token).AsTask());
                 Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
             });
     }
 
     public static async Task CancelledAsync(ILatticePersistenceProvider provider)
     {
-        var admitted = Admission(1);
+        var committed = Admission(1);
         var absent = Admission(2);
         var cancelled = new CancellationToken(canceled: true);
         await InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { admitted }, token));
+            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { Success(committed) }, token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.CommitAsync(
+                1, 2, new byte[] { 2 }, new[] { Success(absent) }, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                session.AdmitAsync(new byte[] { 2 }, new[] { absent }, cancelled).AsTask());
+                session.CommitAsync(1, 1, new byte[] { 3 }, default, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                session.CommitAsync(0, 1, new[] { Success(admitted) }, cancelled).AsTask());
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                session.FindReceiptAsync(admitted.OperationId, cancelled).AsTask());
+                session.FindReceiptAsync(committed.OperationId, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
             {
                 await using var entries = session.ReadJournalAsync(0, 1, cancelled).GetAsyncEnumerator();
@@ -199,9 +198,9 @@ internal static class ProviderWrites
 
         await InSessionAsync(provider, async (session, token) =>
         {
-            AssertHead(session, 0, 0, [1]);
-            AssertReceipt(await session.FindReceiptAsync(admitted.OperationId, token), admitted,
-                LatticeOperationStateEnum.Pending, null, []);
+            AssertHead(session, 1, 1, [1]);
+            AssertReceipt(await session.FindReceiptAsync(committed.OperationId, token), committed,
+                LatticeOperationStateEnum.Committed, 1, [1]);
             Assert.Null(await session.FindReceiptAsync(absent.OperationId, token));
         });
     }
@@ -215,7 +214,7 @@ internal static class ProviderWrites
     }
 
     public static LatticePersistenceDecision Success(LatticePersistenceAdmission admission) =>
-        new(admission.OperationId, new byte[] { 1 }, new ReadOnlySequence<byte>(new byte[] { 2 }));
+        new(admission, new byte[] { 1 }, new ReadOnlySequence<byte>(new byte[] { 2 }));
 
     public static async Task InSessionAsync(
         ILatticePersistenceProvider provider,

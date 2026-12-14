@@ -189,8 +189,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 admitted_at bigint NOT NULL,
                 expires_at bigint NOT NULL,
                 sequence numeric(20,0),
-                outcome bytea,
-                CHECK (sequence IS NULL OR (sequence > 0 AND outcome IS NOT NULL)));
+                outcome bytea NOT NULL,
+                CHECK (sequence IS NULL OR sequence > 0));
             CREATE TABLE {_quotedSchema}.journal (
                 sequence numeric(20,0) NOT NULL,
                 ordinal bigint NOT NULL,
@@ -233,7 +233,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                     ('catalog', 'data bytea'),
                     ('leadership', 'number bigint'),
                     ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea'),
-                    ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea?'),
+                    ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
                     ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea')))
             FROM tables
             """, connection);
@@ -265,7 +265,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         var number = reader.GetInt64(1);
         var head = new LatticePersistenceHead(
             checked((ulong)reader.GetDecimal(2)), reader.GetInt64(3), reader.GetFieldValue<byte[]>(4));
-        // A store with only pending or rejected operations still depends on the
+        // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
         if (head.LastRootId < 0 || reader.GetBoolean(6) ||
             (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(5))) ||

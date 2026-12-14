@@ -2,10 +2,9 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// Only live attempts are kept in the master. A retry can occupy the ID
-// before its fingerprint is verified. Only a matching request may share
-// its answer. Under Writes, admission confirmation changes the visible
-// state from Unknown to Pending.
+// Only live attempts are kept in the master. A retry can occupy the ID before
+// its fingerprint is verified; only a matching request may share its answer.
+// Under Writes. Expires is set when the group that admits the operation is dispatched.
 internal sealed class DurableAttempt(PendingWrite write, OperationIdentity identity, bool lookup)
 {
     private TaskCompletionSource<OperationAnswer>? _joined;
@@ -17,22 +16,9 @@ internal sealed class DurableAttempt(PendingWrite write, OperationIdentity ident
     public Exception? Failure { get; set; }
     public long Expires { get; set; }
 
-    public bool CanJoin(OperationIdentity other)
-    {
-        if (other.Fingerprint.AsSpan().SequenceEqual(identity.Fingerprint))
-        {
-            return true;
-        }
-
-        // A confirmed receipt may belong to the new caller if the first
-        // retry supplied a different request. Resolve it after that retry.
-        if (Expires == 0 || Receipt is { } receipt && receipt.Admission.Fingerprint.Span.SequenceEqual(other.Fingerprint))
-        {
-            return false;
-        }
-
-        throw Conflict();
-    }
+    // A different request waits for this attempt to end and then reads the receipt,
+    // which may belong to it if this attempt was the mismatched retry.
+    public bool CanJoin(OperationIdentity other) => other.Fingerprint.AsSpan().SequenceEqual(identity.Fingerprint);
 
     public ValueTask<OperationAnswer> Join()
     {

@@ -5,8 +5,8 @@ completed the PostgreSQL save, restart and replication scenario. Start
 from `main`. See the [current contract](contract-today.md), [architecture](../../design/architecture.md#journal-replay-and-the-planned-saved-base)
 and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
 
-- **Keep the measured path.** One master session records admission,
-  then commits outcomes and journal effects before publication. Up to
+- **Keep the measured path.** One master session commits admissions,
+  outcomes and journal effects in one transaction before publication. Up to
   32 independent attempts can be active. More submissions can wait.
   A restart replays the entire journal. Both journal and receipts grow.
 - **Reference run on ARM64.** Independent inserts reached 2,653/s

@@ -11,10 +11,7 @@ public sealed class ListenUriTests
     public async Task Master_reports_the_address_it_accepts_children_at_and_a_child_connects_to_it()
     {
         using var port = new ListeningPort();
-
-        // The port is freed just before the master opens at it.
-        port.Dispose();
-        await using var master = await TestData.OpenMasterAsync(port.Address);
+        await using var master = await TestData.OpenMasterAsync(port);
 
         Assert.Equal(port.Address, master.ListenUri);
 

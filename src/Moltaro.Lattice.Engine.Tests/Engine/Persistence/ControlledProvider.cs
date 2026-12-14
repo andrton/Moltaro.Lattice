@@ -5,7 +5,7 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 // One store, reopened by the same test. The engine serializes session calls.
-// Hooks pause either side of a transaction or simulate a lost response after commit.
+// Hooks pause before a transaction or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
 {
@@ -26,16 +26,16 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public LatticePersistenceHead Head { get; set; }
     public Dictionary<LatticeOperationId, LatticePersistenceReceipt> Receipts { get; } = [];
     public List<LatticeJournalEntry> Journal { get; } = [];
-    public List<LatticeOperationId[]> Admissions { get; } = [];
+
+    // Every commit with operations, in call order. A commit without operations only counts.
     public List<LatticeOperationId[]> Commits { get; } = [];
+    public int StateCommits { get; private set; }
     public List<LatticeOperationId> Lookups { get; } = [];
 
     public Func<CancellationToken, Task>? Reading { get; set; }
     public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
     public Func<CancellationToken, Task>? LookingUp { get; set; }
-    public Func<CancellationToken, Task>? Admitting { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
-    public Action? Admitted { get; set; }
     public Action? Committed { get; set; }
 
     public LatticeDatabaseOptions Options(LatticeSchema? schema = null, TimeSpan? timeout = null) => new()
@@ -61,46 +61,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         return this;
     }
 
-    public async ValueTask<bool> AdmitAsync(
-        ReadOnlyMemory<byte> admissionState,
-        ReadOnlyMemory<LatticePersistenceAdmission> admissions,
-        CancellationToken cancellationToken)
-    {
-        Enter();
-        try
-        {
-            Assert.False(admissionState.IsEmpty);
-            var requests = admissions.ToArray();
-            Admissions.Add(requests.Select(request => request.OperationId).ToArray());
-            if (Admitting is not null)
-            {
-                await Admitting(cancellationToken);
-            }
-
-            if (requests.Any(request => Receipts.ContainsKey(request.OperationId)))
-            {
-                return false;
-            }
-
-            foreach (var request in requests)
-            {
-                Assert.Equal(32, request.Fingerprint.Length);
-                var owned = request with { Fingerprint = request.Fingerprint.ToArray() };
-                Receipts.Add(request.OperationId, new(owned, LatticeOperationStateEnum.Pending, null, default));
-            }
-
-            Head = Head with { AdmissionState = admissionState.ToArray() };
-            Admitted?.Invoke();
-            return true;
-        }
-        finally
-        {
-            Leave();
-        }
-    }
-
     public async ValueTask<ulong> CommitAsync(
         ulong expectedSequence, long lastRootId,
+        ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
         CancellationToken cancellationToken)
     {
@@ -109,32 +72,49 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         {
             Assert.Equal(Head.Sequence, expectedSequence);
             Assert.True(lastRootId >= Head.LastRootId);
-            Assert.False(decisions.IsEmpty);
+            Assert.False(admissionState.IsEmpty);
+            var state = admissionState.ToArray();
             var group = decisions.ToArray();
-            Commits.Add(group.Select(decision => decision.OperationId).ToArray());
+            var ids = group.Select(decision => decision.Admission.OperationId).ToArray();
+            Assert.Equal(ids.Length, ids.Distinct().Count());
+            if (ids.Length == 0)
+            {
+                StateCommits++;
+            }
+            else
+            {
+                Commits.Add(ids);
+            }
+
             if (Committing is not null)
             {
                 await Committing(cancellationToken);
             }
 
+            if (ids.Any(Receipts.ContainsKey))
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "An operation of the group already has a receipt.");
+            }
+
             var sequence = expectedSequence;
             foreach (var decision in group)
             {
-                var id = decision.OperationId;
-                var pending = Receipts[id];
-                Assert.Equal(LatticeOperationStateEnum.Pending, pending.State);
+                var admission = decision.Admission;
+                Assert.Equal(32, admission.Fingerprint.Length);
+                Assert.True(admission.AdmittedAt < admission.ExpiresAt);
                 Assert.False(decision.Outcome.IsEmpty);
-                var state = LatticeOperationStateEnum.Rejected;
+                var receipt = LatticeOperationStateEnum.Rejected;
                 ulong? position = null;
                 if (decision.Effects is { } effects)
                 {
                     Assert.False(effects.IsEmpty);
-                    state = LatticeOperationStateEnum.Committed;
+                    receipt = LatticeOperationStateEnum.Committed;
                     position = checked(++sequence);
-                    Journal.Add(new(sequence, id, new ReadOnlySequence<byte>(effects.ToArray())));
+                    Journal.Add(new(sequence, admission.OperationId, new ReadOnlySequence<byte>(effects.ToArray())));
                 }
 
-                Receipts[id] = new(pending.Admission, state, position, decision.Outcome.ToArray());
+                var owned = admission with { Fingerprint = admission.Fingerprint.ToArray() };
+                Receipts.Add(admission.OperationId, new(owned, receipt, position, decision.Outcome.ToArray()));
             }
 
             if (sequence == expectedSequence)
@@ -142,7 +122,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 Assert.Equal(Head.LastRootId, lastRootId);
             }
 
-            Head = Head with { Sequence = sequence, LastRootId = lastRootId };
+            Head = new LatticePersistenceHead(sequence, lastRootId, state);
             Committed?.Invoke();
             return sequence;
         }

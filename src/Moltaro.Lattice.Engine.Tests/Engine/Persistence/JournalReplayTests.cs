@@ -165,13 +165,12 @@ public sealed class JournalReplayTests
         };
         using var port = new ClosedPort();
         var address = port.Address;
-        await using var master = LatticeDatabase.Create(new LatticeDatabaseOptions
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
             PersistenceProvider = provider,
             ListenUri = address,
             OpenTimeout = TestWait.Bound,
-        });
-        port.Dispose();
+        }, new EngineTestInputs { Listener = port.Socket });
         var opening = master.OpenAsync().AsTask();
         try
         {

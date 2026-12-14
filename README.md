@@ -151,15 +151,17 @@ retries can temporarily tie up several sockets. An acquired session
 is released before a failed open returns.
 
 A successful write has both a committed PostgreSQL transaction and a
-published in-memory result. If storage fails during a write, close the
+published in-memory result. The master commits each group of writes,
+with the receipts of their operation IDs, in one transaction sent in
+one round trip. If storage fails during a write, close the
 faulted master and reopen the same store. An `IndeterminateOutcome`
 means PostgreSQL may have committed the write. Use its operation ID to
 [check the outcome](#write-outcomes) after reopening. Submitting a new
 write could apply the change twice.
 
 `PersistenceAttemptTimeout` defaults to five seconds per provider
-attempt after opening. Admission and commit each have their own
-deadline. Increase it for a slow store at the cost of
+attempt after opening. A receipt lookup and a commit each have their
+own deadline. Increase it for a slow store at the cost of
 waiting longer to detect a failure. A lookup that cannot finish in
 time returns `Unknown`. See the
 [executable sample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Hosting/PostgreSqlSample.cs).
@@ -835,7 +837,7 @@ a session or proves that a child has applied a write.
 | --- | --- |
 | `Committed` | `Result` contains the original write result. `CommandChanges` lists each update command's outcome in order, even across a batch. For a dependent read, advance your session to the result's position and pass it to the read. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when applicable. Repeating won't recheck the condition. |
-| `Pending` | The master admitted the write. It may still be running or require an explicit repeat to finish. |
+| `Pending` | A MemoryOnly master admitted the write. It may still be running or require an explicit repeat to finish. A Durable master reports `Unknown` until the write commits. |
 | `Unknown` | No answer is available, for example on a disconnected child or after a lost status reply. The write may have committed. Check again on a connected node. |
 | `Expired` | The ID can no longer resolve the outcome. Check application state before deciding on a new write. |
 
@@ -875,7 +877,11 @@ throws, that write fails before submission. The ID alone suffices for
 lookup. To repeat, save the original inputs separately.
 
 **Time and memory.** `OperationRetention` defaults to 15 minutes from
-first admission. Repeats never extend that time. Increase it if an
+first admission. On a Durable master that is the commit of the write. A
+write that never committed can be repeated with its ID for the retention,
+counted from up to two minutes before the ID was issued. Repeats never
+extend that time.
+Increase the retention if an
 application needs longer to recover. MemoryOnly keeps results under
 `MemoryLimit`. Closing the master loses them and a replacement starts
 a new history. Durable keeps receipts in PostgreSQL. Reopening respects

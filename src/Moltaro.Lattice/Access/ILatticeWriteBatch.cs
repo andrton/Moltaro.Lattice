@@ -15,10 +15,10 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// Only <see cref="CommitAsync(CancellationToken)"/> or its session overload submits
-/// the batch. Always await the call and check its outcome. A Durable master records
-/// one admission for the batch. It commits all effects as one journal entry with one
-/// position and result before publication. Cancellation before dispatch may leave a
-/// pending receipt. After dispatch, await the actual outcome or an indeterminate result.
+/// the batch. Always await the call and check its outcome. A Durable master commits
+/// the admission and all effects of the batch as one journal entry with one position and
+/// result before publication. Cancellation before dispatch stores nothing for the batch.
+/// After dispatch, await the actual outcome or an indeterminate result.
 /// After submission disposal
 /// has no effect, even while the call is pending. It cannot cancel the write or make
 /// the batch reusable. A successful addition consumes an update even if you abandon

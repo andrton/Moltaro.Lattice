@@ -47,7 +47,7 @@ public sealed class DurableCommitTests
         var refusal = await Assert.ThrowsAsync<LatticeException>(() => attempt.AsTask().WaitAsync(Bound));
         Assert.NotEqual(LatticeErrorEnum.IndeterminateOutcome, refusal.Error);
         var id = Assert.IsType<LatticeOperationId>(refusal.OperationId);
-        Assert.Equal(LatticeOperationStateEnum.Pending, provider.Receipts[id].State);
+        Assert.False(provider.Receipts.ContainsKey(id));
         Assert.Equal(commits, provider.Commits.Count);
         Assert.Equal(before.Sequence, provider.Head.Sequence);
         Assert.Equal(before.LastRootId, provider.Head.LastRootId);
@@ -94,47 +94,36 @@ public sealed class DurableCommitTests
     }
 
     [Fact]
-    public async Task A_duplicate_rolls_back_the_admission_group_and_only_the_fresh_id_is_readmitted()
+    public async Task Fresh_writes_reach_the_provider_once_per_group_with_admission_effects_and_receipt_and_no_lookup()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var ids = new List<LatticeOperationId>();
         await using var master = await OpenAsync(provider, time, ids.Add);
+        var opened = provider.StateCommits;
         var pieces = master.Set("Piece");
-        var template = await pieces.DeleteAsync(1L);
-        var previous = provider.Receipts[template.OperationId].Admission;
-        time.Advance(TimeSpan.FromSeconds(1));
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
-        var first = pieces.DeleteAsync(2L).AsTask();
+        var first = pieces.DeleteAsync(1L).AsTask();
         await held.ReachedAsync(first);
-        var duplicate = pieces.DeleteAsync(1L).AsTask();
-        var fresh = pieces.DeleteAsync(3L).AsTask();
-        var existingId = ids[2];
-        var freshId = ids[3];
-
-        // Simulate a collision with a pending receipt of the same fingerprint.
-        // Its promise predates the rolled-back candidate.
-        var existing = previous with { OperationId = existingId };
-        provider.Receipts.Add(existingId, new(existing, LatticeOperationStateEnum.Pending, null, default));
-        var state = provider.Head.AdmissionState.ToArray();
-        provider.LookingUp = _ =>
-        {
-            Assert.Equal(state, provider.Head.AdmissionState.ToArray());
-            Assert.False(provider.Receipts.ContainsKey(freshId));
-            return Task.CompletedTask;
-        };
+        time.Advance(TimeSpan.FromSeconds(1));
+        var second = pieces.DeleteAsync(2L).AsTask();
+        var third = pieces.DeleteAsync(3L).AsTask();
         held.Release();
 
-        await Task.WhenAll(first, duplicate, fresh).WaitAsync(Bound);
-        Assert.Contains(provider.Admissions, group => group.SequenceEqual([existingId, freshId]));
-        Assert.Contains(provider.Admissions, group => group.SequenceEqual([freshId]));
-        Assert.Contains(existingId, provider.Lookups);
-        Assert.Contains(freshId, provider.Lookups);
-        Assert.Equal(existing, provider.Receipts[existingId].Admission);
-        Assert.Equal(time.GetUtcNow(), provider.Receipts[freshId].Admission.AdmittedAt);
-        Assert.Equal(4, provider.Journal.Count);
-        Assert.Equal(4, provider.Journal.Select(entry => entry.OperationId).Distinct().Count());
+        await Task.WhenAll(first, second, third).WaitAsync(Bound);
+        Assert.Equal(new[] { new[] { ids[0] }, new[] { ids[1], ids[2] } }, provider.Commits);
+        Assert.Equal(opened, provider.StateCommits);
+        Assert.Empty(provider.Lookups);
+        Assert.Equal(ids, provider.Journal.Select(entry => entry.OperationId));
+        Assert.Equal(time.GetUtcNow().AddSeconds(-1), provider.Receipts[ids[0]].Admission.AdmittedAt);
+        foreach (var id in ids.Skip(1))
+        {
+            var receipt = provider.Receipts[id];
+            Assert.Equal(LatticeOperationStateEnum.Committed, receipt.State);
+            Assert.Equal(time.GetUtcNow(), receipt.Admission.AdmittedAt);
+            Assert.Equal(time.GetUtcNow().AddMinutes(15), receipt.Admission.ExpiresAt);
+        }
     }
 
     [Theory]

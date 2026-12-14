@@ -4,11 +4,10 @@ using NpgsqlTypes;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One dedicated connection owns the store's advisory lock. The number binds the
-// session to this acquisition (docs/design/operation-retry-protocol.md). The engine
-// serializes use, including a complete replay, and closes once. A group uses one
-// round trip to apply and check every statement, then one to commit. A disconnect
-// before the second trip can only roll the transaction back.
+// One dedicated connection owns the store's advisory lock. The number binds the session to
+// this acquisition (docs/design/operation-retry-protocol.md). The engine serializes use and
+// closes once. A group is one transaction sent with its COMMIT in one round trip: every check
+// raises an error inside it, and PostgreSQL skips the COMMIT after an error in the pipeline.
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head) : ILatticePersistenceSession
@@ -23,93 +22,37 @@ internal sealed partial class PostgreSqlSession(
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
 
-    public async ValueTask<bool> AdmitAsync(
-        ReadOnlyMemory<byte> admissionState,
-        ReadOnlyMemory<LatticePersistenceAdmission> admissions,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await using var batch = Begin(out var control, "admission_state = $2");
-        control.Parameters.AddWithValue(admissionState);
-        var counts = new List<int>();
-        while (!admissions.IsEmpty)
-        {
-            var count = Math.Min(admissions.Length, RowsPerStatement);
-            var ids = new string[count];
-            var fingerprints = new ReadOnlyMemory<byte>[count];
-            var admitted = new long[count];
-            var expires = new long[count];
-            for (var index = 0; index < count; index++)
-            {
-                var admission = admissions.Span[index];
-                if (admission.Fingerprint.Length != 32)
-                {
-                    throw new ArgumentException("Supply a 32-byte fingerprint for every admission.", nameof(admissions));
-                }
-
-                ids[index] = admission.OperationId.ToString();
-                fingerprints[index] = admission.Fingerprint;
-                admitted[index] = admission.AdmittedAt.UtcTicks;
-                expires[index] = admission.ExpiresAt.UtcTicks;
-            }
-
-            var insert = new NpgsqlBatchCommand($"""
-                INSERT INTO {schema}.receipts (operation_id, fingerprint, admitted_at, expires_at)
-                SELECT * FROM unnest($1::text[], $2::bytea[], $3::bigint[], $4::bigint[])
-                ON CONFLICT (operation_id) DO NOTHING
-                """);
-            insert.Parameters.AddWithValue(ids);
-            insert.Parameters.AddWithValue(fingerprints);
-            insert.Parameters.AddWithValue(admitted);
-            insert.Parameters.AddWithValue(expires);
-            batch.BatchCommands.Add(insert);
-            counts.Add(count);
-            admissions = admissions[count..];
-        }
-
-        return await ExecuteAsync(batch, counts, admitting: true, cancellationToken).ConfigureAwait(false);
-    }
-
     public async ValueTask<ulong> CommitAsync(
         ulong expectedSequence, long lastRootId,
+        ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
         CancellationToken cancellationToken)
     {
+        var successes = Validate(decisions.Span);
         cancellationToken.ThrowIfCancellationRequested();
-        if (decisions.IsEmpty)
-        {
-            throw new ArgumentException("Supply at least one decision.", nameof(decisions));
-        }
-
-        var seen = decisions.Length > 1 ? new HashSet<LatticeOperationId>() : null;
-        var successes = 0;
-        foreach (var decision in decisions.Span)
-        {
-            if (seen is not null && !seen.Add(decision.OperationId))
-            {
-                throw new ArgumentException("Supply only one decision per operation.", nameof(decisions));
-            }
-
-            if (decision.Effects.HasValue)
-            {
-                successes++;
-            }
-        }
-
         if (ulong.MaxValue - expectedSequence < (uint)successes)
         {
             throw Unavailable("The journal sequence is exhausted.");
         }
 
-        await using var batch = Begin(out var control, "sequence = sequence + $2, last_root_id = $3",
-            "AND sequence = $4 AND last_root_id <= $3 AND ($2 <> 0 OR last_root_id = $3)");
+        await using var batch = new NpgsqlBatch(connection);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
+
+        // The shared leadership lock precedes the control row and lasts through COMMIT.
+        // A missing, duplicate or superseded leader cannot authorize the transition.
+        var control = Checked("control", 1, $"""
+            UPDATE ONLY {schema}.control
+            SET sequence = sequence + $2, last_root_id = $3, admission_state = $4
+            WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1
+                AND sequence = $5 AND last_root_id <= $3 AND ($2 <> 0 OR last_root_id = $3)
+            """);
+        control.Parameters.AddWithValue(leadershipNumber);
         control.Parameters.AddWithValue(successes);
         control.Parameters.AddWithValue(lastRootId);
+        control.Parameters.AddWithValue(admissionState);
         control.Parameters.AddWithValue((decimal)expectedSequence);
+        batch.BatchCommands.Add(control);
 
-        // Only the guarded control UPDATE allocates positions. Each success takes
-        // its position from that new high-water mark, in the engine's supplied order.
-        var counts = new List<int>();
         var remaining = successes;
         while (!decisions.IsEmpty)
         {
@@ -123,70 +66,100 @@ internal sealed partial class PostgreSqlSession(
             }
 
             var group = decisions.Span[..count];
-            var ids = new string[count];
-            var outcomes = new ReadOnlyMemory<byte>[count];
-            var offsets = new int?[count];
-            for (var index = 0; index < count; index++)
-            {
-                var decision = group[index];
-                ids[index] = decision.OperationId.ToString();
-                outcomes[index] = decision.Outcome;
-                if (decision.Effects.HasValue)
-                {
-                    offsets[index] = --remaining;
-                }
-            }
-
-            // A large outcome travels alone as a scalar. Array framing must not
-            // reduce the maximum size of a stored outcome.
-            var source = count == 1
-                ? "(VALUES ($1::text, $2::bytea, $3::integer))"
-                : "unnest($1::text[], $2::bytea[], $3::integer[])";
-            var settle = new NpgsqlBatchCommand($"""
-                UPDATE ONLY {schema}.receipts r
-                SET outcome = d.result, sequence = c.sequence - d.remaining
-                FROM {source} AS d(id, result, remaining) CROSS JOIN ONLY {schema}.control c
-                WHERE r.operation_id = d.id AND r.outcome IS NULL AND r.sequence IS NULL
-                """);
-            if (count == 1)
-            {
-                settle.Parameters.AddWithValue(ids[0]);
-                settle.Parameters.AddWithValue(outcomes[0]);
-                settle.Parameters.AddWithValue(NpgsqlDbType.Integer, (object?)offsets[0] ?? DBNull.Value);
-            }
-            else
-            {
-                settle.Parameters.AddWithValue(ids);
-                settle.Parameters.AddWithValue(outcomes);
-                settle.Parameters.AddWithValue(offsets);
-            }
-
-            batch.BatchCommands.Add(settle);
-            counts.Add(count);
-            Append(batch, counts, ids, group, cancellationToken);
+            var ids = InsertReceipts(batch, group, ref remaining);
+            InsertJournal(batch, ids, group, cancellationToken);
             decisions = decisions[count..];
         }
 
-        await ExecuteAsync(batch, counts, admitting: false, cancellationToken).ConfigureAwait(false);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
+        await ExecuteAsync(batch, cancellationToken).ConfigureAwait(false);
         return expectedSequence + (uint)successes;
     }
 
-    private NpgsqlBatch Begin(out NpgsqlBatchCommand control, string change, string condition = "")
+    private static int Validate(ReadOnlySpan<LatticePersistenceDecision> decisions)
     {
-        var batch = new NpgsqlBatch(connection);
-        batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
-        // The shared leadership lock precedes the control row and lasts through COMMIT.
-        // A missing, duplicate or superseded leader cannot authorize the transition.
-        control = new NpgsqlBatchCommand($"""
-            UPDATE ONLY {schema}.control SET {change}
-            WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1 {condition}
-            """);
-        control.Parameters.AddWithValue(leadershipNumber);
-        batch.BatchCommands.Add(control);
-        return batch;
+        var seen = decisions.Length > 1 ? new HashSet<LatticeOperationId>() : null;
+        var successes = 0;
+        foreach (var decision in decisions)
+        {
+            if (seen is not null && !seen.Add(decision.Admission.OperationId))
+            {
+                throw new ArgumentException("Supply only one decision per operation.", nameof(decisions));
+            }
+
+            if (decision.Admission.Fingerprint.Length != 32)
+            {
+                throw new ArgumentException("Supply a 32-byte fingerprint for every operation.", nameof(decisions));
+            }
+
+            if (decision.Effects.HasValue)
+            {
+                successes++;
+            }
+        }
+
+        return successes;
     }
 
-    private void Append(NpgsqlBatch batch, List<int> counts, string[] ids,
+    // A success takes its position from the new high-water mark of the control row,
+    // in the engine's order. A duplicate ID violates the primary key and fails the group.
+    private string[] InsertReceipts(NpgsqlBatch batch, ReadOnlySpan<LatticePersistenceDecision> group, ref int remaining)
+    {
+        var count = group.Length;
+        var ids = new string[count];
+        var fingerprints = new ReadOnlyMemory<byte>[count];
+        var admitted = new long[count];
+        var expires = new long[count];
+        var offsets = new int?[count];
+        var outcomes = new ReadOnlyMemory<byte>[count];
+        for (var index = 0; index < count; index++)
+        {
+            var decision = group[index];
+            ids[index] = decision.Admission.OperationId.ToString();
+            fingerprints[index] = decision.Admission.Fingerprint;
+            admitted[index] = decision.Admission.AdmittedAt.UtcTicks;
+            expires[index] = decision.Admission.ExpiresAt.UtcTicks;
+            outcomes[index] = decision.Outcome;
+            if (decision.Effects.HasValue)
+            {
+                offsets[index] = --remaining;
+            }
+        }
+
+        // A large outcome travels alone as a scalar. Array framing must not
+        // reduce the maximum size of a stored outcome.
+        var source = count == 1
+            ? "(VALUES ($1::text, $2::bytea, $3::bigint, $4::bigint, $5::integer, $6::bytea))"
+            : "unnest($1::text[], $2::bytea[], $3::bigint[], $4::bigint[], $5::integer[], $6::bytea[])";
+        var insert = Checked("receipts", count, $"""
+            INSERT INTO {schema}.receipts (operation_id, fingerprint, admitted_at, expires_at, sequence, outcome)
+            SELECT d.id, d.fingerprint, d.admitted, d.expires, c.sequence - d.remaining, d.result
+            FROM {source} AS d(id, fingerprint, admitted, expires, remaining, result) CROSS JOIN ONLY {schema}.control c
+            """);
+        if (count == 1)
+        {
+            insert.Parameters.AddWithValue(ids[0]);
+            insert.Parameters.AddWithValue(fingerprints[0]);
+            insert.Parameters.AddWithValue(admitted[0]);
+            insert.Parameters.AddWithValue(expires[0]);
+            insert.Parameters.AddWithValue(NpgsqlDbType.Integer, (object?)offsets[0] ?? DBNull.Value);
+            insert.Parameters.AddWithValue(outcomes[0]);
+        }
+        else
+        {
+            insert.Parameters.AddWithValue(ids);
+            insert.Parameters.AddWithValue(fingerprints);
+            insert.Parameters.AddWithValue(admitted);
+            insert.Parameters.AddWithValue(expires);
+            insert.Parameters.AddWithValue(offsets);
+            insert.Parameters.AddWithValue(outcomes);
+        }
+
+        batch.BatchCommands.Add(insert);
+        return ids;
+    }
+
+    private void InsertJournal(NpgsqlBatch batch, string[] ids,
         ReadOnlySpan<LatticePersistenceDecision> group, CancellationToken token)
     {
         var operations = new List<string>(group.Length);
@@ -243,7 +216,7 @@ internal sealed partial class PostgreSqlSession(
 
         void Insert()
         {
-            var insert = new NpgsqlBatchCommand($"""
+            var insert = Checked("journal", fragments.Count, $"""
                 INSERT INTO {schema}.journal
                 SELECT r.sequence, f.ordinal, r.operation_id, f.length, f.payload
                 FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::bytea[]) AS f(id, ordinal, length, payload)
@@ -254,93 +227,38 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(lengths);
             insert.Parameters.AddWithValue(fragments);
             batch.BatchCommands.Add(insert);
-            counts.Add(fragments.Count);
         }
     }
 
-    private async ValueTask<bool> ExecuteAsync(NpgsqlBatch batch, List<int> counts, bool admitting, CancellationToken token)
+    // SQL has no statement that raises an error, so a failed integer cast does: it
+    // aborts the transaction when a statement changed another number of rows.
+    private static NpgsqlBatchCommand Checked(string table, int expected, string change) => new($"""
+        WITH changed AS ({change} RETURNING 1)
+        SELECT CASE count(*) WHEN {expected} THEN 0
+            ELSE ('{table} changed ' || count(*) || ' rows instead of {expected}')::integer END
+        FROM changed
+        """);
+
+    private async ValueTask ExecuteAsync(NpgsqlBatch batch, CancellationToken token)
     {
         try
         {
             await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            var commands = batch.BatchCommands;
-            // BEGIN precedes control. Check every data statement before COMMIT.
-            if (commands[1].Rows != 1)
-            {
-                throw Unavailable("Leadership or the committed counters changed.");
-            }
-
-            var duplicate = false;
-            for (var index = 2; index < commands.Count; index++)
-            {
-                var expected = (ulong)counts[index - 2];
-                if (commands[index].Rows == expected)
-                {
-                    continue;
-                }
-
-                if (admitting && commands[index].Rows < expected &&
-                    await AllAdmittedAsync(commands[index], token).ConfigureAwait(false))
-                {
-                    duplicate = true;
-                    continue;
-                }
-
-                throw Unavailable("The store did not change the expected number of receipts or journal fragments.");
-            }
-
-            if (duplicate)
-            {
-                await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
-                await rollback.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                return false;
-            }
-
-            token.ThrowIfCancellationRequested();
         }
         catch (Exception error)
         {
-            // A failed attempt ends this master. No COMMIT was sent, so discarding
-            // the dedicated connection rolls the transaction back even at the deadline.
+            // A failed attempt ends this master. Discarding the dedicated connection
+            // rolls back a transaction that did not reach its COMMIT.
             await connection.DisposeAsync().ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            if (error is LatticeException)
+            if (error is PostgresException { InvariantSeverity: "ERROR" })
             {
-                throw;
+                throw Unavailable("PostgreSQL rolled back the group.", error);
             }
 
-            throw Unavailable("The PostgreSQL transaction failed before commit.", error);
-        }
-
-        await using var commit = new NpgsqlCommand("COMMIT", connection);
-        try
-        {
-            await commit.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            return true;
-        }
-        catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
-        {
-            throw Unavailable("PostgreSQL refused the commit.", error);
-        }
-        catch (Exception error)
-        {
             // The server may have committed even if the driver observed cancellation.
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
                 "The PostgreSQL commit was not confirmed.", error);
         }
-    }
-
-    private async ValueTask<bool> AllAdmittedAsync(NpgsqlBatchCommand insert, CancellationToken token)
-    {
-        // A trigger can also suppress a row. A duplicate leaves every requested
-        // ID present before rollback, including a repeat within this transaction.
-        await using var check = new NpgsqlCommand($"""
-            SELECT NOT EXISTS (
-                SELECT FROM unnest($1::text[]) AS requested(id)
-                WHERE NOT EXISTS (SELECT FROM ONLY {schema}.receipts WHERE operation_id = requested.id))
-            """, connection);
-        check.Parameters.AddWithValue(insert.Parameters[0].Value!);
-        return await check.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
     }
 
     private static LatticeException Unavailable(string message, Exception? error = null) =>

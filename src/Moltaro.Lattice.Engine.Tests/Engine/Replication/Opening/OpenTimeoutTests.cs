@@ -27,7 +27,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 //   rest; it is closed and holds nothing. Its timeout is the same, so that the child stays Loading long
 //   enough for the test to see it however busy the machine is; the test takes about one timeout.
 // - A child started before its master becomes ready when the master opens within its timeout: the port
-//   is held while the child tries (ClosedPort) and freed for the master.
+//   is held while the child tries (ClosedPort), and the master takes its socket.
 // What a timeout of the master bounds is stated by SilentPeerTests.
 public sealed class OpenTimeoutTests
 {
@@ -146,9 +146,9 @@ public sealed class OpenTimeoutTests
         var opening = child.OpenAsync().AsTask();
         await MasterAndChild.EventuallyAsync(() => child.State == LatticeDatabaseStateEnum.Connecting);
 
-        // The port is freed for the master, which opens while the child keeps trying.
-        port.Dispose();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, port.Address);
+        // The master takes the port the test holds and opens while the child keeps trying.
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, port.Address,
+            new EngineTestInputs { Listener = port.Socket });
 
         await opening.WaitAsync(Bound);
 

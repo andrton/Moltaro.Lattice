@@ -9,8 +9,8 @@ protected while writes run is explained in [epoch-protection.md](epoch-protectio
 The engine supports MemoryOnly and PostgreSQL. The
 [held step](#writes-when-the-persistence-step-is-slow) used in tests
 makes the order of waiting writes observable. A
-[Durable master](#postgresql-admission-and-commit) adds a separate
-transaction before preparing a write.
+[Durable master](#postgresql-admission-and-commit) commits each group
+in one PostgreSQL transaction.
 
 ## What a write has to guarantee
 
@@ -57,32 +57,34 @@ Nothing is handed to another thread, and nothing waits.
 ## PostgreSQL admission and commit
 
 The master serializes access to the provider session. At most 32
-durable operations are active across admission, preparation and
-commit. With no room, the submitting call waits outside admission
-using the admission deadline and the caller's cancellation token.
-A retry can join its active operation. The limit covers admitted
-attempts. An outstanding caller still retains its submission. A
-forwarded request that the master has already decoded still counts
-against the memory budget while waiting. The master never waits to fill
-a group. It resolves existing IDs, then records new IDs,
-fingerprints and expiry times in one transaction. See the
-[retry protocol](operation-retry-protocol.md#two-durable-transitions).
+durable operations are active from admission to commit. With no room,
+the submitting call waits outside admission using the admission
+deadline and the caller's cancellation token. A retry can join its
+active operation. An outstanding caller still retains its submission.
+A forwarded request that the master has already decoded still counts
+against the memory budget while waiting.
 
-After confirmation the master prepares admitted requests under the
-write lock. The next turn can commit a group of prepared writes. The
-master checks cancellation and expiry at the handoff of the effects.
-It releases the lock before waiting for PostgreSQL. Commit records
-journal entries, positions and terminal receipts in one transaction.
-A rejection gets a receipt without advancing the position.
+A write with a fresh operation ID is prepared at once under the write
+lock. A retry or a forwarded request first looks up its receipt in a
+session turn and replays a stored result without executing. A group of
+prepared writes is then committed in one transaction: the admission
+state, a receipt for every operation, the journal entry of every
+success and the counters. There is no separate admission transaction;
+the receipt is the durable admission. The master never waits to fill a
+group. At the handoff it checks cancellation and that the ID of each
+operation is still admissible. It releases the lock before waiting
+for PostgreSQL. A rejection gets a receipt without advancing the
+position. See the
+[retry protocol](operation-retry-protocol.md#one-durable-transition).
 
-The PostgreSQL provider sends up to 32 rows per statement using
-array parameters. It assigns positions in decision order and writes
-the journal fragments at those positions. A statement carries at most
-2 MiB of journal payload. Further statements stay in the same
-transaction. Before committing, the provider checks the control row
-and the number of receipts and fragments changed. A short admission
-insert counts as a duplicate only if every requested ID is present.
-In that case the provider rolls back the entire admission group.
+The PostgreSQL provider sends the transaction with its `BEGIN` and
+`COMMIT` in one batch, so a group costs one round trip and one WAL
+flush. It sends up to 32 rows per statement using array parameters,
+assigns positions in decision order and writes the journal fragments
+at those positions. A statement carries at most 2 MiB of journal
+payload; further statements stay in the same transaction. Each
+statement checks the number of rows it changed and raises an error
+when it differs, and an error skips the `COMMIT` sent behind it.
 
 The master publishes successful writes in position order only after
 confirmation. If the result is uncertain it stops serving and the caller
@@ -94,7 +96,7 @@ state from the journal before opening the listener.
 The following example uses `HeldPersistence` in the tests and
 measurement program. Holding a group after preparation lets the
 next group prepare concurrently with that wait. It isolates the
-ordering rules from the PostgreSQL admission transaction.
+ordering rules from the PostgreSQL transaction.
 
 1. A group is in the persistence step. The lock of the writes is free meanwhile: the wait
    for persistence happens outside it.
@@ -437,10 +439,11 @@ measurements, and why a gate that hands the lock over first in first out is not 
 
 The rule is in [mutation commands](../decisions/mutation-commands.md), "Cancellation at the
 commit boundary". In MemoryOnly dispatch is the call to
-`IPersistence.CommitAsync`. In Durable mode the master settles an
-admission already handed to the provider even if the caller cancels.
-A cancelled write can leave a pending receipt for an explicit retry.
-Dispatch of the effects ends the caller's ability to cancel.
+`IPersistence.CommitAsync`. In Durable mode it is the dispatch of the
+transaction of the group. A write cancelled before it leaves nothing
+stored, and a retry executes it once until the retention window from the start of its
+generation ends.
+Dispatch ends the caller's ability to cancel.
 Until dispatch the token of a write is honored at every wait — chained, deferred, waiting for another
 write, prepared and in the queue, waiting in a resolution for the writes admitted before it,
 for the writes in flight or for the reads that hold retired memory — and when its

@@ -48,9 +48,10 @@ which binds a database ID and history to the saved schema and checks
 their integrity. A supplied definition must match the full saved
 representation, including names and version. The provider holds the
 catalog bytes and leadership until the engine closes the session.
-The master records admission before dispatch. Direct and forwarded
-writes use the same path. A transaction checks leadership and persists
-the decisions, journal entries and counters together. After confirmation
+Direct and forwarded writes use the same path. One transaction per
+group, sent with its commit in one round trip, checks leadership and
+persists the admission state, receipts, journal entries and counters
+together: the receipt is the durable admission. After confirmation
 the engine publishes the successful writes in position order. A semantic
 refusal gets a receipt without advancing the position. Reopening restores
 the original history and requires a complete journal through the stored
