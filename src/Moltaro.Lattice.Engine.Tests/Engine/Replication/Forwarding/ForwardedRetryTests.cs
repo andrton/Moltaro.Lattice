@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Security.Cryptography;
+using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -15,6 +17,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 public sealed class ForwardedRetryTests
 {
+    [Theory]
+    [InlineData(LatticeErrorEnum.IndeterminateOutcome)]
+    [InlineData(LatticeErrorEnum.WriteRejected)]
+    [InlineData(LatticeErrorEnum.Unavailable)]
+    public void A_transient_failure_cannot_be_a_terminal_rejection(LatticeErrorEnum error)
+    {
+        var id = new LatticeOperationId(1, 1, Guid.NewGuid());
+        var buffer = new ArrayBufferWriter<byte>();
+        ForwardEncoding.WriteStatus(buffer, id, new LatticeOperationStatus(LatticeOperationStateEnum.Rejected, error: error));
+
+        Assert.Throws<LatticeException>(() => ForwardEncoding.ReadReply(
+            new ReadOnlySequence<byte>(buffer.WrittenMemory), id, status: true, commands: 0, onlyUpdates: false));
+    }
+
     [Fact]
     public async Task The_first_request_format_hashes_the_schema_and_the_supplied_delete_without_session_or_transport_fields()
     {
