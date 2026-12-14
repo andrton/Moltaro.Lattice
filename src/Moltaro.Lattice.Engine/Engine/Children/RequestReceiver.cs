@@ -134,7 +134,7 @@ internal sealed class RequestReceiver : IDisposable
         var (id, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
         if (status)
         {
-            _replies.Observe(correlationId, id, _writes.Coordinator.Status(id));
+            _replies.Observe(correlationId, id);
             return;
         }
 

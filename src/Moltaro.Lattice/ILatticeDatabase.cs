@@ -33,6 +33,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
+    /// A lookup that times out after the sender took it disconnects the child and returns
+    /// <see cref="LatticeOperationStateEnum.Unknown"/>. See <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
     /// The lookup neither repeats the write nor waits for it to finish. A committed result
     /// does not advance a session or prove local application. Pass the committed position
     /// to <see cref="LatticeSession.Advance"/> before a dependent read. For an unresolved

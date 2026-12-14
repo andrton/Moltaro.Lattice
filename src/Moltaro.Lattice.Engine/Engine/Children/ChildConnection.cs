@@ -446,7 +446,7 @@ internal sealed class ChildConnection
 
         while (_replies.TryTake(out var reply))
         {
-            if (reply.Refusal is null && reply.Status is null && !reply.Replay && reply.Updates.Count == 0)
+            if (reply.Refusal is null && !reply.StatusId.IsValid && !reply.Replay && reply.Updates.Count == 0)
             {
                 await MakeRoomAsync(ResultPayloadSize, cancellationToken).ConfigureAwait(false);
                 AddResult(reply);
@@ -464,11 +464,22 @@ internal sealed class ChildConnection
 
     // The body of a reply that does not fit one frame of a result: a refusal, or a result with the outcomes
     // of the commands of an update.
-    private static OutgoingMessage EncodeReply(in RecordedReply reply)
+    private OutgoingMessage EncodeReply(in RecordedReply reply)
     {
         var body = new OutgoingMessage();
-        if (reply.Status is { } status)
+        if (reply.StatusId.IsValid)
         {
+            LatticeOperationStatus status;
+            try
+            {
+                status = _writes.Coordinator.Status(reply.StatusId);
+            }
+            catch (ObjectDisposedException)
+            {
+                // A graceful close drains the queue after the master stops accepting reads.
+                status = new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+            }
+
             ForwardEncoding.WriteStatus(body, reply.StatusId, status);
         }
         else if (reply.Refusal is { } refusal)

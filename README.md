@@ -693,7 +693,7 @@ loop. It consumes CPU, allocates continuously and can slow ordinary reads.
 | `Connected` with `Memory` or `RootSlots` | The child is waiting for space to receive or apply a change. Check its budget and let long reads finish. The child resumes when space returns. |
 | `Ready` and `Disconnected` | `MasterClosed` means the child validated an orderly end of the stream. `ConnectionLost` reports transport loss. `Unknown` means there is no more specific cause. Check [write outcomes](#write-outcomes) and replace the child. |
 | `MasterTimeout` | The child could not receive a complete frame in time. Check the connection and the load on both nodes. |
-| `WriteTimeout` | A forwarded write reached its deadline after the sender took it. Check [write outcomes](#write-outcomes) before retrying. |
+| `WriteTimeout` | A forwarded write or status lookup timed out after the sender took it. The child disconnected. A timed-out lookup returns `Unknown`. Check [outstanding writes](#write-outcomes) on a connected node. |
 | `Faulted` | The instance cannot serve further data operations. Inspect its status and close it. Resolve outstanding write outcomes before retrying. |
 
 Compare `MemoryUsedBytes` with `MemoryLimitBytes`. The charge includes

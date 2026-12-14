@@ -9,6 +9,12 @@ namespace Moltaro.Lattice;
 /// </summary>
 public sealed class LatticeOperationStatus
 {
+    // Admission and reply validation must agree on which decisions settle a write.
+    internal static bool IsTerminalRejection(LatticeErrorEnum error) =>
+        error is LatticeErrorEnum.ValidationFailed or LatticeErrorEnum.NotFound or
+            LatticeErrorEnum.DuplicateKey or LatticeErrorEnum.RevisionConflict or
+            LatticeErrorEnum.UniqueConstraintViolation or LatticeErrorEnum.UpdateTargetMissing;
+
     internal LatticeOperationStatus(
         LatticeOperationStateEnum state,
         LatticeWriteResult? result = null,

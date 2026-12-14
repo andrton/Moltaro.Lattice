@@ -48,9 +48,11 @@ internal sealed class RecordedReplies
         _tail.Wake();
     }
 
-    public void Observe(ulong correlationId, LatticeOperationId id, LatticeOperationStatus status)
+    // Resolve the ID as the sender prepares the reply. A slow connection
+    // must not accumulate one copy of all command results per query.
+    public void Observe(ulong correlationId, LatticeOperationId id)
     {
-        _replies.Enqueue(new RecordedReply(correlationId, default, null, null, Status: status, StatusId: id));
+        _replies.Enqueue(new RecordedReply(correlationId, default, null, null, StatusId: id));
         _tail.Wake();
     }
 

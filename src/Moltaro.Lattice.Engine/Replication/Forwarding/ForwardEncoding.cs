@@ -348,7 +348,7 @@ internal static class ForwardEncoding
 
         if (state == LatticeOperationStateEnum.Rejected)
         {
-            if (!body.TryReadLittleEndian(out int error) || !Enum.IsDefined((LatticeErrorEnum)error)
+            if (!body.TryReadLittleEndian(out int error) || !LatticeOperationStatus.IsTerminalRejection((LatticeErrorEnum)error)
                 || !body.TryReadLittleEndian(out int index) || index < -1)
             {
                 throw Protocol.Invalid("An operation rejection has an invalid error or member.");

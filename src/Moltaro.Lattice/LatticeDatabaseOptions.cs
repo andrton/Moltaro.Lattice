@@ -136,6 +136,9 @@ public sealed class LatticeDatabaseOptions
     /// on the master count. Progress and other traffic never extend it. At the deadline
     /// the child removes an unsent queued write with <see cref="LatticeErrorEnum.Unavailable"/>.
     /// If the sender already took the write, the child disconnects. Notification may come later.
+    /// Status lookups have the same deadline and disconnect rule. A timed-out lookup
+    /// returns <see cref="LatticeOperationStateEnum.Unknown"/>. Check outstanding writes
+    /// on the master or another connected child.
     /// </para>
     /// <para>
     /// A refusal validated in time stands even if sending the rest of the request times out.

@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 
 // A single delete, one entity in one call, is never refused for memory, so that an application can always
 // free memory by deleting. Every ordinary write first reserves its estimate in the budget, a delete too: the
-// base of a write unit and one member, 3,328 B (UnitEstimate). A delete that ordinary admission refuses for
+// base of a write unit and one member, 3,712 B (UnitEstimate). A delete that ordinary admission refuses for
 // memory goes through the resolution of a refused write (docs/decisions/write-admission.md, "Master writes
 // under memory pressure"); refused there too, it takes the reserve a master keeps for one delete
 // (DeleteReserve) in one more try, on the publishing thread. The reserve is whole again once that delete has
@@ -27,7 +27,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 // secondary index, or of Indexed, an entity type with four (ManyIndexesSchema). Most tests replace one of
 // them once, so that the queue of what is retired has its places, as in any database that has replaced or
 // deleted before, and release what the replace retired. Then each test holds a charged array that leaves
-// 3,320 B free, 8 under the estimate of a delete (LeaveAbout):
+// 3,704 B free, 8 under the estimate of a delete (LeaveAbout):
 // - A delete of an absent key reports it absent and a delete of a present key commits; once what the delete
 //   retired is released, nothing of the entity is left.
 // - The first delete of a database that has retired nothing yet commits too, though it needs the first
@@ -281,9 +281,9 @@ public sealed class DeleteWhenTheBudgetIsFullTests
     // The insert catches a reserve left open: it is held back while the delete waits in its resolution, and once
     // the delete has taken the reserve the insert is tried on the publishing thread, in the same hold, and then
     // resolved after the delete has completed (WriteCoordinator, the end of a resolution). The insert of an Item
-    // of the small shape takes the budget 3,856 B above its charge at rest here, as measured at its peak: its
-    // estimate, 3,328 B, and 528 B its structures take. Once the delete has completed and what it retired is
-    // released, 3,544 B are free, so the insert does not fit; a reserve left open would lend its part, 3,544 B
+    // of the small shape takes the budget 4,240 B above its charge at rest here, as measured at its peak: its
+    // estimate, 3,712 B, and 528 B its structures take. Once the delete has completed and what it retired is
+    // released, 3,928 B are free, so the insert does not fit; a reserve left open would lend its part, 3,928 B
     // more, 7,088 B in all, and admit it.
     [Fact]
     public async Task Insert_held_back_while_a_delete_is_resolved_is_refused_for_memory_once_the_delete_has_taken_the_reserve()
@@ -416,7 +416,7 @@ public sealed class DeleteWhenTheBudgetIsFullTests
     private static int RetiredPlaces(EngineDatabase database) =>
         database.InspectHeld().Arrays.Where(array => array.Owner == "RetiredQueue").Select(array => array.Length).DefaultIfEmpty(0).Max();
 
-    // Holds a charged array that leaves 3,320 B to 3,327 B free: less than the estimate of a delete, 3,328 B,
+    // Holds a charged array that leaves 3,704 B to 3,711 B free: less than the estimate of a delete, 3,712 B,
     // so that ordinary admission refuses every write.
     private static IDisposable LeaveLessThanADelete(EngineDatabase database) => LeaveAbout(database, UnitEstimate(1) - 8, out _);
 

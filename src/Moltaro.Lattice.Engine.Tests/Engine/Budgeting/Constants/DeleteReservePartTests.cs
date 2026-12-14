@@ -17,8 +17,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 // Headroom.ReadSlotArrayBytes). A child admits no write and holds no part, only ChildBytes beside the
 // measured parts. The figures:
 // - The reference fixture: User has three secondary indexes, 1 + 3 x 67 = 202 places; the estimate of a
-//   delete, 3,328 bytes, a ring of 402 places, 19,320 bytes, and one of 201, 9,672 bytes: 32,320 bytes.
-// - TreeSchema, without a secondary index: one place; 3,328 bytes and a ring of 4 places, 216 bytes: 3,544
+//   delete, 3,712 bytes, a ring of 402 places, 19,320 bytes, and one of 201, 9,672 bytes: 32,704 bytes.
+// - TreeSchema, without a secondary index: one place; 3,712 bytes and a ring of 4 places, 216 bytes: 3,928
 //   bytes.
 // The node blocks of the reserve: two for each index of the entity type with the most indexes of a node size.
 // Every index of the fixture has nodes of 1 KiB, and User has the most, three: a master holds six blocks of
@@ -42,8 +42,8 @@ public sealed class DeleteReservePartTests
         ReferenceFixture.SchemaJson.Replace("\"EntityTypes\": [", "\"EntityTypes\": [ " + FullArena.FillerType + ",", StringComparison.Ordinal));
 
     [Theory]
-    [InlineData(nameof(ReferenceFixture), 32_320)]
-    [InlineData(nameof(TreeSchema), 3_544)]
+    [InlineData(nameof(ReferenceFixture), 32_704)]
+    [InlineData(nameof(TreeSchema), 3_928)]
     public async Task Headroom_of_a_master_holds_the_part_for_one_delete_that_its_schema_gives(string schemaName, long part)
     {
         var schema = schemaName == nameof(TreeSchema) ? TreeSchema.Schema : Fixture;

@@ -79,8 +79,8 @@ public sealed class RetirementReservationTests
     [Fact]
     public void A_delete_counts_every_index_before_bounding_the_estimate_by_the_largest_ring()
     {
-        Assert.Equal(3_544, Headroom.DeleteReserveBytes(0));
-        Assert.Equal(32_320, Headroom.DeleteReserveBytes(3));
+        Assert.Equal(3_928, Headroom.DeleteReserveBytes(0));
+        Assert.Equal(32_704, Headroom.DeleteReserveBytes(3));
 
         // One root and at most one place per level plus one per secondary index.
         const int perIndex = DeleteReserve.Levels + 1;

@@ -399,9 +399,7 @@ internal sealed class OperationReceipts
         else if (write.Failure is LatticeException refusal)
         {
             refusal.OperationId = write.OperationId;
-            if (refusal.Error is LatticeErrorEnum.ValidationFailed or LatticeErrorEnum.NotFound or
-                LatticeErrorEnum.DuplicateKey or LatticeErrorEnum.RevisionConflict or
-                LatticeErrorEnum.UniqueConstraintViolation or LatticeErrorEnum.UpdateTargetMissing)
+            if (LatticeOperationStatus.IsTerminalRejection(refusal.Error))
             {
                 entry.Error = refusal.Error;
                 entry.Member = refusal.OperationIndex;

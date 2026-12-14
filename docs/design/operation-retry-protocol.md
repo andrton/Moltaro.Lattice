@@ -23,6 +23,13 @@ caller keeps the original inputs needed to reproduce that encoding for
 resubmission. Status lookup needs only the token. Reusing the token
 with a different request gives `OperationConflict`.
 
+For a type containing composite references, a save or update includes
+the count and supplied integer types of reference parts after the key.
+Traverse the fields and operands in encoding order, including nested
+values. Only the normalized reference values enter storage. A matching
+reference lookup can therefore use a different integer width while a
+repeat must preserve the supplied width.
+
 Local reads never consult the operation table. In the planned Durable
 mode, PostgreSQL owns retained rows and the master keeps only active
 coordination state in memory.
@@ -42,6 +49,9 @@ the application decides to retry. An incoming session dependency can
 exceed the original position. Return the original result, advance the
 session monotonically and require both positions on a child. A query
 of status alone neither advances the session nor proves local application.
+For a child lookup the master queues just the ID. It observes the outcome
+when preparing the reply so queued lookups do not accumulate copies of
+command results. Only semantic refusals can establish a rejected outcome.
 Rebuild a submitted update or batch for replay. Command results belong
 to that submission. Preserve their original changed bits.
 
