@@ -446,7 +446,7 @@ internal ref struct RootWriter
         payload.CopyTo(output.GetSpan(payload.Length));
         output.Advance(payload.Length);
 
-        exported.WriteTo(output);
+        exported.WriteTo(output, _values);
 
         End(WriterStateEnum.Completed);
     }

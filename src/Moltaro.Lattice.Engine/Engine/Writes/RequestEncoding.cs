@@ -52,7 +52,7 @@ internal static class RequestEncoding
             return;
         }
 
-        var writer = new RootWriter(table.Layout, ExportedValues.OfRoot(table.Layout));
+        var writer = new RootWriter(table.Layout, ExportedValues.OfRoot(table.Layout, values!));
         try
         {
             RootValues.Write(ref writer, table.EntityType, values!);
