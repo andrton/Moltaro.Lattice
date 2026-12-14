@@ -16,9 +16,10 @@ namespace Moltaro.Lattice.Engine.Persistence;
 
 // Offline replay into the opening master's only arena. No child or caller
 // can see a prefix. A failed open discards the entire arena. Each complete
-// entry must pass integrity and schema checks and reserve its final indexes
-// before publication (milestone-1-engine-contract.md, "Independent base,
-// journal and recovery").
+// entry must pass integrity and schema checks and reserve what it publishes
+// before publication; the secondary indexes are built once, after the last
+// entry, and a value of a unique index held twice then is damage
+// (milestone-1-engine-contract.md, "Independent base, journal and recovery").
 //
 // Only this enumeration mutates the reverse lookup. It holds one handle
 // per live lifetime so even a delete of an arbitrarily large key can use a
@@ -38,6 +39,7 @@ internal sealed class JournalReplay(DatabaseParts parts)
     {
         var head = session.HeadAtOpen;
         var replay = new JournalReplay(parts);
+        parts.Publisher.DeferIndexes();
 
         // Receipts may expire before the journal is retired. Check each ID
         // against the whole prefix in one pass. This temporarily charges one
@@ -72,6 +74,11 @@ internal sealed class JournalReplay(DatabaseParts parts)
             if (parts.Clock.Sequence != head.Sequence || replay._lastRootId != head.LastRootId)
             {
                 throw Damaged();
+            }
+
+            lock (parts.Writes)
+            {
+                parts.Publisher.BuildIndexes();
             }
         }
         catch (LatticeException exception) when (exception.Error != LatticeErrorEnum.Unavailable)
@@ -152,7 +159,7 @@ internal sealed class JournalReplay(DatabaseParts parts)
                 throw Damaged();
             }
 
-            var reservation = parts.Publisher.TryReserve(changes, checksUnique: true, out _);
+            var reservation = parts.Publisher.TryReserve(changes, checksUnique: false, out _);
             if (reservation == ReservationEnum.RefusedForMemory)
             {
                 throw NoMemory();

@@ -141,7 +141,7 @@ internal sealed class Follower
                 }
             }
 
-            _changes.ValidateUniqueIndexes();
+            _changes.BuildIndexes();
         }
         catch
         {

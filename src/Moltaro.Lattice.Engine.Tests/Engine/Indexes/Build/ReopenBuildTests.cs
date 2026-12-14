@@ -25,7 +25,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Build;
 // The store is a ControlledProvider, which the test reopens.
 public sealed class ReopenBuildTests
 {
-    [Theory(Skip = BuildSchema.NotBuiltInBulk)]
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(61)]

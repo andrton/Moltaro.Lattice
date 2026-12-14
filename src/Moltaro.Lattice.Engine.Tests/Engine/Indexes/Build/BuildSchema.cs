@@ -15,9 +15,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Build;
 // without case has one spelling, so that two nodes that hold the same entities hold the same keys in one order.
 internal static class BuildSchema
 {
-    // The reason of the tests that only a build of the indexes in bulk can pass.
-    public const string NotBuiltInBulk = "The secondary indexes are not built in bulk when a node loads yet.";
-
     // The entity types of the schema that have an index, in the order of the schema.
     public static readonly string[] IndexedTypes = ["Pair", "Badge", "Counted", "Ranked", "Tripled"];
 

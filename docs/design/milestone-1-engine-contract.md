@@ -571,8 +571,10 @@ transactions are never replayed partially. Positions come from provider control 
 the commit transaction, not a nontransactional SQL sequence.
 
 What exists: a master reopens by replaying the whole journal into a new arena under the
-write lock, then becomes Ready. No base is saved yet, so the time to reopen grows with
-the journal.
+write lock, keeping no secondary index meanwhile; it then builds each index once from the
+live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.
+A value of a unique index held twice after the replay is a damaged journal. No base is
+saved yet, so the time to reopen grows with the journal.
 
 Planned, by the same decision: a background checkpoint writes the images of the roots
 changed since the last checkpoint, read from the live arena under the protection of
@@ -1301,9 +1303,10 @@ prepared first — the root placed in prepared blocks for the lifetime it goes t
 what the publication of all of them needs is reserved together
 (Entities.ChangePublisher.TryReserve): the nodes of the secondary indexes they change,
 each index once, room in the primary index for each insert and a place in the retired list
-for each replace or delete; the publisher keeps the secondary indexes, which a child
-builds while it loads and keeps while it follows, as a master does. Nothing is published
-until every change of the transaction is prepared and reserved (Publish); a change that is
+for each replace or delete. The publisher keeps none of the secondary indexes during the
+load and the catch-up; the child builds them once before it is Ready ([ordered
+index](ordered-index.md#the-build-after-a-load)), and from then on the publisher keeps them,
+as on a master. Nothing is published until every change of the transaction is prepared and reserved (Publish); a change that is
 not valid, a reservation that is refused, and an arena that refuses a root give back every
 change prepared since (GiveBack), so a transaction is applied whole or not at all. Then
 everything prepared is published at once by the publisher of the write path
@@ -1341,12 +1344,12 @@ will never come, as on a master; once it has left the lock it runs the rest of t
 the wake of the waits for a position (the action given to the constructor; EngineDatabase,
 the order of the locks, and [the lifecycle of an instance](#the-lifecycle-of-an-instance)).
 
-**Unique indexes.** During the load and the catch-up nothing is checked: copied roots may
-reflect different published positions ([replication and
+**Unique indexes.** During the load and the catch-up no index is kept and nothing is
+checked: copied roots may reflect different published positions ([replication and
 hosting](../decisions/replication-and-hosting.md)), so two of them may hold one value of a
-unique index for a while, and the tree, ordered by key and identity, holds both. At the
-position the child becomes ready at, before it is ready, each unique index is walked once,
-and a value held twice is a protocol failure that fails the open (ValidateUniqueIndexes).
+unique index for a while. At the position the child becomes ready at, before it is ready,
+the indexes are built, each unique index is walked once, and a value held twice is a
+protocol failure that fails the open (BuildIndexes).
 From then on a transaction received is checked on the state it leaves, as the master
 checks the changes of one write (Entities.ChangePublisher.TryReserve): its changes may
 exchange values or take one another of them frees, and one that would give a value a

@@ -18,7 +18,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Build;
 // (ReplicationNodes.ChildWaitingBeyondTheBound).
 public sealed class ChildBuildTests
 {
-    [Theory(Skip = BuildSchema.NotBuiltInBulk)]
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(61)]
