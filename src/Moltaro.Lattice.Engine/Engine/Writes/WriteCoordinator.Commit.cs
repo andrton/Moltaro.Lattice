@@ -6,9 +6,10 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 internal sealed partial class WriteCoordinator
 {
-    // One session turn. The group owns its unpublished roots while the provider
-    // borrows the encoded records. No other group can reserve an ID or publish
-    // until this turn installs the confirmed counter or faults the instance.
+    // One session turn and one provider transaction: the admissions, effects and receipts of
+    // the group commit together. The group owns its unpublished roots while the provider borrows
+    // the encoded records. No other group can reserve an ID or publish until this turn installs
+    // the confirmed counter or faults the instance.
     private async ValueTask<Hold> CommitDurableAsync(DurableStore store)
     {
         var hold = default(Hold);
@@ -31,10 +32,10 @@ internal sealed partial class WriteCoordinator
         {
             while (true)
             {
+                AdmissionState state;
                 long lastRoot;
                 ulong expected;
                 long? advance;
-                bool withdrawn;
                 lock (_writes)
                 {
                     if (_lifecycle.Read().IsFaulted)
@@ -42,39 +43,37 @@ internal sealed partial class WriteCoordinator
                         throw InstanceLifecycle.FaultedRefusal();
                     }
 
-                    lastRoot = store.LastRootId;
-                    expected = _clock.Sequence;
-                    EncodeGroup(store, decisions, ref lastRoot, ref expected, ref hold);
-                    if (hold.HasReady)
+                    state = store.Candidate();
+                    var countBefore = _group.Writes.Count;
+                    advance = WithdrawBeforeHandoff(store, state, ref hold);
+                    if (countBefore != _group.Writes.Count)
                     {
                         StartReadyAndCommit(ref hold);
-                        if (_lifecycle.Read().IsFaulted)
+                    }
+
+                    lastRoot = store.LastRootId;
+                    expected = _clock.Sequence;
+                    if (advance is null)
+                    {
+                        EncodeGroup(store, state, decisions, ref lastRoot, ref expected, ref hold);
+                        if (hold.HasReady)
                         {
-                            throw InstanceLifecycle.FaultedRefusal();
+                            StartReadyAndCommit(ref hold);
                         }
                     }
 
-                    var countBefore = _group.Writes.Count;
-                    advance = WithdrawBeforeHandoff(store, ref hold);
-                    withdrawn = countBefore != _group.Writes.Count;
-                    if (withdrawn)
+                    if (_lifecycle.Read().IsFaulted)
                     {
-                        StartReadyAndCommit(ref hold);
+                        throw InstanceLifecycle.FaultedRefusal();
                     }
                 }
 
-                // An excluded write can change every later sequence or stored ID.
-                // Resolve expiry before withdrawing the write. A failed clock
-                // transition leaves its admission usable after a UTC correction.
-                if (withdrawn || advance.HasValue)
+                // Only the confirmed clock floor can justify an expiry. A failed
+                // advance leaves the ID usable after a UTC correction.
+                if (advance is { } floor)
                 {
-                    ReleaseDecisions(decisions);
-                    if (advance is { } floor)
-                    {
-                        using var deadline = store.Deadline();
-                        await store.AdvanceAsync(floor, deadline.Token).ConfigureAwait(false);
-                    }
-
+                    using var deadline = store.Deadline();
+                    await store.AdvanceAsync(floor, deadline.Token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -83,7 +82,7 @@ internal sealed partial class WriteCoordinator
                 {
                     using var deadline = store.Deadline();
                     dispatched = true;
-                    var committed = await store.CommitAsync(lastRoot, decisions.AsMemory(0, count), deadline.Token)
+                    var committed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), deadline.Token)
                         .ConfigureAwait(false);
                     if (committed != expected)
                     {
@@ -137,20 +136,20 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    private void EncodeGroup(DurableStore store, LatticePersistenceDecision[] decisions, ref long lastRoot,
-        ref ulong sequence, ref Hold hold)
+    // Under the lock, after WithdrawBeforeHandoff: every operation's generation is open in the state.
+    private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
+        ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
         for (var index = 0; index < _group.Writes.Count;)
         {
             var prepared = _group.Writes[index];
             var write = prepared.Write;
-            var id = write.OperationId;
+            var attempt = store.Admissions.Find(write.OperationId)!;
             try
             {
                 if (write.Failure is not null)
                 {
-                    var rejection = store.Admissions.Find(id)!.Answer();
-                    decisions[index] = new(default, DurableOutcome.Encode(rejection), null);
+                    decisions[index] = new(Admit(attempt), DurableOutcome.Encode(attempt.Answer()), null);
                 }
                 else
                 {
@@ -158,8 +157,9 @@ internal sealed partial class WriteCoordinator
                     var answer = new OperationAnswer(result, write.Updates, default, null, null);
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
-                    var effects = Journal.Encode(prepared, id, next, store.SchemaVersion, store.Arena, store.Roots, ref lastRoot);
-                    decisions[index] = new(default, outcome, effects);
+                    var effects = Journal.Encode(prepared, write.OperationId, next, store.SchemaVersion, store.Arena,
+                        store.Roots, ref lastRoot);
+                    decisions[index] = new(Admit(attempt), outcome, effects);
                     sequence = next;
                 }
 
@@ -173,23 +173,32 @@ internal sealed partial class WriteCoordinator
                 WithdrawDecision(index, failure, ref hold);
             }
         }
+
+        // From here a repeat that arrives after expiry is refused instead of joining.
+        LatticePersistenceAdmission Admit(DurableAttempt attempt)
+        {
+            var admission = state.Admit(attempt.Identity);
+            attempt.Expires = admission.ExpiresAt.UtcTicks;
+            return admission;
+        }
     }
 
-    private long? WithdrawBeforeHandoff(DurableStore store, ref Hold hold)
+    // A generation the confirmed state refuses is expired now. One that only the
+    // newer clock refuses needs that clock committed first.
+    private long? WithdrawBeforeHandoff(DurableStore store, AdmissionState state, ref Hold hold)
     {
-        var now = store.Now;
         long? advance = null;
         for (var index = _group.Writes.Count - 1; index >= 0; index--)
         {
             var write = _group.Writes[index].Write;
-            var expires = store.Admissions.Find(write.OperationId)!.Expires;
-            if (expires <= store.Floor)
+            var generation = write.OperationId.Generation;
+            if (!store.Accepts(generation))
             {
                 WithdrawDecision(index, OperationReceipts.Expired(write.OperationId), ref hold);
             }
-            else if (expires <= now)
+            else if (!state.Accepts(generation))
             {
-                advance = now;
+                advance = state.Floor;
             }
             else if (write.Token.IsCancellationRequested)
             {

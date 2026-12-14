@@ -39,7 +39,7 @@ and the two durable transitions of the
   journal after the position; an entry older than the image it would change is skipped.
   Nothing is read back from PostgreSQL to build the base. Planned.
 - **One durable transaction per group.** Admission, effects and receipts of a commit
-  group go to PostgreSQL in one transaction and one round trip. Planned.
+  group go to PostgreSQL in one transaction and one round trip. Implemented.
 - **Journal cleanup by partitions.** The journal is partitioned by sequence; a
   partition wholly behind the checkpoint is dropped, not deleted row by row. Planned.
 

@@ -26,19 +26,14 @@ internal sealed partial class PostgreSqlSession
             var admission = new LatticePersistenceAdmission(operationId, reader.GetFieldValue<byte[]>(0),
                 new DateTimeOffset(reader.GetInt64(1), TimeSpan.Zero), new DateTimeOffset(reader.GetInt64(2), TimeSpan.Zero));
             ulong? sequence = reader.IsDBNull(3) ? null : checked((ulong)reader.GetDecimal(3));
-            var outcome = reader.IsDBNull(4) ? null : reader.GetFieldValue<byte[]>(4);
-            if (admission.Fingerprint.Length != 32 || sequence == 0 || (sequence.HasValue && outcome is null) ||
+            var outcome = reader.GetFieldValue<byte[]>(4);
+            if (admission.Fingerprint.Length != 32 || sequence == 0 ||
                 await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 throw Unavailable("The stored receipt is invalid or duplicated.");
             }
 
-            var state = (sequence, outcome) switch
-            {
-                (null, null) => LatticeOperationStateEnum.Pending,
-                (null, _) => LatticeOperationStateEnum.Rejected,
-                _ => LatticeOperationStateEnum.Committed,
-            };
+            var state = sequence.HasValue ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Rejected;
             return new LatticePersistenceReceipt(admission, state, sequence, outcome);
         }
         catch (Exception error) when (error is not LatticeException)
