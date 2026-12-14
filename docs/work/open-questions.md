@@ -168,8 +168,8 @@ in the meantime.
 | --- | --- |
 | **Found** | 12 December 2026, review of `WriteCoordinator.CarryOutDecisions` and `GiveOutcome` at `97cbaeb8`. |
 | **Question** | Can a production callback throw between deciding a group and releasing its last operation scope? Exercise the post-decision paths with several outstanding writes, close and a known commit. A test hook that throws there can interrupt completion but does not establish a production trigger. Trace actual throwing boundaries before adding recovery code. |
-| **Until answered** | Keep the existing handling of preparation, storage and publication errors. No evidence that an ordinary storage failure leaves all writes blocked. |
-| **Decides** | The planner before [S28](epic-1/sprints/s28.md) introduces durable commit. |
+| **Finding** | A captured application synchronization context can throw while scheduling the continuation of an already decided write and strand close. Reproduced on the parent and the refactoring candidate. See [S27C](epic-1/sprints/s27c.md). |
+| **Resolved** | [S27C](epic-1/sprints/s27c.md#record) contains a scheduling exception only after the outcome has been stored. Never retry notification. Preserve the outcome, complete siblings and release every close scope. |
 
 ### Q88. How should a forwarded lookup handle more than Int32.MaxValue UTF-8 bytes in one part?
 

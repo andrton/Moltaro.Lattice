@@ -31,10 +31,10 @@ namespace Moltaro.Lattice.Engine.Writes;
 // never holds it, since its call keeps it and its record serves the next write at once.
 // Every other field is written and read under the lock of the writes, except Outcome and Failure,
 // which the thread that decides the outcome writes under the lock and reads after it, and the
-// completion, which is set once for each write, outside every lock; its continuations run on the
-// thread pool, never on the thread that completes it, so that no code of the application runs on a
-// thread of the engine (RunContinuationsAsynchronously). A write a child forwarded has no caller: its
-// outcome is its reply, and its completion is never set (docs/design/write-path.md, "Forwarded writes").
+// completion, which is set once for each write, outside every lock. RunContinuationsAsynchronously
+// schedules continuations on the pool by default. If the caller captured a SynchronizationContext,
+// the completing thread can call its Post method (CompleteCall). A write a child forwarded has no caller.
+// Its outcome is its reply, and its completion is never set (docs/design/write-path.md, "Forwarded writes").
 //
 // It is a work item of the thread pool, so that its withdrawal after a cancellation, and the end of
 // its resolution after a refusal of the arena, run on a thread of the pool without another allocation
@@ -309,9 +309,35 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         scope.Dispose();
     }
 
-    public void Succeed(LatticeWriteResult result) => _completion.SetResult(result);
+    public void CompleteCall()
+    {
+        var failure = Failure;
+        if (failure is null)
+        {
+            Session?.Advance(Outcome.Position);
+        }
 
-    public void Fail(Exception exception) => _completion.SetException(exception);
+        var wasPending = IsCallPending;
+        try
+        {
+            if (failure is null)
+            {
+                _completion.SetResult(Outcome);
+            }
+            else
+            {
+                _completion.SetException(failure);
+            }
+        }
+        catch (Exception) when (wasPending && !IsCallPending)
+        {
+            // The source stored the outcome before scheduling the continuation. A dispatcher
+            // can enqueue it and then throw. Retrying could run it twice, and propagating the
+            // refusal would strand the close scope and the remaining writes of this group.
+        }
+    }
+
+    private bool IsCallPending => _completion.GetStatus(_completion.Version) == ValueTaskSourceStatus.Pending;
 
     public LatticeWriteResult GetResult(short token) => _completion.GetResult(token);
 
