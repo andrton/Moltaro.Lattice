@@ -5,6 +5,28 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Persistence;
 
 public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
+    [PostgreSqlFact(Skip = PersistenceSkip.DurableCommit)]
+    public Task Admission_preserves_ticks_and_a_duplicate_rolls_back_the_entire_group_including_state() =>
+        ProviderWrites.AdmissionAsync(database.Provider("admission"));
+
+    [PostgreSqlTheory(Skip = PersistenceSkip.DurableCommit)]
+    [InlineData(31)]
+    [InlineData(33)]
+    public Task A_fingerprint_must_be_exactly_32_bytes(int length) =>
+        ProviderWrites.FingerprintAsync(database.Provider($"fingerprint_{length}"), length);
+
+    [PostgreSqlFact(Skip = PersistenceSkip.DurableCommit)]
+    public Task A_mixed_commit_assigns_one_position_per_success_and_returns_owned_receipts_and_exact_intervals() =>
+        ProviderWrites.CommitAsync(database.Provider("mixed"));
+
+    [PostgreSqlFact(Skip = PersistenceSkip.DurableCommit)]
+    public Task Wrong_counters_or_a_nonpending_member_roll_back_the_whole_transaction() =>
+        ProviderWrites.RollbackAsync(database.Provider("rollback"));
+
+    [PostgreSqlFact(Skip = PersistenceSkip.DurableCommit)]
+    public Task Already_cancelled_provider_calls_leave_the_store_untouched() =>
+        ProviderWrites.CancelledAsync(database.Provider("cancel_attempt"));
+
     [PostgreSqlFact]
     public Task A_session_owns_its_bytes_and_the_original_catalog_survives_reopen() =>
         ProviderConformance.InitializeAndReadBackAsync(database.Provider("catalog"));

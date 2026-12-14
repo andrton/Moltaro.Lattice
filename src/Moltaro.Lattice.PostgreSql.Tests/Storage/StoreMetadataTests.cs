@@ -6,6 +6,36 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 
 public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
+    [PostgreSqlFact(Skip = PersistenceSkip.DurableCommit)]
+    public async Task Control_receipts_and_journal_are_persistent_and_separate_from_leadership_and_catalog()
+    {
+        var provider = database.Provider("durable_layout");
+        var session = await provider.OpenAsync(new byte[] { 1 }, default);
+        await session.CloseAsync(default);
+        await using var connection = await ConnectAsync();
+        await using var layout = new NpgsqlCommand("""
+            SELECT c.relname, c.relpersistence::text, string_agg(a.attname, ',' ORDER BY a.attnum)
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_attribute a ON c.oid = a.attrelid AND a.attnum > 0
+            WHERE c.relnamespace = 'durable_layout'::regnamespace AND c.relkind = 'r'
+            GROUP BY c.oid ORDER BY c.relname
+            """, connection);
+        var tables = new List<(string, string, string)>();
+        await using var reader = await layout.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            tables.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        Assert.Equal([
+            ("catalog", "p", "data"),
+            ("control", "p", "sequence,last_root_id,admission_state"),
+            ("journal", "p", "sequence,ordinal,operation_id,length,effects"),
+            ("leadership", "p", "number"),
+            ("receipts", "p", "operation_id,fingerprint,admitted_at,expires_at,sequence,outcome")
+        ], tables);
+    }
+
     [PostgreSqlFact]
     public async Task The_only_stored_values_are_the_catalog_and_a_separate_advancing_leadership_number()
     {
@@ -93,6 +123,22 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     [InlineData("wrong_type", "ALTER TABLE wrong_type.leadership ALTER COLUMN number TYPE numeric")]
     [InlineData("extra_column", "ALTER TABLE extra_column.catalog ADD COLUMN version integer")]
     public async Task An_incomplete_or_incompatible_store_is_never_reinitialized(string name, string damage)
+    {
+        await CheckDamageAsync(name, damage);
+    }
+
+    [PostgreSqlTheory(Skip = PersistenceSkip.DurableCommit)]
+    [InlineData("missing_control", "DROP TABLE missing_control.control")]
+    [InlineData("no_control", "DELETE FROM no_control.control")]
+    [InlineData("two_controls", "INSERT INTO two_controls.control SELECT * FROM two_controls.control")]
+    [InlineData("missing_receipts", "DROP TABLE missing_receipts.receipts")]
+    [InlineData("missing_journal", "DROP TABLE missing_journal.journal")]
+    [InlineData("volatile_journal", "ALTER TABLE volatile_journal.journal SET UNLOGGED")]
+    [InlineData("wrong_ticks", "ALTER TABLE wrong_ticks.receipts ALTER COLUMN expires_at TYPE numeric")]
+    public Task Damaged_durable_metadata_cannot_be_replaced_on_reopen(string name, string damage) =>
+        CheckDamageAsync(name, damage);
+
+    private async Task CheckDamageAsync(string name, string damage)
     {
         var provider = database.Provider(name);
         var first = await provider.OpenAsync(new byte[] { 1 }, default);

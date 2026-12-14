@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.PostgreSql;
 using Moltaro.Lattice.Schema;
 
@@ -18,11 +19,13 @@ internal static class PostgreSqlSample
         // The provider creates its own PostgreSQL schema. The Lattice schema describes the directory.
         var provider = new LatticePostgreSqlProvider(connectionString, "lattice_sample");
         var options = new LatticeDatabaseOptions { PersistenceProvider = provider, Schema = schema };
-        LatticePosition initial;
+        var ada = new User { Id = 1, Name = "Ada", Enabled = true };
+        LatticeWriteResult write;
         using var original = new MemoryStream();
         await using (var first = await LatticeDatabase.OpenAsync(options))
         {
-            initial = first.Position;
+            // Upsert lets the sample run again against the same directory.
+            write = await first.Set<User>().UpsertAsync(ada);
             first.Schema.Save(original);
         }
 
@@ -33,11 +36,24 @@ internal static class PostgreSqlSample
         });
         using var loaded = new MemoryStream();
         reopened.Schema.Save(loaded);
-        if (initial != reopened.Position || !original.ToArray().SequenceEqual(loaded.ToArray()))
+        if (write.Position != reopened.Position || !original.ToArray().SequenceEqual(loaded.ToArray()))
         {
-            throw new InvalidOperationException("Reopening changed the initial position or the saved directory schema.");
+            throw new InvalidOperationException("Reopening changed the committed position or the directory schema.");
         }
 
-        Console.WriteLine($"Reopened lattice_sample at {initial} with the same directory schema.");
+        var user = reopened.Set<User>().Get(ada.Id);
+        if (user?.Name != ada.Name)
+        {
+            throw new InvalidOperationException("The saved user was missing after reopen.");
+        }
+
+        // Check a retained result using just the ID. A repeat also needs the original input.
+        var status = await reopened.GetOperationStatusAsync(write.OperationId);
+        if (status.Result is not { } result || result.Position != write.Position)
+        {
+            throw new InvalidOperationException($"Could not confirm the original write. Its status is {status.State}.");
+        }
+
+        Console.WriteLine($"Reopened lattice_sample with {user.Name} at {result.Position}.");
     }
 }

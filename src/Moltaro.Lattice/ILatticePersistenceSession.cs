@@ -34,6 +34,7 @@ public interface ILatticePersistenceSession
     /// True after commit. A duplicate ID gives false after rolling back the whole
     /// group, including the state change. Never replace an existing receipt.
     /// </returns>
+    /// <exception cref="ArgumentException">A fingerprint does not contain exactly 32 bytes.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> on definite storage failure or
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if commit is uncertain,
@@ -56,6 +57,7 @@ public interface ILatticePersistenceSession
     /// <param name="decisions">A nonempty group of distinct pending operations.</param>
     /// <param name="cancellationToken">Bounds this attempt independently of write callers.</param>
     /// <returns>The final committed sequence.</returns>
+    /// <exception cref="ArgumentException">The group is empty or contains the same ID twice.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> on definite failure, including a failed
     /// check, counter rewind or overflow. <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
