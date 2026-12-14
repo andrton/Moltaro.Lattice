@@ -10,6 +10,7 @@ internal sealed class Node : IAsyncDisposable
 {
     private readonly Process _process;
     private readonly Task<string> _errors;
+    private bool _killed;
 
     public Node(string command, string? connectionString = null, string? store = null)
     {
@@ -44,6 +45,7 @@ internal sealed class Node : IAsyncDisposable
     public async Task KillAsync()
     {
         _process.Kill();
+        _killed = true;
         await _process.WaitForExitAsync().WaitAsync(TestWait.Bound);
         Assert.NotEqual(0, _process.ExitCode);
     }
@@ -52,7 +54,7 @@ internal sealed class Node : IAsyncDisposable
     {
         using (_process)
         {
-            if (_process.HasExited)
+            if (_killed)
             {
                 return;
             }
