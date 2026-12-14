@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
@@ -11,6 +13,22 @@ public sealed class DurableCatalogTests
     private const int HistoryOffset = IdentityOffset + 16;
     private const int SchemaOffset = HistoryOffset + 8;
     private const int Digest = SHA256.HashSizeInBytes;
+
+    [Fact(Skip = PersistenceSkip.Pending)]
+    public async Task Reopening_announces_the_database_identity_and_history_saved_in_the_catalog()
+    {
+        var saved = await CatalogAsync(PieceSchema.Schema);
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = new ControlledProvider { Saved = saved },
+            ListenUri = MasterAndChild.Loopback,
+        }, new EngineTestInputs());
+        await master.OpenAsync();
+
+        var handshake = await Handshake.RecordAsync(master);
+        Assert.Equal(new Guid(saved.AsSpan(IdentityOffset, 16), bigEndian: true), handshake.Master.DatabaseId);
+        Assert.Equal(BinaryPrimitives.ReadUInt64LittleEndian(saved.AsSpan(HistoryOffset)), handshake.Master.History);
+    }
 
     [Fact(Skip = PersistenceSkip.Pending)]
     public async Task Only_open_with_a_schema_supplies_a_candidate_and_the_saved_history_wins()

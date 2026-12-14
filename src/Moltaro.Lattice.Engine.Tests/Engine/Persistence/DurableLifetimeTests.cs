@@ -22,6 +22,52 @@ public sealed class DurableLifetimeTests
     }
 
     [Fact(Skip = PersistenceSkip.Pending)]
+    public async Task A_failed_validation_leaves_only_the_unspent_open_budget_for_release()
+    {
+        var time = new ControlledTime();
+        var releasing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlledProvider
+        {
+            Saved = [],
+            Acquiring = _ =>
+            {
+                time.Advance(TimeSpan.FromSeconds(7));
+                return Task.CompletedTask;
+            },
+            Releasing = token =>
+            {
+                releasing.SetResult(token);
+                return finish.Task.WaitAsync(Bound, token);
+            },
+        };
+        await using var master = EngineDatabase.Create(provider.Options(timeout: TimeSpan.FromSeconds(10)),
+            new EngineTestInputs { DeliveryTime = time });
+        var opening = master.OpenAsync().AsTask();
+        try
+        {
+            var token = await releasing.Task.WaitAsync(Bound);
+            time.Advance(TimeSpan.FromMilliseconds(2999));
+            time.DeliverDueTimers();
+            Assert.False(token.IsCancellationRequested);
+            Assert.False(opening.IsCompleted);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            time.DeliverDueTimers();
+            Assert.True(token.IsCancellationRequested);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.True(provider.Released);
+        Assert.Equal(1, provider.CloseCalls);
+    }
+
+    [Fact(Skip = PersistenceSkip.Pending)]
     public async Task Validation_failure_survives_a_stalled_release_that_runs_out_of_open_time()
     {
         var provider = new ControlledProvider
