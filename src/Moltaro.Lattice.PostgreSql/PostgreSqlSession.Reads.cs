@@ -72,6 +72,10 @@ internal sealed partial class PostgreSqlSession
 
         await using (reader.ConfigureAwait(false))
         {
+            // The caller consumes one entry before advancing. ReadAsync buffers
+            // each row with cancellation, so GetBytes needs no synchronous I/O.
+            // One extra byte exposes a field longer than its declared entry.
+            var buffer = new byte[FragmentBytes + 1];
             var position = afterSequence;
             while (true)
             {
@@ -89,7 +93,7 @@ internal sealed partial class PostgreSqlSession
                         yield break;
                     }
 
-                    entry = await ReadEntryAsync(reader, checked(++position), cancellationToken).ConfigureAwait(false);
+                    entry = await ReadEntryAsync(reader, checked(++position), buffer, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not LatticeException)
                 {
@@ -103,7 +107,7 @@ internal sealed partial class PostgreSqlSession
     }
 
     private static async ValueTask<LatticeJournalEntry> ReadEntryAsync(
-        NpgsqlDataReader reader, ulong position, CancellationToken token)
+        NpgsqlDataReader reader, ulong position, byte[] buffer, CancellationToken token)
     {
         var id = reader.GetString(2);
         var operation = LatticeOperationId.Parse(id);
@@ -114,9 +118,21 @@ internal sealed partial class PostgreSqlSession
         JournalFragment? last = null;
         do
         {
-            var bytes = reader.GetFieldValue<byte[]>(4);
+            // Only the first field can borrow the buffer. A small entry can
+            // still span rows, so later fields must leave that prefix intact.
+            ReadOnlyMemory<byte> bytes;
+            if (ordinal == 0 && length <= FragmentBytes)
+            {
+                var count = (int)reader.GetBytes(4, 0, buffer, 0, buffer.Length);
+                bytes = buffer.AsMemory(0, count);
+            }
+            else
+            {
+                bytes = reader.GetFieldValue<byte[]>(4);
+            }
+
             if (reader.GetDecimal(0) != position || reader.GetInt64(1) != ordinal ||
-                reader.GetString(2) != id || reader.GetInt64(3) != length ||
+                (ordinal != 0 && (reader.GetString(2) != id || reader.GetInt64(3) != length)) ||
                 bytes.Length > length - consumed || (length != 0 && bytes.Length == 0))
             {
                 throw Unavailable("The journal contains a gap or inconsistent fragments.");
@@ -126,6 +142,11 @@ internal sealed partial class PostgreSqlSession
             ordinal++;
             if (last is null)
             {
+                if (consumed == length)
+                {
+                    return new LatticeJournalEntry(position, operation, new ReadOnlySequence<byte>(bytes));
+                }
+
                 first = last = new JournalFragment(bytes);
             }
             else
