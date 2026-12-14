@@ -10,7 +10,7 @@ public sealed class DurableCatalogTests
 {
     private const int IdentityOffset = 4;
     private const int HistoryOffset = IdentityOffset + 16;
-    private const int SchemaOffset = HistoryOffset + 8;
+    internal const int SchemaOffset = HistoryOffset + 8;
     private const int Digest = SHA256.HashSizeInBytes;
 
     [Fact]
