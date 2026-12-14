@@ -1,6 +1,5 @@
 using Moltaro.Lattice.PostgreSql.Tests.Processes;
 using Moltaro.Lattice.TestSupport.Dependencies;
-using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests;
 
@@ -15,7 +14,7 @@ public sealed class DependencyTests
         Assert.All(contract.GetReferencedAssemblies(), reference => Assert.True(BuiltDependencies.IsPartOfDotnet(reference)));
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public void The_provider_depends_only_on_the_contract_and_Npgsql()
     {
         var provider = typeof(LatticePostgreSqlProvider).Assembly;

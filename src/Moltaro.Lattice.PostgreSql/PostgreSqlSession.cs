@@ -1,0 +1,33 @@
+using Npgsql;
+
+namespace Moltaro.Lattice.PostgreSql;
+
+// One dedicated connection owns the store's advisory lock. The number binds the
+// session to this acquisition (docs/design/operation-retry-protocol.md). The engine
+// calls CloseAsync once, after it has finished with the catalog.
+internal sealed class PostgreSqlSession(NpgsqlConnection connection, byte[] catalog, long leadershipNumber)
+    : ILatticePersistenceSession
+{
+    public ReadOnlyMemory<byte> Catalog { get; } = catalog;
+    internal long LeadershipNumber { get; } = leadershipNumber;
+
+    public async ValueTask CloseAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // On a normal close confirm release before a replacement can try to open.
+            cancellationToken.ThrowIfCancellationRequested();
+            await using var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()", connection);
+            await release.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (NpgsqlException error)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new LatticeException(LatticeErrorEnum.Unavailable, "Could not release PostgreSQL leadership.", error);
+        }
+        finally
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

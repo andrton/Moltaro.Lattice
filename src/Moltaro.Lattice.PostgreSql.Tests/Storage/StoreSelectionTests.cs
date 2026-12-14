@@ -1,5 +1,3 @@
-using Moltaro.Lattice.TestSupport.Persistence;
-
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 
 public sealed class StoreSelectionTests
@@ -7,7 +5,7 @@ public sealed class StoreSelectionTests
     // A valid selector must be constructible even with no server to answer.
     private const string ConnectionString = "Host=unreachable.invalid";
 
-    [Theory(Skip = PersistenceSkip.Pending)]
+    [Theory]
     [InlineData(null)]
     [InlineData("  ")]
     [InlineData("invalid connection string")]
@@ -17,7 +15,7 @@ public sealed class StoreSelectionTests
         Assert.ThrowsAny<ArgumentException>(() => new LatticePostgreSqlProvider(connectionString!, "inventory"));
     }
 
-    [Theory(Skip = PersistenceSkip.Pending)]
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" \t")]
@@ -32,13 +30,13 @@ public sealed class StoreSelectionTests
         Assert.ThrowsAny<ArgumentException>(() => new LatticePostgreSqlProvider(ConnectionString, name!));
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public void Invalid_unicode_cannot_alias_a_schema_containing_the_replacement_character()
     {
         Assert.ThrowsAny<ArgumentException>(() => new LatticePostgreSqlProvider(ConnectionString, "a\ud800"));
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public void The_identifier_limit_is_in_utf8_bytes_and_never_truncates_a_name()
     {
         var prefix = new string('é', 31);
