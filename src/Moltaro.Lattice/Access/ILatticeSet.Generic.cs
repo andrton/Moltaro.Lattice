@@ -30,7 +30,10 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
 /// completes successfully only after the master has published the change and, in Durable
-/// mode, the storage has acknowledged it. A child uses <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>
+/// mode, the provider has acknowledged it. Durable masters currently refuse writes before
+/// admission. The returned task reports <see cref="NotSupportedException"/> on the master
+/// or <see cref="LatticeErrorEnum.Unavailable"/> with the master's reason on a child.
+/// A child uses <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>
 /// from queuing the write through validation of the master's reply. On expiry or
 /// disconnection it reports <see cref="LatticeErrorEnum.Unavailable"/> if it knows the
 /// write could not execute. If it might have executed and the outcome is unknown, it

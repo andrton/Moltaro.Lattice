@@ -91,7 +91,8 @@ internal sealed class EntityTable
         RootTable roots,
         ReadEpochs epochs,
         RetiredMemory retired,
-        PositionClock clock)
+        PositionClock clock,
+        DatabaseLayout? prepared)
     {
         EntityType = entityType;
         Layout = layout;
@@ -101,7 +102,7 @@ internal sealed class EntityTable
         _epochs = epochs;
         _clock = clock;
         _index = new PrimaryIndex(retired);
-        _indexes = [.. entityType.Indexes.Select(index => SecondaryIndex.Open(index, layout, arena, retired))];
+        _indexes = [.. entityType.Indexes.Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
         HasUniqueIndex = _indexes.Any(index => index.IsUnique);
     }
 
@@ -169,8 +170,8 @@ internal sealed class EntityTable
     public long PresizeCapacity(long count) => _index.PresizeCapacity(count);
 
     // The table of an entity type of the schema, when the database opens, whose primary index hashes
-    // with the seed of the instance. The root layout and the layout of each secondary index are compiled
-    // here, before any data is admitted; an entity type whose fixed part does not fit one block, or one
+    // with the seed of the instance. Compile root and secondary index layouts here unless already
+    // prepared for a persistent catalog. An entity type whose fixed part does not fit one block, or one
     // that declares an index whose widest entries do not fit a node, fails the open with the
     // LatticeException, InvalidSchema, of RootLayout.Compile or Ordered.IndexLayout.Compile.
     public static EntityTable Open(
@@ -181,12 +182,13 @@ internal sealed class EntityTable
         ReadEpochs epochs,
         RetiredMemory retired,
         PositionClock clock,
-        ulong seed)
+        ulong seed,
+        DatabaseLayout? prepared = null)
     {
-        var layout = RootLayout.Compile(entityType, schema);
+        var layout = prepared?[entityType] ?? RootLayout.Compile(entityType, schema);
         var keys = new PrimaryKeys(entityType, schema.StringEncoding, seed);
 
-        return new EntityTable(entityType, layout, keys, arena, roots, epochs, retired, clock);
+        return new EntityTable(entityType, layout, keys, arena, roots, epochs, retired, clock, prepared);
     }
 
     // For a write being prepared, under the lock of the writes, whose holder is the only thread that

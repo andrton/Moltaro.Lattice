@@ -7,8 +7,10 @@ namespace Moltaro.Lattice;
 public enum LatticePersistenceModeEnum
 {
     /// <summary>
-    /// A write succeeds only after durable storage has acknowledged it and the change is
-    /// published locally. The state is recovered when the database is opened again.
+    /// A master saves its identity, history and schema through its persistence provider
+    /// and recovers that catalog on reopen. Only the catalog is supported today.
+    /// A write requires durable acknowledgment and local publication to succeed, so the
+    /// master currently refuses every write before admission.
     /// </summary>
     Durable = 0,
 

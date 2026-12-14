@@ -43,6 +43,7 @@ LatticeSchema schema = null!;
     (IndexSample.RunAsync, Implemented),
     (UniqueIndexSample.RunAsync, Implemented),
     (DependencyInjectionSample.RunAsync, Implemented),
+    (PostgreSqlSample.RunAsync, Implemented),
     (IdentitySample.RunAsync, Planned),
 ];
 

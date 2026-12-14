@@ -15,7 +15,10 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// Only <see cref="CommitAsync(CancellationToken)"/> or its session overload submits
-/// the batch. Always await the call and check its outcome. After submission disposal
+/// the batch. Always await the call and check its outcome. A Durable master currently
+/// refuses a submitted batch before admission with <see cref="NotSupportedException"/>.
+/// A child receiving this refusal reports <see cref="LatticeErrorEnum.Unavailable"/> with
+/// the master's reason. After submission disposal
 /// has no effect, even while the call is pending. It cannot cancel the write or make
 /// the batch reusable. A successful addition consumes an update even if you abandon
 /// the batch. <see cref="LatticeCommandResult.Changed"/> remains readable after

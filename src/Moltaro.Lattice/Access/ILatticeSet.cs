@@ -11,7 +11,10 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// Every entity type of the schema is available this way, whether or not a .NET class is
 /// declared for it. Owned records and writes follow the same rules as
-/// <see cref="ILatticeSet{TEntity}"/>. Records are owned copies. The
+/// <see cref="ILatticeSet{TEntity}"/>. A Durable master currently refuses writes before
+/// admission with <see cref="NotSupportedException"/>. A child receiving this refusal
+/// reports <see cref="LatticeErrorEnum.Unavailable"/> with the reason.
+/// Records are owned copies. The
 /// synchronous reads return what this node has now, the asynchronous ones first wait for
 /// the position of a <see cref="LatticeSession"/>. A child gives each write
 /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> to obtain a validated reply.

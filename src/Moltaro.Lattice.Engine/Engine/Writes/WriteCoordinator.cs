@@ -82,7 +82,8 @@ internal sealed class WriteCoordinator
     // The tail of the transactions for the children, whose senders are woken after a hold that appended.
     private readonly DeliveryTail _delivery;
 
-    private readonly IPersistence _persistence;
+    private readonly IPersistence? _persistence;
+    private readonly bool _durable;
 
     private readonly CloseBarrier _barrier;
 
@@ -143,7 +144,7 @@ internal sealed class WriteCoordinator
         RetiredMemory retired,
         ReadEpochs epochs,
         DeliveryTail delivery,
-        IPersistence persistence,
+        IPersistence? persistence,
         CloseBarrier barrier,
         PositionClock clock,
         LatticeFingerprint schemaFingerprint,
@@ -160,7 +161,8 @@ internal sealed class WriteCoordinator
         _epochs = epochs;
         _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
-        _persistence = persistence;
+        _durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
+        _persistence = persistence ?? (_durable ? null : new MemoryOnlyPersistence());
         _barrier = barrier;
         _clock = clock;
         _synchronizationTimeout = options.SynchronizationTimeout;
@@ -424,6 +426,16 @@ internal sealed class WriteCoordinator
 
             refusal = cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : closed.ReadRefusal();
 
+            return false;
+        }
+
+        // Both local and forwarded writes reach this point before session binding,
+        // operation admission or receipt retention. Durable open supports only the catalog.
+        if (_durable)
+        {
+            scope.Dispose();
+            scope = default;
+            refusal = new NotSupportedException("Durable writes are not implemented yet.");
             return false;
         }
 
@@ -1733,7 +1745,7 @@ internal sealed class WriteCoordinator
 
         try
         {
-            persisting = _persistence.CommitAsync(_group, CancellationToken.None);
+            persisting = _persistence!.CommitAsync(_group, CancellationToken.None);
         }
         catch (Exception exception)
         {

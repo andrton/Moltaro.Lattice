@@ -7,7 +7,8 @@ read replicas.
 ## Quick start
 
 Lattice keeps hot data in memory on a master and optional local read replicas.
-Today only `MemoryOnly` runs. Closing the master loses its data. A child can lag
+Use `MemoryOnly` to read and write entities. The [PostgreSQL provider](#reopen-a-postgresql-catalog)
+can save and reopen the database catalog. A child can lag
 and does not reconnect automatically. Use a session when a read depends on a write.
 
 From the repository root with the .NET 10 SDK, try the [samples](src/Moltaro.Lattice.Samples):
@@ -73,11 +74,76 @@ For a larger example, start with the [schema](#schema) below. See also
 
 The samples and tests run on the native engine. The public contract may still change.
 
-**Select `MemoryOnly` explicitly.** If you omit it from the example above,
-the default `Durable` mode requires a storage connection string and validation
-fails with `InvalidConfiguration`. Even a valid `Durable` configuration gives
-`NotSupportedException` until persistence is available. Closing a
-`MemoryOnly` master loses its data.
+**Use `MemoryOnly` for entity writes.** Removing that option from the
+quick start selects `Durable`. Without a provider, validation fails with
+`InvalidConfiguration`. A Durable master currently saves the catalog
+only. Closing a MemoryOnly master loses its data.
+
+### Reopen a PostgreSQL catalog
+
+You can give two applications independent databases in the same PostgreSQL
+database. Choose a different, dedicated PostgreSQL schema name for each
+store. For example, use `inventory` and `orders` with the same connection
+string. The name you register in dependency injection is local to your
+application. It does not choose the store.
+
+Reference `Moltaro.Lattice.PostgreSql` alongside the engine. With
+`using Moltaro.Lattice.PostgreSql;`, the compiled `schema` from the quick
+start and a connection string from your configuration, try the following
+against a disposable PostgreSQL database.
+
+```csharp
+var provider = new LatticePostgreSqlProvider(connectionString, "inventory");
+await using (var first = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    PersistenceProvider = provider,
+    Schema = schema
+}))
+{
+    Console.WriteLine(first.Position);
+}
+
+await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    PersistenceProvider = provider
+});
+Console.WriteLine(reopened.Position);
+```
+
+Both opens report the same initial position. On first open let the
+provider create its own PostgreSQL schema. The role needs permission to
+create it. On subsequent opens omit the Lattice schema or supply the
+same saved definition. A different definition gives `InvalidSchema`.
+A missing store without a definition gives `InvalidConfiguration`.
+If the schema already exists but its contents are incomplete, opening
+fails with `Unavailable`. Check the selected database and schema before
+attempting recovery. Never drop a schema to work around an open error.
+If the connection failed during creation, the server may already have
+committed the catalog. Restore connectivity and open the same store
+with the original schema.
+
+Only one master can hold a store. Stop the old master before starting
+its replacement. Use a direct PostgreSQL session. A proxy that pools
+transactions cannot preserve the session lock. After a crash, the
+server's dead connection detection settings determine how soon it
+releases leadership. A second master gets `Unavailable` with the reason.
+The default open timeout is 30 seconds. Set `OpenTimeout` for a slower
+connection if needed. A larger timeout can delay reporting a failed open.
+
+If cancellation or the open deadline interrupts the initial PostgreSQL
+connection negotiation, the call can return while the driver still
+holds a socket. It closes when negotiation finishes or the driver's
+`Timeout` expires (15 seconds by default, zero is refused). This
+connection never runs store commands or takes leadership. Rapid
+retries can temporarily tie up several sockets. An acquired session
+is released before a failed open returns.
+
+Durable writes are disabled until the journal is implemented. A direct
+write reports `NotSupportedException`. A child that receives the master's
+refusal reports `Unavailable`. Neither advances the position. See the
+[executable sample](https://github.com/andrton/Moltaro.Lattice/blob/main/src/Moltaro.Lattice.Samples/Hosting/PostgreSqlSample.cs).
+
+### Engine features
 
 | Area | Works today | Limits and plans |
 | --- | --- | --- |
@@ -975,8 +1041,8 @@ path, from simple to complex.
   apply its changes and serve reads locally; a child can lag behind its master.
 - A revision identifies one state of one entity. A position says how far a database
   history has been applied. An operation ID identifies a submitted write.
-- Masters and children currently require explicit `MemoryOnly`. The engine refuses
-  the default `Durable` mode for a master.
+- A child requires explicit `MemoryOnly`. A master defaults to `Durable`
+  and requires a persistence provider in that mode.
 
 ## Public API
 
@@ -984,6 +1050,7 @@ path, from simple to complex.
 | --- | --- | --- |
 | `Moltaro.Lattice` | `LatticeDatabase` | Entry point: `OpenAsync`, or `Create` and open later. It ships in the engine package `Moltaro.Lattice.Engine`; every other type of this namespace is in the core library |
 | | `LatticeDatabaseOptions` | Role, persistence mode, schema and addresses of one instance, its timeouts, its memory budget and the limits of a read |
+| | `ILatticePersistenceProvider`, `ILatticePersistenceSession` | Open one persistent store, hold exclusive leadership and supply its catalog |
 | | `ILatticeDatabase` | Access to sets and batches, state, `GetLocalStatus()`, the address a master listens at, open and close |
 | | `LatticeDatabaseStatus` | One immutable observation of this instance, including its connection, current reason for a pause or loss and any automatic maintenance failure |
 | | `PrimaryKey`, `LatticeKeyPart` | An immutable composite identity or reference and the value of one part |
@@ -1007,10 +1074,11 @@ path, from simple to complex.
 | | `LatticeWriteResult` | The operation ID, original position and whether the write changed any data |
 | | `ILatticeWriteBatch` | Several writes, also of different entity types, executed together or not at all |
 | `Moltaro.Lattice.DependencyInjection` | `AddLattice` | Registration in a dependency injection container; a separate package |
+| `Moltaro.Lattice.PostgreSql` | `LatticePostgreSqlProvider` | Chooses a dedicated PostgreSQL schema for a Durable master |
 | `Moltaro.Lattice.AspNet.Identity` | `AddLatticeStores`, `LatticeIdentitySchema` | Storage for ASP.NET Core Identity; contract only, not published yet |
 
-Durable persistence and automatic child reconnection are defined in the contract and await
-implementation. Schema migration and remote instance status are planned.
+Durable entity writes, recovery of those writes, automatic child reconnection,
+schema migration and remote instance status are planned.
 A query language is not planned for the first version.
 
 ## Repository layout
@@ -1022,6 +1090,9 @@ A query language is not planned for the first version.
 | `src/Moltaro.Lattice.Tests` | Tests of the public contract: the schema, and scenario tests of reads, writes, master and child, which run on the engine |
 | `src/Moltaro.Lattice.Engine` | The engine depends only on the core library and .NET. It includes the native arena, root table and layouts that store owned values, Lists, Maps, Sets and references. It serves reads by primary and secondary index, executes writes and batches on a master and handles the transport for child loading, replication and forwarding. `LatticeDatabase` opens an instance. |
 | `src/Moltaro.Lattice.Engine.Tests` | Tests of the engine, including its internal mechanisms |
+| `src/Moltaro.Lattice.PostgreSql` | Provider for opening PostgreSQL catalogs |
+| `src/Moltaro.Lattice.PostgreSql.Tests` | Provider tests and shared [persistence scenarios](https://github.com/andrton/Moltaro.Lattice/blob/main/docs/work/epic-1/test-lanes.md) |
+| `src/Moltaro.Lattice.TestNode` | Unshipped process for restart and shutdown tests |
 | `src/Moltaro.Lattice.DependencyInjection` | Dependency injection support |
 | `src/Moltaro.Lattice.DependencyInjection.Tests` | Tests of the dependency injection support |
 | `src/Moltaro.Lattice.AspNet.Identity` | Storage for ASP.NET Core Identity: the contract; the stores are not implemented yet |

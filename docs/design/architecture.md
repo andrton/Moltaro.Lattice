@@ -4,9 +4,9 @@ A schema-driven in-memory object database for .NET. Compact native storage,
 master-coordinated writes and local read replicas, with PostgreSQL durability.
 
 > **First production milestone · accepted design.** The public facade exists and opens
-> the native engine, which today works in memory on a master and its children. The
-> durable and fully distributed engine still needs implementation and integrated release
-> verification; the [repository README](../../README.md) says what works today.
+> the native engine. MemoryOnly supports writes and replication. A Durable master
+> can reopen a PostgreSQL catalog. Durable writes and recovery are planned.
+> The [repository README](../../README.md) says what works today.
 
 <a id="purpose-and-boundaries"></a>
 <a id="physical-foundation-before-implementation"></a>
@@ -39,8 +39,18 @@ cannot reach the master cannot write, and goes on reading its own memory.
 **Local reads.** How reads are protected while writes run: [epochs](epoch-protection.md). A ready child reads its own arena. PostgreSQL belongs to the Durable
 master; children never connect to it. An embedded MemoryOnly master also works without
 PostgreSQL or a child connection. Persistence mode is fixed when opening the instance:
-Durable is the default for a master, but the engine currently refuses it with
-`NotSupportedException`. Both roles require explicit MemoryOnly today.
+Durable is the default for a master and requires a persistence provider.
+MemoryOnly must be selected explicitly and is the only mode for a child.
+
+A Durable master opens an exclusive session through
+`ILatticePersistenceProvider`. The engine owns the versioned catalog,
+which binds a database ID and history to the saved schema and checks
+their integrity. A supplied definition must match the full saved
+representation, including names and version. The provider holds the
+catalog bytes and leadership until the engine closes the session.
+Durable writes, both direct and forwarded, are refused before admission
+until the journal exists. A successful reopen currently restores an
+empty database at sequence zero in its original history.
 
 <a id="document-and-schema-model"></a>
 
@@ -294,10 +304,14 @@ holds reloads fully. An empty restarted child cannot serve data offline.
 ## Operations and milestone scope
 
 The environment supplies one master and its URL. Lattice does not elect a replacement
-or promote a child. The planned Durable provider contract requires exclusive
-leadership of a store. A second master must be refused while the first
-holds leadership. A master that loses leadership must commit nothing
-further. Today's MemoryOnly masters each own an independent database.
+or promote a child. A PostgreSQL store occupies one dedicated schema.
+Multiple stores in the same physical database have independent catalogs
+and leadership. Initialization creates the schema and both catalog and
+leadership records atomically. A direct session holds an advisory lock
+for that store. While held, another master is refused. Each acquisition
+advances a store-local leadership number. Checking it on every durable
+commit and recovering from a lost session are planned. MemoryOnly
+masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
 nodes of the database. An application pod can embed a child; its open has a finite,

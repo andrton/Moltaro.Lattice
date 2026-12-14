@@ -8,7 +8,10 @@
   <Project Path="Moltaro.Lattice.Generators/Moltaro.Lattice.Generators.csproj" />
   <Project Path="Moltaro.Lattice.Engine/Moltaro.Lattice.Engine.csproj" />
   <Project Path="Moltaro.Lattice.Measurements/Moltaro.Lattice.Measurements.csproj" />
+  <Project Path="Moltaro.Lattice.PostgreSql.Tests/Moltaro.Lattice.PostgreSql.Tests.csproj" />
+  <Project Path="Moltaro.Lattice.PostgreSql/Moltaro.Lattice.PostgreSql.csproj" />
   <Project Path="Moltaro.Lattice.Samples/Moltaro.Lattice.Samples.csproj" />
+  <Project Path="Moltaro.Lattice.TestNode/Moltaro.Lattice.TestNode.csproj" />
   <Project Path="Moltaro.Lattice.TestSupport/Moltaro.Lattice.TestSupport.csproj" />
   <Project Path="Moltaro.Lattice.Tests/Moltaro.Lattice.Tests.csproj" />
 </Solution>

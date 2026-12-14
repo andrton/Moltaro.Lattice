@@ -1,0 +1,234 @@
+using System.Text;
+using Npgsql;
+
+namespace Moltaro.Lattice.PostgreSql;
+
+/// <summary>
+/// Selects one Lattice database by its dedicated PostgreSQL schema. Different schemas in
+/// the same physical database can have active masters at the same time.
+/// </summary>
+/// <remarks>
+/// The first open creates the schema. Leave it absent until then. An existing schema
+/// must contain a complete store, even when the application supplies a Lattice schema.
+/// Leadership requires a direct PostgreSQL session for the lifetime of the master.
+/// A proxy that pools connections per transaction cannot provide this guarantee.
+/// <para>
+/// If opening is cancelled during connection negotiation, Npgsql may retain the socket
+/// until the server replies or the finite driver connection timeout expires. The provider
+/// disposes any late connection without issuing store commands or taking leadership.
+/// </para>
+/// </remarks>
+public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
+{
+    private readonly string _connectionString;
+    private readonly string _schemaName;
+    private readonly string _quotedSchema;
+
+    /// <summary>
+    /// Configures the store without connecting. The name is a single identifier,
+    /// preserved exactly, including case, whitespace and punctuation.
+    /// </summary>
+    /// <param name="connectionString">The Npgsql connection string for the physical database.</param>
+    /// <param name="schemaName">The dedicated PostgreSQL schema name, without SQL quoting.</param>
+    /// <exception cref="ArgumentException">
+    /// An argument is missing or blank, the connection string is malformed, the driver
+    /// connection timeout is infinite (<c>Timeout=0</c>) or the schema
+    /// name contains a null character, is invalid Unicode, exceeds 63 UTF-8 bytes or uses
+    /// a reserved namespace (<c>public</c>, <c>information_schema</c> or a <c>pg_</c> prefix).
+    /// </exception>
+    public LatticePostgreSqlProvider(string connectionString, string schemaName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
+
+        // A truncated identifier or a replacement character could select another store.
+        if (schemaName.Contains('\0') || new UTF8Encoding(false, true).GetByteCount(schemaName) > 63 ||
+            schemaName is "public" or "information_schema" || schemaName.StartsWith("pg_", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Supply a dedicated PostgreSQL schema name of at most 63 UTF-8 bytes.", nameof(schemaName));
+        }
+
+        _schemaName = schemaName;
+        using var builder = new NpgsqlCommandBuilder();
+        _quotedSchema = builder.QuoteIdentifier(schemaName);
+
+        // The lock belongs to a physical session. Never lend that session to a pool or
+        // an ambient transaction, even if the caller uses both for application queries.
+        var settings = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Pooling = false,
+            Multiplexing = false,
+            Enlist = false,
+            CancellationTimeout = -1,
+            ClientEncoding = "UTF8",
+            Encoding = "UTF8",
+        };
+        ArgumentException.ThrowIfNullOrWhiteSpace(settings.Host, nameof(connectionString));
+        if (settings.Timeout == 0)
+        {
+            throw new ArgumentException("Connection negotiation requires a finite Npgsql Timeout.", nameof(connectionString));
+        }
+
+        _connectionString = settings.ConnectionString;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<ILatticePersistenceSession> OpenAsync(
+        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var connection = new NpgsqlConnection(_connectionString);
+        Task? negotiation = null;
+        try
+        {
+            negotiation = connection.OpenAsync(cancellationToken);
+            await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
+            negotiation = null;
+
+            // On failure dropping this unpooled connection rolls back the transaction
+            // and releases the session lock without another round trip after the deadline.
+            await using var begin = new NpgsqlCommand("""
+                BEGIN;
+                SET LOCAL search_path = pg_catalog;
+                SET LOCAL synchronous_commit = on
+                """, connection);
+            await begin.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            var session = await AcquireAsync(connection, initialCatalog, cancellationToken).ConfigureAwait(false);
+            await using var commit = new NpgsqlCommand("COMMIT", connection);
+            await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return session;
+        }
+        catch (Exception error)
+        {
+            if (negotiation is null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                // Npgsql can wait for an encryption negotiation reply until its own
+                // connection timeout and refuses Close while connecting. Only disposal
+                // can follow a late reply. This path has never run SQL or taken a lock.
+                _ = DisposeAfterNegotiationAsync(negotiation, connection);
+            }
+
+            if (error is LatticeException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                $"Could not open the PostgreSQL store '{_schemaName}'.", error);
+        }
+    }
+
+    private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
+    {
+        await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await connection.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    private async Task<PostgreSqlSession> AcquireAsync(
+        NpgsqlConnection connection, ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+    {
+        // The first key identifies Lattice ("LATT"). The namespace OID identifies a
+        // live schema within this database only. It never becomes a stored identity.
+        const int lockNamespace = 0x4C415454;
+        await using var acquire = new NpgsqlCommand($"""
+            SELECT pg_try_advisory_lock({lockNamespace}, oid::integer)
+            FROM pg_namespace WHERE nspname::text COLLATE "C" = $1
+            """, connection);
+        acquire.Parameters.AddWithValue(_schemaName);
+        var acquired = await acquire.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        if (acquired is false)
+        {
+            throw Occupied();
+        }
+
+        if (acquired is true)
+        {
+            return await ReopenAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (initialCatalog is null)
+        {
+            throw new LatticeException(LatticeErrorEnum.InvalidConfiguration,
+                $"Supply a schema to create the PostgreSQL store '{_schemaName}'.");
+        }
+
+        // Only a missing namespace is new. PostgreSQL arbitrates two simultaneous
+        // creators through the unique name in pg_namespace. Never adopt the winner's schema.
+        await using var create = new NpgsqlCommand($"CREATE SCHEMA {_quotedSchema}", connection);
+        try
+        {
+            await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.DuplicateSchema or PostgresErrorCodes.UniqueViolation)
+        {
+            throw Occupied();
+        }
+
+        if (await acquire.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+        {
+            throw Occupied();
+        }
+
+        await using var tables = new NpgsqlCommand($"""
+            CREATE TABLE {_quotedSchema}.catalog (data bytea NOT NULL);
+            CREATE TABLE {_quotedSchema}.leadership (number bigint NOT NULL CHECK (number > 0));
+            INSERT INTO {_quotedSchema}.leadership VALUES (1)
+            """, connection);
+        await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
+        install.Parameters.AddWithValue(initialCatalog.Value);
+        var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        return new PostgreSqlSession(connection, catalog, 1);
+    }
+
+    private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        // An existing namespace must have the complete persistent layout. In particular,
+        // never read a view or trust a table whose contents can disappear after a crash.
+        await using var layout = new NpgsqlCommand("""
+            SELECT count(*) = 2 AND bool_and(
+                c.relkind = 'r' AND c.relpersistence = 'p' AND c.relnatts = 1 AND a.attnotnull AND
+                NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = c.oid OR inhrelid = c.oid) AND
+                (c.relname, a.attname, a.atttypid) IN (
+                    ('catalog', 'data', 'bytea'::regtype), ('leadership', 'number', 'bigint'::regtype)))
+            FROM pg_namespace n
+            JOIN pg_class c ON c.relnamespace = n.oid
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = 1
+            WHERE n.nspname::text COLLATE "C" = $1
+            """, connection);
+        layout.Parameters.AddWithValue(_schemaName);
+        if (await layout.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+        {
+            throw Incomplete();
+        }
+
+        // Scalar subqueries reject duplicate rows and report a missing row as NULL.
+        // ONLY confines both operations to this store even if inheritance changes after validation.
+        // Any failure rolls back the advance, including bigint overflow.
+        await using var read = new NpgsqlCommand($"""
+            WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
+            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced)
+            """, connection);
+        await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
+            reader.IsDBNull(0) || reader.IsDBNull(1) || reader.GetInt64(1) <= 1)
+        {
+            throw Incomplete();
+        }
+
+        return new PostgreSqlSession(connection, reader.GetFieldValue<byte[]>(0), reader.GetInt64(1));
+    }
+
+    private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,
+        $"Another master owns the PostgreSQL store '{_schemaName}'.");
+
+    private LatticeException Incomplete() => new(LatticeErrorEnum.Unavailable,
+        $"The PostgreSQL store '{_schemaName}' is incomplete or incompatible.");
+}

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice;
 public static class LatticeDatabase
 {
     /// <summary>
-    /// Creates a database instance without opening it. Open it with
+    /// Validates the options and creates an instance without contacting the provider. Open it with
     /// <see cref="ILatticeDatabase.OpenAsync"/>.
     /// </summary>
     /// <remarks>
@@ -19,9 +19,6 @@ public static class LatticeDatabase
     /// <param name="options">The configuration of the database instance.</param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: the options are not valid.
-    /// </exception>
-    /// <exception cref="NotSupportedException">
-    /// Durable persistence was selected; it is not implemented yet.
     /// </exception>
     public static ILatticeDatabase Create(LatticeDatabaseOptions options)
     {
@@ -37,11 +34,15 @@ public static class LatticeDatabase
     /// <param name="options">The configuration of the database instance.</param>
     /// <param name="cancellationToken">Cancels opening.</param>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: the options are not valid.
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> for invalid options, a new store
+    /// without a schema or a master that cannot listen at its address.
+    /// <see cref="LatticeErrorEnum.InvalidSchema"/> for a supplied schema with an unsupported
+    /// layout or one that differs from the saved schema.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> for an occupied, unreachable or damaged
+    /// store, insufficient capacity to load its catalog, an expired Durable open deadline
+    /// or a failed child load.
     /// </exception>
-    /// <exception cref="NotSupportedException">
-    /// Durable persistence was selected; it is not implemented yet.
-    /// </exception>
+    /// <exception cref="OperationCanceledException">Opening was cancelled.</exception>
     public static async ValueTask<ILatticeDatabase> OpenAsync(LatticeDatabaseOptions options, CancellationToken cancellationToken = default)
     {
         var database = Create(options);

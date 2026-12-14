@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -17,6 +18,7 @@ using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Maintenance;
+using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Sets;
@@ -34,7 +36,8 @@ namespace Moltaro.Lattice.Engine;
 
 // The database of the engine: an ILatticeDatabase over the native arena, the table of root entries and the
 // root layouts of this assembly, with the primary and the secondary indexes. It is what the public contract
-// runs on: LatticeDatabase opens it. It is a MemoryOnly master that inserts, reads, replaces, upserts and
+// runs on: LatticeDatabase opens it. A Durable master owns its provider session and opens the stored
+// catalog (EngineDatabase.Persistence.cs). A MemoryOnly master inserts, reads, replaces, upserts and
 // deletes entities by primary key and searches them by an index, by class and by name, for many callers at
 // once through its write coordinator, and that accepts children at a ListenUri; or a child that loads the
 // whole database of its master over TCP, serves its reads, follows the writes of its master, and forwards
@@ -163,20 +166,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _runMaintenance = _maintenance.Run;
     }
 
-    // The refusals of LatticeDatabase.Create, in their order, and of the Create of the tests:
-    // ArgumentNullException for null options; Validate, which gives InvalidConfiguration, also for an address
-    // that does not have the form of the transport; then NotSupportedException for Durable persistence, which
-    // is not built yet. An instance is made without being opened; a master that cannot listen at its address
-    // fails its open (Listen).
+    // Both entry points check the options without touching the store or the network.
     internal static void Check(LatticeDatabaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-
-        if (options.PersistenceMode == LatticePersistenceModeEnum.Durable)
-        {
-            throw new NotSupportedException("Durable persistence is not implemented yet in the engine. Select MemoryOnly explicitly.");
-        }
     }
 
     public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
@@ -275,8 +269,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // Opens the database. A master compiles the root layout of every entity type, makes the parts of an
-    // empty database, listens at its ListenUri when it has one, and becomes Ready: its work is
-    // synchronous and short, so it completes before it returns. A child loads the database of its
+    // empty database, listens at its ListenUri when it has one, and becomes Ready. Only a Durable
+    // master waits for a provider before this work. A child loads the database of its
     // master (OpenChildAsync). The root layout of every entity type is compiled before any data is
     // admitted. A fixed part larger than one block fails the open with InvalidSchema. A failure or cancellation closes the
     // instance, and the call completes once the close has. Before the open an operation is Unavailable.
@@ -312,10 +306,24 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             return new ValueTask(OpenChildAsync(cancellationToken));
         }
 
+        if (_options.PersistenceProvider is { } provider)
+        {
+            return OpenDurableAsync(provider, cancellationToken);
+        }
+
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            OpenMaster();
+            using (_barrier.Enter())
+            {
+                StartMaster(_options.Schema!, DurableCatalog.NewHistory(), databaseId: null);
+            }
+
+            lock (_stateLock)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycle.Read().IsClosed, this);
+                BecomeReady();
+            }
         }
         catch (Exception exception)
         {
@@ -743,6 +751,20 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
+        if (_persistenceSession is { } session)
+        {
+            _persistenceSession = null;
+            try
+            {
+                using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+                await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                failure ??= exception;
+            }
+        }
+
         // Nothing uses the parts any more: every member reaches them only once it has found the state
         // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
         // alive after its close holds none of them, nor its network.
@@ -778,66 +800,46 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         ExceptionDispatchInfo.Throw(exception);
     }
 
-    // The open of a master (see OpenAsync). A master with a ListenUri serves every node that connects from
-    // its open on (Children.ChildListener); no write is refused or delayed because of a child
-    // (Delivery.DeliveryTail). It passes the barrier of the close, so that a close that begins meanwhile
-    // finds the listener it starts (FreeAfterOperationsAsync). A close that came while it opened wins: the
-    // open fails with ObjectDisposedException.
-    private void OpenMaster()
+    // Inside the close barrier, so shutdown finds the listener even if it races startup.
+    // A MemoryOnly master needs a new identity only if it accepts children.
+    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId,
+        IPAddress[]? resolved = null, DatabaseLayout? prepared = null)
     {
-        // Validate has checked its form: lattice://host:port.
-        var listenUri = _options.ListenUri;
-        var schema = _options.Schema!;
+        var parts = Build(schema, history, child: false, prepared);
 
-        using (_barrier.Enter())
+        if (_options.ListenUri is { } listenUri)
         {
-            // A new history at every open: nothing of a MemoryOnly database survives it, so no position
-            // of an earlier run may be taken for one of this run.
-            var parts = Build(schema, (ulong)Random.Shared.NextInt64(1, long.MaxValue), child: false);
+            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0);
+            var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
+            var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena);
+            var listener = Listen(listenUri, resolved, capture, forwarded);
 
-            if (listenUri is not null)
+            lock (_stateLock)
             {
-                // A new identity of the database at every open, for the same reason; its children are
-                // told it in the handshake.
-                var hello = HelloCheck.Of(Guid.NewGuid(), parts.Clock.History, schema.Fingerprint, LatticeRoleEnum.Master, 0);
-                var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
-                var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena);
-                var listener = Listen(listenUri, capture, forwarded);
-
-                lock (_stateLock)
-                {
-                    _listener = listener;
-                }
+                _listener = listener;
             }
-
-            _testInputs?.BeforeMasterReady?.Invoke();
         }
 
-        lock (_stateLock)
-        {
-            if (_lifecycle.Read().IsClosed)
-            {
-                throw new ObjectDisposedException(GetType().FullName);
-            }
-
-            BecomeReady();
-        }
+        _testInputs?.BeforeMasterReady?.Invoke();
     }
 
     // Starts the listener of a master at its address. A master that cannot listen there, because the
     // address is in use for one, fails its open with InvalidConfiguration, whose message gives the reason
     // the system reports.
-    private ChildListener Listen(Uri listenUri, Capture capture, ForwardedWrites forwarded)
+    private ChildListener Listen(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites forwarded)
     {
         try
         {
-            return ChildListener.Start(listenUri, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _testInputs);
         }
         catch (SocketException exception)
         {
-            throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, $"The master cannot listen at {listenUri}: {exception.Message}", exception);
+            throw ListenFailure(listenUri, exception);
         }
     }
+
+    private static LatticeException ListenFailure(Uri listenUri, SocketException exception) =>
+        new(LatticeErrorEnum.InvalidConfiguration, $"The master cannot listen at {listenUri}: {exception.Message}", exception);
 
     // The open of a child (LoadFromMasterAsync). Every failure, a timeout and a cancellation close the
     // instance, and the call completes once the close has completed: no connection, no task and no memory
@@ -1021,7 +1023,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
     // write but shares the fault path of an automatic turn. Application takes the writes lock itself
     // (Child.Loading.ReceivedChanges).
-    private DatabaseParts Build(LatticeSchema schema, ulong history, bool child)
+    private DatabaseParts Build(LatticeSchema schema, ulong history, bool child, DatabaseLayout? prepared = null)
     {
         // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
         // random source of the system unless a test fixed it, so that nobody who does not know it can choose
@@ -1052,7 +1054,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
                 : new DeliveryTail();
-            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType => EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed))]);
+            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
+                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed, prepared))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 
             if (!child)
@@ -1068,7 +1071,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 retired,
                 _epochs,
                 delivery,
-                _testInputs?.Persistence ?? new MemoryOnlyPersistence(),
+                _testInputs?.Persistence,
                 _barrier,
                 clock,
                 schema.Fingerprint,

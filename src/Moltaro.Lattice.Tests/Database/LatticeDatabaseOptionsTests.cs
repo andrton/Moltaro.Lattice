@@ -1,9 +1,11 @@
+using Moltaro.Lattice.TestSupport.Persistence;
+
 namespace Moltaro.Lattice.Tests.Database;
 
 public sealed class LatticeDatabaseOptionsTests
 {
     private static readonly LatticeSchema Schema = TestData.Schema;
-    private const string Storage = "Host=localhost";
+    private static readonly ILatticePersistenceProvider Provider = new UnusedPersistenceProvider();
     private const long FourMebibytes = 4 * 1024 * 1024;
     private static readonly Uri Master = new("lattice://127.0.0.1:7400");
 
@@ -17,14 +19,14 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
-    public void Durable_master_with_storage_is_valid()
+    public void Durable_master_with_provider_is_valid()
     {
-        new LatticeDatabaseOptions { StorageConnectionString = Storage }.Validate();
-        new LatticeDatabaseOptions { StorageConnectionString = Storage, Schema = Schema }.Validate();
+        new LatticeDatabaseOptions { PersistenceProvider = Provider }.Validate();
+        new LatticeDatabaseOptions { PersistenceProvider = Provider, Schema = Schema }.Validate();
     }
 
     [Fact]
-    public void Durable_master_requires_storage()
+    public void Durable_master_requires_provider()
     {
         AssertInvalid(new LatticeDatabaseOptions { Schema = Schema });
     }
@@ -46,20 +48,20 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
-    public void Memory_only_master_rejects_storage()
+    public void Memory_only_master_rejects_provider()
     {
         AssertInvalid(new LatticeDatabaseOptions
         {
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
-            StorageConnectionString = Storage,
+            PersistenceProvider = Provider,
         });
     }
 
     [Fact]
     public void Master_rejects_master_uri()
     {
-        AssertInvalid(new LatticeDatabaseOptions { StorageConnectionString = Storage, MasterUri = Master });
+        AssertInvalid(new LatticeDatabaseOptions { PersistenceProvider = Provider, MasterUri = Master });
     }
 
     [Fact]
@@ -82,9 +84,9 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
-    public void Child_rejects_storage_and_schema()
+    public void Child_rejects_provider_and_schema()
     {
-        AssertInvalid(Child(Master, storage: Storage));
+        AssertInvalid(Child(Master, provider: Provider));
         AssertInvalid(Child(Master, schema: Schema));
     }
 
@@ -350,13 +352,13 @@ public sealed class LatticeDatabaseOptionsTests
             ReadTimeLimit = readTimeLimit,
         };
 
-    private static LatticeDatabaseOptions Child(Uri? masterUri, string? storage = null, LatticeSchema? schema = null) =>
+    private static LatticeDatabaseOptions Child(Uri? masterUri, ILatticePersistenceProvider? provider = null, LatticeSchema? schema = null) =>
         new()
         {
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,
-            StorageConnectionString = storage,
+            PersistenceProvider = provider,
             Schema = schema,
         };
 

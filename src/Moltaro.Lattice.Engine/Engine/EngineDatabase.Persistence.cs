@@ -1,0 +1,154 @@
+using System.Net;
+using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Persistence;
+using Moltaro.Lattice.Storage.Budgeting;
+
+namespace Moltaro.Lattice.Engine;
+
+internal sealed partial class EngineDatabase
+{
+    // Startup owns the session inside the close barrier until it publishes Ready under
+    // the state lock. Only then does the shared close take responsibility for release.
+    private ILatticePersistenceSession? _persistenceSession;
+
+    private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!_barrier.TryEnter(out var scope))
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
+
+            using (scope)
+            {
+                await AcquireMasterAsync(provider, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            try
+            {
+                await CloseAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Shared close reports its own failure to close waiters. The open must
+                // preserve the earlier failure that prevented startup.
+            }
+
+            throw;
+        }
+    }
+
+    private async ValueTask AcquireMasterAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
+    {
+        var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
+        var started = time.GetTimestamp();
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
+        using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
+        var token = opening.Token;
+        ILatticePersistenceSession? session = null;
+
+        try
+        {
+            CheckDeadline();
+            var candidate = _options.Schema is { } schema ? new DurableCatalog(schema) : null;
+            CheckDeadline();
+            session = await provider.OpenAsync(candidate?.Bytes, token).ConfigureAwait(false);
+            CheckDeadline();
+            var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
+            CheckDeadline();
+            var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
+            CheckDeadline();
+            StartMaster(catalog.Layout.Schema, catalog.History, catalog.Id, resolved, catalog.Layout);
+            lock (_stateLock)
+            {
+                CheckDeadline();
+                BecomeReady();
+                _persistenceSession = session;
+                session = null;
+            }
+        }
+        catch (BudgetRefusedException exception)
+        {
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                "This master cannot open the persistent catalog within its available memory.", exception);
+        }
+        catch (ObjectDisposedException) when (IsClosed)
+        {
+            throw new OperationCanceledException(_closing.Token);
+        }
+        catch (OperationCanceledException exception)
+        {
+            // Decide before release. A caller cancelling during cleanup cannot replace
+            // an open timeout that has already occurred.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsClosed)
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
+
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                $"The durable store could not be opened within {_options.OpenTimeout}.", exception);
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                if (_listener is not null)
+                {
+                    _aborting = _listener.StopAsync(abort: true);
+                }
+
+                // Even if timer delivery or close notification is delayed, discard
+                // immediately once the deadline or close has been observed.
+                var release = cancellationToken.IsCancellationRequested || IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
+                    ? new CancellationToken(canceled: true)
+                    : token;
+                try
+                {
+                    await session.CloseAsync(release).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The provider must discard the connection even on failure. Preserve
+                    // the earlier error or cancellation.
+                }
+            }
+        }
+
+        // The linked token wakes I/O. Its notification can trail a cancellation,
+        // close or timer, so check the sources themselves at each handoff.
+        void CheckDeadline()
+        {
+            if (IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout)
+            {
+                throw new OperationCanceledException(token);
+            }
+
+            token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    // Only the Durable path has a deadline for the whole open. Resolve a host name
+    // before binding so the provider's leadership is never held across an unbounded lookup.
+    private async ValueTask<IPAddress[]?> ResolveListenerAsync(CancellationToken cancellationToken)
+    {
+        if (_options.ListenUri is not { } address || IPAddress.TryParse(address.DnsSafeHost, out _))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
+            return await resolve(address.DnsSafeHost, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SocketException exception)
+        {
+            throw ListenFailure(address, exception);
+        }
+    }
+}

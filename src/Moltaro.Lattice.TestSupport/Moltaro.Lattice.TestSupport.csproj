@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Code that two or more test projects need. Never shipped, and it holds no tests. -->
+    <!-- Shared fixtures and suites. Only the test projects run the suites. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
@@ -10,6 +10,8 @@
     <InternalsVisibleTo Include="Moltaro.Lattice.AspNet.Identity.Tests" />
     <InternalsVisibleTo Include="Moltaro.Lattice.DependencyInjection.Tests" />
     <InternalsVisibleTo Include="Moltaro.Lattice.Engine.Tests" />
+    <InternalsVisibleTo Include="Moltaro.Lattice.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Moltaro.Lattice.TestNode" />
     <!-- The measurement program sizes what an instance holds as the tests of the engine do. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Measurements" />
   </ItemGroup>
@@ -17,6 +19,9 @@
     <!-- The public contract, for the forms of an enumeration that tests of the contract and of the
          engine take alike (Enumeration.EnumerationForms). -->
     <ProjectReference Include="..\Moltaro.Lattice\Moltaro.Lattice.csproj" />
+    <!-- The entry point and assertions for the shared Durable scenarios. -->
+    <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
+    <PackageReference Include="xunit.v3.assert" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <!-- The data the rule of equality without case is read from (Text.CaseRule), Unicode 16.0.0;

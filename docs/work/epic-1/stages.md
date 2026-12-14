@@ -169,9 +169,11 @@ stage for approval. Keep the remaining S28–S32 contracts at planning
 depth until the S27 checkpoint. Each still needs review and owner
 approval before implementation.
 
-At S27, settle the public wording for the provider option replacing
-`StorageConnectionString`. Distinguish the storage of data in memory
-from persistence across restarts.
+The [approved S27 contract](sprints/s27.md#public-contract-for-review) names the
+provider option replacing `StorageConnectionString`. At the stage
+checkpoint, evaluate [Q78](../open-questions.md#q78-fields-that-are-usually-null-still-take-their-whole-width)
+before fixing the saved layout in S30. Measure read cost before
+proposing any change to how absent fields are stored.
 
 - [S26 · Operation identity and safe retry](sprints/s26.md)
 - [S27 · Provider contract, PostgreSQL provider and Durable open](sprints/s27.md)
