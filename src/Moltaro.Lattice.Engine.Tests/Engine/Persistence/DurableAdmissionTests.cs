@@ -17,12 +17,15 @@ public sealed class DurableAdmissionTests
         var time = new ControlledTime();
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, time);
+
+        // The generation starts at the open, so its window of 15 minutes ends before the receipt's.
+        time.Advance(TimeSpan.FromSeconds(30));
         var original = await master.Set("Piece").DeleteAsync(1L);
         var first = original.OperationId;
         var unused = new LatticeOperationId(first.History, first.Generation, Guid.NewGuid());
         await master.CloseAsync();
 
-        time.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromTicks(ticks));
+        time.Advance(TimeSpan.FromSeconds(870) + TimeSpan.FromTicks(ticks));
         await using var next = await OpenAsync(provider, time);
         Assert.Equal(original, await DeleteAsync(first));
         if (ticks < 0)
@@ -62,7 +65,7 @@ public sealed class DurableAdmissionTests
     }
 
     [Fact]
-    public async Task A_new_window_closes_old_generations_without_shortening_existing_receipts()
+    public async Task A_new_window_applies_only_to_new_generations_and_shortens_neither_old_receipts_nor_old_windows()
     {
         var time = new ControlledTime();
         var provider = new ControlledProvider();
@@ -84,8 +87,9 @@ public sealed class DurableAdmissionTests
         {
             var id = original.OperationId;
             var unused = new LatticeOperationId(id.History, id.Generation, Guid.NewGuid());
-            await FailureAsync(items.DeleteAsync(1L, LatticeSession.ForRetry(unused)).AsTask(),
-                LatticeErrorEnum.OperationExpired, unused);
+            Assert.Equal(unused, (await items.DeleteAsync(1L, LatticeSession.ForRetry(unused))).OperationId);
+            var late = provider.Receipts[unused].Admission;
+            Assert.Equal(TimeSpan.FromMinutes(15), late.ExpiresAt - late.AdmittedAt);
             Assert.Equal(original, await items.DeleteAsync(1L, LatticeSession.ForRetry(id)));
         }
 
@@ -98,7 +102,7 @@ public sealed class DurableAdmissionTests
         await FailureAsync(restarted.Set("Piece").DeleteAsync(1L, LatticeSession.ForRetry(fresh.OperationId)).AsTask(),
             LatticeErrorEnum.OperationExpired, fresh.OperationId);
         Assert.Equal(first, (await restarted.GetOperationStatusAsync(first.OperationId)).Result);
-        Assert.Equal(3, provider.Journal.Count);
+        Assert.Equal(5, provider.Journal.Count);
     }
 
     [Fact]
@@ -137,7 +141,7 @@ public sealed class DurableAdmissionTests
         var id = new LatticeOperationId(master.Position.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
         var later = pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
         Assert.False(later.IsCompleted);
-        time.AdjustUtc(TimeSpan.FromMinutes(2));
+        time.AdjustUtc(TimeSpan.FromMinutes(15));
         held.Release();
         await first.WaitAsync(Bound);
         await FailureAsync(later, LatticeErrorEnum.OperationExpired, id);
