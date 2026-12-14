@@ -627,7 +627,9 @@ miss with the evidence and the requirement at risk. Use the investigation limits
 The owner adopted these rules on 14 December 2026 after the
 [three-sprint review](epic-1/sprints/s27.md#implementation-record).
 They continue after S27. Tests first, independent checks, failure
-handling and release gates still apply.
+handling and release gates still apply, and so does
+[verification before merge](#verification-before-merge): speed of the plan never
+replaces a check.
 
 - **One result per sprint.** Name the user-visible outcome, the most likely
   way it can fail and the check that decides it. Give the implementer only
@@ -667,6 +669,19 @@ handling and release gates still apply.
 - **Cut duplicate work.** Note material findings, added work, extra
   measurement series and rented minutes in the close record. When a
   duplicate check changed no decision, identify what to omit next time.
+
+### Verification before merge
+
+Depth of verification comes before speed.
+
+- A sprint that changes a guarantee of the engine merges only after the full suite, the
+  PostgreSQL lane and the breaker's probes ran on its final commit. A fix after review
+  reruns them on the new final commit; the record names that commit.
+- One such sprint is in review at a time. The next one starts from the merged `main`.
+- "Critical" is used only for changes of concurrency, durability, memory lifetime and
+  replication.
+- Speed of the plan never replaces a check. A skipped check is written in the record with
+  its reason.
 
 ### Read scaling
 

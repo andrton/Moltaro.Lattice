@@ -4,6 +4,7 @@ Product guidance, durable design references and active work are kept apart.
 
 | Folder | What it holds | How it changes |
 | --- | --- | --- |
+| [`docs/guide/`](guide/README.md) | **User guide**: how to use the database in an application, beyond the first program of the README | With the behavior it describes, in the same change |
 | [`docs/design/`](design/README.md) | **Engine design reference**: physical baseline, architecture, protocols, acceptance targets, measured evidence and historical discussions | Keep accepted requirements distinct from implementation and measured results; preserve decision history |
 | [`docs/decisions/`](decisions/README.md) | **Decision records**: accepted guarantees, rationale and alternatives | Update the owning decision explicitly when a guarantee changes |
 | [`docs/work/`](work/README.md) | **Working documents**: what is being built now. Epics, their goals, requirements and open questions. | Often, while the work is in progress. A working document describes intent, not delivered behavior. |
@@ -23,6 +24,8 @@ Product guidance, durable design references and active work are kept apart.
 
 Start here:
 
+- [User guide](guide/README.md): schema, reading, writes and their outcomes, master and
+  children, hosting a database.
 - [Architecture](design/architecture.md): what the database is, on one page. The same
   text with diagrams is [design/index.html](design/index.html); open it from a checkout,
   because GitHub shows an HTML file as source.

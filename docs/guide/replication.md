@@ -1,0 +1,126 @@
+# Master and children
+
+A child is a read replica: a full copy of the database in its own memory, in the same
+process as its master or in another. It loads the whole database from the master, builds its
+own indexes, applies each change at its committed position and answers reads locally. A write
+through a child is sent to the master. Application code uses both through the same interface.
+
+## Security of the replication port
+
+**The replication port must be reachable only from the nodes of the database.** The engine
+authenticates nobody there: the handshake checks that a peer is compatible (the same
+database, history, schema and format), not who it is, and there is no shared secret and no
+TLS. Whoever reaches the port can load the whole database and write to it as a child does.
+A child also trusts the endpoint at `MasterUri`: control who can change that address and its
+name resolution. Use a trusted network, or provide authenticated encryption at the deployment
+boundary. The reasons are in
+[Q15](../decisions/replication-and-hosting.md#q15-configured-master-and-child-connection).
+
+## Starting a child
+
+An address is `lattice://host:port`. With port 0 the system chooses a free port, and the open
+master reports it in its `ListenUri`, which is the address to give its children. Use matching
+builds on both ends.
+
+A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by default, so it may
+be started first. If it reaches nothing or receives nothing in that time, opening fails with
+`Unavailable`. A load that keeps arriving is not ended by the timeout, as long as each frame
+arrives whole within it. If the child cannot hold the initial state, or the master drops it
+for falling behind during the load, opening fails with `Unavailable`; try again after the
+burst of writes.
+
+A child requires `MemoryOnly`. When an open child is short of memory or root slots, it pauses
+at the next change, serves local reads at the position it has applied, and resumes in order
+when capacity returns.
+
+## When the stream goes quiet
+
+An idle master sends a small heartbeat every 10 seconds. A child waits up to
+`MasterSilenceTimeout`, 30 seconds by default, for each complete frame. When the wait
+expires, the child stays `Ready` and reports `Disconnected` with the reason `MasterTimeout`;
+this can also happen when the child was too busy to process frames in time.
+
+Shorten the timeout to detect a stalled stream sooner, or lengthen it for busy nodes; a short
+one can disconnect a healthy child. The heartbeat interval is a third of it. Values from three
+milliseconds to one day are accepted.
+
+## When a child falls behind or disconnects
+
+Suppose a child pauses for a long garbage collection while orders keep arriving. The master
+keeps accepting writes, keeps one copy of the changes its children still need, and
+disconnects a child that falls too far behind. The other children go on.
+
+A child does not reconnect by itself. A disconnected child still answers local reads, but they
+may be stale; a read with a session fails when the child cannot reach the session's position.
+To resume:
+
+1. Check the outcome of any write that was in flight
+   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+2. Dispose the child and open a new one with the same options. It loads the current data.
+
+### Delivery settings on the master
+
+Start with the defaults. Change them only when a normal burst or a long initial load
+disconnects a child you want to keep.
+
+- `PendingDeliveryByteLimit` is how much change history each child may have outstanding,
+  plus its single largest change. It defaults to the smaller of 32 MiB and one fifth of the
+  memory budget. A larger value gives children more room during bursts, and lets the master
+  hold more memory outside `MemoryLimit`; the history is shared by all children.
+- `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
+  from its publication, even while loading. It also limits a stalled send, and gives all
+  connections together that long to finish when the master closes. Increase it for a long
+  load under writes if the extra retention and longer shutdown are acceptable.
+
+```csharp
+var masterOptions = new LatticeDatabaseOptions
+{
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = schema,
+    ListenUri = new Uri("lattice://localhost:7400"),
+    PendingDeliveryByteLimit = 48L * 1024 * 1024,
+    SlowPeerTimeout = TimeSpan.FromMinutes(1),
+};
+```
+
+Use a positive byte count and a timeout above zero and at most one day; other values give
+`InvalidConfiguration`.
+
+## Checking local status
+
+`GetLocalStatus()` works on either role, even while opening or closing. It reads local memory
+and sends no request. For example, to find out why a child stopped advancing:
+
+```csharp
+var status = child.GetLocalStatus();
+Console.WriteLine($"{status.ObservedAtUtc:u} {status.State} {status.Connection} {status.Reason}");
+if (status.Position is { } applied)
+{
+    Console.WriteLine($"Last applied position {applied}");
+}
+```
+
+A missing number or position means it was unavailable; zero is a measurement. Counters are
+sampled independently, and `ObservedAtUtc` says when sampling ended. A connected child can
+still lag, and a quiet connection says nothing about the master's health. Each call creates a
+new object: check on demand or on a timer, not in a busy loop.
+
+| Observation | What to check |
+| --- | --- |
+| `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
+| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Check write outcomes and replace the child. |
+| `MasterTimeout` | The child could not receive a complete frame in time. Check the connection and the load on both nodes. |
+| `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
+| `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
+
+- `MemoryUsedBytes` against `MemoryLimitBytes` shows the budget; the charge can exceed the
+  limit while a delete uses its reserve.
+- On a master, `PendingDeliveryBytes` counts retained history once across children. It does
+  not tell how far one child lags.
+- `QueuedWrites` counts admitted, unfinished writes on a master, and on a child only writes
+  still waiting for the sender. A batch counts once.
+- `MaintenanceFailure`: with `StoppedBeforeMutation` service continues but space may run
+  short; with `IntegrityUncertain` the instance faults.
+
+A child cannot request the master's live status yet. See the
+[master and child sample](../../src/Moltaro.Lattice.Samples/Replication/MasterAndChildSample.cs).
