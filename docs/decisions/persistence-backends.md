@@ -44,6 +44,16 @@ provider planned for the first release. SQL Server remains a later target
 with no release date. No first-release check depends on it. The same
 conformance suite must pass for each provider when it ships.
 
+**Store selection, owner decision of 14 December 2026.** A single physical
+PostgreSQL database can host many independent Lattice databases. A provider
+selects one store explicitly when configured. The connection string alone
+does not identify the store. Two stores can have the same Lattice schema
+and entity keys. Each has its own database ID, history, catalog, leadership,
+positions, base, journal, receipts and cleanup. Only one master can own
+the same store. Masters of different stores can run concurrently. A store's
+location stays separate from its persisted identity. The provider owns
+the mapping to PostgreSQL objects.
+
 The engine owns what makes the stored state correct: the encoded format, the coalescing
 of the journal into the base, the comparison of saved units, the order of recovery,
 validation, and the policy of cleanup and retirement. A provider owns only storage
