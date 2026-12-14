@@ -21,8 +21,9 @@ internal struct OperationReceipt
     public UpdateBitmap Updates;
     public TaskCompletionSource<OperationAnswer>? Joined;
 
-    // One-based links. A free slot reuses Next for the free list.
+    // One-based links in the hash bucket and in admission order.
     public int Next;
+    public int Earlier;
     public int Later;
 
     public readonly OperationAnswer Answer(LatticeOperationId id)

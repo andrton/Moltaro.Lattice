@@ -84,8 +84,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     public LatticeOperationId OperationId { get; set; }
 
-    public int Receipt { get; set; }
-
     public UpdateBitmap Updates { get; set; }
 
     // Where a write a child forwarded came from and the root it brings (ForwardedOrigin); null for a write

@@ -9,8 +9,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Writes;
 
 // The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md).
-// Writes protects every transition, including retirement. A page keeps slots stable
-// while another page is added. Bucket links find an ID directly. Admission links
+// Writes protects every transition, including retirement. Slots may move on
+// retirement, so a pending write keeps only its ID. Bucket links find it. Admission links
 // order reclamation. Retiring a settled entry requires both expiry and closure
 // of its generation, so even a short promise never permits re-execution.
 //
@@ -32,8 +32,7 @@ internal sealed class OperationReceipts
     private OperationReceipt[][] _pages;
     private int[] _buckets;
     private int _pageCount;
-    private int _free;
-    private int _available;
+    private int _count;
     private int _reserved;
     private int _oldest;
     private int _newest;
@@ -141,7 +140,7 @@ internal sealed class OperationReceipts
                 return new ValueTask<bool>(false);
             }
 
-            if (_waiting.Count == 0 && HasRoom(delete: true))
+            if (_waiting.Count == 0 && HasDeleteRoom())
             {
                 _reserved++;
                 return new ValueTask<bool>(true);
@@ -184,7 +183,7 @@ internal sealed class OperationReceipts
 
                     if (_waiting.First == waiting)
                     {
-                        if (HasRoom(delete: true))
+                        if (HasDeleteRoom())
                         {
                             _reserved++;
                             acquired = true;
@@ -223,7 +222,7 @@ internal sealed class OperationReceipts
 
                 try
                 {
-                    await signal.WaitAsync(remaining, _time, token).ConfigureAwait(false);
+                    await signal.WaitAsync(TimerDelay(remaining), _time, token).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
@@ -304,17 +303,9 @@ internal sealed class OperationReceipts
             throw Expired(id);
         }
 
-        if (!HasRoom(submission.IsDelete))
-        {
-            throw WriteRejection.Of(LatticeLimitEnum.Memory);
-        }
-
-        var count = submission.CommandCount();
-        var bits = count == 0 ? null : _budget.Allocate<byte>(UpdateOutcome.BitmapLength(count));
-        slot = _free;
+        var updates = EnsureRoom(submission.IsDelete, submission.CommandCount());
+        slot = ++_count;
         ref var entry = ref Entry(slot);
-        _free = entry.Next;
-        _available--;
         entry = new OperationReceipt
         {
             Value = id.Value,
@@ -322,7 +313,8 @@ internal sealed class OperationReceipts
             Expires = _floor + _retention.Ticks,
             Fingerprint = fingerprint,
             Active = true,
-            Updates = new UpdateBitmap(count, bits),
+            Updates = updates,
+            Earlier = _newest,
         };
         Link(slot);
         if (_oldest == 0)
@@ -338,38 +330,47 @@ internal sealed class OperationReceipts
         return slot;
     }
 
+    // WaitAsync truncates to milliseconds. Round up for scheduling only.
+    // The monotonic clock decides whether the deadline has passed.
+    private static TimeSpan TimerDelay(TimeSpan remaining) =>
+        TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+
     public async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
         LatticeOperationId id, long started, CancellationToken token)
     {
+        if (!duplicate.IsCompletedSuccessfully)
+        {
+            var joined = duplicate.AsTask();
+            while (!joined.IsCompleted)
+            {
+                token.ThrowIfCancellationRequested();
+                var remaining = _timeout - _time.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    break;
+                }
+
+                try
+                {
+                    await joined.WaitAsync(TimerDelay(remaining), _time, token).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // A notification can arrive before the deadline or after publication.
+                }
+            }
+
+            duplicate = new ValueTask<OperationAnswer>(joined);
+        }
+
+        // A cancellation callback may still be queued when the result arrives.
+        token.ThrowIfCancellationRequested();
         if (duplicate.IsCompletedSuccessfully)
         {
             var completed = duplicate.Result;
             if (completed.CompletedAt == 0 || _time.GetElapsedTime(started, completed.CompletedAt) < _timeout)
             {
                 return completed;
-            }
-        }
-        else
-        {
-            var remaining = _timeout - _time.GetElapsedTime(started);
-            if (remaining > TimeSpan.Zero)
-            {
-                var joined = duplicate.AsTask();
-                try
-                {
-                    var answer = await joined.WaitAsync(remaining, _time, token).ConfigureAwait(false);
-                    if (_time.GetElapsedTime(started, answer.CompletedAt) < _timeout)
-                    {
-                        return answer;
-                    }
-                }
-                catch (TimeoutException)
-                {
-                    if (joined.IsCompletedSuccessfully && _time.GetElapsedTime(started, joined.Result.CompletedAt) < _timeout)
-                    {
-                        return joined.Result;
-                    }
-                }
             }
         }
 
@@ -380,15 +381,16 @@ internal sealed class OperationReceipts
     public static LatticeException Expired(LatticeOperationId id) => new(LatticeErrorEnum.OperationExpired,
         "This operation ID is no longer valid for execution. Reconcile the original outcome.") { OperationId = id };
 
-    public bool Expired(int slot)
+    public bool IsExpired(LatticeOperationId id)
     {
         AdvanceTime();
-        return Entry(slot).Expires <= _floor;
+        return Entry(Find(id)).Expires <= _floor;
     }
 
     public void Complete(PendingWrite write)
     {
-        ref var entry = ref Entry(write.Receipt);
+        var slot = Find(write.OperationId);
+        ref var entry = ref Entry(slot);
         entry.Active = false;
         Exception? transient = write.Failure;
         if (write.Failure is null)
@@ -416,10 +418,17 @@ internal sealed class OperationReceipts
         if (entry.Joined is { } joined)
         {
             entry.Joined = null;
-            joined.SetResult(entry.Answer(write.OperationId) with { CompletedAt = _time.GetTimestamp(), Transient = transient });
+            // A direct single join dropped even its key. Supply the original
+            // attempted key only to these callers, never to the receipt.
+            joined.SetResult(entry.Answer(write.OperationId) with
+            {
+                CompletedAt = _time.GetTimestamp(),
+                Transient = transient,
+                JoinedKey = entry.IndexName is not null && entry.Member is null ? write.Key.AttemptedKey() : null,
+            });
         }
 
-        if (_oldest == write.Receipt && entry.Expires <= _floor)
+        if (_oldest == slot && entry.Expires <= _floor)
         {
             Wake();
         }
@@ -442,23 +451,41 @@ internal sealed class OperationReceipts
         _buckets = [];
     }
 
-    private bool HasRoom(bool delete)
+    private bool HasDeleteRoom()
     {
-        Retire();
-        if (_available > _reserved + (delete ? 0 : 1))
-        {
-            return true;
-        }
-
         try
         {
-            AddPage();
+            EnsureRoom(delete: true, commands: 0);
             return true;
         }
         catch (BudgetRefusedException)
         {
             return false;
         }
+    }
+
+    private UpdateBitmap EnsureRoom(bool delete, int commands)
+    {
+        Retire();
+        var bits = commands == 0 ? null : _budget.Allocate<byte>(UpdateOutcome.BitmapLength(commands));
+        try
+        {
+            if (_pageCount * PageSize - _count <= _reserved + (delete ? 0 : 1))
+            {
+                AddPage();
+            }
+        }
+        catch
+        {
+            if (bits is not null)
+            {
+                _budget.Release(bits);
+            }
+
+            throw;
+        }
+
+        return new UpdateBitmap(commands, bits);
     }
 
     private void Retire()
@@ -472,39 +499,76 @@ internal sealed class OperationReceipts
                 break;
             }
 
-            ref var link = ref Bucket(entry.Value);
-            while (link != _oldest)
-            {
-                link = ref Entry(link).Next;
-            }
-
-            link = entry.Next;
+            var slot = _oldest;
+            Unlink(slot);
             if (entry.Updates.Bits is { } bits)
             {
                 _budget.Release(bits);
             }
 
-            var later = entry.Later;
-            entry = default;
-            entry.Next = _free;
-            _free = _oldest;
-            _oldest = later;
-            _available++;
-        }
-
-        if (_oldest == 0 && _pageCount > 1 && _reserved <= PageSize)
-        {
-            for (var page = 1; page < _pageCount; page++)
+            _oldest = entry.Later;
+            if (_oldest == 0)
             {
-                _budget.Release(_pages[page]);
-                _pages[page] = null!;
+                _newest = 0;
+            }
+            else
+            {
+                Entry(_oldest).Earlier = 0;
             }
 
-            _pageCount = 1;
-            _budget.Grow(ref _pages, 1);
-            _budget.Grow(ref _buckets, PageSize);
-            _free = _available = 0;
-            LinkPage(0);
+            if (slot != _count)
+            {
+                MoveLastTo(slot);
+            }
+
+            Entry(_count--) = default;
+        }
+
+        // Keep reserved places and one slot for a delete. The last page
+        // can go even if the table has never been completely idle.
+        while (_pageCount > 1 && (_pageCount - 1) * PageSize > _count + _reserved)
+        {
+            _budget.Release(_pages[--_pageCount]);
+            _pages[_pageCount] = null!;
+        }
+
+        if (_pages.Length > 1 && (_pageCount == 1 || _pageCount <= _pages.Length / 4))
+        {
+            try
+            {
+                Resize(_pageCount == 1 ? 1 : _pages.Length / 2);
+            }
+            catch (BudgetRefusedException)
+            {
+                // Retry on a later turn when both arrays can coexist.
+            }
+        }
+    }
+
+    // Close a gap without disturbing admission order. Only the two
+    // neighbours and one bucket can still refer to the former last slot.
+    private void MoveLastTo(int slot)
+    {
+        Unlink(_count);
+        ref var entry = ref Entry(slot);
+        entry = Entry(_count);
+        Link(slot);
+        if (entry.Earlier == 0)
+        {
+            _oldest = slot;
+        }
+        else
+        {
+            Entry(entry.Earlier).Later = slot;
+        }
+
+        if (entry.Later == 0)
+        {
+            _newest = slot;
+        }
+        else
+        {
+            Entry(entry.Later).Earlier = slot;
         }
     }
 
@@ -539,15 +603,16 @@ internal sealed class OperationReceipts
         head = slot;
     }
 
-    private void LinkPage(int page)
+    private void Unlink(int slot)
     {
-        for (var slot = page * PageSize + 1; slot <= (page + 1) * PageSize; slot++)
+        ref var entry = ref Entry(slot);
+        ref var link = ref Bucket(entry.Value);
+        while (link != slot)
         {
-            Entry(slot).Next = _free;
-            _free = slot;
+            link = ref Entry(link).Next;
         }
 
-        _available += PageSize;
+        link = entry.Next;
     }
 
     private void AddPage()
@@ -557,24 +622,44 @@ internal sealed class OperationReceipts
             throw new BudgetRefusedException(LatticeLimitEnum.Memory);
         }
 
-        if (_pageCount == _pages.Length)
+        var page = _budget.Allocate<OperationReceipt>(PageSize);
+        try
         {
-            _budget.Grow(ref _pages, _pages.Length * 2);
-        }
-
-        if (_pageCount * PageSize == _buckets.Length && _buckets.Length <= Array.MaxLength / 2)
-        {
-            var buckets = _budget.Allocate<int>(_buckets.Length * 2);
-            _budget.Release(_buckets);
-            _buckets = buckets;
-            for (var slot = _oldest; slot != 0; slot = Entry(slot).Later)
+            if (_pageCount == _pages.Length)
             {
-                Link(slot);
+                Resize(_pages.Length * 2);
             }
         }
+        catch
+        {
+            _budget.Release(page);
+            throw;
+        }
 
-        _pages[_pageCount] = _budget.Allocate<OperationReceipt>(PageSize);
-        LinkPage(_pageCount++);
+        _pages[_pageCount++] = page;
+    }
+
+    // Publish the replacement directory and buckets together. A failed
+    // reservation leaves both the layout and its charge unchanged.
+    private void Resize(int length)
+    {
+        var buckets = _budget.Allocate<int>((int)Math.Min((long)length * PageSize, 1L << 30));
+        try
+        {
+            _budget.Grow(ref _pages, length);
+        }
+        catch
+        {
+            _budget.Release(buckets);
+            throw;
+        }
+
+        _budget.Release(_buckets);
+        _buckets = buckets;
+        for (var slot = 1; slot <= _count; slot++)
+        {
+            Link(slot);
+        }
     }
 
     public void ReportHeld(List<HeldArray> held)

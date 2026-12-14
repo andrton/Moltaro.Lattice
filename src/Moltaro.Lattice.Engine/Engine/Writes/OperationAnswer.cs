@@ -13,7 +13,8 @@ internal readonly record struct OperationAnswer(
     int? Member,
     string? IndexName,
     long CompletedAt = 0,
-    Exception? Transient = null)
+    Exception? Transient = null,
+    object? JoinedKey = null)
 {
     public LatticeOperationStatus Status()
     {
@@ -62,7 +63,7 @@ internal readonly record struct OperationAnswer(
             }
             else
             {
-                attempted = key.AttemptedKey();
+                attempted = JoinedKey ?? key.AttemptedKey();
             }
         }
 

@@ -573,16 +573,20 @@ internal sealed class WriteCoordinator
         {
             if (!id.IsValid)
             {
-                id = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+                var fresh = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
                 if (_capture is not null)
                 {
                     // The observer owns no database lock or close barrier. It
                     // can veto the call or even close the database itself.
                     scope.Dispose();
                     scope = default;
-                    _capture(id);
+                    _capture(fresh);
                     scope = _barrier.Enter();
                 }
+
+                // A veto may throw an exception from an earlier operation.
+                // Only failures after the observer returns belong to this ID.
+                id = fresh;
             }
 
             var operation = submission.Forwarded?.Operation ?? new OperationIdentity(id,
@@ -635,6 +639,15 @@ internal sealed class WriteCoordinator
         OperationAnswer answer;
         try
         {
+            // A direct single write has no input reservation while joining.
+            // Only its command outcomes need to be filled on completion.
+            UpdateReplies? updates = null;
+            if (forwarded is null && submission.Members is null)
+            {
+                updates = UpdateReplies.Of(submission.Update);
+                submission = duplicate.IsCompletedSuccessfully ? new WriteSubmission(Key: submission.Key) : default;
+            }
+
             answer = await _receipts!.JoinAsync(duplicate, id, started, cancellationToken).ConfigureAwait(false);
             if (answer.Failure(submission) is { } failure)
             {
@@ -643,7 +656,7 @@ internal sealed class WriteCoordinator
 
             if (forwarded is null && answer.Updates.Count != 0)
             {
-                var updates = submission.Members is { } members ? UpdateReplies.Of(members) : UpdateReplies.Of(submission.Update);
+                updates ??= UpdateReplies.Of(submission.Members!);
                 updates!.Apply(answer.Updates.Bits);
             }
         }
@@ -713,7 +726,6 @@ internal sealed class WriteCoordinator
             duplicate = null;
             write = _spare ?? new PendingWrite(this);
             _spare = null;
-            write.Receipt = slot;
             write.OperationId = operation.Id;
             write.Updates = _receipts.Updates(slot);
             write.Begin(submission.Table!, submission.Kind, submission.Key, submission.Values, forwarded,
@@ -1670,7 +1682,7 @@ internal sealed class WriteCoordinator
 
         while (_prepared.First is { } write)
         {
-            if (write.Token.IsCancellationRequested || _receipts!.Expired(write.Receipt))
+            if (write.Token.IsCancellationRequested || _receipts!.IsExpired(write.OperationId))
             {
                 _prepared.TakeFirst();
                 _changes.Release(write.Prepared!.Changes);
