@@ -3,7 +3,10 @@
 These standalone experiments measure individual costs. None is the database engine
 or evidence that its concurrent allocator, replication or recovery is complete.
 
-The twelve source projects and their measurement notes were retained during the
+[PostgresJournal](PostgresJournal/README.md) measures direct single-row
+PostgreSQL commits and ordered scans for the S28 journal study.
+
+The original twelve source projects and their measurement notes were retained during the
 14 November 2026 design transfer. They are outside `Moltaro.Lattice.slnx`, are not
 shipped packages, and do not replace production tests. No private datasets, connection
 files, raw run results or build outputs were transferred.

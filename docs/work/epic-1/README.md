@@ -122,9 +122,10 @@ S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
 [S26](sprints/s26.md) follows the owner's direction for all writes.
 The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
 The first acknowledged entity surviving restart
-belongs to [S28](sprints/s28.md). [S27R](sprints/s27r.md) separates the
-coordinator's responsibilities before S28 changes the queue and measures
-a durable write. [S30L](sprints/s30l.md) owns the full startup
+belongs to [S28](sprints/s28.md). The [journal study](sprints/s28.md#direct-journal-measurements)
+precedes integration. Prioritize master and child startup and steady
+delivery to children when comparing designs. [S27R](sprints/s27r.md) separates the
+coordinator's responsibilities before durable integration. [S30L](sprints/s30l.md) owns the full startup
 measurement once the saved base exists. S32 checks recovery under failure,
 S34 checks reconnect, then S25Q adds both query features before final tests.
 Do not start a separate performance campaign for the two historical losses.
@@ -262,7 +263,7 @@ Why this order:
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
-| [S28](sprints/s28.md) | Durable commit | Full | Not started |
+| [S28](sprints/s28.md) | Durable commit | Full | In progress. [Journal first](sprints/s28.md#journal-first) |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
 | [S30](sprints/s30.md) | Saved base and background application | Full | Not started |
 | [S30L](sprints/s30l.md) | Startup from a saved base and child load (Q79) | Full | Not started |
