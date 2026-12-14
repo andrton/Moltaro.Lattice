@@ -36,9 +36,11 @@ public static class LatticeDatabase
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> for invalid options, a new store
     /// without a schema or a master that cannot listen at its address.
-    /// <see cref="LatticeErrorEnum.InvalidSchema"/> for a schema that differs from the saved one.
+    /// <see cref="LatticeErrorEnum.InvalidSchema"/> for a supplied schema with an unsupported
+    /// layout or one that differs from the saved schema.
     /// <see cref="LatticeErrorEnum.Unavailable"/> for an occupied, unreachable or damaged
-    /// store, an expired Durable open deadline or a failed child load.
+    /// store, insufficient capacity to load its catalog, an expired Durable open deadline
+    /// or a failed child load.
     /// </exception>
     /// <exception cref="OperationCanceledException">Opening was cancelled.</exception>
     public static async ValueTask<ILatticeDatabase> OpenAsync(LatticeDatabaseOptions options, CancellationToken cancellationToken = default)

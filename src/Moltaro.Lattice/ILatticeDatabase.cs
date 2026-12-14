@@ -157,7 +157,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// A MemoryOnly master starts with the configured schema. A Durable master acquires
     /// exclusive leadership and creates a new store with the configured schema or reopens
     /// the saved catalog. On reopen omit the schema or supply an exact match, including
-    /// names and version. The master starts at position zero of the saved history.
+    /// names and version. An exact match keeps the supplied schema's record and field
+    /// handles valid. The master starts at position zero of the saved history.
     /// Durable writes are currently refused before admission.
     /// </para>
     /// <para>
@@ -204,10 +205,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// or a master could not listen at its
     /// <see cref="LatticeDatabaseOptions.ListenUri"/>, because the address is already in use for
     /// example; the message gives the reason the system reports, and the instance is closed.
-    /// <see cref="LatticeErrorEnum.InvalidSchema"/> if the supplied schema differs from
-    /// the saved one. The stored schema is never replaced by opening.
+    /// <see cref="LatticeErrorEnum.InvalidSchema"/> if the supplied schema has an
+    /// unsupported layout or differs from the saved one. The stored schema is never
+    /// replaced by opening.
     /// <see cref="LatticeErrorEnum.Unavailable"/> if a Durable master cannot acquire
-    /// leadership, the store is damaged or unreachable or the total
+    /// leadership, the store is damaged or unreachable, the saved layout cannot be
+    /// loaded within the instance's memory budget or the total
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> expires. An occupied store is
     /// refused immediately. Cleanup uses the remaining time and preserves the original
     /// failure. The same code applies if a child could not reach its master, or received

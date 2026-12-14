@@ -104,9 +104,10 @@ internal sealed class SecondaryIndex
     // without a node, its nodes in the arena given, its replaced nodes retired into the list given; when
     // the database opens. An index the layout refuses fails the open with the LatticeException of
     // IndexLayout.Compile.
-    public static SecondaryIndex Open(LatticeIndex definition, RootLayout roots, Arena arena, RetiredMemory retired)
+    public static SecondaryIndex Open(LatticeIndex definition, RootLayout roots, Arena arena, RetiredMemory retired,
+        IndexLayout? prepared = null)
     {
-        var layout = IndexLayout.Compile(definition, roots);
+        var layout = prepared ?? IndexLayout.Compile(definition, roots);
         var order = new IndexOrder(layout, arena);
 
         return new SecondaryIndex(definition, roots, arena, layout, order, new OrderedTree(layout, order, arena, retired));

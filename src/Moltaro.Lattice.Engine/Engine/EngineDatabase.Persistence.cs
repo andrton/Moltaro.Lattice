@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Persistence;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine;
 
@@ -52,15 +53,15 @@ internal sealed partial class EngineDatabase
         try
         {
             CheckDeadline();
-            var candidate = DurableCatalog.Create(_options.Schema);
+            var candidate = _options.Schema is { } schema ? new DurableCatalog(schema) : null;
             CheckDeadline();
-            session = await provider.OpenAsync(candidate, token).ConfigureAwait(false);
+            session = await provider.OpenAsync(candidate?.Bytes, token).ConfigureAwait(false);
             CheckDeadline();
             var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
             CheckDeadline();
             var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
             CheckDeadline();
-            StartMaster(catalog.Schema, catalog.History, catalog.Id, resolved);
+            StartMaster(catalog.Layout.Schema, catalog.History, catalog.Id, resolved, catalog.Layout);
             lock (_stateLock)
             {
                 CheckDeadline();
@@ -68,6 +69,11 @@ internal sealed partial class EngineDatabase
                 _persistenceSession = session;
                 session = null;
             }
+        }
+        catch (BudgetRefusedException exception)
+        {
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                "This master cannot open the persistent catalog within its available memory.", exception);
         }
         catch (ObjectDisposedException) when (IsClosed)
         {

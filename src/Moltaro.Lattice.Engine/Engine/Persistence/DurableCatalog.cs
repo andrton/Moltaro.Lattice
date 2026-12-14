@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Persistence;
@@ -7,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // One opaque value per store. The provider preserves the outer boundary. The last
 // 32 bytes protect the complete header and the exact binary schema that follows it.
 // The digest detects damage, not authorship. See milestone-1-engine-contract.md.
-internal static class DurableCatalog
+internal sealed class DurableCatalog
 {
     private const int Version = 1;
     private const int IdentityOffset = sizeof(int);
@@ -15,13 +16,9 @@ internal static class DurableCatalog
     private const int HeaderSize = HistoryOffset + sizeof(ulong);
     private const int DigestSize = SHA256.HashSizeInBytes;
 
-    public static ReadOnlyMemory<byte>? Create(LatticeSchema? schema)
+    public DurableCatalog(LatticeSchema schema)
     {
-        if (schema is null)
-        {
-            return null;
-        }
-
+        Layout = new DatabaseLayout(schema);
         using var buffer = new MemoryStream();
         buffer.Position = HeaderSize;
         schema.Save(buffer);
@@ -33,13 +30,17 @@ internal static class DurableCatalog
         Guid.NewGuid().TryWriteBytes(body[IdentityOffset..], bigEndian: true, out _);
         BinaryPrimitives.WriteUInt64LittleEndian(body[HistoryOffset..], NewHistory());
         SHA256.HashData(body, catalog.Span[^DigestSize..]);
-        return catalog;
+        Bytes = catalog;
     }
+
+    private DatabaseLayout Layout { get; }
+
+    public ReadOnlyMemory<byte> Bytes { get; }
 
     public static ulong NewHistory() => (ulong)Random.Shared.NextInt64(1, long.MaxValue);
 
-    public static (Guid Id, ulong History, LatticeSchema Schema) Read(
-        ReadOnlySpan<byte> catalog, ReadOnlyMemory<byte>? candidate)
+    public static (Guid Id, ulong History, DatabaseLayout Layout) Read(
+        ReadOnlySpan<byte> catalog, DurableCatalog? candidate)
     {
         if (catalog.Length <= HeaderSize + DigestSize)
         {
@@ -61,31 +62,39 @@ internal static class DurableCatalog
             throw Unreadable();
         }
 
+        // Equality to the complete, locally saved form proves validity and keeps
+        // the field and type handles of records built from the supplied schema.
+        var saved = body[HeaderSize..];
+        if (candidate is not null && saved.SequenceEqual(candidate.Bytes.Span[HeaderSize..^DigestSize]))
+        {
+            return (id, history, candidate.Layout);
+        }
+
         // Validate even on a mismatch. A broken store is unavailable regardless of
         // which schema the caller supplies. Load leaves any trailing bytes unread.
-        var saved = body[HeaderSize..];
         using var stream = new MemoryStream(saved.ToArray(), writable: false);
-        LatticeSchema schema;
+        DatabaseLayout layout;
         try
         {
-            schema = LatticeSchema.Load(stream);
+            var schema = LatticeSchema.Load(stream);
+            if (stream.Position != stream.Length)
+            {
+                throw Unreadable();
+            }
+
+            layout = new DatabaseLayout(schema);
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.InvalidSchema)
         {
             throw Unreadable(exception);
         }
 
-        if (stream.Position != stream.Length)
-        {
-            throw Unreadable();
-        }
-
-        if (candidate is { } supplied && !saved.SequenceEqual(supplied.Span[HeaderSize..^DigestSize]))
+        if (candidate is not null)
         {
             throw new LatticeException(LatticeErrorEnum.InvalidSchema, "The supplied schema differs from the saved schema.");
         }
 
-        return (id, history, schema);
+        return (id, history, layout);
     }
 
     private static LatticeException Unreadable(Exception? cause = null) =>

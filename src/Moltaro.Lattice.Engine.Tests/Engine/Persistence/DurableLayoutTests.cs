@@ -6,9 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableLayoutTests
 {
-    private const string Pending = "Durable layout validation is incomplete.";
-
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task An_unsupported_layout_never_reaches_store_initialization(bool index)
@@ -22,7 +20,7 @@ public sealed class DurableLayoutTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_saved_layout_that_cannot_open_is_unavailable_even_with_a_supplied_schema(bool supply)
@@ -40,7 +38,7 @@ public sealed class DurableLayoutTests
         Assert.Equal(1, provider.CloseCalls);
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Records_from_the_supplied_schema_reach_the_same_write_refusal_on_create_and_reopen(bool reopen)
@@ -56,7 +54,7 @@ public sealed class DurableLayoutTests
         await Assert.ThrowsAsync<NotSupportedException>(() => batch.CommitAsync().AsTask());
     }
 
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Insufficient_local_memory_releases_the_store_for_a_master_with_enough_capacity()
     {
         var types = Enumerable.Range(1, 2_000).Select(id => $$"""

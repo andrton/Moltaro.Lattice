@@ -802,9 +802,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
-    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId, IPAddress[]? resolved = null)
+    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId,
+        IPAddress[]? resolved = null, DatabaseLayout? prepared = null)
     {
-        var parts = Build(schema, history, child: false);
+        var parts = Build(schema, history, child: false, prepared);
 
         if (_options.ListenUri is { } listenUri)
         {
@@ -1022,7 +1023,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
     // write but shares the fault path of an automatic turn. Application takes the writes lock itself
     // (Child.Loading.ReceivedChanges).
-    private DatabaseParts Build(LatticeSchema schema, ulong history, bool child)
+    private DatabaseParts Build(LatticeSchema schema, ulong history, bool child, DatabaseLayout? prepared = null)
     {
         // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
         // random source of the system unless a test fixed it, so that nobody who does not know it can choose
@@ -1053,7 +1054,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
                 : new DeliveryTail();
-            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType => EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed))]);
+            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
+                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed, prepared))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 
             if (!child)

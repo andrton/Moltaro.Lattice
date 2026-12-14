@@ -83,6 +83,7 @@ internal sealed class WriteCoordinator
     private readonly DeliveryTail _delivery;
 
     private readonly IPersistence? _persistence;
+    private readonly bool _durable;
 
     private readonly CloseBarrier _barrier;
 
@@ -160,10 +161,8 @@ internal sealed class WriteCoordinator
         _epochs = epochs;
         _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
-        if (options.PersistenceMode == LatticePersistenceModeEnum.MemoryOnly)
-        {
-            _persistence = persistence ?? new MemoryOnlyPersistence();
-        }
+        _durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
+        _persistence = persistence ?? (_durable ? null : new MemoryOnlyPersistence());
         _barrier = barrier;
         _clock = clock;
         _synchronizationTimeout = options.SynchronizationTimeout;
@@ -432,7 +431,7 @@ internal sealed class WriteCoordinator
 
         // Both local and forwarded writes reach this point before session binding,
         // operation admission or receipt retention. Durable open supports only the catalog.
-        if (_persistence is null)
+        if (_durable)
         {
             scope.Dispose();
             scope = default;
