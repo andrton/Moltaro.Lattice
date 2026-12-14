@@ -188,9 +188,10 @@ public sealed class DurableDispatchTests
     }
 
     [Theory(Skip = PersistenceSkip.DurableCommit)]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Even_synchronous_provider_work_leaves_the_write_lock_available(bool admission)
+    [InlineData(nameof(ControlledProvider.Admitting))]
+    [InlineData(nameof(ControlledProvider.Committing))]
+    [InlineData(nameof(ControlledProvider.LookingUp))]
+    public async Task Even_synchronous_provider_work_leaves_the_write_lock_available(string stage)
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
@@ -201,7 +202,18 @@ public sealed class DurableDispatchTests
             return Task.CompletedTask;
         }
 
-        if (admission)
+        var pieces = master.Set<PieceSchema.Piece>();
+        if (stage == nameof(ControlledProvider.LookingUp))
+        {
+            var result = await pieces.DeleteAsync(1L);
+            provider.LookingUp = HoldCall;
+            var lookup = Task.Run(() => master.GetOperationStatusAsync(result.OperationId).AsTask());
+            await CheckWhileHeldAsync(lookup, 1);
+            Assert.Equal(result, (await lookup.WaitAsync(Bound)).Result);
+            return;
+        }
+
+        if (stage == nameof(ControlledProvider.Admitting))
         {
             provider.Admitting = HoldCall;
         }
@@ -210,15 +222,19 @@ public sealed class DurableDispatchTests
             provider.Committing = HoldCall;
         }
 
-        var pieces = master.Set<PieceSchema.Piece>();
         var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask());
-        await held.ReachedAsync(write);
-        // Sampling arena counters requires the same lock as publication.
-        var counters = await Task.Run(() => master.Counters).WaitAsync(Bound);
-        Assert.Equal(0, counters.PublishedSequence);
-        Assert.Null(pieces.Get(1L));
-        Assert.False(held.HasContinued);
-        held.Release();
+        await CheckWhileHeldAsync(write, 0);
         Assert.True((await write.WaitAsync(Bound)).Changed);
+
+        async Task CheckWhileHeldAsync(Task operation, long published)
+        {
+            await held.ReachedAsync(operation);
+            // Sampling arena counters requires the same lock as publication.
+            var counters = await Task.Run(() => master.Counters).WaitAsync(Bound);
+            Assert.Equal(published, counters.PublishedSequence);
+            Assert.Null(pieces.Get(1L));
+            Assert.False(held.HasContinued);
+            held.Release();
+        }
     }
 }

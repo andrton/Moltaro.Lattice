@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Persistence;
@@ -8,6 +9,57 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableCommitTests
 {
+    [Theory(Skip = PersistenceSkip.DurableCommit)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_last_stored_root_id_can_be_assigned_once_and_overflow_publishes_no_part_of_a_write(bool batch)
+    {
+        const long previous = long.MaxValue - 1;
+        var provider = new ControlledProvider();
+        await using var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema),
+            new EngineTestInputs { InitialStoredRootId = previous, DisableBackgroundMaintenance = true });
+        await master.OpenAsync();
+        provider.Head = provider.Head with { LastRootId = previous };
+        var parts = master.Parts!;
+        var table = parts.Tables.Stored(1);
+        var pieces = master.Set<PieceSchema.Piece>();
+
+        if (!batch)
+        {
+            var last = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+            Assert.True(last.Changed);
+            Assert.Equal(long.MaxValue, provider.Head.LastRootId);
+            Assert.True(table.TryFind(Key(1), out var handle, out _));
+            Assert.Equal(long.MaxValue, parts.Roots.Entry(handle).StoredRootId);
+        }
+
+        // A two-member batch starts with one ID still available. Its first
+        // reservation must not survive the overflow on its second member.
+        var before = provider.Head;
+        var commits = provider.Commits.Count;
+        using var writes = master.CreateWriteBatch();
+        if (batch)
+        {
+            writes.Insert(PieceSchema.Of(2, 4));
+            writes.Insert(PieceSchema.Of(3, 5));
+        }
+
+        var attempt = batch ? writes.CommitAsync() : pieces.InsertAsync(PieceSchema.Of(2, 4));
+        var refusal = await Assert.ThrowsAsync<LatticeException>(() => attempt.AsTask().WaitAsync(Bound));
+        Assert.NotEqual(LatticeErrorEnum.IndeterminateOutcome, refusal.Error);
+        var id = Assert.IsType<LatticeOperationId>(refusal.OperationId);
+        Assert.Equal(LatticeOperationStateEnum.Pending, provider.Receipts[id].State);
+        Assert.Equal(commits, provider.Commits.Count);
+        Assert.Equal(before.Sequence, provider.Head.Sequence);
+        Assert.Equal(before.LastRootId, provider.Head.LastRootId);
+        Assert.Equal(before.Sequence, (ulong)provider.Journal.Count);
+        Assert.Equal(before.Sequence, parts.Clock.Sequence);
+        Assert.False(table.TryFind(Key(2), out _, out _));
+        Assert.False(table.TryFind(Key(3), out _, out _));
+
+        EntityKey Key(long id) => EntityKey.OfInteger(table.Keys.Field.Declaration.Type, id);
+    }
+
     [Fact(Skip = PersistenceSkip.DurableCommit)]
     public async Task Independent_writes_share_a_commit_while_a_batch_and_a_no_op_each_take_one_position()
     {
