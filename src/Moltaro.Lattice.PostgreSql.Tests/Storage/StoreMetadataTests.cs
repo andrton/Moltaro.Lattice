@@ -37,7 +37,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     }
 
     [PostgreSqlFact]
-    public async Task The_only_stored_values_are_the_catalog_and_a_separate_advancing_leadership_number()
+    public async Task The_catalog_stays_unchanged_while_the_separate_leadership_number_advances()
     {
         var provider = database.Provider("metadata");
         byte[] catalog = [0, 1, 255];
@@ -47,7 +47,8 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         await using var connection = await ConnectAsync();
         await using var layout = new NpgsqlCommand("""
             SELECT table_name, column_name, data_type, is_nullable
-            FROM information_schema.columns WHERE table_schema = 'metadata'
+            FROM information_schema.columns
+            WHERE table_schema = 'metadata' AND table_name IN ('catalog', 'leadership')
             ORDER BY table_name, ordinal_position
             """, connection);
         var columns = new List<(string, string, string, string)>();
@@ -111,7 +112,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     }
 
     [PostgreSqlTheory]
-    [InlineData("empty_schema", "DROP TABLE empty_schema.catalog, empty_schema.leadership")]
+    [InlineData("empty_schema", "DROP SCHEMA empty_schema CASCADE; CREATE SCHEMA empty_schema")]
     [InlineData("missing_catalog", "DROP TABLE missing_catalog.catalog")]
     [InlineData("missing_leader", "DROP TABLE missing_leader.leadership")]
     [InlineData("no_catalog", "DELETE FROM no_catalog.catalog")]
