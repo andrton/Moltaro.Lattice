@@ -238,6 +238,7 @@ internal sealed partial class WriteCoordinator
                 // takes its own with no top-up (docs/design/write-path.md, "The refusal").
                 retired.Drain();
                 coordinator._changes.GiveBackReserves();
+                coordinator._waitingEntities.Release(coordinator._newestWaiter!);
 
                 var preparation = coordinator.TryPrepare(write, ref hold, out var prepared, out var refusal);
 

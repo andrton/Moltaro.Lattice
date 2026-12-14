@@ -30,8 +30,8 @@ values. Only the normalized reference values enter storage. A matching
 reference lookup can therefore use a different integer width while a
 repeat must preserve the supplied width.
 
-Local reads never consult the operation table. In the planned Durable
-mode, PostgreSQL owns retained rows and the master keeps only active
+Local reads never consult the operation table. In Durable mode,
+PostgreSQL owns retained rows and the master keeps only active
 coordination state in memory.
 
 ## MemoryOnly
@@ -77,7 +77,8 @@ request for explicit resubmission within the window. A terminal refusal
 is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.
-The following durable transitions apply to planned persistence.
+A Durable master restores its history and receipts when reopened.
+Recovery on a live instance and physical retirement are planned.
 
 ## Persistent metadata
 
@@ -191,7 +192,7 @@ Restore from backup creates new history before serving, so pre-restore tokens ca
 execute. MemoryOnly uses the same state machine in bounded process memory and a new
 history after restart; it makes no cross-restart result-recovery promise. The [retained results decision](../decisions/mutation-commands.md#operation-identity-and-retained-results-accepted-for-v1)
 puts these results in the instance budget with no separate MemoryOnly limit.
-A Durable receipt budget is optional and unset by default. Preserve all
+A separate Durable receipt budget is planned. Preserve all
 unexpired results. The [single-delete guarantee](../decisions/write-admission.md)
 also applies when memory is full. See [MemoryOnly](#memoryonly) for receipt admission.
 

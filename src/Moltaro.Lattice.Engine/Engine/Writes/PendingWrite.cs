@@ -31,12 +31,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // The prepared state of the write it holds, made once and set by each preparation.
     private PreparedWrite? _record;
 
-    // The hash of its key, once a scan of the writes in flight needed it (HashOf); valid while
-    // _hashed is set.
-    private uint _hash;
-
-    private bool _hashed;
-
     // The scope of the write in the barrier of the close, once it waits (HoldScope); default before that
     // and once it has left the barrier (LeaveBarrier).
     private CloseBarrier.Scope _scope;
@@ -108,10 +102,20 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     public bool IsWaiter { get; set; }
 
+    // One link per entity while waiting. A single write needs no array.
+    public WaitingEntities.Links EntityLinks;
+
+    public WaitingEntities.Links[]? MemberLinks { get; set; }
+
     // The next write of the list it is in: the queue of the prepared writes, the deferred list, the list of
     // the writes that wait for another write, or the writes a hold of the lock has to start
     // (WriteCoordinator.StartReadyAndCommit).
     public PendingWrite? Next { get; set; }
+
+    public PendingWrite? Previous { get; set; }
+
+    // Only the coordinator under the write lock changes this queue in place.
+    public WriteQueue Waiters;
 
     // While it waits for another write (PendingWriteStateEnum.WaitingForWrite): the one write it waits
     // for, which shares an entity with it or holds a value of a unique index it wants; null otherwise.
@@ -172,18 +176,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         }
     }
 
-    // The hash of its key, as its entity type hashes keys (Entities.PrimaryKeys.HashOf), computed once.
-    public uint HashOf()
-    {
-        if (!_hashed)
-        {
-            _hash = Table.Keys.HashOf(Key);
-            _hashed = true;
-        }
-
-        return _hash;
-    }
-
     // Whether the other write changes an entity this one changes: for two single writes, whether they are
     // of the same entity, of the same entity type and with a key that the schema compares equal, so that
     // two spellings of a String key compared without case are one entity (Entities.PrimaryKeys.KeysEqual);
@@ -206,7 +198,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
             return otherKeys.Contains((Table, Key));
         }
 
-        return ReferenceEquals(Table, other.Table) && HashOf() == other.HashOf() && Table.Keys.KeysEqual(Key, other.Key);
+        return ReferenceEquals(Table, other.Table) && Table.Keys.KeysEqual(Key, other.Key);
     }
 
     // The record of the prepared state of the write, made once for the record and set by each preparation
@@ -255,7 +247,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     // Ends a write that was prepared and published in the hold of its call, for the next write: it lets
     // go of its inputs (LetGoOfInputs), and clears the rest of what the write set, its token, its session,
-    // its origin, its state, its outcome and the hash of its key; no list, chain, registration or task was
+    // its origin, its state, its outcome; no list, chain, registration or task was
     // ever given it, so its links are null and its value source was never read (docs/design/write-path.md, "What a
     // write allocates").
     public void ResetAfterItsCall()
@@ -267,7 +259,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         ExpectedRevision = null;
         State = default;
         Failure = null;
-        _hashed = false;
     }
 
     // Under the lock of the writes, before another thread can give the write its outcome: takes over the

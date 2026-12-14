@@ -43,7 +43,7 @@ public sealed class LatticeOwnedType
         Name = name;
         ClrTypeName = clrTypeName;
         _fields = fields;
-        Fields = new SchemaList<LatticeField>(fields);
+        Fields = new ReadOnlyArray<LatticeField>(fields);
         _fieldsByName = fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
 
         // An owned type has at least one field, and the owned types it holds are built before

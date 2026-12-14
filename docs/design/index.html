@@ -41,7 +41,7 @@ master-coordinated writes and local read replicas, with PostgreSQL durability.</
 <blockquote>
 <p><strong>First production milestone · accepted design.</strong> The public facade exists and opens
 the native engine. MemoryOnly supports writes and replication. A Durable master
-can reopen a PostgreSQL catalog. Durable writes and recovery are planned.
+commits writes to PostgreSQL and replays its journal on reopen.
 The <a href="../../README.md">repository README</a> says what works today.</p>
 </blockquote>
 <p><a id="purpose-and-boundaries"></a>
@@ -113,9 +113,13 @@ which binds a database ID and history to the saved schema and checks
 their integrity. A supplied definition must match the full saved
 representation, including names and version. The provider holds the
 catalog bytes and leadership until the engine closes the session.
-Durable writes, both direct and forwarded, are refused before admission
-until the journal exists. A successful reopen currently restores an
-empty database at sequence zero in its original history.</p>
+The master records admission before dispatch. Direct and forwarded
+writes use the same path. A transaction checks leadership and persists
+the decisions, journal entries and counters together. After confirmation
+the engine publishes the successful writes in position order. A semantic
+refusal gets a receipt without advancing the position. Reopening restores
+the original history and requires a complete journal through the stored
+position and root counter before a child can connect.</p>
 <p><a id="document-and-schema-model"></a></p>
 <h2 id="objects-and-schema">Objects and schema</h2>
 <p>Each entity type has a declared schema and one immutable primary key. A root owns its
@@ -282,9 +286,13 @@ changes. A successful update reports each command's outcome in its original orde
 <p>A master refuses a write before publication if it cannot reserve the required memory
 or address a usable root slot. The exception reports <code>WriteRejected</code> with <code>Memory</code> or
 <code>RootSlots</code>, respectively. A single delete takes a reserve the master keeps for it, bytes
-in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index. While
-PostgreSQL is unavailable, a durable write may wait a bounded time. The journal can
-also refuse a durable write at its configured hard limit.</p>
+in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.</p>
+<p>After open the master limits each provider attempt to
+<code>PersistenceAttemptTimeout</code> (five seconds by default). A failed storage
+transition faults the master. A confirmed rollback gives <code>Unavailable</code>.
+If a commit is uncertain, affected writes report <code>IndeterminateOutcome</code>.
+Reopen the same store and look up each operation ID. A journal size
+limit and live recovery are planned.</p>
 <figure class="diagram" aria-labelledby="write-caption">
   <figcaption class="diagram-head" id="write-caption"><span class="diagram-title">When a child-facing write succeeds</span><span class="diagram-label">Durable path</span></figcaption>
   <div class="diagram-grid">
@@ -334,25 +342,28 @@ is published, only a read that meets one of its entities waits, until its positi
 published, and a read that begins at that position sees all of it. A search or an
 enumeration that runs across the publication is no snapshot: it may return some entities of
 the batch as they were before and others as after
-(<a href="write-path.md#a-write-batch">write path</a>). Internal grouping of
-independent writes for PostgreSQL efficiency does not make those calls a shared transaction.</p>
-<h3 id="the-saved-base-advances-in-the-background">The saved base advances in the background</h3>
-<p>In the planned Durable engine, foreground writes append compact logical changes. A worker <strong>inside the master process</strong>
-coalesces a bounded committed prefix into the saved base and commits its base cursor
-with those updates. Foreground success does not wait for this maintenance step.</p>
-<p>Recovery loads the independent binary base, replays the remaining journal and builds
-indexes. Native compaction does not relocate persisted units. Journal size/age triggers,
-and bounded workspaces keep retention down; a hard limit of the journal is an option that
-is not set by default.</p>
+(<a href="write-path.md#a-write-batch">write path</a>). The master can send
+independent writes to PostgreSQL in one transaction. Each keeps its
+own outcome and each success takes its own position. Only an explicit
+batch gives the caller atomicity across multiple changes.</p>
+<h3 id="journal-replay-and-the-planned-saved-base">Journal replay and the planned saved base</h3>
+<p>Each successful write currently appends one logical journal entry,
+including a no-op or a whole batch. Recovery reads the journal from
+the beginning. The journal and receipts have no physical retirement yet.</p>
+<p>A planned worker inside the master will coalesce a bounded committed
+prefix into an independent saved base and advance its cursor atomically.
+Recovery will load the base and replay the suffix. Native compaction
+does not relocate persisted units.</p>
 <p>If committed publication fails, the instance stops serving data until reopen/recovery.</p>
-<p><strong>Write retries.</strong> A write in MemoryOnly has an automatic operation ID,
+<p><strong>Write retries.</strong> A write has an automatic operation ID,
 including a delete of an absent key. One batch has one ID. After a lost
 reply use the ID on a connected node to ask the master for the outcome.
 Lookup alone cannot confirm local application. On an explicit repeat,
 submit the original request with that ID. A new ordinary call has its
 own ID even when its arguments match. The <a href="operation-retry-protocol.md#memoryonly">master retains the outcome</a>
 for <strong>15 minutes by default</strong>. Closing a MemoryOnly master ends that
-history. A <code>SynchronizationTimeout</code> with <code>CommittedPosition</code> already
+history. Durable receipts keep their promised expiry through a restart.
+A <code>SynchronizationTimeout</code> with <code>CommittedPosition</code> already
 proves commit. Wait for the position before a dependent read.</p>
 <h2 id="replica-lifecycle">Replica lifecycle</h2>
 <p>Initial loading and live updates come from master memory over the internal connection.
@@ -456,11 +467,11 @@ holds reloads fully. An empty restarted child cannot serve data offline.</p>
 <p>The environment supplies one master and its URL. Lattice does not elect a replacement
 or promote a child. A PostgreSQL store occupies one dedicated schema.
 Multiple stores in the same physical database have independent catalogs
-and leadership. Initialization creates the schema and both catalog and
-leadership records atomically. A direct session holds an advisory lock
+and leadership. Initialization creates the schema, catalog, leadership record,
+control row, receipt table and journal atomically. A direct session holds an advisory lock
 for that store. While held, another master is refused. Each acquisition
-advances a store-local leadership number. Checking it on every durable
-commit and recovering from a lost session are planned. MemoryOnly
+advances a store-local leadership number. Each transaction that changes the store checks this number. Losing
+the session requires closing and reopening the master. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
@@ -475,8 +486,7 @@ master status request through a child are planned.</li>
 <li><strong>Backup and restore:</strong> infrastructure uses PostgreSQL mechanisms. Restore into a
 separate target, verify it, then activate a new history; children reload fully.</li>
 <li><strong>Automatic maintenance:</strong> MemoryOnly master and child run bounded compaction,
-epoch reclamation and collection shrink. Saved-base application belongs to the
-planned Durable engine.</li>
+epoch reclamation and collection shrink. Saved-base application is planned.</li>
 <li><strong>Deferred:</strong> OQL, joins, external transactions, cross-call graph snapshots, lazy
 schema conversion, manual maintenance commands and a management UI.</li>
 <li><strong>Not part of the design:</strong> a partition layer, and election or promotion of a master.

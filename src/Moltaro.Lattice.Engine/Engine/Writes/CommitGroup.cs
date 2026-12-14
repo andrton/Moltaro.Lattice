@@ -6,17 +6,13 @@ namespace Moltaro.Lattice.Engine.Writes;
 // A group is formed from the writes that are prepared when the persistence step becomes free: at most
 // MaxOperations writes or MaxEncodedSize bytes of PreparedWrite.EncodedSize. A write larger than
 // MaxEncodedSize forms a group alone, so the size of a group bounds what accumulates and never refuses a
-// write. The commit stage never waits for a group to fill: a delay to fill a group would belong to the
-// durable persistence step, which is not built yet, so none is built.
+// write. The commit stage never waits for a group to fill.
 //
-// The writes of a group take consecutive positions from CommitOutcome.FirstSequence, in the order
-// of Writes, which is the order in which the commit stage took them (IPersistence).
+// Successful writes take consecutive positions in the order of Writes. A durable semantic
+// refusal settles its receipt in the same commit without taking a position.
 //
-// The commit stage has one group, which it forms anew for every commit (WriteCoordinator), so that a
-// commit allocates nothing for it: the persistence step reads the group during its call and until the
-// task it returned completes, and the stage forms the next group only after that. In MemoryOnly the
-// persistence step completes in the hold of the lock that handed the group over, so every group is the one
-// write of that hold.
+// WriteCoordinator reuses the group only after settlement. MemoryOnly hands it directly
+// to IPersistence. Durable encodes the decisions and lends those bytes to the session.
 internal sealed class CommitGroup
 {
     public const int MaxOperations = 32;
@@ -44,6 +40,13 @@ internal sealed class CommitGroup
         EncodedSize += write.EncodedSize;
 
         return true;
+    }
+
+    // A prepared write may still be withdrawn until the effects handoff.
+    public void RemoveAt(int index)
+    {
+        EncodedSize -= _writes[index].EncodedSize;
+        _writes.RemoveAt(index);
     }
 
     // Empties the group for the next commit.

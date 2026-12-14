@@ -47,6 +47,8 @@ internal sealed partial class WriteCoordinator
 
         public bool ScheduleResolution;
 
+        public bool StartDurable;
+
         // MemoryRefusal offers the first wait to the test switch. CarryOutDecisions runs it.
         public PendingWrite? WaitSwitch;
 
@@ -108,7 +110,7 @@ internal sealed partial class WriteCoordinator
     private readonly DeliveryTail _delivery;
 
     private readonly IPersistence? _persistence;
-    private readonly bool _durable;
+    private readonly TimeSpan _admissionTimeout;
 
     private readonly CloseBarrier _barrier;
 
@@ -137,8 +139,7 @@ internal sealed partial class WriteCoordinator
 
     private PendingWrite? _newestWaiter;
 
-    // The writes that wait for another write, in the order they began to wait (WaitForWrite).
-    private WriteQueue _waitingForWrite;
+    private readonly WaitingEntities _waitingEntities;
 
     // The number of the last write admitted.
     private long _admitted;
@@ -176,17 +177,19 @@ internal sealed partial class WriteCoordinator
         _changes = changes;
         _memory = new MemoryRefusal(this, retired, epochs);
         _budget = retired.Budget;
+        _waitingEntities = new WaitingEntities(_budget);
         _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
-        _durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
-        _persistence = persistence ?? (_durable ? null : new MemoryOnlyPersistence());
+        var durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
+        _persistence = persistence ?? (durable ? null : new MemoryOnlyPersistence());
+        _admissionTimeout = options.OperationAdmissionTimeout;
         _barrier = barrier;
         _clock = clock;
         _synchronizationTimeout = options.SynchronizationTimeout;
         SchemaFingerprint = schemaFingerprint;
         _capture = options.OperationSubmitting;
         _operationTime = operationTime;
-        if (options.Role == LatticeRoleEnum.Master)
+        if (options.Role == LatticeRoleEnum.Master && !durable)
         {
             _receipts = new OperationReceipts(writes, _lifecycle, _budget, clock.History, operationTime, options);
         }
@@ -196,17 +199,23 @@ internal sealed partial class WriteCoordinator
 
     public LatticeFingerprint SchemaFingerprint { get; }
 
-    public long Generation => _receipts!.Generation;
-
-    public LatticeOperationStatus Status(LatticeOperationId id) => _receipts!.Status(id);
+    public long Generation => _store?.Generation ?? _receipts!.Generation;
 
     public void MaintainReceipts() => _receipts?.Maintain();
 
     public void ChangeRetention(TimeSpan retention) => _receipts!.ChangeRetention(retention);
 
-    public void WakeAdmissions() => _receipts?.Wake();
+    public void WakeAdmissions()
+    {
+        _receipts?.Wake();
+        _store?.Admissions.Stop();
+    }
 
-    public void ClearReceipts() => _receipts?.Clear();
+    public void ClearReceipts()
+    {
+        _receipts?.Clear();
+        _store?.Admissions.Clear();
+    }
 
     // The writes admitted and not completed (EngineCounters.QueuedWrites).
     public int QueuedWrites => Volatile.Read(ref _queued);
@@ -344,6 +353,11 @@ internal sealed partial class WriteCoordinator
 
             switch (write.State)
             {
+                case PendingWriteStateEnum.AwaitingAdmission:
+                    _admissions.Remove(write);
+                    DecideFailure(write, cancelled, ref hold);
+                    break;
+
                 case PendingWriteStateEnum.Chained:
                     // Unchain relinks the chain around the write, so its end starts no write (MarkCompleted).
                     Unchain(write);
@@ -351,7 +365,7 @@ internal sealed partial class WriteCoordinator
                     break;
 
                 case PendingWriteStateEnum.WaitingForWrite:
-                    _waitingForWrite.Remove(write);
+                    write.Holder!.Waiters.Remove(write);
                     write.Holder = null;
                     DecideFailure(write, cancelled, ref hold);
                     break;
@@ -425,16 +439,6 @@ internal sealed partial class WriteCoordinator
 
             refusal = cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : closed.ReadRefusal();
 
-            return false;
-        }
-
-        // Both local and forwarded writes reach this point before session binding,
-        // operation admission or receipt retention. Durable open supports only the catalog.
-        if (_durable)
-        {
-            scope.Dispose();
-            scope = default;
-            refusal = new NotSupportedException("Durable writes are not implemented yet.");
             return false;
         }
 
@@ -540,7 +544,14 @@ internal sealed partial class WriteCoordinator
         var reserved = false;
         try
         {
-            if (submission.IsDelete)
+            if (_store is { } store)
+            {
+                if (!id.IsValid && store.RotationDue)
+                {
+                    return AdmitAfterRotationAsync(submission, started, session, scope, cancellationToken);
+                }
+            }
+            else if (submission.IsDelete)
             {
                 var room = _receipts!.ReserveDeleteAsync(id, started, cancellationToken);
                 if (!room.IsCompletedSuccessfully)
@@ -606,7 +617,9 @@ internal sealed partial class WriteCoordinator
                     : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
                         submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
 
-            var outcome = Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken);
+            var outcome = _store is null
+                ? Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken)
+                : QueueDurable(submission, session, scope, operation, started, out duplicate, cancellationToken);
             return duplicate is { } replay
                 ? ReplayAsync(replay, submission, id, started, session, scope, cancellationToken)
                 : outcome;
@@ -659,7 +672,7 @@ internal sealed partial class WriteCoordinator
                 submission = duplicate.IsCompletedSuccessfully ? new WriteSubmission(Key: submission.Key) : default;
             }
 
-            answer = await _receipts!.JoinAsync(duplicate, id, started, cancellationToken).ConfigureAwait(false);
+            answer = await OperationReceipts.JoinAsync(duplicate, id, started, _operationTime, _admissionTimeout, cancellationToken).ConfigureAwait(false);
             if (answer.Failure(submission) is { } failure)
             {
                 throw failure;
@@ -900,30 +913,9 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock: the latest write that shares an entity with the write (PendingWrite.SharesEntityWith),
-    // was admitted before it, has not completed and waited: prepared and unpublished, in a chain, deferred,
-    // waiting for another write, or in a resolution; null when there is none. The write waits for it, so
-    // every such wait goes to an earlier admission. Every such write is in the list of the writes
-    // admitted that waited (docs/design/write-path.md, "The refusal"), and a write of the call that holds the lock
-    // is the only one not in it yet, so the list is searched, from the newest write admitted before this
-    // one back. Nothing is looked at, and no key is hashed, when the list is empty, as in MemoryOnly
-    // outside a resolution. The search is linear in the writes that wait, and so is WriteQueue.Remove in
-    // the queue and the deferred list: measured with 40,000 writes waiting behind a busy persistence
-    // step, an admission took 0.6 to 0.8 ms. It never runs while the persistence step completes at once;
-    // whether a durable persistence step that is busy needs a structure that finds them faster is open
-    // until that step is built.
-    private PendingWrite? FindLastSharing(PendingWrite write)
-    {
-        for (var waiter = write.IsWaiter ? write.Older : _newestWaiter; waiter is not null; waiter = waiter.Older)
-        {
-            if (waiter.SharesEntityWith(write))
-            {
-                return waiter;
-            }
-        }
-
-        return null;
-    }
+    // Under the lock: an immediate write never enters the index or hashes a key for it.
+    private PendingWrite? FindLastSharing(PendingWrite write) =>
+        _newestWaiter is null ? null : _waitingEntities.Predecessor(write, _newestWaiter);
 
     // Under the lock: prepares the write, which has no earlier write of its entity that has not
     // completed, and puts it into the queue of the prepared writes; or ends it, makes it wait for the write
@@ -1109,7 +1101,10 @@ internal sealed partial class WriteCoordinator
     // write, over the changes of all its members (docs/design/write-path.md, "A value of a unique index").
     private PreparationEnum TryPrepareBatch(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
-        var reservation = _executor.TryPrepareBatch(write, out prepared, out refusal, out var taken, out var failing);
+        // Only writes restarted together after a wait can meet another prepared
+        // batch in MemoryOnly. A normal call publishes before leaving this hold.
+        var keepClaims = _persistence is not MemoryOnlyPersistence || write.IsWaiter;
+        var reservation = _executor.TryPrepareBatch(write, keepClaims, out prepared, out refusal, out var taken, out var failing);
 
         if (reservation == ReservationEnum.RefusedForMemory)
         {
@@ -1184,7 +1179,9 @@ internal sealed partial class WriteCoordinator
     {
         foreach (var held in PreparedNow)
         {
-            if (held.IsBatch ? held.ClaimsOf(_changes).Claims(change) : held.ChangesEntity && _changes.ClaimsSameKey(change, held.Change))
+            if (held.Claims is { } claims
+                ? claims.Claims(change)
+                : held.Changes.Length == 1 && _changes.ClaimsSameKey(change, held.Changes[0]))
             {
                 return held.Write;
             }
@@ -1202,9 +1199,9 @@ internal sealed partial class WriteCoordinator
     {
         foreach (var held in PreparedNow)
         {
-            if (held.IsBatch
-                ? held.ClaimsOf(_changes).Frees(owner, index)
-                : held.ChangesEntity && held.Change.Handle == owner && _changes.Frees(held.Change, index))
+            if (held.Claims is { } claims
+                ? claims.Frees(owner, index)
+                : held.Changes.Length == 1 && held.Changes[0].Handle == owner && _changes.Frees(held.Changes[0], index))
             {
                 return held.Write;
             }
@@ -1217,37 +1214,21 @@ internal sealed partial class WriteCoordinator
     // walk (PreparedWrites).
     private PreparedWrites PreparedNow => new(_prepared.First, _groupPending ? _group.Writes : []);
 
-    // Under the lock: the write waits, holding nothing, for the one other write given, in the list of the
-    // writes that wait for another write; it stays the head of the chain of its entity, and starts again from
-    // the beginning when that write completes (MarkCompleted). The wait ends (docs/design/write-path.md, "One
-    // way to wait for another write").
-    private void WaitForWrite(PendingWrite write, PendingWrite holder)
+    // A holder wakes only its own waiters, in the order in which they began to wait.
+    // They check all their entities and unique values again before preparing.
+    private static void WaitForWrite(PendingWrite write, PendingWrite holder)
     {
         write.Holder = holder;
         write.State = PendingWriteStateEnum.WaitingForWrite;
-        _waitingForWrite.Append(write);
+        holder.Waiters.Append(write);
     }
 
-    // Under the lock, at the end of a write: the writes that wait for it become ready, in the order they began
-    // to wait, and are started again from the beginning in this hold (StartReadyAndCommit), so that each
-    // check runs again on what the write left. Linear in the writes that wait for another write.
-    private void ReleaseWaitersOf(PendingWrite holder, ref Hold hold)
+    private static void ReleaseWaitersOf(PendingWrite holder, ref Hold hold)
     {
-        var waiting = _waitingForWrite;
-
-        _waitingForWrite = default;
-
-        while (waiting.TakeFirst() is { } waiter)
+        while (holder.Waiters.TakeFirst() is { } waiter)
         {
-            if (ReferenceEquals(waiter.Holder, holder))
-            {
-                waiter.Holder = null;
-                hold.AddReady(waiter);
-            }
-            else
-            {
-                _waitingForWrite.Append(waiter);
-            }
+            waiter.Holder = null;
+            hold.AddReady(waiter);
         }
     }
 
@@ -1298,6 +1279,7 @@ internal sealed partial class WriteCoordinator
         }
 
         _newestWaiter = write;
+        _waitingEntities.Add(write);
     }
 
     // Under the lock: the write leaves the list of the writes admitted that waited, when it is in it.
@@ -1310,6 +1292,7 @@ internal sealed partial class WriteCoordinator
             return null;
         }
 
+        _waitingEntities.Remove(write);
         var older = write.Older;
         var newer = write.Newer;
 
@@ -1349,7 +1332,9 @@ internal sealed partial class WriteCoordinator
     public void ReportHeld(List<HeldArray> held)
     {
         _executor.ReportHeld(held);
+        _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
+        _store?.Admissions.ReportHeld(held);
     }
 
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the
@@ -1369,6 +1354,12 @@ internal sealed partial class WriteCoordinator
 
             if (_groupPending || _lifecycle.Read().IsFaulted)
             {
+                break;
+            }
+
+            if (_store is not null)
+            {
+                ScheduleDurable(ref hold);
                 break;
             }
 
@@ -1394,17 +1385,16 @@ internal sealed partial class WriteCoordinator
     // write was taken. A prepared write whose token is cancelled is withdrawn here instead of being
     // taken into the group, whether or not the thread of the pool its cancellation went to has run (see
     // the class, "Cancellation"); the next write of its entity becomes ready, and StartReadyAndCommit
-    // starts it. The writes taken are dispatched from here on: the group is handed to the persistence
-    // step next, and no token is looked at any more. From the first of them on the group holds prepared
+    // starts it. MemoryOnly hands the group to IPersistence in this hold. For Durable the group owns
+    // the writes during encoding and checks cancellation and expiry again just before handing the
+    // effects to the provider. From the first write taken the group holds prepared
     // memory (_groupPending), so that a write withdrawn after it, whose end may make a refused write the
     // one being resolved, does not find nothing prepared while the group holds it (HoldsPreparedMemory).
     private bool FormGroup(ref Hold hold)
     {
-        _group.Clear();
-
         while (_prepared.First is { } write)
         {
-            if (write.Token.IsCancellationRequested || _receipts!.IsExpired(write.OperationId))
+            if (write.Token.IsCancellationRequested || (_receipts?.IsExpired(write.OperationId) ?? false))
             {
                 _prepared.TakeFirst();
                 _changes.Release(write.Prepared!.Changes);
@@ -1551,8 +1541,17 @@ internal sealed partial class WriteCoordinator
         {
             var prepared = writes[index];
 
-            DecideSuccess(prepared.Write, new LatticeWriteResult(_clock.At(firstSequence + (ulong)index), prepared.ChangesEntity), ref hold);
+            if (prepared.Write.Failure is not null)
+            {
+                MarkCompleted(prepared.Write, ref hold);
+            }
+            else
+            {
+                DecideSuccess(prepared.Write, new LatticeWriteResult(_clock.At(firstSequence++), prepared.ChangesEntity), ref hold);
+            }
         }
+
+        _group.Clear();
     }
 
     // Under the lock, for either role. Mark the fault before releasing the writes lock.
@@ -1608,12 +1607,19 @@ internal sealed partial class WriteCoordinator
                 "The persistence step took the write, and the database faulted before it could show the outcome.",
                 index == published ? failure : null), ref hold);
         }
+
+        // A partially published prefix still needs its success notifications.
+        if (published == 0)
+        {
+            _group.Clear();
+        }
     }
 
     // Nothing here was dispatched. If retirement is uncertain, abandon the prepared
     // storage to the final disposal of the arena instead of walking it to give it back.
     private void RejectUndispatched(ref Hold hold)
     {
+        RejectAdmissions(ref hold);
         var abandon = _lifecycle.Read().RetirementUncertain;
         while (_prepared.TakeFirst() is { } prepared)
         {
@@ -1635,6 +1641,7 @@ internal sealed partial class WriteCoordinator
             // the lock. Refuse the writes behind them without waiting for their return.
             if (waiter.State is PendingWriteStateEnum.Dispatched or PendingWriteStateEnum.WaitingForReads)
             {
+                ReleaseWaitersOf(waiter, ref hold);
                 AdvanceChain(waiter, ref hold);
             }
             else if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
@@ -1648,12 +1655,6 @@ internal sealed partial class WriteCoordinator
         // The deferred writes, the writes that wait for another write and the writes of every chain start, and
         // end with Unavailable (Start).
         _memory.ReleaseDeferred(ref hold);
-
-        while (_waitingForWrite.TakeFirst() is { } waiter)
-        {
-            waiter.Holder = null;
-            hold.AddReady(waiter);
-        }
     }
 
     // Under the lock: the next write of the chain of the write, which has ended or is published, starts.
@@ -1679,6 +1680,15 @@ internal sealed partial class WriteCoordinator
     private void DecideFailure(PendingWrite write, Exception failure, ref Hold hold)
     {
         write.Failure = failure;
+        if (_store is not null && write.State is not PendingWriteStateEnum.Admitting and not PendingWriteStateEnum.Dispatched &&
+            failure is LatticeException refusal && LatticeOperationStatus.IsTerminalRejection(refusal.Error))
+        {
+            // A semantic refusal settles only with its durable receipt.
+            write.Record.LetGo();
+            TryQueue(write, write.PrepareNoChange(), ref hold);
+            return;
+        }
+
         MarkCompleted(write, ref hold);
     }
 
@@ -1688,7 +1698,14 @@ internal sealed partial class WriteCoordinator
     // behind it, and only a test of the empty list is made when no write waits for another write.
     private void MarkCompleted(PendingWrite write, ref Hold hold)
     {
-        _receipts!.Complete(write);
+        if (_store is null)
+        {
+            _receipts!.Complete(write);
+        }
+        else
+        {
+            _store.Admissions.Complete(write);
+        }
         write.State = PendingWriteStateEnum.Completed;
         _queued--;
 
@@ -1714,7 +1731,7 @@ internal sealed partial class WriteCoordinator
             hold.AddEnded(write);
         }
 
-        if (!_waitingForWrite.IsEmpty)
+        if (!write.Waiters.IsEmpty)
         {
             ReleaseWaitersOf(write, ref hold);
         }
@@ -1751,6 +1768,11 @@ internal sealed partial class WriteCoordinator
             write.NextEnded = null;
             GiveOutcome(write);
             write = next;
+        }
+
+        if (hold.StartDurable)
+        {
+            _ = InstanceWorker.Start(RunDurableAsync);
         }
 
         if (hold.ScheduleResolution)
@@ -1833,93 +1855,6 @@ internal sealed partial class WriteCoordinator
             }
 
             return false;
-        }
-    }
-
-    // A queue of writes, first in first out, linked through PendingWrite.Next: the queue of the prepared
-    // writes, the deferred list, the writes that wait for another write, and the writes a hold has to start
-    // (Hold). A write is in one of them at
-    // most. A value in a field of its owner, changed in place, under the lock of the writes. The list of
-    // the writes that waited, whose writes leave it from any place, and the writes a hold ended, which
-    // are only pushed and walked once, have links of their own (PendingWrite.Older, Newer, NextEnded).
-    private struct WriteQueue
-    {
-        private PendingWrite? _first;
-
-        private PendingWrite? _last;
-
-        public readonly bool IsEmpty => _first is null;
-
-        // The first write, which stays in the queue; null when it is empty.
-        public readonly PendingWrite? First => _first;
-
-        public void Append(PendingWrite write)
-        {
-            write.Next = null;
-
-            if (_last is null)
-            {
-                _first = write;
-            }
-            else
-            {
-                _last.Next = write;
-            }
-
-            _last = write;
-        }
-
-        // Takes the first write out; null when the queue is empty.
-        public PendingWrite? TakeFirst()
-        {
-            var write = _first;
-
-            if (write is not null)
-            {
-                _first = write.Next;
-                write.Next = null;
-
-                if (_first is null)
-                {
-                    _last = null;
-                }
-            }
-
-            return write;
-        }
-
-        // Takes the write out, which the queue holds; linear in the queue (see FindLastSharing).
-        public void Remove(PendingWrite write)
-        {
-            PendingWrite? before = null;
-
-            for (var current = _first; current is not null; current = current.Next)
-            {
-                if (!ReferenceEquals(current, write))
-                {
-                    before = current;
-
-                    continue;
-                }
-
-                if (before is null)
-                {
-                    _first = write.Next;
-                }
-                else
-                {
-                    before.Next = write.Next;
-                }
-
-                if (ReferenceEquals(_last, write))
-                {
-                    _last = before;
-                }
-
-                write.Next = null;
-
-                return;
-            }
         }
     }
 }

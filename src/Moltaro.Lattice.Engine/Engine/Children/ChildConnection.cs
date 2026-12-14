@@ -244,7 +244,7 @@ internal sealed class ChildConnection
 
         var readiness = _capture.End(start.Cursor);
 
-        _generation = _writes.Coordinator.Generation;
+        _generation = await _writes.Coordinator.GenerationAsync(closing).ConfigureAwait(false);
         AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
@@ -314,7 +314,9 @@ internal sealed class ChildConnection
                 transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
-            var generation = _writes.Coordinator.Generation;
+            var generation = finishing
+                ? _generation
+                : await _writes.Coordinator.GenerationAsync(cancellationToken).ConfigureAwait(false);
             if (generation != _generation)
             {
                 await MakeRoomAsync(sizeof(long), cancellationToken).ConfigureAwait(false);
@@ -453,7 +455,7 @@ internal sealed class ChildConnection
                 continue;
             }
 
-            var body = EncodeReply(reply);
+            var body = await EncodeReplyAsync(reply, cancellationToken).ConfigureAwait(false);
             for (var index = 0; index < body.FrameCount; index++)
             {
                 await MakeRoomAsync(body.Frame(index).Length, cancellationToken).ConfigureAwait(false);
@@ -464,7 +466,7 @@ internal sealed class ChildConnection
 
     // The body of a reply that does not fit one frame of a result: a refusal, or a result with the outcomes
     // of the commands of an update.
-    private OutgoingMessage EncodeReply(in RecordedReply reply)
+    private async ValueTask<OutgoingMessage> EncodeReplyAsync(RecordedReply reply, CancellationToken cancellationToken)
     {
         var body = new OutgoingMessage();
         if (reply.StatusId.IsValid)
@@ -472,7 +474,7 @@ internal sealed class ChildConnection
             LatticeOperationStatus status;
             try
             {
-                status = _writes.Coordinator.Status(reply.StatusId);
+                status = await _writes.Coordinator.StatusAsync(reply.StatusId, cancellationToken).ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {

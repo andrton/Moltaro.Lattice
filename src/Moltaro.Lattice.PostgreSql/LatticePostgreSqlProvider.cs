@@ -89,8 +89,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             // and releases the session lock without another round trip after the deadline.
             await using var begin = new NpgsqlCommand("""
                 BEGIN;
-                SET LOCAL search_path = pg_catalog;
-                SET LOCAL synchronous_commit = on
+                SET search_path = pg_catalog;
+                SET synchronous_commit = on
                 """, connection);
             await begin.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
@@ -179,13 +179,33 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         await using var tables = new NpgsqlCommand($"""
             CREATE TABLE {_quotedSchema}.catalog (data bytea NOT NULL);
             CREATE TABLE {_quotedSchema}.leadership (number bigint NOT NULL CHECK (number > 0));
-            INSERT INTO {_quotedSchema}.leadership VALUES (1)
+            CREATE TABLE {_quotedSchema}.control (
+                sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
+                last_root_id bigint NOT NULL CHECK (last_root_id >= 0),
+                admission_state bytea NOT NULL);
+            CREATE TABLE {_quotedSchema}.receipts (
+                operation_id text COLLATE "C" PRIMARY KEY,
+                fingerprint bytea NOT NULL CHECK (octet_length(fingerprint) = 32),
+                admitted_at bigint NOT NULL,
+                expires_at bigint NOT NULL,
+                sequence numeric(20,0),
+                outcome bytea,
+                CHECK (sequence IS NULL OR (sequence > 0 AND outcome IS NOT NULL)));
+            CREATE TABLE {_quotedSchema}.journal (
+                sequence numeric(20,0) NOT NULL,
+                ordinal bigint NOT NULL,
+                operation_id text COLLATE "C" NOT NULL,
+                length bigint NOT NULL,
+                effects bytea NOT NULL,
+                PRIMARY KEY (sequence, ordinal));
+            INSERT INTO {_quotedSchema}.leadership VALUES (1);
+            INSERT INTO {_quotedSchema}.control VALUES (0, 0, '')
             """, connection);
         await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-        return new PostgreSqlSession(connection, catalog, 1);
+        return new PostgreSqlSession(connection, _quotedSchema, catalog, 1, default);
     }
 
     private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
@@ -193,15 +213,29 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // An existing namespace must have the complete persistent layout. In particular,
         // never read a view or trust a table whose contents can disappear after a crash.
         await using var layout = new NpgsqlCommand("""
-            SELECT count(*) = 2 AND bool_and(
-                c.relkind = 'r' AND c.relpersistence = 'p' AND c.relnatts = 1 AND a.attnotnull AND
-                NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = c.oid OR inhrelid = c.oid) AND
-                (c.relname, a.attname, a.atttypid) IN (
-                    ('catalog', 'data', 'bytea'::regtype), ('leadership', 'number', 'bigint'::regtype)))
-            FROM pg_namespace n
-            JOIN pg_class c ON c.relnamespace = n.oid
-            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = 1
-            WHERE n.nspname::text COLLATE "C" = $1
+            WITH tables AS (
+                SELECT c.oid, c.relname, c.relkind, c.relpersistence,
+                    bool_and(a.attname <> 'operation_id' OR a.attcollation = '"C"'::regcollation) AS exact_ids,
+                    string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) ||
+                        CASE WHEN a.attnotnull THEN '' ELSE '?' END, ',' ORDER BY a.attnum) AS columns
+                FROM pg_namespace n
+                JOIN pg_class c ON c.relnamespace = n.oid
+                JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+                WHERE n.nspname::text COLLATE "C" = $1 AND c.relkind <> 'i'
+                GROUP BY c.oid)
+            SELECT count(*) = 5 AND bool_and(
+                relkind = 'r' AND relpersistence = 'p' AND exact_ids AND
+                NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = tables.oid OR inhrelid = tables.oid) AND
+                (relname NOT IN ('receipts', 'journal') OR EXISTS (
+                    SELECT FROM pg_index WHERE indrelid = tables.oid AND indisprimary AND indisvalid
+                    AND indkey::text = CASE WHEN relname = 'receipts' THEN '1' ELSE '1 2' END)) AND
+                (relname, columns) IN (
+                    ('catalog', 'data bytea'),
+                    ('leadership', 'number bigint'),
+                    ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea'),
+                    ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea?'),
+                    ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea')))
+            FROM tables
             """, connection);
         layout.Parameters.AddWithValue(_schemaName);
         if (await layout.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
@@ -214,7 +248,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // Any failure rolls back the advance, including bigint overflow.
         await using var read = new NpgsqlCommand($"""
             WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
-            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced)
+            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced),
+                sequence, last_root_id, admission_state,
+                EXISTS (SELECT FROM ONLY {_quotedSchema}.receipts),
+                EXISTS (SELECT FROM ONLY {_quotedSchema}.journal WHERE sequence > control.sequence)
+            FROM ONLY {_quotedSchema}.control
             """, connection);
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
@@ -223,7 +261,20 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
-        return new PostgreSqlSession(connection, reader.GetFieldValue<byte[]>(0), reader.GetInt64(1));
+        var catalog = reader.GetFieldValue<byte[]>(0);
+        var number = reader.GetInt64(1);
+        var head = new LatticePersistenceHead(
+            checked((ulong)reader.GetDecimal(2)), reader.GetInt64(3), reader.GetFieldValue<byte[]>(4));
+        // A store with only pending or rejected operations still depends on the
+        // original admission windows. A zero sequence alone cannot identify a new store.
+        if (head.LastRootId < 0 || reader.GetBoolean(6) ||
+            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(5))) ||
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw Incomplete();
+        }
+
+        return new PostgreSqlSession(connection, _quotedSchema, catalog, number, head);
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,

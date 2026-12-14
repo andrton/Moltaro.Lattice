@@ -111,7 +111,7 @@ internal sealed class ChangePublisher
     // of a write, as the reservation was before there were indexes, so that the preparation of a type
     // without an index makes no call it did not make then (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReservationEnum TryReserve(Span<PreparedChange> changes, bool checksUnique, out TakenValue taken)
+    public ReservationEnum TryReserve(Span<PreparedChange> changes, bool checksUnique, out TakenValue taken, UniqueClaims? claims = null)
     {
         taken = default;
 
@@ -122,7 +122,7 @@ internal sealed class ChangePublisher
             return ReservationEnum.Reserved;
         }
 
-        return TryReserveWithIndexes(changes, checksUnique, out taken);
+        return TryReserveWithIndexes(changes, checksUnique, out taken, claims);
     }
 
     // The decision, the check and the reservation of the changes of one publication, in three steps in one
@@ -130,14 +130,14 @@ internal sealed class ChangePublisher
     // the state they all leave; then the check, before any index reserves a node, so that changes refused
     // for a value take nothing from a pool and cost their encoded roots and the free of them; then the
     // reservation of each index, once, and of each entity.
-    private ReservationEnum TryReserveWithIndexes(Span<PreparedChange> changes, bool checksUnique, out TakenValue taken)
+    private ReservationEnum TryReserveWithIndexes(Span<PreparedChange> changes, bool checksUnique, out TakenValue taken, UniqueClaims? claims)
     {
         foreach (ref var change in changes)
         {
             Decide(ref change);
         }
 
-        if (checksUnique && FindTaken(changes, out taken))
+        if (checksUnique && FindTaken(changes, out taken, claims))
         {
             return ReservationEnum.KeyTaken;
         }
@@ -244,11 +244,11 @@ internal sealed class ChangePublisher
     // single change that can set no value of a unique index, a delete or one of an entity type without a
     // unique index, makes no call for the check (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool FindTaken(Span<PreparedChange> changes, out TakenValue taken)
+    private bool FindTaken(Span<PreparedChange> changes, out TakenValue taken, UniqueClaims? claims)
     {
         if (changes.Length != 1)
         {
-            return FindTakenOfSeveral(changes, out taken);
+            return FindTakenOfSeveral(changes, out taken, claims);
         }
 
         if (!changes[0].Table.HasUniqueIndex || changes[0].Kind == ChangeKindEnum.Delete)
@@ -296,7 +296,7 @@ internal sealed class ChangePublisher
     // the earliest conflict found so far cuts, for every change at or after it, is the lookup of the
     // published owner of its value and the comparison with the value next to it in the order of the index;
     // every value the changes set is still gathered and sorted.
-    private bool FindTakenOfSeveral(Span<PreparedChange> changes, out TakenValue taken)
+    private bool FindTakenOfSeveral(Span<PreparedChange> changes, out TakenValue taken, UniqueClaims? claims)
     {
         var found = new TakenValue(int.MaxValue, 0, default);
 
@@ -311,7 +311,7 @@ internal sealed class ChangePublisher
             {
                 if (table.Indexes[index].IsUnique)
                 {
-                    FindTakenInIndex(changes, table, index, ref found);
+                    FindTakenInIndex(changes, table, index, ref found, claims);
                 }
             }
         }
@@ -326,7 +326,7 @@ internal sealed class ChangePublisher
     // against each other, sorted by the order of the index, equal values next to each other. A conflict of a
     // change before the one found replaces it; one of the same change does not, so that of the indexes of one
     // change the one declared first stays.
-    private void FindTakenInIndex(Span<PreparedChange> changes, EntityTable table, int index, ref TakenValue found)
+    private void FindTakenInIndex(Span<PreparedChange> changes, EntityTable table, int index, ref TakenValue found, UniqueClaims? keep)
     {
         var unique = table.Indexes[index];
         var layout = table.Layout;
@@ -380,6 +380,13 @@ internal sealed class ChangePublisher
                 failing = claimed[next].Place;
                 holder = default;
             }
+        }
+
+        // The next index overwrites this scratch. Only a batch that can wait for
+        // persistence needs to answer other writes after the reservation returns.
+        if (failing == int.MaxValue && (claims | frees) != 0)
+        {
+            keep?.Add(table, index, claimed, freed);
         }
 
         if (failing < found.Change)
@@ -504,10 +511,6 @@ internal sealed class ChangePublisher
     // there; one that keeps its key, in the same bytes or in others, holds the value still.
     public bool Frees(in PreparedChange change, int index) =>
         change.Kind == ChangeKindEnum.Delete || (change.Kind == ChangeKindEnum.Replace && ChangeAt(change, index) == IndexChangeEnum.Move);
-
-    // Under the lock of the writes, for the changes of a write batch prepared and not published: what they
-    // claim and free in the unique indexes, sorted, for the questions of later writes (UniqueClaims).
-    public UniqueClaims ClaimsOf(PreparedChange[] changes, int count) => new(this, _arena, changes, count);
 
     // Whether the change puts a value into the index at the place given: an insert, or a replace that
     // moves its key there, as the change records it.

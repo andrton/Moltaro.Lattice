@@ -242,7 +242,9 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer
     /// window keeps more receipts in the master's <see cref="MemoryLimit"/> in MemoryOnly
-    /// mode. Closing that master ends recovery. Only the master's setting governs retention.
+    /// mode. Closing that master ends recovery. Durable receipts survive reopening with
+    /// their original expiry, even if the configured window changes. Only the master's
+    /// setting governs retention.
     /// <see cref="Validate"/> accepts one tick through one day on either role.
     /// </remarks>
     public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);

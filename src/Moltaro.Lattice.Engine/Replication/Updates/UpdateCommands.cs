@@ -51,7 +51,7 @@ internal static class UpdateCommands
         }
     }
 
-    public static void Write(IBufferWriter<byte> output, StructureLayout layout, ReadOnlySpan<ResolvedCommand> commands)
+    public static void Write(IBufferWriter<byte> output, StructureLayout layout, ReadOnlySpan<ResolvedCommand> commands, bool rfcGuids = false)
     {
         UpdateOperands.WriteUInt32(output, (uint)commands.Length);
         foreach (ref readonly var resolved in commands)
@@ -63,7 +63,7 @@ internal static class UpdateCommands
                 opcode = resolved.ReplacesMapValue ? MapReplace : MapInsert;
             }
 
-            Write(output, layout, command, opcode);
+            Write(output, layout, command, opcode, rfcGuids);
         }
     }
 
@@ -101,14 +101,14 @@ internal static class UpdateCommands
 
     private static bool Converted(object? value) => value is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal;
 
-    public static ResolvedCommand[] ReadEffect(RootLayout root, ref SequenceReader<byte> input)
+    public static ResolvedCommand[] ReadEffect(RootLayout root, ref SequenceReader<byte> input, bool rfcGuids = false)
     {
         var count = Count(ref input);
         var scalars = new HashSet<int>();
         var commands = new ResolvedCommand[count];
         for (var index = 0; index < commands.Length; index++)
         {
-            commands[index] = Read(root, ref input, scalars, resolved: true);
+            commands[index] = Read(root, ref input, scalars, resolved: true, rfcGuids);
         }
 
         ExpectEnd(input);
@@ -135,7 +135,7 @@ internal static class UpdateCommands
         }
     }
 
-    private static ResolvedCommand Read(RootLayout root, ref SequenceReader<byte> input, HashSet<int> scalars, bool resolved)
+    private static ResolvedCommand Read(RootLayout root, ref SequenceReader<byte> input, HashSet<int> scalars, bool resolved, bool rfcGuids = false)
     {
         if (!input.TryRead(out var opcode))
         {
@@ -190,15 +190,15 @@ internal static class UpdateCommands
                 throw Protocol.Invalid($"An update assigns target {ordinal} more than once.");
             }
 
-            first = UpdateOperands.Read(ref input, root.EntityType, structure, target);
+            first = UpdateOperands.Read(ref input, root.EntityType, structure, target, rfcGuids);
         }
         else if (kind != UpdateCommandKindEnum.ListRemove)
         {
             var entry = structure.ElementOf(target);
-            first = UpdateOperands.Read(ref input, root.EntityType, entry, 0);
+            first = UpdateOperands.Read(ref input, root.EntityType, entry, 0, rfcGuids);
             if (kind == UpdateCommandKindEnum.MapSet)
             {
-                second = UpdateOperands.Read(ref input, root.EntityType, entry, 1);
+                second = UpdateOperands.Read(ref input, root.EntityType, entry, 1, rfcGuids);
             }
         }
 
@@ -227,7 +227,7 @@ internal static class UpdateCommands
         return command.Kind == UpdateCommandKindEnum.MapSet ? checked(length + UpdateOperands.Length(entry, 1, command.Second)) : length;
     }
 
-    private static void Write(IBufferWriter<byte> output, StructureLayout structure, in UpdateCommand command, byte opcode)
+    private static void Write(IBufferWriter<byte> output, StructureLayout structure, in UpdateCommand command, byte opcode, bool rfcGuids = false)
     {
         output.GetSpan(1)[0] = opcode;
         output.Advance(1);
@@ -239,15 +239,15 @@ internal static class UpdateCommands
 
         if (command.Kind == UpdateCommandKindEnum.Assign)
         {
-            UpdateOperands.Write(output, structure, command.Target, command.First);
+            UpdateOperands.Write(output, structure, command.Target, command.First, rfcGuids);
         }
         else if (command.Kind != UpdateCommandKindEnum.ListRemove)
         {
             var entry = structure.ElementOf(command.Target);
-            UpdateOperands.Write(output, entry, 0, command.First);
+            UpdateOperands.Write(output, entry, 0, command.First, rfcGuids);
             if (command.Kind == UpdateCommandKindEnum.MapSet)
             {
-                UpdateOperands.Write(output, entry, 1, command.Second);
+                UpdateOperands.Write(output, entry, 1, command.Second, rfcGuids);
             }
         }
     }

@@ -32,9 +32,9 @@ public sealed class LatticeSchema
     {
         Version = version;
         StringEncoding = stringEncoding;
-        EnumTypes = new SchemaList<LatticeEnumType>(enumTypes);
-        OwnedTypes = new SchemaList<LatticeOwnedType>(ownedTypes);
-        EntityTypes = new SchemaList<LatticeEntityType>(entityTypes);
+        EnumTypes = new ReadOnlyArray<LatticeEnumType>(enumTypes);
+        OwnedTypes = new ReadOnlyArray<LatticeOwnedType>(ownedTypes);
+        EntityTypes = new ReadOnlyArray<LatticeEntityType>(entityTypes);
         Fingerprint = fingerprint;
         _byName = entityTypes.ToDictionary(entityType => entityType.Name, StringComparer.Ordinal);
         _byClrTypeName = entityTypes

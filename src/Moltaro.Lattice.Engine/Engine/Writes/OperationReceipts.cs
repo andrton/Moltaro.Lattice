@@ -336,8 +336,8 @@ internal sealed class OperationReceipts
     private static TimeSpan TimerDelay(TimeSpan remaining) =>
         TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
 
-    public async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
-        LatticeOperationId id, long started, CancellationToken token)
+    public static async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
+        LatticeOperationId id, long started, TimeProvider time, TimeSpan timeout, CancellationToken token)
     {
         if (!duplicate.IsCompletedSuccessfully)
         {
@@ -345,7 +345,7 @@ internal sealed class OperationReceipts
             while (!joined.IsCompleted)
             {
                 token.ThrowIfCancellationRequested();
-                var remaining = _timeout - _time.GetElapsedTime(started);
+                var remaining = timeout - time.GetElapsedTime(started);
                 if (remaining <= TimeSpan.Zero)
                 {
                     break;
@@ -353,7 +353,7 @@ internal sealed class OperationReceipts
 
                 try
                 {
-                    await joined.WaitAsync(TimerDelay(remaining), _time, token).ConfigureAwait(false);
+                    await joined.WaitAsync(TimerDelay(remaining), time, token).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
@@ -369,7 +369,7 @@ internal sealed class OperationReceipts
         if (duplicate.IsCompletedSuccessfully)
         {
             var completed = duplicate.Result;
-            if (completed.CompletedAt == 0 || _time.GetElapsedTime(started, completed.CompletedAt) < _timeout)
+            if (completed.CompletedAt == 0 || time.GetElapsedTime(started, completed.CompletedAt) < timeout)
             {
                 return completed;
             }

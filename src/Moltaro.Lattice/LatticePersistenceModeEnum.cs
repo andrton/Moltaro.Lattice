@@ -7,10 +7,10 @@ namespace Moltaro.Lattice;
 public enum LatticePersistenceModeEnum
 {
     /// <summary>
-    /// A master saves its identity, history and schema through its persistence provider
-    /// and recovers that catalog on reopen. Only the catalog is supported today.
-    /// A write requires durable acknowledgment and local publication to succeed, so the
-    /// master currently refuses every write before admission.
+    /// The master persists its catalog, journal and operation receipts through the
+    /// configured provider. A write succeeds after durable commit and local publication.
+    /// A failed storage transition faults the master. Reopen to recover the committed
+    /// history and check uncertain writes by their original operation IDs.
     /// </summary>
     Durable = 0,
 

@@ -28,7 +28,7 @@ internal sealed partial class EngineDatabase
 
         return parts.Forwarder is { } forwarder
             ? await forwarder.StatusAsync(id, cancellationToken).ConfigureAwait(false)
-            : parts.Coordinator.Status(id);
+            : await parts.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
     // A child uses the generation supplied by the master. The master captures

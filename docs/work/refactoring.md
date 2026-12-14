@@ -24,6 +24,19 @@ catalog open and before the first durable dispatch. [S28](epic-1/sprints/s28.md)
 owns the queue cost, held-persistence fixture and group lifetime. This
 supersedes earlier placements where S27 included a write step.
 
+## After S27R
+
+Independent architectural review of `45d6298b`, 14 December 2026.
+No intervening refactoring sprint. The active refusal keeps one owner
+through cancellation and fault. Keep the final preparation attempts
+separate so index top-up and the delete reserve remain explicit.
+Receipt slots stay private, a resumed write uses its original update
+bitmap and completion uses the operation ID. The write lock covers
+release of the delete reservation and admission. Direct, forwarded
+and pending outcomes have different close scopes. Keep those paths
+separate and preserve the [Q87 correction](epic-1/sprints/s27c.md#record).
+Measure the cost of the waiting queue in [S28](epic-1/sprints/s28.md).
+
 ## After S27C
 
 Independent review of `7bceb58d`, 14 December 2026. Keep the scheduling
@@ -50,11 +63,9 @@ before admission and separate heartbeat and reply paths looked sound.
   of memory refusal, deferred writes and the reader wait together.
   Preserve FIFO release, the delete reserve and one completion per
   write. Keep waits outside the lock and `Hold` on the stack.
-- **Joined to [S28](epic-1/sprints/s28.md).** `StartMaster` builds the
-  tables and starts the listener together. A child can request a
-  capture as soon as the listener accepts connections. Separate
-  these steps in S28. No startup change is needed until journal
-  replay is introduced.
+- **Done in [S28](epic-1/sprints/s28.md).** Journal replay finishes
+  after table construction and before the listener starts. The first
+  child captures the recovered state.
 
 ## After S26
 
@@ -71,13 +82,10 @@ items below fit planned work. No separate S26R.
   admission under the write lock, the ID across waits and the original
   bitmap on resume. Check admission, pressure, recovery, retention
   and forwarded updates. Compare fresh writes and replay.
-- **Joined to [S28](epic-1/sprints/s28.md).** When adding durable status
-  lookup, transfer ownership of a fresh command array to
-  `LatticeOperationStatus` and wrap it read-only once. `OperationAnswer`
-  and `ForwardEncoding` already give up their arrays. Preserve null,
-  empty and immutable results. Check identity, replay and forwarded
-  retry. Compare allocations for a nonempty command status and check
-  that retained receipts do not grow.
+- **Done in [S28](epic-1/sprints/s28.md#memoryonly).** Transfer a
+  fresh command array to `LatticeOperationStatus` and wrap it once.
+  The two-command local status allocated 32 B less per lookup.
+  Retained charge is unchanged.
 
 ## After S25W
 
@@ -318,13 +326,12 @@ puts the cancellation defect ahead of structural work.
   layout selected for restoration and returns the charge for that layout's
   history wrapper when it reinstalls the layout. The [S24R work counts](epic-1/sprints/s24r.md#s24r--capacity-wait-and-ownership-cleanup)
   report the equivalent work on the same input.
-- **Measure workspace retirement with a durable queue** *(joined S28)*.
-  `WriteExecutor.FinishWorkspace` and `ReleaseUnusedWorkspace` can scan the
-  outstanding borrowers for each ordered publication. Quantify the work at
-  increasing queue depth with delayed persistence and check exact physical
-  capacity against equivalent runs with only the surviving owners. The
-  ordinary single-member MemoryOnly path and immediate group do not show
-  that cost.
+- **Retired before S28.** [S24B](epic-1/sprints/s24b.md#internal-contract)
+  removed the workspace borrower chain in `7127e778`. Neither
+  `WriteExecutor.FinishWorkspace` nor `ReleaseUnusedWorkspace` remains
+  to scan earlier borrowers. Measuring that old retirement algorithm
+  no longer applies. [S28](epic-1/sprints/s28.md#memoryonly) checks the
+  actual charge at depth and after release.
 
 ## Found in S24B, 27 November 2026
 

@@ -39,10 +39,6 @@ internal sealed class PreparedWrite
 
     private int _batchCount;
 
-    // What the changes of a batch claim and free in unique indexes, made on the first question of a later
-    // write (ClaimsOf); null until then, and again once the changes are let go of.
-    private UniqueClaims? _claims;
-
     public PreparedWrite(PendingWrite write)
     {
         Write = write;
@@ -58,11 +54,9 @@ internal sealed class PreparedWrite
     // Whether the write changes an entity: false for a delete of a key that is absent.
     public bool ChangesEntity { get; private set; }
 
-    // The change the write makes to its entity, when it changes one; only for a single write.
-    public ref readonly PreparedChange Change => ref _change;
-
-    // Whether the record holds the changes of a write batch (BatchChanges).
-    public bool IsBatch => _batch is not null;
+    // Only a batch of several changes can need a sorted lookup. One change is
+    // checked directly even if other members of the batch were no-ops.
+    public UniqueClaims? Claims { get; private set; }
 
     // What the publication of the write installs, as the publisher takes it: its one change, or none, a span
     // over the field of this record, so that it is passed without a copy and without an allocation, its
@@ -116,17 +110,13 @@ internal sealed class PreparedWrite
         return _batch;
     }
 
-    // For a write batch prepared and not published: what its changes claim and free in unique indexes,
-    // sorted, made on the first question (Entities.ChangePublisher.ClaimsOf).
-    public UniqueClaims ClaimsOf(ChangePublisher publisher) => _claims ??= publisher.ClaimsOf(_batch!, _batchCount);
-
     // What the preparation of a write batch made: the changes it wrote at the start of BatchChanges and
     // reserved, as many as given, with the bytes it encoded.
-    public PreparedWrite SetBatch(int count, long encodedSize)
+    public PreparedWrite SetBatch(int count, long encodedSize, UniqueClaims? claims)
     {
         Debug.Assert(count <= _batch!.Length, "A write batch holds more changes than its array.");
 
-        _claims = null;
+        Claims = claims;
         _batchCount = count;
         ChangesEntity = count > 0;
         EncodedSize = encodedSize;
@@ -151,7 +141,7 @@ internal sealed class PreparedWrite
     {
         ChangesEntity = false;
         _batchCount = 0;
-        _claims = null;
+        Claims = null;
         Updates = null;
     }
 
@@ -177,7 +167,7 @@ internal sealed class PreparedWrite
         _change.Key = default;
         _batch = null;
         _batchCount = 0;
-        _claims = null;
+        Claims = null;
         Updates = null;
     }
 }

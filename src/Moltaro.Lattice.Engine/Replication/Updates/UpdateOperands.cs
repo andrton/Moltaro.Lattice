@@ -79,7 +79,7 @@ internal static class UpdateOperands
 
     private static long TextLength(string text) => (long)sizeof(uint) + Encoding.UTF8.GetByteCount(text);
 
-    public static void Write(IBufferWriter<byte> output, StructureLayout layout, int position, object? value)
+    public static void Write(IBufferWriter<byte> output, StructureLayout layout, int position, object? value, bool rfcGuids = false)
     {
         var declaration = layout.DeclarationOf(position);
         if (declaration.IsNullable)
@@ -98,7 +98,7 @@ internal static class UpdateOperands
             var owned = (LatticeOwnedValue)value;
             foreach (var field in declaration.OwnedType!.FieldsByOrdinal)
             {
-                Write(output, layout, layout.ChildOf(position, field), owned.Values[field.Ordinal]);
+                Write(output, layout, layout.ChildOf(position, field), owned.Values[field.Ordinal], rfcGuids);
             }
         }
         else if (declaration.Map is { } map)
@@ -107,8 +107,8 @@ internal static class UpdateOperands
             WriteUInt32(output, (uint)entry.CountEntries(value));
             foreach (var (key, item) in map.Entries(value))
             {
-                Write(output, entry, 0, key);
-                Write(output, entry, 1, item);
+                Write(output, entry, 0, key, rfcGuids);
+                Write(output, entry, 1, item, rfcGuids);
             }
         }
         else if (declaration.Sequence is { } sequence)
@@ -117,7 +117,7 @@ internal static class UpdateOperands
             WriteUInt32(output, (uint)sequence.Count(value));
             foreach (var item in sequence.Elements(value))
             {
-                Write(output, entry, 0, item);
+                Write(output, entry, 0, item, rfcGuids);
             }
         }
         else if (value is PrimaryKey keyValue)
@@ -135,7 +135,7 @@ internal static class UpdateOperands
 
                 var bytesOfPart = output.GetSpan(field.Width)[..field.Width];
                 StoredScalars.WriteKeyPart(bytesOfPart, field.Type, part);
-                NativeOrder(bytesOfPart, field.Field.Declaration.Type);
+                NativeOrder(bytesOfPart, field.Field.Declaration.Type, rfcGuids);
                 output.Advance(field.Width);
             }
         }
@@ -153,7 +153,7 @@ internal static class UpdateOperands
             var width = layout.Place(position).Width;
             var bytesOfScalar = output.GetSpan(width)[..width];
             StoredScalars.WriteBoxed(bytesOfScalar, value);
-            NativeOrder(bytesOfScalar, declaration.ScalarType);
+            NativeOrder(bytesOfScalar, declaration.ScalarType, rfcGuids);
             output.Advance(width);
         }
     }
@@ -164,7 +164,7 @@ internal static class UpdateOperands
         Protocol.WriteUtf8(output, text);
     }
 
-    public static object? Read(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout layout, int position)
+    public static object? Read(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout layout, int position, bool rfcGuids = false)
     {
         var declaration = layout.DeclarationOf(position);
         if (declaration.IsNullable)
@@ -185,7 +185,7 @@ internal static class UpdateOperands
             var owned = new LatticeOwnedValue(declaration.OwnedType!);
             foreach (var member in owned.OwnedType.FieldsByOrdinal)
             {
-                owned.Values[member.Ordinal] = Read(ref input, type, layout, layout.ChildOf(position, member));
+                owned.Values[member.Ordinal] = Read(ref input, type, layout, layout.ChildOf(position, member), rfcGuids);
             }
 
             return owned;
@@ -193,7 +193,7 @@ internal static class UpdateOperands
 
         if (declaration.Sequence is not null || declaration.Map is not null)
         {
-            return ReadCollection(ref input, type, layout.ElementOf(position), declaration);
+            return ReadCollection(ref input, type, layout.ElementOf(position), declaration, rfcGuids);
         }
 
         ref readonly var field = ref layout.Place(position);
@@ -213,7 +213,7 @@ internal static class UpdateOperands
                 }
 
                 var bytes = scalar[..part.Width];
-                ReadFixed(ref input, bytes, part.Field.Declaration.Type);
+                ReadFixed(ref input, bytes, part.Field.Declaration.Type, rfcGuids);
                 parts[index] = StoredScalars.ReadKeyPart(bytes, part);
             }
 
@@ -231,7 +231,7 @@ internal static class UpdateOperands
         {
             Span<byte> scalar = stackalloc byte[16];
             var bytes = scalar[..field.Width];
-            ReadFixed(ref input, bytes, declaration.ScalarType);
+            ReadFixed(ref input, bytes, declaration.ScalarType, rfcGuids);
             try
             {
                 value = StoredScalars.ReadBoxed(bytes, declaration.ScalarType);
@@ -246,7 +246,7 @@ internal static class UpdateOperands
         return value;
     }
 
-    private static void ReadFixed(ref SequenceReader<byte> input, scoped Span<byte> bytes, LatticeFieldTypeEnum type)
+    private static void ReadFixed(ref SequenceReader<byte> input, scoped Span<byte> bytes, LatticeFieldTypeEnum type, bool rfcGuids)
     {
         if (!input.TryCopyTo(bytes) || (type == LatticeFieldTypeEnum.Boolean && bytes[0] > 1))
         {
@@ -254,7 +254,7 @@ internal static class UpdateOperands
         }
 
         input.Advance(bytes.Length);
-        NativeOrder(bytes, type);
+        NativeOrder(bytes, type, rfcGuids);
     }
 
     private static string ReadText(ref SequenceReader<byte> input, LatticeStringEncodingEnum encoding)
@@ -275,7 +275,7 @@ internal static class UpdateOperands
         }
     }
 
-    private static object ReadCollection(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout entry, LatticeValueDeclaration declaration)
+    private static object ReadCollection(ref SequenceReader<byte> input, LatticeEntityType type, StructureLayout entry, LatticeValueDeclaration declaration, bool rfcGuids)
     {
         var count = ReadUInt32(ref input);
         var smallest = Minimum(entry, 0);
@@ -286,8 +286,8 @@ internal static class UpdateOperands
             var result = map.Create();
             for (var index = 0u; index < count; index++)
             {
-                var key = Read(ref input, type, entry, 0)!;
-                var item = Read(ref input, type, entry, 1);
+                var key = Read(ref input, type, entry, 0, rfcGuids)!;
+                var item = Read(ref input, type, entry, 1, rfcGuids);
                 if (!map.TryAdd(result, key, item))
                 {
                     throw Protocol.Invalid("An update operand repeats a Map key under its declared comparison.");
@@ -302,7 +302,7 @@ internal static class UpdateOperands
         var collection = sequence.Create();
         for (var index = 0u; index < count; index++)
         {
-            sequence.Add(collection, Read(ref input, type, entry, 0));
+            sequence.Add(collection, Read(ref input, type, entry, 0, rfcGuids));
         }
 
         if (sequence.Count(collection) != count)
@@ -396,10 +396,17 @@ internal static class UpdateOperands
         return bytes;
     }
 
-    // The wire is little-endian. A Guid already has its defined byte order,
+    // The journal uses RFC byte order for Guid. Replication uses Guid.TryWriteBytes order,
     // and Decimal is four separate Int32 values in the scalar representation.
-    private static void NativeOrder(Span<byte> bytes, LatticeFieldTypeEnum scalar)
+    private static void NativeOrder(Span<byte> bytes, LatticeFieldTypeEnum scalar, bool rfcGuids)
     {
+        if (rfcGuids && scalar == LatticeFieldTypeEnum.Guid)
+        {
+            bytes[..4].Reverse();
+            bytes[4..6].Reverse();
+            bytes[6..8].Reverse();
+        }
+
         if (BitConverter.IsLittleEndian || scalar == LatticeFieldTypeEnum.Guid)
         {
             return;

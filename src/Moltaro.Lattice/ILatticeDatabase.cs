@@ -33,6 +33,11 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
+    /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until
+    /// first admission is confirmed and <see cref="LatticeOperationStateEnum.Pending"/>
+    /// while an admitted attempt is unsettled. For an inactive ID the master consults
+    /// the provider. The wait, including queue time, is bounded by
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>.
     /// A lookup that times out after the sender took it disconnects the child and returns
     /// <see cref="LatticeOperationStateEnum.Unknown"/>. See <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
     /// The lookup neither repeats the write nor waits for it to finish. A committed result
@@ -158,8 +163,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// exclusive leadership and creates a new store with the configured schema or reopens
     /// the saved catalog. On reopen omit the schema or supply an exact match, including
     /// names and version. An exact match keeps the supplied schema's record and field
-    /// handles valid. The master starts at position zero of the saved history.
-    /// Durable writes are currently refused before admission.
+    /// handles valid. A new master starts at position zero. A reopened master replays
+    /// the committed journal and rebuilds indexes before accepting children or serving
+    /// reads. Recovery shares the original <see cref="LatticeDatabaseOptions.OpenTimeout"/>.
     /// </para>
     /// <para>
     /// With

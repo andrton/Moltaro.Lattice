@@ -1,15 +1,12 @@
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The persistence step of the commit stage: groups are committed one at a time, in one order, then
-// published under the lock of the writes. It is a real boundary of the engine: a provider of durable
-// persistence plugs in here once it is built, and a test of the engine gives a persistence of its own
-// through EngineDatabase.Create, one that holds a commit until the test releases it, so that later
-// writes are admitted and prepared and wait for the persistence step meanwhile. The persistence of
-// MemoryOnly completes at once (MemoryOnlyPersistence); the commit stage that calls it is
-// WriteCoordinator's. The persistence of the tests lives in the engine test project.
+// The commit step for MemoryOnly. MemoryOnlyPersistence assigns positions immediately.
+// Tests and measurements can inject HeldPersistence from Moltaro.Lattice.Measurements
+// through EngineDatabase.Create to hold a group while later writes prepare and queue.
+// Durable commits go through ILatticePersistenceSession outside the write lock.
 internal interface IPersistence
 {
-    // Makes the group durable and assigns its positions. Completes at once in MemoryOnly.
+    // Assigns the group's positions before publication.
     //
     // Called under the lock of the writes. The call itself only takes the group: it does not block,
     // performs no I/O and runs no code that waits; whatever takes time is behind the task it returns. A

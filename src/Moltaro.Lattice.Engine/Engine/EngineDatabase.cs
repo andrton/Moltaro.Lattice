@@ -37,7 +37,7 @@ namespace Moltaro.Lattice.Engine;
 // The database of the engine: an ILatticeDatabase over the native arena, the table of root entries and the
 // root layouts of this assembly, with the primary and the secondary indexes. It is what the public contract
 // runs on: LatticeDatabase opens it. A Durable master owns its provider session and opens the stored
-// catalog (EngineDatabase.Persistence.cs). A MemoryOnly master inserts, reads, replaces, upserts and
+// catalog (EngineDatabase.Persistence.cs). A master inserts, reads, replaces, upserts and
 // deletes entities by primary key and searches them by an index, by class and by name, for many callers at
 // once through its write coordinator, and that accepts children at a ListenUri; or a child that loads the
 // whole database of its master over TCP, serves its reads, follows the writes of its master, and forwards
@@ -316,7 +316,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             cancellationToken.ThrowIfCancellationRequested();
             using (_barrier.Enter())
             {
-                StartMaster(_options.Schema!, DurableCatalog.NewHistory(), databaseId: null);
+                var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), child: false);
+                StartListener(parts, databaseId: null);
             }
 
             lock (_stateLock)
@@ -802,10 +803,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
-    private void StartMaster(LatticeSchema schema, ulong history, Guid? databaseId,
-        IPAddress[]? resolved = null, DatabaseLayout? prepared = null)
+    private void StartListener(DatabaseParts parts, Guid? databaseId, IPAddress[]? resolved = null)
     {
-        var parts = Build(schema, history, child: false, prepared);
+        var schema = parts.Schema;
+        var history = parts.Clock.History;
 
         if (_options.ListenUri is { } listenUri)
         {
