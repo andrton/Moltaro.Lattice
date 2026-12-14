@@ -1,13 +1,12 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 public sealed class DurableLifetimeTests
 {
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task A_failed_acquisition_returns_its_original_error_and_transfers_no_session()
     {
         var occupied = new LatticeException(LatticeErrorEnum.Unavailable, "The store already has a master.");
@@ -21,7 +20,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(0, provider.CloseCalls);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task A_failed_validation_leaves_only_the_unspent_open_budget_for_release()
     {
         var time = new ControlledTime();
@@ -67,7 +66,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(1, provider.CloseCalls);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Validation_failure_survives_a_stalled_release_that_runs_out_of_open_time()
     {
         var provider = new ControlledProvider
@@ -87,7 +86,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Theory(Skip = PersistenceSkip.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Cancellation_after_acquisition_discards_the_session_before_open_or_close_returns(bool close)
@@ -124,7 +123,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task A_session_delivered_at_expiry_gets_no_new_time_for_cleanup()
     {
         var provider = new ControlledProvider { Acquiring = AwaitCancellationAsync };
@@ -137,7 +136,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Cancellation_just_before_ready_releases_native_memory_and_preserves_cancellation_if_cleanup_fails()
     {
         using var cancel = new CancellationTokenSource();
@@ -156,7 +155,7 @@ public sealed class DurableLifetimeTests
         allocator.ExpectEverythingReturned();
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Graceful_shutdown_gets_a_finite_deadline_even_without_a_waiter_token()
     {
         var provider = new ControlledProvider { Releasing = AwaitCancellationAsync };
@@ -167,7 +166,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(1, provider.CloseCalls);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Cancelling_one_close_waiter_leaves_the_shared_release_running_with_its_own_budget()
     {
         var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);

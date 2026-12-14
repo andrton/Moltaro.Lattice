@@ -49,7 +49,7 @@ internal sealed class EngineTestInputs
     // timer delivery, independently of the publishing thread. Null: TimeProvider.System.
     public TimeProvider? PositionWaitTime { get; init; }
 
-    // The clock of pending delivery, master sends, shutdown and forwarding on a child.
+    // The clock of pending delivery, master sends, durable open, shutdown and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
     // Independent of write and delivery deadlines. Controls idle sends on a

@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
@@ -14,7 +13,7 @@ public sealed class DurableCatalogTests
     private const int SchemaOffset = HistoryOffset + 8;
     private const int Digest = SHA256.HashSizeInBytes;
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Reopening_announces_the_database_identity_and_history_saved_in_the_catalog()
     {
         var saved = await CatalogAsync(PieceSchema.Schema);
@@ -30,7 +29,7 @@ public sealed class DurableCatalogTests
         Assert.Equal(BinaryPrimitives.ReadUInt64LittleEndian(saved.AsSpan(HistoryOffset)), handshake.Master.History);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Only_open_with_a_schema_supplies_a_candidate_and_the_saved_history_wins()
     {
         var first = new ControlledProvider();
@@ -61,7 +60,7 @@ public sealed class DurableCatalogTests
         }
     }
 
-    [Theory(Skip = PersistenceSkip.Pending)]
+    [Theory]
     [InlineData("rename", 1)]
     [InlineData("Note", 2)]
     public async Task Equal_layout_does_not_authorize_a_different_catalog(string name, int version)
@@ -83,7 +82,7 @@ public sealed class DurableCatalogTests
             """);
     }
 
-    [Fact(Skip = PersistenceSkip.Pending)]
+    [Fact]
     public async Task Every_byte_is_protected_and_a_valid_digest_cannot_hide_invalid_metadata()
     {
         var catalog = await CatalogAsync(PieceSchema.Schema);

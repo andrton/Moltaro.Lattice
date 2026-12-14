@@ -154,7 +154,14 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A master starts with the configured schema. With
+    /// A MemoryOnly master starts with the configured schema. A Durable master acquires
+    /// exclusive leadership and creates a new store with the configured schema or reopens
+    /// the saved catalog. On reopen omit the schema or supply an exact match, including
+    /// names and version. The master starts at position zero of the saved history.
+    /// Durable writes are currently refused before admission.
+    /// </para>
+    /// <para>
+    /// With
     /// <see cref="LatticeDatabaseOptions.ListenUri"/> it also accepts children at that address,
     /// and <see cref="ListenUri"/> reports the port it listens at.
     /// </para>
@@ -190,15 +197,23 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </param>
     /// <exception cref="InvalidOperationException">The database has already been opened.</exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: a master could not listen at its
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a schema
+    /// or a master could not listen at its
     /// <see cref="LatticeDatabaseOptions.ListenUri"/>, because the address is already in use for
     /// example; the message gives the reason the system reports, and the instance is closed.
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: a child could not reach its master, or received
+    /// <see cref="LatticeErrorEnum.InvalidSchema"/> if the supplied schema differs from
+    /// the saved one. The stored schema is never replaced by opening.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if a Durable master cannot acquire
+    /// leadership, the store is damaged or unreachable or the total
+    /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> expires. An occupied store is
+    /// refused immediately. Cleanup uses the remaining time and preserves the original
+    /// failure. The same code applies if a child could not reach its master, or received
     /// nothing from it, for <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or a failure that
     /// another attempt cannot mend ended its open at once, as
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> says; the message names the reason, and the
     /// instance is closed.
     /// </exception>
+    /// <exception cref="OperationCanceledException">Opening was cancelled or the instance was closed while waiting.</exception>
     ValueTask OpenAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -380,7 +395,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </para>
     /// <para>
     /// A close or dispose shares the instance's close. Successful completion means the
-    /// native memory has been released. A caller's cancellation token ends only that caller's
+    /// native memory has been released. A Durable master releases leadership once with
+    /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. A caller's cancellation token ends only that caller's
     /// wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
     /// close has completed.
     /// </para>
