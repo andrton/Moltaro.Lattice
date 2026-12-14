@@ -23,16 +23,17 @@ public sealed class LatticeDatabaseOptions
 
     /// <summary>
     /// The compiled schema of the database, see <see cref="LatticeSchema"/>. A MemoryOnly master
-    /// requires it. A Durable master requires it when its storage holds no database yet. A child
+    /// requires it. A Durable master requires it to create a store. On reopen omit it to use
+    /// the saved schema or supply an exact match, including names and version. A child
     /// receives the schema from its master and must not set it.
     /// </summary>
     public LatticeSchema? Schema { get; init; }
 
     /// <summary>
-    /// Connection string of the durable storage; PostgreSQL is the first supported backend.
-    /// Required for a Durable master and not allowed otherwise.
+    /// Selects one persistent store. Required for a Durable master and refused with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> in MemoryOnly mode or on a child.
     /// </summary>
-    public string? StorageConnectionString { get; init; }
+    public ILatticePersistenceProvider? PersistenceProvider { get; init; }
 
     /// <summary>
     /// Address at which a master accepts its children. Optional: a master without it has no
@@ -74,7 +75,10 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// How long a child waits for its master while it opens: to reach the master and be accepted
+    /// A Durable master has this long to open, including cleanup after failure. Expiry
+    /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
+    /// gives the session a fresh budget of the same length.
+    /// A child has this long while opening to reach the master and be accepted
     /// by it, and afterwards for the next part of the database to arrive. A load that keeps
     /// arriving is not ended by this timeout, however long it takes; the cancellation token of the
     /// open call bounds the whole open. A part is a frame of at most 64 KiB and a header of 32
@@ -498,16 +502,16 @@ public sealed class LatticeDatabaseOptions
         switch (PersistenceMode)
         {
             case LatticePersistenceModeEnum.Durable:
-                if (string.IsNullOrWhiteSpace(StorageConnectionString))
+                if (PersistenceProvider is null)
                 {
-                    throw Invalid($"A Durable master requires {nameof(StorageConnectionString)}.");
+                    throw Invalid($"A Durable master requires {nameof(PersistenceProvider)}.");
                 }
 
                 break;
             case LatticePersistenceModeEnum.MemoryOnly:
-                if (StorageConnectionString is not null)
+                if (PersistenceProvider is not null)
                 {
-                    throw Invalid($"{nameof(StorageConnectionString)} is not allowed in MemoryOnly mode.");
+                    throw Invalid($"{nameof(PersistenceProvider)} is not allowed in MemoryOnly mode.");
                 }
 
                 if (Schema is null)
@@ -540,9 +544,9 @@ public sealed class LatticeDatabaseOptions
             throw Invalid($"{nameof(ListenUri)} is not allowed for a child.");
         }
 
-        if (StorageConnectionString is not null)
+        if (PersistenceProvider is not null)
         {
-            throw Invalid($"{nameof(StorageConnectionString)} is not allowed for a child.");
+            throw Invalid($"{nameof(PersistenceProvider)} is not allowed for a child.");
         }
 
         if (Schema is not null)

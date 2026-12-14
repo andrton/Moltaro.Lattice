@@ -102,12 +102,4 @@ public sealed class OpeningAndClosingTests
 
         Assert.Empty(second.Users().Enumerate());
     }
-
-    [Fact]
-    public async Task Durable_persistence_is_not_implemented_yet()
-    {
-        var options = new LatticeDatabaseOptions { StorageConnectionString = "Host=localhost" };
-
-        await Assert.ThrowsAsync<NotSupportedException>(async () => await TestDatabases.OpenAsync(options));
-    }
 }

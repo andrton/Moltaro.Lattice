@@ -1,0 +1,9 @@
+namespace Moltaro.Lattice.TestSupport.Persistence;
+
+// Validating options and creating an instance must perform no provider I/O.
+internal sealed class UnusedPersistenceProvider : ILatticePersistenceProvider
+{
+    public ValueTask<ILatticePersistenceSession> OpenAsync(
+        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("The store must remain unopened.");
+}
