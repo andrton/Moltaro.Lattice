@@ -81,14 +81,11 @@ internal sealed class ChildListener
     public static ChildListener Start(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites writes,
         TimeSpan helloTimeout, EngineTestInputs? testInputs)
     {
-        var host = listenUri.DnsSafeHost;
-        var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(resolved ?? Dns.GetHostAddresses(host));
-        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        var socket = testInputs?.Listener ?? Bind(listenUri, resolved);
         ChildListener listener;
 
         try
         {
-            socket.Bind(new IPEndPoint(address, listenUri.Port));
             socket.Listen();
 
             var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
@@ -106,6 +103,25 @@ internal sealed class ChildListener
         }
 
         return listener;
+    }
+
+    private static Socket Bind(Uri listenUri, IPAddress[]? resolved)
+    {
+        var host = listenUri.DnsSafeHost;
+        var address = IPAddress.TryParse(host, out var literal) ? literal : FirstAddress(resolved ?? Dns.GetHostAddresses(host));
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+
+        try
+        {
+            socket.Bind(new IPEndPoint(address, listenUri.Port));
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+
+        return socket;
     }
 
     // The first address the system resolves the name to; a name it resolves to none is refused as one it

@@ -76,6 +76,11 @@ internal sealed class EngineTestInputs
     // until the opening deadline expires or the caller cancels.
     public Func<string, CancellationToken, Task<IPAddress[]>>? ResolveListenHostAsync { get; init; }
 
+    // A socket the test has bound at the port of ListenUri, which the master takes and listens on in
+    // place of binding one, so that no other socket can take the port between the test and the master.
+    // Null: the master binds the address of ListenUri.
+    public Socket? Listener { get; init; }
+
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
 

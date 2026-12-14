@@ -21,15 +21,15 @@ replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 
 ## In force
 
-### X1. The switch that holds back a child's replication
+### X1. The switches that hold back a child's replication and hand a held port to a master
 
 | | |
 | --- | --- |
 | **Rule** | Tests use the public API |
-| **Departure** | The tests of `Moltaro.Lattice.Tests` call an internal member that suspends the application of changes on a child |
-| **Why** | Waiting for a position can be tested deterministically only when the test decides when the child applies a change. Without the switch such a test would sleep and hope |
-| **Kept small by** | One internal member, visible to the test project only; it does nothing but hold back application |
-| **Since** | The first commit of the contract |
+| **Departure** | The tests of `Moltaro.Lattice.Tests` call an internal member that suspends the application of changes on a child. Two of them, a child opened before its master and the address a master reports, open the master through `EngineDatabase.Create` with `EngineTestInputs.Listener`, the socket of a port the test holds, which the master listens on in place of binding the port |
+| **Why** | Waiting for a position can be tested deterministically only when the test decides when the child applies a change. Without the switch such a test would sleep and hope. A child opened before its master needs the address of the master before the master exists; a port the test frees for the master can be taken by any socket before the master binds it, and the test then fails though nothing is wrong |
+| **Kept small by** | Two internal members, visible to the test project only. One does nothing but hold back application. The other only hands the master a socket already bound, and one helper, `TestData.OpenMasterAsync`, is its only user |
+| **Since** | The first commit of the contract; the listener with Epic 1, sprint S29, at the coordinator's direction, awaiting the owner's approval |
 | **Until** | Permanent |
 
 ### X2. Prototypes pin their own package versions

@@ -259,9 +259,8 @@ public sealed class MasterAndChildTests
         await port.EndAttemptAsync();
         Assert.False(opening.IsCompleted);
 
-        // The port is freed only now, for the master that opens at it.
-        port.Dispose();
-        await using var master = await TestData.OpenMasterAsync(port.Address);
+        // Only now a master opens at the port the test holds.
+        await using var master = await TestData.OpenMasterAsync(port);
         await master.Users().InsertAsync(new User { Id = 1, Name = "Ada" });
 
         await using var child = await opening;
