@@ -2,20 +2,31 @@ using System.Buffers.Binary;
 using System.Data;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Moltaro.Lattice.Prototypes.PostgresJournal;
 using Npgsql;
 using NpgsqlTypes;
 
+var setupStarted = Stopwatch.GetTimestamp();
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-if (args.Length != 4 || args[0] is not ("plain" or "prepared" or "call" or "read") ||
+if (args.Length != 4 || args[0] is not ("plain" or "prepared" or "call" or "read" or "seed" or "scan") ||
     !int.TryParse(args[1], out var lanes) || lanes < 1 ||
     !int.TryParse(args[2], out var bytes) || bytes < sizeof(long) ||
-    !int.TryParse(args[3], out var amount) || amount < 1 || (args[0] == "read" && lanes != 1))
+    !int.TryParse(args[3], out var amount) || amount < 1 ||
+    (args[0] is "read" or "seed" && lanes != 1) || (args[0] == "scan" && lanes > amount))
 {
-    throw new ArgumentException("Use plain|prepared|call LANES BYTES SECONDS or read 1 BYTES ROWS. Minimum 8 bytes.");
+    throw new ArgumentException("Use plain|prepared|call LANES BYTES SECONDS, read|seed 1 BYTES ROWS or scan LANES BYTES ROWS. Minimum 8 bytes.");
 }
 
 var mode = args[0];
+var schema = mode is "seed" or "scan"
+    ? Environment.GetEnvironmentVariable("LATTICE_JOURNAL_SCHEMA") ?? ""
+    : $"journal_{Guid.NewGuid():N}";
+if (!Regex.IsMatch(schema, @"\Ajournal_[a-f0-9]{32}\z"))
+{
+    throw new ArgumentException("Set LATTICE_JOURNAL_SCHEMA to journal_ followed by 32 lowercase hex digits.");
+}
+
 var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")
     ?? throw new InvalidOperationException("Set LATTICE_TEST_POSTGRES to a disposable local PostgreSQL 18 database."))
 {
@@ -53,14 +64,26 @@ using (var check = new NpgsqlCommand("""
 }
 
 Console.WriteLine($"case={mode} lanes={lanes} bytes={bytes} server={admin.ServerVersion} fsync=on full_page_writes=on synchronous_commit=on");
-var schema = $"journal_{Guid.NewGuid():N}";
 var table = $"{schema}.journal";
 var template = new byte[bytes];
 new Random(17).NextBytes(template);
+if (mode == "scan")
+{
+    await ScanAsync(stop.Token);
+    return;
+}
+
 Execute($"CREATE SCHEMA {schema}");
 try
 {
     Execute($"CREATE TABLE {table} (position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, payload bytea NOT NULL)");
+    if (mode == "seed")
+    {
+        Seed();
+        Console.WriteLine($"seeded={amount} schema={schema}");
+        return;
+    }
+
     var expected = mode == "read" ? Seed() : await WriteAsync(stop.Token);
     string[] methods = ["select", "sequential", "copy", "getbytes"];
     if (mode == "read")
@@ -82,7 +105,10 @@ try
 }
 finally
 {
-    Execute($"DROP SCHEMA {schema} CASCADE");
+    if (mode != "seed")
+    {
+        Execute($"DROP SCHEMA {schema} CASCADE");
+    }
 }
 
 void Execute(string sql)
@@ -155,20 +181,108 @@ async Task<long[]> WriteAsync(CancellationToken token)
 
 long[] Seed()
 {
-    var expected = new long[amount];
+    var expected = mode == "read" ? new long[amount] : Array.Empty<long>();
     var payload = template.ToArray();
     using var importer = admin.BeginBinaryImport($"COPY {table} (payload) FROM STDIN (FORMAT BINARY)");
     for (var index = 0; index < amount; index++)
     {
         stop.Token.ThrowIfCancellationRequested();
-        expected[index] = index + 1;
-        BinaryPrimitives.WriteInt64LittleEndian(payload, expected[index]);
+        var position = index + 1;
+        if (expected.Length > 0)
+        {
+            expected[index] = position;
+        }
+
+        BinaryPrimitives.WriteInt64LittleEndian(payload, position);
         importer.StartRow();
         importer.Write(payload, NpgsqlDbType.Bytea);
     }
 
-    importer.Complete();
+    if (importer.Complete() != (ulong)amount)
+    {
+        throw new InvalidDataException("PostgreSQL did not import the full journal.");
+    }
+
     return expected;
+}
+
+async Task ScanAsync(CancellationToken token)
+{
+    var connections = new NpgsqlConnection[lanes];
+    connections[0] = admin;
+    try
+    {
+        for (var lane = 1; lane < lanes; lane++)
+        {
+            connections[lane] = new NpgsqlConnection(settings.ConnectionString);
+        }
+
+        await Task.WhenAll(connections.Skip(1).Select(connection => connection.OpenAsync(token)));
+        var started = Stopwatch.GetTimestamp();
+        var scans = connections.Select((connection, lane) => Task.Factory.StartNew(
+            () => ScanRange(connection, lane), token, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+        var verified = (await Task.WhenAll(scans)).Sum();
+        var finished = Stopwatch.GetTimestamp();
+        var setup = Stopwatch.GetElapsedTime(setupStarted, started).TotalSeconds;
+        var scan = Stopwatch.GetElapsedTime(started, finished).TotalSeconds;
+        var total = setup + scan;
+        var mib = verified * (double)bytes / 1048576;
+        Console.WriteLine($"verified={verified} setup_s={setup:F6} scan_s={scan:F6} total_s={total:F6} " +
+            $"rows/s={verified / scan:F2} MiB/s={mib / scan:F2} total_rows/s={verified / total:F2} total_MiB/s={mib / total:F2}");
+    }
+    finally
+    {
+        for (var lane = 1; lane < lanes; lane++)
+        {
+            connections[lane]?.Dispose();
+        }
+    }
+}
+
+long ScanRange(NpgsqlConnection connection, int lane)
+{
+    var first = (long)amount * lane / lanes + 1;
+    var last = (long)amount * (lane + 1) / lanes;
+    using var command = new NpgsqlCommand($"""
+        SELECT position, payload FROM {table} WHERE position BETWEEN $1 AND $2 ORDER BY position
+        """, connection);
+    // Include unexpected rows outside the seeded interval in the edge scans.
+    command.Parameters.AddWithValue(lane == 0 ? long.MinValue : first);
+    command.Parameters.AddWithValue(lane == lanes - 1 ? long.MaxValue : last);
+    using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+    var buffer = new byte[checked(bytes + 1)];
+    var next = first;
+    while (reader.Read())
+    {
+        var position = reader.GetInt64(0);
+        VerifyEntry(position, GetPayload(reader, buffer), next, next);
+        next++;
+    }
+
+    if (next != last + 1)
+    {
+        throw new InvalidDataException($"Expected positions {first} through {last}, received {next - first} rows.");
+    }
+
+    return next - first;
+}
+
+static ReadOnlySpan<byte> GetPayload(NpgsqlDataReader reader, byte[] buffer)
+{
+    // Request one extra byte so an overlong field cannot pass as a valid prefix.
+    var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
+    return buffer.AsSpan(0, length);
+}
+
+void VerifyEntry(long position, ReadOnlySpan<byte> payload, long expectedPosition, long tag)
+{
+    stop.Token.ThrowIfCancellationRequested();
+    if (position != expectedPosition || payload.Length != bytes ||
+        BinaryPrimitives.ReadInt64LittleEndian(payload) != tag ||
+        !payload[sizeof(long)..].SequenceEqual(template.AsSpan(sizeof(long))))
+    {
+        throw new InvalidDataException($"Invalid journal entry at position {position}.");
+    }
 }
 
 void Read(string method, long[] expected, int round)
@@ -191,7 +305,6 @@ void Read(string method, long[] expected, int round)
         using var command = new NpgsqlCommand(sql, admin);
         var behavior = method == "select" ? CommandBehavior.Default : CommandBehavior.SequentialAccess;
         using var reader = command.ExecuteReader(behavior);
-        // Request one extra byte so an overlong field cannot pass as a valid prefix.
         var buffer = method == "getbytes" ? new byte[checked(bytes + 1)] : null;
         while (reader.Read())
         {
@@ -202,8 +315,7 @@ void Read(string method, long[] expected, int round)
             }
             else
             {
-                var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
-                Verify(position, buffer.AsSpan(0, length));
+                Verify(position, GetPayload(reader, buffer));
             }
         }
     }
@@ -223,14 +335,12 @@ void Read(string method, long[] expected, int round)
 
     void Verify(long position, ReadOnlySpan<byte> payload)
     {
-        stop.Token.ThrowIfCancellationRequested();
-        if (count >= expected.Length || position != count + 1 || payload.Length != bytes ||
-            BinaryPrimitives.ReadInt64LittleEndian(payload) != expected[count] ||
-            !payload[sizeof(long)..].SequenceEqual(template.AsSpan(sizeof(long))))
+        if (count >= expected.Length)
         {
-            throw new InvalidDataException($"Invalid journal entry at position {position}.");
+            throw new InvalidDataException($"Unexpected journal entry at position {position}.");
         }
 
+        VerifyEntry(position, payload, count + 1, expected[count]);
         count++;
     }
 }
