@@ -103,6 +103,18 @@ replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 | **Since** | Epic 1, sprint S25K |
 | **Until** | Revisit if changing composite references require allocation-free secondary search construction |
 
+### X9. Cancellation during PostgreSQL connection negotiation
+
+| | |
+| --- | --- |
+| **Rule** | A failed or cancelled open releases all resources before returning |
+| **Departure** | Only before a PostgreSQL connection is acquired, a cancelled negotiation can retain its driver socket until negotiation finishes or the finite driver timeout expires |
+| **Why** | Npgsql 10.0.3 [waits for the initial reply](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/Internal/NpgsqlConnector.cs#L938-L941) without forwarding cancellation and [refuses close while connecting](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/NpgsqlConnection.cs#L716-L718) |
+| **Kept small by** | Stop waiting on cancellation, observe the unfinished driver task and dispose any late connection. No store command, leadership, automatic retry or change to encryption. Reject an infinite connection timeout. Acquired sessions still release before return |
+| **Approved** | By the owner, 14 December 2026 |
+| **Since** | Epic 1, sprint S27 |
+| **Until** | Remove the special disposal path once the driver cancels the initial exchange promptly. Verify with the silent and late reply tests on a driver upgrade |
+
 ## Approved, not in force yet
 
 None.

@@ -130,6 +130,14 @@ releases leadership. A second master gets `Unavailable` with the reason.
 The default open timeout is 30 seconds. Set `OpenTimeout` for a slower
 connection if needed. A larger timeout can delay reporting a failed open.
 
+If cancellation or the open deadline interrupts the initial PostgreSQL
+connection negotiation, the call can return while the driver still
+holds a socket. It closes when negotiation finishes or the driver's
+`Timeout` expires (15 seconds by default, zero is refused). This
+connection never runs store commands or takes leadership. Rapid
+retries can temporarily tie up several sockets. An acquired session
+is released before a failed open returns.
+
 Durable writes are disabled until the journal is implemented. A direct
 write reports `NotSupportedException`. A child that receives the master's
 refusal reports `Unavailable`. Neither advances the position. See the
