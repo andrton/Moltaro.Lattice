@@ -415,8 +415,9 @@ Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
 The coordinator keeps the admission list, preparation and publication
-order. It passes the actions to perform after unlocking in a stack-local
-`Hold`.
+order. Ordinary writes keep the actions to perform after unlocking in a
+stack-local `Hold`. On a maintenance fault the coordinator returns a
+notification that captures the hold and runs after the caller unlocks.
 
 1. In `WaitingForEarlier` it waits for all earlier admissions to complete.
    The coordinator lists unfinished calls in admission order
@@ -424,11 +425,12 @@ order. It passes the actions to perform after unlocking in a stack-local
    first unlock never joins this list. Later writes may still prepare.
    When the last earlier write finishes, `MarkCompleted` advances the
    oldest waiter to the next step.
-2. The write becomes active (`MemoryRefusal._active`). Later writes now
-   wait in their entity chains or in the deferred FIFO. Writes prepared
-   before this one became the oldest may still hold memory in the queue
-   or the group. In `WaitingForPreparedWrites` it waits for them to
-   finish. `StartReadyAndCommit` checks for this after dispatch.
+2. The write becomes active (`MemoryRefusal._active`). Existing entity
+   dependencies take precedence, including `WaitingForWrite` for overlapping
+   batches. Only later writes otherwise ready to prepare join the deferred
+   FIFO. Writes prepared before this one became the oldest may still hold
+   memory in the queue or the group. In `WaitingForPreparedWrites` it
+   waits for them to finish. `StartReadyAndCommit` checks after dispatch.
 3. In `WaitingForReads`, only `MemoryRefusal.Resolve` may clear the active
    write, even on cancellation or fault. The submitting thread can finish
    this step directly if it still owns the call and no read holds retired
