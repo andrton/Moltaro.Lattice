@@ -62,9 +62,23 @@ try
 {
     Execute($"CREATE TABLE {table} (position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, payload bytea NOT NULL)");
     var expected = mode == "read" ? Seed() : await WriteAsync(stop.Token);
-    Read("select", expected);
-    Read("sequential", expected);
-    Read("copy", expected);
+    string[] methods = ["select", "sequential", "copy", "getbytes"];
+    if (mode == "read")
+    {
+        foreach (var method in methods)
+        {
+            Read(method, expected, round: 0);
+        }
+    }
+
+    var rounds = mode == "read" ? methods.Length : 1;
+    for (var round = 1; round <= rounds; round++)
+    {
+        for (var slot = 0; slot < methods.Length; slot++)
+        {
+            Read(methods[(round - 1 + slot) % methods.Length], expected, round);
+        }
+    }
 }
 finally
 {
@@ -157,12 +171,13 @@ long[] Seed()
     return expected;
 }
 
-void Read(string method, long[] expected)
+void Read(string method, long[] expected, int round)
 {
     // Include materialization and the same exact byte comparison in each timed pass.
     var sql = $"SELECT position, payload FROM {table} ORDER BY position";
     var count = 0;
-    var started = Stopwatch.GetTimestamp();
+    var before = round == 0 ? 0 : GC.GetAllocatedBytesForCurrentThread();
+    var started = round == 0 ? 0 : Stopwatch.GetTimestamp();
     if (method == "copy")
     {
         using var export = admin.BeginBinaryExport($"COPY ({sql}) TO STDOUT (FORMAT BINARY)");
@@ -174,28 +189,44 @@ void Read(string method, long[] expected)
     else
     {
         using var command = new NpgsqlCommand(sql, admin);
-        var behavior = method == "sequential" ? CommandBehavior.SequentialAccess : CommandBehavior.Default;
+        var behavior = method == "select" ? CommandBehavior.Default : CommandBehavior.SequentialAccess;
         using var reader = command.ExecuteReader(behavior);
+        // Request one extra byte so an overlong field cannot pass as a valid prefix.
+        var buffer = method == "getbytes" ? new byte[checked(bytes + 1)] : null;
         while (reader.Read())
         {
-            Verify(reader.GetInt64(0), reader.GetFieldValue<byte[]>(1));
+            var position = reader.GetInt64(0);
+            if (buffer is null)
+            {
+                Verify(position, reader.GetFieldValue<byte[]>(1));
+            }
+            else
+            {
+                var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
+                Verify(position, buffer.AsSpan(0, length));
+            }
         }
     }
 
-    var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
     if (count != expected.Length)
     {
         throw new InvalidDataException($"Expected {expected.Length} journal rows, received {count}.");
     }
 
-    Console.WriteLine($"read={method} verified={count} elapsed_s={elapsed:F6} rows/s={count / elapsed:F2} MiB/s={count * (double)bytes / elapsed / 1048576:F2}");
+    if (round > 0)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"read={method} round={round} verified={count} elapsed_s={elapsed:F6} " +
+            $"rows/s={count / elapsed:F2} MiB/s={count * (double)bytes / elapsed / 1048576:F2} allocated_bytes={allocated}");
+    }
 
-    void Verify(long position, byte[] payload)
+    void Verify(long position, ReadOnlySpan<byte> payload)
     {
         stop.Token.ThrowIfCancellationRequested();
         if (count >= expected.Length || position != count + 1 || payload.Length != bytes ||
             BinaryPrimitives.ReadInt64LittleEndian(payload) != expected[count] ||
-            !payload.AsSpan(sizeof(long)).SequenceEqual(template.AsSpan(sizeof(long))))
+            !payload[sizeof(long)..].SequenceEqual(template.AsSpan(sizeof(long))))
         {
             throw new InvalidDataException($"Invalid journal entry at position {position}.");
         }
