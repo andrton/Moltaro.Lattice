@@ -122,6 +122,36 @@ public sealed class DurableCapacityTests
     }
 
     [Fact]
+    public async Task A_published_fault_takes_precedence_over_cancellation_while_waiting_for_a_slot()
+    {
+        var provider = new ControlledProvider();
+        var ids = new List<LatticeOperationId>();
+        var time = new ControlledTime();
+        await using var master = await OpenAsync(provider, time, ids.Add);
+        using var held = new HeldEngineCallback();
+        var writes = await FillAsync(master, provider, held);
+        using var caller = new CancellationTokenSource();
+        using var timer = new HeldEngineCallback();
+        var pieces = master.Set("Piece");
+        time.OnNextTimer(timer.Hold);
+        var later = Task.Run(() => pieces.DeleteAsync(100L, caller.Token).AsTask());
+        await timer.ReachedAsync(later);
+        provider.Committed = () => throw new IOException("Lost confirmation.");
+        held.Release();
+        await FailureAsync(writes[0], LatticeErrorEnum.IndeterminateOutcome, ids[0]);
+        for (var index = 1; index < writes.Length; index++)
+        {
+            await FailureAsync(writes[index], LatticeErrorEnum.Unavailable, ids[index]);
+        }
+
+        await caller.CancelAsync();
+        Assert.False(timer.HasContinued);
+        timer.Release();
+        await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+        Assert.Single(provider.Journal);
+    }
+
+    [Fact]
     public async Task Waiting_for_room_uses_the_admission_deadline_without_faulting_the_master()
     {
         var provider = new ControlledProvider();
