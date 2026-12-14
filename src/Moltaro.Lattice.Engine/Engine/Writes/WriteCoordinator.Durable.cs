@@ -19,9 +19,10 @@ internal sealed partial class WriteCoordinator
 
     private ValueTask<LatticeWriteResult> AdmitDurableAsync(DurableStore store, in WriteSubmission submission,
         LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope,
-        bool entered, bool reserved, CancellationToken cancellationToken)
+        bool waited, bool reserved, CancellationToken cancellationToken)
     {
         var admissions = store.Admissions;
+        var entered = waited || admissions.TryEnter();
         var hold = default(Hold);
         PendingWrite? write = null;
         ValueTask<OperationAnswer>? duplicate = null;
@@ -31,7 +32,6 @@ internal sealed partial class WriteCoordinator
         {
             // A retry can still join an active attempt when all slots are
             // taken. Only fingerprint a new request once it has room.
-            entered = entered || admissions.TryEnter();
             if (!entered)
             {
                 bool active;
@@ -49,9 +49,17 @@ internal sealed partial class WriteCoordinator
             var operation = Identity(submission, id);
             lock (_writes)
             {
-                if (_lifecycle.Read().IsFaulted)
+                var state = _lifecycle.Read();
+                if (state.IsFaulted)
                 {
                     throw InstanceLifecycle.FaultedRefusal();
+                }
+
+                // Close publishes its mark before it wakes capacity waiters.
+                // A concurrent completion can return a slot in that interval.
+                if (waited && state.IsClosed)
+                {
+                    throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before durable admission.");
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
