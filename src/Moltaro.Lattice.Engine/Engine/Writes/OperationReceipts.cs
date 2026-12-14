@@ -10,8 +10,9 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 // The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md).
 // Writes protects every transition, including retirement. Slots may move on
-// retirement, so a pending write keeps only its ID. Bucket links find it. Admission links
-// order reclamation. Retiring a settled entry requires both expiry and closure
+// retirement, so a pending write keeps its ID and shares the receipt's update bitmap.
+// Bucket links find the receipt. Admission links order reclamation.
+// Retiring a settled entry requires both expiry and closure
 // of its generation, so even a short promise never permits re-execution.
 //
 // Only a single delete may take the last place. A fresh delete reserves a
@@ -257,12 +258,12 @@ internal sealed class OperationReceipts
     // Close can notify without taking Writes. All continuations are asynchronous.
     public void Wake() => _wake?.TrySetResult();
 
-    // Under Writes. A returned slot belongs to exactly one execution. A
-    // terminal or active duplicate instead takes its immutable outcome.
-    public int Admit(in OperationIdentity operation, in WriteSubmission submission,
-        out ValueTask<OperationAnswer> duplicate)
+    // Under Writes. A duplicate joins the active execution or takes its recorded answer.
+    // A new or resumed execution gets the receipt's bitmap. Its slot stays private.
+    public ValueTask<OperationAnswer>? Admit(in OperationIdentity operation, in WriteSubmission submission,
+        out UpdateBitmap updates)
     {
-        duplicate = default;
+        updates = default;
         AdvanceTime();
         var id = operation.Id;
         var slot = Find(id);
@@ -285,18 +286,17 @@ internal sealed class OperationReceipts
             if (existing.Active)
             {
                 existing.Joined ??= new TaskCompletionSource<OperationAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
-                duplicate = new ValueTask<OperationAnswer>(existing.Joined.Task);
-                return 0;
+                return new ValueTask<OperationAnswer>(existing.Joined.Task);
             }
 
             if (existing.Sequence != 0 || existing.Error != default)
             {
-                duplicate = new ValueTask<OperationAnswer>(existing.Answer(id));
-                return 0;
+                return new ValueTask<OperationAnswer>(existing.Answer(id));
             }
 
             existing.Active = true;
-            return slot;
+            updates = existing.Updates;
+            return null;
         }
 
         if (!Open(id.Generation))
@@ -304,7 +304,7 @@ internal sealed class OperationReceipts
             throw Expired(id);
         }
 
-        var updates = EnsureRoom(submission.IsDelete, submission.CommandCount());
+        updates = EnsureRoom(submission.IsDelete, submission.CommandCount());
         slot = ++_count;
         ref var entry = ref Entry(slot);
         entry = new OperationReceipt
@@ -328,7 +328,7 @@ internal sealed class OperationReceipts
         }
 
         _newest = slot;
-        return slot;
+        return null;
     }
 
     // WaitAsync truncates to milliseconds. Round up for scheduling only.
@@ -436,8 +436,6 @@ internal sealed class OperationReceipts
             Wake();
         }
     }
-
-    public UpdateBitmap Updates(int slot) => Entry(slot).Updates;
 
     public void Maintain()
     {
