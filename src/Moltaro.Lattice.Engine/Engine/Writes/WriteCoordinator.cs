@@ -1783,14 +1783,9 @@ internal sealed partial class WriteCoordinator
                 forwarded.Refuse(refusal);
             }
         }
-        else if (write.Failure is { } failure)
-        {
-            write.Fail(failure);
-        }
         else
         {
-            write.Session?.Advance(write.Outcome.Position);
-            write.Succeed(write.Outcome);
+            write.CompleteCall();
         }
 
         write.LeaveBarrier();

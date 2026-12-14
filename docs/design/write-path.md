@@ -562,6 +562,19 @@ the caller may keep the task, whose source is the record, long after. An unsubmi
 batch holds its copies until disposal or collection. On submission the builder
 keeps neither the operation array nor a replacement set of keys.
 
+### When a caller's dispatcher stops
+
+A suspended local write records its outcome in `PendingWrite` before
+the runtime asks a captured dispatcher to schedule the continuation.
+That request can throw synchronously even with asynchronous
+continuations. A dispatcher may already have queued the callback.
+
+Once the outcome is set, keep it and finish the other notifications
+and the close scopes. Never schedule a second callback or choose a
+replacement context for application code. A stopped dispatcher can
+still prevent its own caller from resuming. Failures before settlement
+and repeated completion are engine errors.
+
 ### Children
 
 A master publishes every write while children are connected or loading; no write is refused

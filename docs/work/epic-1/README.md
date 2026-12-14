@@ -154,7 +154,7 @@ S01 ground
                                  └─ S21 views by name ── S21I List traversal ── S22 typed views
                                      └─ S22C position-wait cancellation ── S23 compaction ── S23A segment evacuation
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
-                                             └─ S27 provider ── S27R coordinator ── S28 durable commit
+                                             └─ S27 provider ── S27C completion ── S27R coordinator ── S28 durable commit
                                                  └─ S29 storage failures ── S30 saved base ── S30L startup
                                                      └─ S31 journal limits ── S32 recovery
                                                          └─ S33 bounded delivery
@@ -260,6 +260,7 @@ Why this order:
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
+| [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | In progress |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |

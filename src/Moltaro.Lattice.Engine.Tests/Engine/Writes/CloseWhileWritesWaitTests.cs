@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -16,6 +17,86 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 // is bounded.
 public sealed class CloseWhileWritesWaitTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_refused_notification_preserves_both_writes_of_a_group_and_lets_close_finish(bool failCommit, bool enqueue)
+    {
+        var storage = new HeldPersistence();
+        var database = await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs { Persistence = storage });
+        var pieces = database.Set<PieceSchema.Piece>();
+        var context = new RefusingContext(enqueue);
+        var callbacks = 0;
+        Task? closing = null;
+
+        try
+        {
+            // Hold the first write so the next two reach persistence in one group.
+            var first = pieces.InsertAsync(PieceSchema.Of(1, name: 10)).AsTask();
+            var held = await storage.NextAsync();
+            var sibling = pieces.InsertAsync(PieceSchema.Of(2, name: 10));
+            var caller = pieces.InsertAsync(PieceSchema.Of(3, name: 10));
+            held.Release();
+            var group = await storage.NextAsync();
+
+            Assert.True((await first.WaitAsync(Bound)).Changed);
+            Assert.Equal(2, group.Count);
+            Assert.False(sibling.IsCompleted);
+            Assert.False(caller.IsCompleted);
+
+            // Register and consume separately so even a dispatcher that drops the
+            // notification cannot prevent the test from observing the write's outcome.
+            context.Run(() => caller.GetAwaiter().OnCompleted(() => Interlocked.Increment(ref callbacks)));
+            closing = database.CloseAsync().AsTask();
+            Assert.False(closing.IsCompleted);
+
+            if (failCommit)
+            {
+                group.Fail(new IOException("The persistence step failed."));
+            }
+            else
+            {
+                group.Release();
+            }
+
+            await closing.WaitAsync(Bound);
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, database.State);
+            Assert.True(caller.IsCompleted);
+            Assert.True(sibling.IsCompleted);
+            Assert.Equal(1, context.Posts);
+            Assert.Equal(0, callbacks);
+            context.Drain();
+            Assert.Equal(enqueue ? 1 : 0, callbacks);
+
+            if (failCommit)
+            {
+                var failure = await Assert.ThrowsAsync<LatticeException>(() => caller.AsTask());
+                var other = await Assert.ThrowsAsync<LatticeException>(() => sibling.AsTask());
+                Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
+                Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, other.Error);
+            }
+            else
+            {
+                var result = await caller;
+                var other = await sibling;
+                Assert.True(result.Changed);
+                Assert.True(other.Changed);
+                Assert.Equal(3UL, PositionSequence.Of(result.Position));
+                Assert.Equal(2UL, PositionSequence.Of(other.Position));
+            }
+        }
+        finally
+        {
+            storage.ReleaseAll();
+            if (closing is null)
+            {
+                await database.CloseAsync().AsTask().WaitAsync(Bound);
+            }
+        }
+    }
+
     [Fact]
     public async Task Close_while_a_group_is_held_in_the_persistence_step_and_writes_wait_completes_once_every_write_is_published()
     {

@@ -16,9 +16,9 @@ namespace Moltaro.Lattice.Engine.Writes;
 // Otherwise the record takes the close barrier scope before unlocking and is never reused.
 // The deciding thread delivers the outcome after unlocking and leaves the barrier last.
 // LetGoOfInputs clears the inputs and prepared state before delivery because a caller may
-// keep the ValueTask long after completion. Its source is this record. Continuations run
-// asynchronously so completion never runs application code inline. A forwarded write has
-// a reply in place of a local caller and never completes the value source.
+// keep the ValueTask long after completion. Its source is this record. Scheduling a
+// continuation can call a captured dispatcher synchronously (CompleteCall). A forwarded
+// write has a reply in place of a local caller and never completes the value source.
 //
 // The record itself is the work item for withdrawal, so the thread that cancels never takes
 // the lock of the writes. MemoryRefusal runs the wait for readers separately.
@@ -289,9 +289,35 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         scope.Dispose();
     }
 
-    public void Succeed(LatticeWriteResult result) => _completion.SetResult(result);
+    public void CompleteCall()
+    {
+        var failure = Failure;
+        if (failure is null)
+        {
+            Session?.Advance(Outcome.Position);
+        }
 
-    public void Fail(Exception exception) => _completion.SetException(exception);
+        var wasPending = IsCallPending;
+        try
+        {
+            if (failure is null)
+            {
+                _completion.SetResult(Outcome);
+            }
+            else
+            {
+                _completion.SetException(failure);
+            }
+        }
+        catch (Exception) when (wasPending && !IsCallPending)
+        {
+            // The source stored the outcome before scheduling the continuation. A dispatcher
+            // can enqueue it and then throw. Retrying could run it twice, and propagating the
+            // refusal would strand the close scope and the remaining writes of this group.
+        }
+    }
+
+    private bool IsCallPending => _completion.GetStatus(_completion.Version) == ValueTaskSourceStatus.Pending;
 
     public LatticeWriteResult GetResult(short token) => _completion.GetResult(token);
 

@@ -176,6 +176,7 @@ proposing any change to how absent fields are stored.
 
 - [S26 · Operation identity and safe retry](sprints/s26.md)
 - [S27 · Provider contract, PostgreSQL provider and Durable open](sprints/s27.md)
+- [S27C · Finish pending writes when a caller cannot receive a notification](sprints/s27c.md)
 - [S27R · Isolate write coordination](sprints/s27r.md)
 - [S28 · Durable commit](sprints/s28.md)
 - [S29 · Storage failures and the loss of leadership](sprints/s29.md)
