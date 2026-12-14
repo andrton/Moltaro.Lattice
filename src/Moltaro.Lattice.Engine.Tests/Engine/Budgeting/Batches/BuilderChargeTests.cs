@@ -58,6 +58,30 @@ public sealed class BuilderChargeTests
     }
 
     [Fact]
+    public async Task A_built_batch_cannot_take_the_last_single_delete_receipt()
+    {
+        await using var node = await OpenAsync(Limit, new CountingNativeAllocator());
+        var pieces = node.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 8));
+        using var batch = node.CreateWriteBatch();
+        batch.Delete<PieceSchema.Piece>(1L);
+
+        // A builder pays for its input. Earlier independent submissions
+        // can still fill all ordinary slots before the batch is submitted.
+        for (var index = 0; index < 126; index++)
+        {
+            await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound);
+        }
+
+        var before = node.Position;
+        using var held = LeaveAbout(node, 0, out _);
+        await RefusedAsync(batch.CommitAsync().AsTask(), LatticeLimitEnum.Memory);
+        Assert.Equal(before, node.Position);
+        Assert.NotNull(pieces.Get(1L));
+        Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
+    }
+
+    [Fact]
     public async Task An_abandoned_builder_returns_its_whole_charge_when_it_is_collected()
     {
         var allocator = new CountingNativeAllocator();
