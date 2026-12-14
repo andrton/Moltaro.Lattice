@@ -105,9 +105,10 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 
 The corrections from S25C through S25D, the key format of S25K and
 the independent review and refactoring in S25KR are complete. The owner
-approved the revised plan on 13 December. [S25W](sprints/s25w.md#record)
-and [S26](sprints/s26.md#record) are complete.
-The [process trial](../process.md#trial-for-s25w-s26-and-s27) runs through S27.
+approved the revised plan on 13 December. [S25W](sprints/s25w.md#record),
+[S26](sprints/s26.md#record) and [S27](sprints/s27.md#implementation-record)
+are complete. The [process trial](../process.md#trial-for-s25w-s26-and-s27)
+is ready for the owner's assessment.
 
 ### Three-sprint trial
 
@@ -259,7 +260,7 @@ Why this order:
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
-| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | In progress |
+| [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Planned before durable dispatch |
 | [S28](sprints/s28.md) | Durable commit | Full | Not started |
 | [S29](sprints/s29.md) | Storage failures and the loss of leadership | Full | Not started |
