@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Child.Forwarding;
@@ -66,6 +67,10 @@ internal sealed class EngineTestInputs
 
     // After the master builds its storage and before it publishes Ready, outside locks.
     public Action? BeforeMasterReady { get; init; }
+
+    // In place of asynchronous DNS resolution, so a test can hold a listener lookup
+    // until the opening deadline expires or the caller cancels.
+    public Func<string, CancellationToken, Task<IPAddress[]>>? ResolveListenHostAsync { get; init; }
 
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
