@@ -3,9 +3,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Indexes;
 
-// Nothing derived travels to a child: it builds its indexes while it loads, one entry of each index for
-// each root it places, before it is ready, and keeps them while it follows its master
-// (docs/design/ordered-index.md, "A child"; decision on physical index lifecycle, Q19). Its entries are
+// Nothing derived travels to a child: it builds its indexes once from the roots it loaded, before it is
+// ready, and keeps them while it follows its master (docs/design/ordered-index.md, "The build after a
+// load", "A child"; decision on physical index lifecycle, Q19). Its entries are
 // those of its own roots under its own identities, so they are compared with the master's by the primary
 // key of the entity each names (IndexContents):
 // - right after the open of a child that loaded entities of every kind of key, long text keys among them,

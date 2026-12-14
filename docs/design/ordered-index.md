@@ -678,8 +678,8 @@ insert may add, which the bound of the leaves counts, takes 0.2 to 0.3 a user in
 index at 10,000 and 0.3 to 0.5 at 100,000. Its publication takes, by construction, a copy
 of a leaf for each insert and two nodes for each split, gross, so a little more than one
 node a user in each index; the scenario does not publish the batch. No mode built today lets more than one write wait: the persistence step
-of MemoryOnly completes in the hold that prepares the write, and a child prepares one root
-of its load, or one transaction of its stream, at a time. A transaction of many changes
+of MemoryOnly completes in the hold that prepares the write, and a child prepares one
+transaction of its stream at a time; the roots of its load touch no index. A transaction of many changes
 reserves for all of them at once, each index once for their inserts and removes together,
 and so does a write batch, prepared whole before its publication.
 
@@ -899,22 +899,66 @@ position. Charge all simultaneously live buffers, directory references
 and held results before growth under `ReadMemoryLimit`. Resume with the
 same (key, identity) order through branches and leaves in both directions.
 
+## The build after a load
+
+A child that loads and catches up, and a master that replays its journal, keep no
+secondary index while they do: a root they place and a change they apply decide and
+reserve nothing for an index. Before the node is ready, under the lock of the writes, each
+index is built once from the live roots, in the shape of the B-tree build of PostgreSQL
+(`nbtsort.c`). Tarantool's memtx likewise builds its secondary keys by a sort after it
+recovers a snapshot, and SQL Server In-Memory OLTP rebuilds its indexes on recovery
+instead of storing them.
+
+- The entry of every live root of the entity type is written into scratch of managed
+  memory charged to the budget, and the entries are sorted in the order of the index.
+  Entries that already lie in order, as those of a key that grows with the inserts do,
+  are found so by one pass and not sorted.
+- One pass from the left writes the tree. A leaf takes every entry that fits it. A
+  complete node waits for its parent with the first entry below it, which becomes the
+  separator before it; when the separators waiting at a level no longer fit one node,
+  those nodes get their parent, which waits one level up.
+- The right edge is finished last, from the leaves up, and the one node of the top level
+  is stored as the root. The last node of a level may have a single child, as an inner
+  node that lost the others has; the root has two at least.
+
+The tree is one that inserts could leave: nodes written whole in their format, the
+references of their shared keys taken, every leaf but the last full and without a record
+of a run, the pool told of every node and its base moved to the tree. No reserve is
+taken: the first preparation that touches the index takes it, as for an index no write
+touched. Then each unique index is walked once in order, each entry compared with the last
+one before it that has no null part. A value held twice fails the open: on a child as a
+protocol failure, on a master as a journal that holds no valid committed prefix. The
+values are checked on the final state only; every state a journal holds was checked by the
+master that wrote it.
+
+A refusal, by the budget for the sorted entries or by the arena for a node, frees what the
+build took and fails the open as a refusal of a load does. The scratch holds one index at
+a time: its entries and 12 bytes for the place of each.
+
+For 100,000 users of the reference fixture with its three indexes, compared with the
+engine that kept the indexes root by root: a child's load (`child-load`) and a master's
+reopen from a journal of 1,000 batches of 100 users each allocate 9,852 index nodes, the
+nodes of the trees, in place of 314,356 and 1,048,752, most of them copies that a later
+insert on the same path replaced; the trees hold 9,852 nodes in place of 10,224. Both
+compare entries 2,014,194 times in place of 4,007,935; two of the three indexes arrive in
+order, and without the check for that the build would compare 4,597,837 times. The scratch adds 11.7 MiB to the managed
+memory allocated during the load. Timed on a shared workstation in three rounds that
+alternate the two engines, a child was Ready in 0.43 to 0.55 of the time and a master
+reopened in 0.35 to 0.45 of it.
+
 ## A child
 
-Nothing derived travels to a child. A child builds its indexes while it loads, one entry
-of each index for each root it places, through the same reservation and publication as a
-write, before it is ready; and it keeps them while it follows, with the order of a
-transaction above. An entry its stream contradicts, one to insert that the index holds or
-one to remove that it does not, is a divergence: the publication fails, and the child is
-faulted as on any failed publication. A bulk build from sorted entries is not built; the
-build time for 100,000 users is reported.
+Nothing derived travels to a child. A child builds its indexes once, after it has loaded
+and caught up and before it is ready (above); and it keeps them while it follows, with the
+order of a transaction above. An entry its stream contradicts, one to insert that the index
+holds or one to remove that it does not, is a divergence: the publication fails, and the
+child is faulted as on any failed publication.
 
-A child checks no unique index while it loads and catches up: the roots it copies may
-reflect different positions of its master, so two of them may hold one value for a while,
-and the tree, ordered by key and identity, holds both. At the position it becomes ready
-at, before it is ready, it walks each unique index once in order, each entry compared with
-the last one before it that has no null part; a value held twice is a protocol failure, and
-the open fails. From then on a transaction it receives is checked on the state it leaves,
+A child checks no unique value while it loads and catches up: the roots it copies may
+reflect different positions of its master, so two of them may hold one value for a while.
+At the position it becomes ready at, before it is ready, it builds its indexes and walks
+each unique index once in order; a value held twice is a protocol failure, and the open
+fails. From then on a transaction it receives is checked on the state it leaves,
 as the changes of one publication are (above): its effects may exchange values, or take
 a value another of them frees, and one that would give a value a second owner stops the
 child as a protocol failure does, before anything of the transaction is published;
@@ -928,7 +972,8 @@ nothing is repaired.
 - No run of descending keys: an entry placed before the one the last insert of its leaf
   placed is treated as random, and descending keys split leaves in the middle.
 - No links between leaves: the next leaf is a new descent at the fence.
-- No merge of inner nodes, and no bulk build.
+- No merge of inner nodes.
+- No fill factor: a build fills leaves and inner nodes whole, as appends fill them.
 - No change in place: every change of a published node but one child address is a copy.
 - No move of a node: compaction does not move index nodes in this milestone.
 
@@ -946,6 +991,7 @@ The design follows these, read under their licences; no code is ported, so
 | DuckDB `string_t`, `src/include/duckdb/common/types/string_type.hpp`, MIT, commit `aa87a115e8ad8affc3a4ee2e373525cbb2c6efd8`; the binary view of Apache Arrow, Apache-2.0 | The form of a prefix beside a shared key, measured in the engine | Not taken |
 | PostgreSQL nbtree, `src/backend/access/nbtree/nbtsplitloc.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | The split after the new item, which puts the new entry last in the left part (`_bt_afternewitemoff`), here the first part of a split at the insert point; the rightmost page with a rule of its own; the decision taken at the split from cheap evidence, so that a wrong guess costs one uneven split | Its conditions: an index of more than one part whose entries have one narrow width, which no index of the fixture meets. Adjacent heap TIDs as the evidence of recency: an identity here is a slot reused after a delete. The fillfactor, and the sort of candidate split points |
 | PostgreSQL nbtree, `src/backend/access/nbtree/nbtsearch.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | A pivot made between two keys carries a heap TID truncated to minus infinity, so that a search for the second key, which omits the TID, compares above it and descends right (`_bt_compare`); here the edge identity below every one in the separator of a split | The truncation of key attributes, which would shorten a separator: suffix truncation is not part of this design |
+| PostgreSQL nbtree, `src/backend/access/nbtree/nbtsort.c`, PostgreSQL License, `REL_17_STABLE` at commit `9ae6f45c3780b07350af293fcfcaaafadc5d263a` | The build of a B-tree from sorted entries in one pass (`_bt_load`, `_bt_buildadd`): leaves filled from the left, the first key of each new page going up as its separator into the open page of the level above, the right edge finished last (`_bt_uppershutdown`) | Its fill factor, which leaves room in leaves and inner pages: here both are filled whole. The truncated pivot (`_bt_truncate`), the spool on disk and the parallel sort |
 | InnoDB, from its documentation alone, since its code is under the GPL and was not opened: the MySQL 8.4 Reference Manual, "Physical Structure of an InnoDB Index"; J. Cole, "The physical structure of InnoDB index pages", 2013 | A record in each page of the place of its last insert and of the inserts in one direction, so that neighbouring leaves follow their runs apart; the split at the insert point | The direction decided from two inserts; runs of descending keys; the free sixteenth of a page; the full page left as it is when a split falls at its end |
 | MySQL Bug #110412 and Bug #67718, InnoDB | From #110412, the threshold on the count of consecutive inserts that it proposes, so that random inserts do not split at the insert point; from #67718, the chain of pages of one record that a full page left as it is makes, so that here that page is rewritten with no record | — |
 
@@ -954,4 +1000,5 @@ the adaptive radix tree of DuckDB, the synchronization of ARTSynchronized (Apach
 nbtree of PostgreSQL, `OrderedMultiMap` of `Arc.Collections` (MIT) and `ImmutableSortedSet`
 of .NET (MIT); the prototype's [README](../../src/Prototypes/SecondaryIndexComparison/README.md)
 names their commits. Of them only nbtree of PostgreSQL is part of the design, by its split
-after the new item and its pivot between two keys in the table above.
+after the new item, its pivot between two keys and its build from sorted entries in the table
+above.
