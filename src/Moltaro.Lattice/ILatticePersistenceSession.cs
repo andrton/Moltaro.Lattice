@@ -7,7 +7,7 @@ namespace Moltaro.Lattice;
 /// <remarks>
 /// The engine serializes calls, including enumeration, and supplies IDs from this
 /// store's history. Compare IDs exactly. Borrow inputs only until the call completes.
-/// The engine alone interprets admission state, outcomes and effects. Each mutation
+/// The engine alone interprets admission state, outcomes and effects. Each commit
 /// checks the session's leadership number under a shared lock held through commit.
 /// Access database control, generation state and receipts in that order.
 /// </remarks>
@@ -26,46 +26,37 @@ public interface ILatticePersistenceSession
     LatticePersistenceHead HeadAtOpen { get; }
 
     /// <summary>
-    /// Atomically replaces the complete admission state and inserts the supplied
-    /// pending receipts before any effects can be dispatched. An empty group updates
-    /// only the state. Preserve each fingerprint and both UTC times to the tick.
+    /// Commits one group in one transaction: checks leadership and the expected sequence,
+    /// replaces the admission state, inserts a receipt for every decision, appends the
+    /// journal entry of every success and advances both counters. Assign consecutive
+    /// positions in input order to successes only, starting immediately after the expected
+    /// sequence. Preserve each fingerprint and both UTC times to the tick. An empty group
+    /// replaces only the admission state.
     /// </summary>
-    /// <returns>
-    /// True after commit. A duplicate ID gives false after rolling back the whole
-    /// group, including the state change. Never replace an existing receipt.
-    /// </returns>
-    /// <exception cref="ArgumentException">A fingerprint does not contain exactly 32 bytes.</exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> on definite storage failure or
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if commit is uncertain,
-    /// even when cancelled.
-    /// </exception>
-    /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
-    ValueTask<bool> AdmitAsync(
-        ReadOnlyMemory<byte> admissionState,
-        ReadOnlyMemory<LatticePersistenceAdmission> admissions,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Verifies the current sequence and all pending receipts, then commits the
-    /// journal entries, terminal receipts and both counters in one transaction.
-    /// Assign consecutive positions in input order to successes only, starting
-    /// immediately after the expected sequence. Refusals alone advance neither counter.
-    /// </summary>
+    /// <remarks>
+    /// Either everything commits or nothing does. Send the transaction with its commit in
+    /// one round trip, so that a check that fails rolls the whole group back. Never replace
+    /// an existing receipt: an operation that already has one fails the group.
+    /// </remarks>
     /// <param name="expectedSequence">Last committed sequence before this group.</param>
-    /// <param name="lastRootId">Last allocated root ID after this group.</param>
-    /// <param name="decisions">A nonempty group of distinct pending operations.</param>
+    /// <param name="lastRootId">Last allocated root ID after this group. Unchanged without a success.</param>
+    /// <param name="admissionState">Opaque engine metadata that replaces the stored state.</param>
+    /// <param name="decisions">Distinct operations, each committed or rejected, in position order.</param>
     /// <param name="cancellationToken">Bounds this attempt independently of write callers.</param>
     /// <returns>The final committed sequence.</returns>
-    /// <exception cref="ArgumentException">The group is empty or contains the same ID twice.</exception>
+    /// <exception cref="ArgumentException">
+    /// The group contains the same ID twice or a fingerprint does not contain exactly 32 bytes.
+    /// </exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> on definite failure, including a failed
-    /// check, counter rewind or overflow. <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
-    /// if commit is uncertain, even when cancelled.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed, including an
+    /// existing receipt, a failed check, lost leadership, a counter rewind or an overflow.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
+    /// when cancelled.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(
         ulong expectedSequence, long lastRootId,
+        ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
         CancellationToken cancellationToken);
 

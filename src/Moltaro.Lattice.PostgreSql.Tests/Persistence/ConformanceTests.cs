@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Persistence;
 public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
-    public Task Admission_preserves_ticks_and_a_duplicate_rolls_back_the_entire_group_including_state() =>
-        ProviderWrites.AdmissionAsync(database.Provider("admission"));
+    public Task An_empty_group_replaces_only_the_state_and_an_existing_receipt_rolls_back_the_entire_group() =>
+        ProviderWrites.StateAsync(database.Provider("admission"));
 
     [PostgreSqlTheory]
     [InlineData(31)]
@@ -20,7 +20,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderWrites.CommitAsync(database.Provider("mixed"));
 
     [PostgreSqlFact]
-    public Task Wrong_counters_or_a_nonpending_member_roll_back_the_whole_transaction() =>
+    public Task Wrong_counters_a_duplicate_or_an_existing_receipt_roll_back_the_whole_transaction() =>
         ProviderWrites.RollbackAsync(database.Provider("rollback"));
 
     [PostgreSqlFact]

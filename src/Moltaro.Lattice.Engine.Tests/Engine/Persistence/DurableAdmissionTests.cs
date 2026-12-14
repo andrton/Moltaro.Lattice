@@ -113,7 +113,6 @@ public sealed class DurableAdmissionTests
         time.Advance(TimeSpan.FromTicks(1));
         Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(result.OperationId)).State);
         Assert.NotEqual(previous, provider.Head.AdmissionState.ToArray());
-        Assert.Empty(provider.Admissions.Last());
         await master.CloseAsync();
 
         time.AdjustUtc(TimeSpan.FromMinutes(-1));
@@ -149,36 +148,30 @@ public sealed class DurableAdmissionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_one_tick_window_is_checked_at_effects_handoff_and_never_interrupts_dispatched_effects(bool before)
+    public async Task A_one_tick_window_starts_at_the_commit_of_its_group_and_never_interrupts_dispatched_effects(bool queued)
     {
         var time = new ControlledTime();
         var provider = new ControlledProvider();
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, time, value => id = value, TimeSpan.FromTicks(1));
         using var held = new HeldEngineCallback();
-        if (before)
-        {
-            provider.Admitting = _ => held.HoldAsync();
-        }
-        else
-        {
-            provider.Committing = _ => held.HoldAsync();
-        }
-
-        var write = master.Set("Piece").DeleteAsync(1L).AsTask();
-        await held.ReachedAsync(write);
+        provider.Committing = _ => held.HoldAsync();
+        var pieces = master.Set("Piece");
+        var first = pieces.DeleteAsync(1L).AsTask();
+        await held.ReachedAsync(first);
+        var write = queued ? pieces.DeleteAsync(2L).AsTask() : first;
+        provider.Committing = null;
         time.Advance(TimeSpan.FromTicks(1));
         held.Release();
-        if (before)
+
+        Assert.Equal(id, (await write.WaitAsync(Bound)).OperationId);
+        await first.WaitAsync(Bound);
+        Assert.Equal(queued ? 2 : 1, provider.Journal.Count);
+        if (queued)
         {
-            await FailureAsync(write, LatticeErrorEnum.OperationExpired, id);
-            Assert.Empty(provider.Commits);
-            Assert.Equal(LatticeOperationStateEnum.Pending, provider.Receipts[id].State);
-        }
-        else
-        {
-            Assert.Equal(id, (await write.WaitAsync(Bound)).OperationId);
-            Assert.Single(provider.Journal);
+            Assert.Equal(time.GetUtcNow(), provider.Receipts[id].Admission.AdmittedAt);
+            Assert.Equal(LatticeOperationStateEnum.Committed, (await master.GetOperationStatusAsync(id)).State);
+            time.Advance(TimeSpan.FromTicks(1));
         }
 
         Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(id)).State);

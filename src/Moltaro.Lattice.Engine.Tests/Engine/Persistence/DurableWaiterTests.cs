@@ -82,34 +82,32 @@ public sealed class DurableWaiterTests
     }
 
     [Fact]
-    public async Task A_verified_pending_receipt_is_visible_while_another_admission_in_its_group_waits()
+    public async Task A_retry_waiting_for_its_lookup_and_a_fresh_write_behind_it_stay_unknown_and_the_retry_executes_once()
     {
         var provider = new ControlledProvider();
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, capture: value => id = value);
         var pieces = master.Set("Piece");
-        using var caller = new CancellationTokenSource();
-        provider.Admitted = caller.Cancel;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pieces.DeleteAsync(1L, caller.Token).AsTask());
-        var pending = id;
-        provider.Admitted = null;
-        using var first = new HeldEngineCallback();
-        using var admission = new HeldEngineCallback();
-        provider.Committing = _ => first.HoldAsync();
-        var blocker = pieces.DeleteAsync(9L).AsTask();
-        await first.ReachedAsync(blocker);
-        var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(pending)).AsTask();
+        var unused = new LatticeOperationId(master.Position.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
+        using var lookup = new HeldEngineCallback();
+        provider.LookingUp = _ => lookup.HoldAsync();
+        var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(unused)).AsTask();
+        await lookup.ReachedAsync(retry);
         var fresh = pieces.DeleteAsync(2L).AsTask();
-        provider.Committing = null;
-        provider.Admitting = _ => admission.HoldAsync();
-        first.Release();
-        await admission.ReachedAsync(fresh);
 
-        Assert.Contains(pending, provider.Lookups);
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(pending)).State);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(unused)).State);
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(id)).State);
-        Assert.False(admission.HasContinued);
-        admission.Release();
-        await Task.WhenAll(blocker, retry, fresh).WaitAsync(Bound);
+        Assert.Equal(unused, Assert.Single(provider.Lookups));
+        Assert.False(lookup.HasContinued);
+        lookup.Release();
+
+        var results = await Task.WhenAll(retry, fresh).WaitAsync(Bound);
+        Assert.Equal(unused, results[0].OperationId);
+        Assert.Equal(id, results[1].OperationId);
+        provider.LookingUp = null;
+        Assert.Equal(results[0], (await master.GetOperationStatusAsync(unused)).Result);
+        Assert.Equal(results[0], await pieces.DeleteAsync(1L, LatticeSession.ForRetry(unused)));
+        Assert.Single(provider.Journal, entry => entry.OperationId == unused);
+        Assert.Equal(2, provider.Journal.Count);
     }
 }

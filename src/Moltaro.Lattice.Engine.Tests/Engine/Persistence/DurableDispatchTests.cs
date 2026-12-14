@@ -6,29 +6,30 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 public sealed class DurableDispatchTests
 {
     [Fact]
-    public async Task Only_confirmed_admission_is_pending_and_only_confirmed_commit_becomes_visible()
+    public async Task An_operation_stays_unknown_until_its_group_commits_and_only_a_confirmed_commit_becomes_visible()
     {
         var id = default(LatticeOperationId);
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, capture: value => id = value);
         var pieces = master.Set<PieceSchema.Piece>();
         var initial = await pieces.InsertAsync(PieceSchema.Of(1, 5));
-        using var admission = new HeldEngineCallback();
         using var commit = new HeldEngineCallback();
-        provider.Admitting = _ => admission.HoldAsync();
         provider.Committing = _ => commit.HoldAsync();
         var session = new LatticeSession(initial.Position);
         var write = pieces.ReplaceAsync(PieceSchema.Of(1, 8), session).AsTask();
-        await admission.ReachedAsync(write);
-        var operation = id;
-        Assert.False(provider.Receipts.ContainsKey(operation));
-        Assert.Single(provider.Commits);
-        await CheckWhileHeldAsync(LatticeOperationStateEnum.Unknown);
-        admission.Release();
-
         await commit.ReachedAsync(write);
-        Assert.Equal(LatticeOperationStateEnum.Pending, provider.Receipts[operation].State);
-        await CheckWhileHeldAsync(LatticeOperationStateEnum.Pending);
+        var operation = id;
+        Assert.Equal(operation, Assert.Single(provider.Commits[^1]));
+        Assert.False(provider.Receipts.ContainsKey(operation));
+
+        var status = await master.GetOperationStatusAsync(operation).AsTask().WaitAsync(Bound);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, status.State);
+        Assert.Null(status.Result);
+        Assert.DoesNotContain(operation, provider.Lookups);
+        Assert.Equal(5, pieces.Get(1L)!.Name.Length);
+        Assert.Equal(initial.Position, master.Position);
+        Assert.Equal(initial.Position, session.MinPosition);
+        Assert.False(write.IsCompleted);
         Assert.False(commit.HasContinued);
         commit.Release();
 
@@ -37,61 +38,53 @@ public sealed class DurableDispatchTests
         Assert.Equal(result.Position, master.Position);
         Assert.Equal(8, pieces.Get(1L)!.Name.Length);
         Assert.Equal(result, (await master.GetOperationStatusAsync(operation)).Result);
-
-        async Task CheckWhileHeldAsync(LatticeOperationStateEnum state)
-        {
-            var status = await master.GetOperationStatusAsync(operation).AsTask().WaitAsync(Bound);
-            Assert.Equal(state, status.State);
-            Assert.Null(status.Result);
-            Assert.DoesNotContain(operation, provider.Lookups);
-            Assert.Equal(5, pieces.Get(1L)!.Name.Length);
-            Assert.Equal(initial.Position, master.Position);
-            Assert.Equal(initial.Position, session.MinPosition);
-            Assert.False(write.IsCompleted);
-        }
     }
 
-    [Fact]
-    public async Task A_cancelled_admission_settles_before_cancellation_and_only_an_explicit_matching_retry_can_resume_it()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_write_cancelled_before_dispatch_stores_nothing_and_a_retry_executes_it_once_while_its_generation_admits(
+        bool late)
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
-        var id = default(LatticeOperationId);
-        await using var master = await OpenAsync(provider, time, value => id = value);
+        var ids = new List<LatticeOperationId>();
+        await using var master = await OpenAsync(provider, time, ids.Add);
         using var held = new HeldEngineCallback();
         using var caller = new CancellationTokenSource();
-        var engine = default(CancellationToken);
-        provider.Admitting = token =>
-        {
-            engine = token;
-            return held.HoldAsync();
-        };
-
+        provider.Committing = _ => held.HoldAsync();
+        var items = master.Set<PieceSchema.Piece>();
+        var blocker = items.DeleteAsync(9L).AsTask();
+        await held.ReachedAsync(blocker);
         var piece = PieceSchema.Of(1, 4);
-        var write = master.Set<PieceSchema.Piece>().InsertAsync(piece, caller.Token).AsTask();
-        await held.ReachedAsync(write);
+        var write = items.InsertAsync(piece, caller.Token).AsTask();
+        var id = ids[^1];
         await caller.CancelAsync();
-        Assert.False(engine.IsCancellationRequested);
-        Assert.False(write.IsCompleted);
-        held.Release();
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.WaitAsync(Bound));
         Assert.Equal(caller.Token, error.CancellationToken);
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id)).State);
-        var admission = provider.Receipts[id].Admission;
-        Assert.Empty(provider.Commits);
+        held.Release();
+        await blocker.WaitAsync(Bound);
+        Assert.False(provider.Receipts.ContainsKey(id));
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(id)).State);
         await master.CloseAsync();
 
-        time.Advance(TimeSpan.FromMinutes(3));
+        time.Advance(TimeSpan.FromMinutes(late ? 3 : 1));
         await using var next = await OpenAsync(provider, time);
-        var items = next.Set<PieceSchema.Piece>();
-        Assert.Null(items.Get(1L));
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await next.GetOperationStatusAsync(id)).State);
         var retry = LatticeSession.ForRetry(id);
-        await FailureAsync(items.InsertAsync(PieceSchema.Of(1, 5), retry).AsTask(), LatticeErrorEnum.OperationConflict, id);
-        Assert.Empty(provider.Commits);
-        Assert.Equal(id, (await items.InsertAsync(piece, retry)).OperationId);
-        Assert.Equal(admission, provider.Receipts[id].Admission);
-        Assert.Single(provider.Journal);
+        var repeat = next.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask();
+        if (late)
+        {
+            await FailureAsync(repeat, LatticeErrorEnum.OperationExpired, id);
+            Assert.Null(next.Set<PieceSchema.Piece>().Get(1L));
+        }
+        else
+        {
+            var result = await repeat.WaitAsync(Bound);
+            Assert.Equal(id, result.OperationId);
+            Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, retry));
+            Assert.Single(provider.Journal, entry => entry.OperationId == id);
+        }
+
         Assert.Contains(id, provider.Lookups);
     }
 
@@ -119,53 +112,56 @@ public sealed class DurableDispatchTests
         var leaving = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id), waiter.Token).AsTask();
         await waiter.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leaving.WaitAsync(Bound));
-        await FailureAsync(pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask(), LatticeErrorEnum.OperationConflict, id);
+        var conflicting = pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
         await caller.CancelAsync();
         Assert.False(engine.IsCancellationRequested);
         Assert.False(first.IsCompleted);
         Assert.False(joining.IsCompleted);
+        Assert.False(conflicting.IsCompleted);
         Assert.False(held.HasContinued);
         held.Release();
 
         var result = await first.WaitAsync(Bound);
         Assert.Equal(result, await joining.WaitAsync(Bound));
         Assert.Equal(result.Position, retry.MinPosition);
+        await FailureAsync(conflicting, LatticeErrorEnum.OperationConflict, id);
         Assert.Single(provider.Receipts);
         Assert.Single(provider.Journal);
     }
 
     [Fact]
-    public async Task A_group_settles_every_admission_but_only_dispatches_the_uncancelled_requests()
+    public async Task A_retry_cancelled_during_its_lookup_never_reaches_storage_while_other_writes_commit()
     {
         var provider = new ControlledProvider();
         var ids = new List<LatticeOperationId>();
         await using var master = await OpenAsync(provider, capture: ids.Add);
         using var commit = new HeldEngineCallback();
-        using var admission = new HeldEngineCallback();
+        using var lookup = new HeldEngineCallback();
         using var caller = new CancellationTokenSource();
         provider.Committing = _ => commit.HoldAsync();
         var pieces = master.Set("Piece");
         var first = pieces.DeleteAsync(1L).AsTask();
         await commit.ReachedAsync(first);
-        provider.Admitting = _ => admission.HoldAsync();
-        var second = pieces.DeleteAsync(2L, caller.Token).AsTask();
+        var unused = new LatticeOperationId(master.Position.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
+        provider.Committing = null;
+        provider.LookingUp = _ => lookup.HoldAsync();
+        var second = pieces.DeleteAsync(2L, LatticeSession.ForRetry(unused), caller.Token).AsTask();
         var third = pieces.DeleteAsync(3L).AsTask();
         commit.Release();
-        await admission.ReachedAsync(second);
-        Assert.Equal(ids.Skip(1), provider.Admissions.Last());
+        await lookup.ReachedAsync(second);
         await caller.CancelAsync();
         Assert.False(second.IsCompleted);
-        admission.Release();
+        lookup.Release();
 
         await first.WaitAsync(Bound);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(Bound));
-        Assert.Equal(ids[2], (await third.WaitAsync(Bound)).OperationId);
-        Assert.Equal(LatticeOperationStateEnum.Pending, provider.Receipts[ids[1]].State);
-        Assert.Equal([ids[0], ids[2]], provider.Journal.Select(entry => entry.OperationId));
+        Assert.Equal(ids[1], (await third.WaitAsync(Bound)).OperationId);
+        Assert.False(provider.Receipts.ContainsKey(unused));
+        Assert.Equal([ids[0], ids[1]], provider.Journal.Select(entry => entry.OperationId));
     }
 
     [Fact]
-    public async Task A_write_cancelled_before_the_provider_can_take_its_admission_never_reaches_storage()
+    public async Task A_write_cancelled_before_its_group_is_dispatched_never_reaches_storage()
     {
         var provider = new ControlledProvider();
         var id = default(LatticeOperationId);
@@ -182,12 +178,12 @@ public sealed class DurableDispatchTests
         Assert.False(held.HasContinued);
         held.Release();
         await first.WaitAsync(Bound);
-        Assert.DoesNotContain(id, provider.Admissions.SelectMany(group => group));
+        Assert.DoesNotContain(id, provider.Commits.SelectMany(group => group));
+        Assert.False(provider.Receipts.ContainsKey(id));
         Assert.Single(provider.Journal);
     }
 
     [Theory]
-    [InlineData(nameof(ControlledProvider.Admitting))]
     [InlineData(nameof(ControlledProvider.Committing))]
     [InlineData(nameof(ControlledProvider.LookingUp))]
     public async Task Even_synchronous_provider_work_leaves_the_write_lock_available(string stage)
@@ -212,15 +208,7 @@ public sealed class DurableDispatchTests
             return;
         }
 
-        if (stage == nameof(ControlledProvider.Admitting))
-        {
-            provider.Admitting = HoldCall;
-        }
-        else
-        {
-            provider.Committing = HoldCall;
-        }
-
+        provider.Committing = HoldCall;
         var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask());
         await CheckWhileHeldAsync(write, 0);
         Assert.True((await write.WaitAsync(Bound)).Changed);

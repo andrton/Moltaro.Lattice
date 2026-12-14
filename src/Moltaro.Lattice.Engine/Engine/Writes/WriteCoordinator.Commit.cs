@@ -150,7 +150,7 @@ internal sealed partial class WriteCoordinator
                 if (write.Failure is not null)
                 {
                     var rejection = store.Admissions.Find(id)!.Answer();
-                    decisions[index] = new(id, DurableOutcome.Encode(rejection), null);
+                    decisions[index] = new(default, DurableOutcome.Encode(rejection), null);
                 }
                 else
                 {
@@ -159,7 +159,7 @@ internal sealed partial class WriteCoordinator
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
                     var effects = Journal.Encode(prepared, id, next, store.SchemaVersion, store.Arena, store.Roots, ref lastRoot);
-                    decisions[index] = new(id, outcome, effects);
+                    decisions[index] = new(default, outcome, effects);
                     sequence = next;
                 }
 

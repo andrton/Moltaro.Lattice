@@ -29,7 +29,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public async Task InitializeAsync(TimeSpan retention, CancellationToken cancellationToken)
     {
         var initial = AdmissionState.Open(session.HeadAtOpen, time.GetUtcNow().UtcTicks, retention.Ticks);
-        if (!await session.AdmitAsync(initial.Encode(), ReadOnlyMemory<LatticePersistenceAdmission>.Empty,
+        if (!await AdmitAsync(initial, ReadOnlyMemory<LatticePersistenceAdmission>.Empty,
             cancellationToken).ConfigureAwait(false))
         {
             throw new LatticeException(LatticeErrorEnum.Unavailable, "The provider refused the initial admission state.");
@@ -45,17 +45,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
 
     public AdmissionState Candidate() => _state.Advance(Now, _state.Retention);
 
-    private async ValueTask<bool> AdmitAsync(AdmissionState candidate, ReadOnlyMemory<LatticePersistenceAdmission> group,
-        CancellationToken cancellationToken)
-    {
-        if (!await session.AdmitAsync(candidate.Encode(), group, cancellationToken).ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        _state = candidate;
-        return true;
-    }
+    private ValueTask<bool> AdmitAsync(AdmissionState candidate, ReadOnlyMemory<LatticePersistenceAdmission> group,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("One transaction per group is not implemented yet.");
 
     // Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
@@ -231,5 +223,5 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
 
     public ValueTask<ulong> CommitAsync(long lastRoot, ReadOnlyMemory<LatticePersistenceDecision> decisions,
         CancellationToken cancellationToken) =>
-        session.CommitAsync(parts.Clock.Sequence, lastRoot, decisions, cancellationToken);
+        throw new NotSupportedException("One transaction per group is not implemented yet.");
 }
