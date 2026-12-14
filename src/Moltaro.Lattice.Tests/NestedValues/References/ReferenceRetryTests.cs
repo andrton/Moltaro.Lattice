@@ -85,7 +85,7 @@ public sealed class ReferenceRetryTests
                 Route = new Route { Destination = destination },
                 Stops = [null, stop],
             });
-            return await batch.CommitAsync(session);
+            return session is null ? await batch.CommitAsync() : await batch.CommitAsync(session);
         }
 
         var result = await SaveAsync(Narrow, Wide);
