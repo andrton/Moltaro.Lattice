@@ -75,7 +75,7 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including cleanup after failure. Expiry
+    /// A Durable master has this long to open, including journal replay and cleanup after failure. Expiry
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted
@@ -102,6 +102,21 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// </remarks>
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a Durable master allows one provider attempt after opening. The default
+    /// is five seconds. Increase it if storage regularly takes longer to confirm a commit.
+    /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
+    /// </summary>
+    /// <remarks>
+    /// A write that times out reports <see cref="LatticeErrorEnum.Unavailable"/> if
+    /// noncommit is certain or <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if
+    /// the provider may have committed. The master sets this deadline independently of
+    /// caller cancellation. For status lookup it includes queue time and expiry of the
+    /// deadline gives <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// <see cref="Validate"/> requires a positive value of at most one day.
+    /// </remarks>
+    public TimeSpan PersistenceAttemptTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How many bytes of changes a listening master keeps for a child in addition to
@@ -423,6 +438,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(OpenTimeout))
         {
             throw Invalid($"{nameof(OpenTimeout)} must be finite and positive.");
+        }
+
+        if (!IsFiniteTimeout(PersistenceAttemptTimeout))
+        {
+            throw Invalid($"{nameof(PersistenceAttemptTimeout)} must be positive and at most one day.");
         }
 
         if (PendingDeliveryByteLimit is <= 0)
