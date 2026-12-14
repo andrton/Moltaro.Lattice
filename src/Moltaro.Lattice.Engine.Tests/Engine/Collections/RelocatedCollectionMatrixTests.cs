@@ -468,7 +468,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
             Assert.Equal(revision, seen);
         });
 
-    private static LatticeRevision ExpectOwned(ILatticeSet items, MatrixCase row, int stamp, object? expected)
+    internal static LatticeRevision ExpectOwned(ILatticeSet items, MatrixCase row, int stamp, object? expected)
     {
         Assert.True(items.TryGet(row.Key, out var record, out var revision));
         Assert.Equal(row.Key, record["Id"]);
@@ -563,7 +563,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
     private static byte[] Export(ILatticeSet items, MatrixCase row, Location location) =>
         ProtectedExport.Capture(items, row.Key, location.Arena, location.Layout, location.Address);
 
-    private static LatticeRecord Record(EngineDatabase node, MatrixCase row, int stamp, int salt) =>
+    internal static LatticeRecord Record(EngineDatabase node, MatrixCase row, int stamp, int salt) =>
         new(node.Set(row.Entity).EntityType)
         {
             ["Id"] = row.Key,
@@ -576,7 +576,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
         ? profile.AfterEdit(row.Count, oldSalt: 2, newSalt: 3)
         : ExpectedValues(schema, row, salt: 2, lastSalt: 3);
 
-    private static object? ExpectedValues(LatticeSchema schema, MatrixCase row, int salt, int? lastSalt = null)
+    internal static object? ExpectedValues(LatticeSchema schema, MatrixCase row, int salt, int? lastSalt = null)
     {
         if (row.Profile is { } profile)
         {
@@ -608,7 +608,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
         }
     }
 
-    private static MovementPlan BuildPlan(LatticeFieldTypeEnum key, string encoding)
+    internal static MovementPlan BuildPlan(LatticeFieldTypeEnum key, string encoding)
     {
         var rows = new List<MatrixCase>();
         var seen = new HashSet<(LatticeFieldTypeEnum Kind, string Shape)>();
@@ -746,8 +746,8 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
         DisableBackgroundMaintenance = true,
     };
 
-    private sealed record MovementPlan(LatticeSchema Schema, MatrixCase[] Rows, int[] Slots);
-    private sealed record MatrixCase(string Entity, int Ordinal, object Key, LatticeFieldTypeEnum Kind, string Shape,
+    internal sealed record MovementPlan(LatticeSchema Schema, MatrixCase[] Rows, int[] Slots);
+    internal sealed record MatrixCase(string Entity, int Ordinal, object Key, LatticeFieldTypeEnum Kind, string Shape,
         int Count, CollectionMatrixProfile? Profile, WideMapProfile? Wide, CollectionMatrixBinding? Binding);
     internal sealed record Location(Arena Arena, RootLayout Layout, RootHandle Handle, ArenaAddress Address, int Slot, string Shape,
         DescriptorKindEnum KeyKind = default);

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -16,17 +15,17 @@ public sealed class DurableWriteTests
     [InlineData(false, true, true)]
     [InlineData(true, false, true)]
     [InlineData(true, true, true)]
-    public async Task Refusal_precedes_admission_execution_and_receipt_retention(bool forwarded, bool batch, bool retry)
+    public async Task Local_and_forwarded_writes_commit_once_and_retain_the_whole_result(bool forwarded, bool batch, bool retry)
     {
-        var commits = new HeldPersistence(holding: false);
+        var provider = new ControlledProvider();
         var submittedId = default(LatticeOperationId);
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
-            PersistenceProvider = new ControlledProvider(),
+            PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
             OperationSubmitting = id => submittedId = id,
-        }, new EngineTestInputs { Persistence = commits });
+        }, new EngineTestInputs());
         await master.OpenAsync();
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
@@ -49,26 +48,24 @@ public sealed class DurableWriteTests
         }
 
         var submitted = batch ? writes.CommitAsync(session) : records.InsertAsync(piece, session);
-        var result = submitted.AsTask().WaitAsync(Bound);
-        if (forwarded)
-        {
-            var refusal = await Assert.ThrowsAsync<LatticeException>(() => result);
-            Assert.Equal(LatticeErrorEnum.Unavailable, refusal.Error);
-            Assert.Contains("Durable", refusal.Message, StringComparison.OrdinalIgnoreCase);
-        }
-        else
-        {
-            await Assert.ThrowsAsync<NotSupportedException>(() => result);
-        }
-
-        Assert.Empty(commits.Commits);
+        var result = await submitted.AsTask().WaitAsync(Bound);
         var operation = retry ? id : submittedId;
-        if (operation.IsValid)
-        {
-            Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(operation)).State);
-        }
-        Assert.Equal(initial, master.Position);
-        Assert.Equal(initial, child.Position);
-        Assert.Empty(master.Set("Piece").Enumerate());
+        Assert.True(operation.IsValid);
+        Assert.Equal(operation, result.OperationId);
+        Assert.True(result.Changed);
+        Assert.Equal(new LatticePosition(initial.History, 1), result.Position);
+        Assert.Equal(result.Position, session.MinPosition);
+        Assert.Equal(result.Position, master.Position);
+        Assert.Equal(result.Position, sender.Position);
+        Assert.Equal(batch ? 2 : 1, records.Enumerate().Count());
+        Assert.Equal(operation, Assert.Single(provider.Journal).OperationId);
+        Assert.Equal(result, (await sender.GetOperationStatusAsync(operation)).Result);
+
+        await child.CloseAsync();
+        await master.CloseAsync();
+        await using var reopened = await DurableMaster.OpenAsync(provider);
+        Assert.Equal(result.Position, reopened.Position);
+        Assert.Equal(batch ? 2 : 1, reopened.Set("Piece").Enumerate().Count());
+        Assert.Equal(result, (await reopened.GetOperationStatusAsync(operation)).Result);
     }
 }

@@ -1,63 +1,112 @@
+using System.Threading.Channels;
 using Moltaro.Lattice.Engine.Writes;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Writes;
 
-// The persistence step of the scenario batch-writes (IPersistence), given to an instance through
-// EngineTestInputs.Persistence (exception X3). It completes every commit at once, as the persistence of
-// MemoryOnly does, until the scenario holds it; from then on a commit completes only when the scenario
-// releases it, so that a write stays prepared and unpublished while the scenario counts what it reserved
-// or times the writes prepared beside it. It assigns positions as the persistence of MemoryOnly does.
-//
-// Its call only takes the group, as the persistence step has to: it never blocks or waits inside the call.
-// A held commit completes when the scenario releases it, outside the lock of this class, and what waits for
-// it runs on a thread of the pool, never inside a call of CommitAsync. The persistence of the tests of the
-// engine (Engine.Tests, HeldPersistence) records every call for the assertions of a test; this one only
-// holds and releases.
+// A persistence step shared by engine tests and measurements. Only one group can be
+// in flight per coordinator. The lock protects the sequence, log and current hold.
+// Complete outside this lock because inline completion may dispatch the next group
+// under the write lock. Tests record every commit and can release held groups one
+// at a time. Measurements leave recording off so loading the fixture and immediate
+// commits allocate no history. A held commit never times itself out.
 internal sealed class HeldPersistence : IPersistence
 {
     private readonly Lock _lock = new();
 
-    // The commits held now, each completed by the release.
-    private readonly List<TaskCompletionSource> _held = [];
+    private readonly Channel<HeldCommit> _arrived = Channel.CreateUnbounded<HeldCommit>();
+
+    private readonly List<HeldCommit> _commits = [];
+
+    private readonly bool _inline;
+    private readonly bool _record;
+    private HeldCommit? _held;
 
     private ulong _next = 1;
 
     private bool _holding;
 
-    // How many commits are held now.
+    // A storage that holds every commit from the start, or one that completes every commit at once
+    // until Hold is called; inline, a held commit completes on the thread that releases it.
+    public HeldPersistence(bool holding = true, bool inline = false, bool record = true)
+    {
+        _holding = holding;
+        _inline = inline;
+        _record = record;
+    }
+
+    // The lifetime test watches the record without keeping it alive through the commit log.
+    public WeakReference? WatchFirstWrite { get; init; }
+
+    // Every call so far, in the order of the calls.
+    public IReadOnlyList<HeldCommit> Commits
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _commits];
+            }
+        }
+    }
+
     public int Held
     {
         get
         {
             lock (_lock)
             {
-                return _held.Count;
+                return _held is { Released.IsCompleted: false } ? 1 : 0;
             }
         }
     }
 
     public ValueTask<CommitOutcome> CommitAsync(CommitGroup group, CancellationToken cancellationToken)
     {
+        HeldCommit commit;
         lock (_lock)
         {
-            var outcome = new CommitOutcome(_next);
-
+            var first = _next;
             _next += (ulong)group.Writes.Count;
-
-            if (!_holding)
+            if (!_record && !_holding)
             {
-                return new ValueTask<CommitOutcome>(outcome);
+                return new ValueTask<CommitOutcome>(new CommitOutcome(first));
             }
 
-            var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            commit = new HeldCommit([.. group.Writes.Select(write => write.EncodedSize)], first, _inline);
+            if (WatchFirstWrite is { } watch)
+            {
+                watch.Target = group.Writes[0];
+            }
 
-            _held.Add(released);
+            if (_record)
+            {
+                _commits.Add(commit);
+            }
 
-            return AfterRelease(released.Task, outcome);
+            if (_holding)
+            {
+                _held = commit;
+                if (_record)
+                {
+                    _arrived.Writer.TryWrite(commit);
+                }
+
+                return AfterReleaseAsync(commit);
+            }
         }
+
+        commit.Release();
+        return new ValueTask<CommitOutcome>(new CommitOutcome(commit.FirstSequence));
     }
 
-    // From now on every commit waits until the scenario releases it.
+    private static async ValueTask<CommitOutcome> AfterReleaseAsync(HeldCommit commit)
+    {
+        await commit.Released.ConfigureAwait(false);
+        return new CommitOutcome(commit.FirstSequence);
+    }
+
+    // From now on every commit waits until the test releases it.
     public void Hold()
     {
         lock (_lock)
@@ -69,25 +118,18 @@ internal sealed class HeldPersistence : IPersistence
     // Releases every commit held now, and from now on every commit completes at once.
     public void ReleaseAll()
     {
-        TaskCompletionSource[] held;
-
+        HeldCommit? held;
         lock (_lock)
         {
             _holding = false;
-            held = [.. _held];
-            _held.Clear();
+            held = _held;
+            _held = null;
         }
 
-        foreach (var commit in held)
-        {
-            commit.SetResult();
-        }
+        held?.Release();
     }
 
-    private static async ValueTask<CommitOutcome> AfterRelease(Task released, CommitOutcome outcome)
-    {
-        await released.ConfigureAwait(false);
-
-        return outcome;
-    }
+    // The next commit the storage holds after the last one this returned, within the bound.
+    public async Task<HeldCommit> NextAsync() =>
+        await _arrived.Reader.ReadAsync().AsTask().WaitAsync(Bound);
 }

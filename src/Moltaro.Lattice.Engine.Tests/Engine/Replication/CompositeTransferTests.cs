@@ -89,7 +89,7 @@ public sealed class CompositeTransferTests
         }
     }
 
-    private static LatticeSchema Schema(string encoding, string storage) => LatticeSchema.Compile($$"""
+    internal static LatticeSchema Schema(string encoding, string storage) => LatticeSchema.Compile($$"""
         {
           "StringEncoding": "{{encoding}}",
           "EntityTypes": [

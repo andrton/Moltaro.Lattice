@@ -19,7 +19,8 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
         var server = new PostgreSqlContainer();
         try
         {
-            await server.DockerAsync("info", "--format", "{{.ServerVersion}}");
+            // The engine version confirms reachability without the host inventory that can time out under load.
+            await server.DockerAsync("version", "--format", "{{.Server.Version}}");
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {

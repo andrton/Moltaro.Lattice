@@ -179,7 +179,7 @@ public sealed class TextKeyTests
 
     // A key of the length in code units, from the letter and characters of more than one byte in
     // UTF-8 when it is long enough to hold them.
-    private static string KeyOf(int length, char letter)
+    internal static string KeyOf(int length, char letter)
     {
         const string Wide = "é€😀";
 

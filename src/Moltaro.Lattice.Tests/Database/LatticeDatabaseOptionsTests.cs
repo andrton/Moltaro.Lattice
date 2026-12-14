@@ -19,6 +19,29 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
+    public void A_provider_attempt_defaults_to_five_seconds_and_accepts_one_tick_through_one_day()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(5), new LatticeDatabaseOptions().PersistenceAttemptTimeout);
+        var day = TimeSpan.FromDays(1);
+        var tick = TimeSpan.FromTicks(1);
+
+        AssertInvalid(Options(-tick));
+        AssertInvalid(Options(Timeout.InfiniteTimeSpan));
+        AssertInvalid(Options(TimeSpan.Zero));
+        Options(tick).Validate();
+        Options(tick + tick).Validate();
+        Options(day - tick).Validate();
+        Options(day).Validate();
+        AssertInvalid(Options(day + tick));
+
+        static LatticeDatabaseOptions Options(TimeSpan timeout) => new()
+        {
+            PersistenceProvider = Provider,
+            PersistenceAttemptTimeout = timeout,
+        };
+    }
+
+    [Fact]
     public void Durable_master_with_provider_is_valid()
     {
         new LatticeDatabaseOptions { PersistenceProvider = Provider }.Validate();
