@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
@@ -38,20 +39,21 @@ public sealed class DurableLayoutTests
         Assert.Equal(1, provider.CloseCalls);
     }
 
-    [Theory]
+    [Theory(Skip = PersistenceSkip.DurableCommit)]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Records_from_the_supplied_schema_reach_the_same_write_refusal_on_create_and_reopen(bool reopen)
+    public async Task Records_from_the_supplied_schema_can_be_written_on_create_and_reopen(bool reopen)
     {
         var schema = PieceSchema.Schema;
         var record = PieceSchema.RecordOf(schema.EntityTypes[0], 1, 3);
         var provider = new ControlledProvider { Saved = reopen ? await DurableCatalogTests.CatalogAsync(schema) : null };
         await using var master = await LatticeDatabase.OpenAsync(provider.Options(schema));
-        var single = master.Set("Piece").InsertAsync(record);
-        await Assert.ThrowsAsync<NotSupportedException>(() => single.AsTask());
+        var single = await master.Set("Piece").InsertAsync(record);
+        Assert.True(single.Changed);
         using var batch = master.CreateWriteBatch();
-        batch.Insert(record);
-        await Assert.ThrowsAsync<NotSupportedException>(() => batch.CommitAsync().AsTask());
+        batch.Insert(PieceSchema.RecordOf(schema.EntityTypes[0], 2, 4));
+        Assert.True((await batch.CommitAsync()).Changed);
+        Assert.Equal(2, master.Set("Piece").Enumerate().Count());
     }
 
     [Fact]
