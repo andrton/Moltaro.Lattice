@@ -249,7 +249,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // Resets the connection between the child and the master; only with a relay.
     public void Cut() => _relay!.Cut();
 
-    // The master holds no array of a connection any more: the one of its child has ended.
+    // The master holds no array of a connection any more: the one of its child has ended. The import of its write
+    // executor, which WriteExecutor reports as its own, is not memory of a connection.
     public bool HoldsNoConnection() =>
         !Master.InspectHeld().Arrays.Any(array => ConnectionStructures.Contains(array.Owner));
 

@@ -31,6 +31,10 @@ internal static class HeldInventory
         "RetiredQueue", "RetiredMemory", "OperationReceipts",
         "ChangePublisher", "FrameConnection", "TransferBuffer", "RootFramer", "BlockImport", "ReceivedChanges", "MessageAssembler",
 
+        // The import a master holds from its open: memory of the master, not of a connection, whose import
+        // reports as BlockImport.
+        "WriteExecutor",
+
         // The array a test holds through EngineDatabase.HoldBudgetBacking.
         "HeldBudgetBacking",
     ];
@@ -135,7 +139,8 @@ internal static class HeldInventory
         Assert.All(exercised, structure => Assert.Contains(structure, owners));
     }
 
-    // The starts of the descriptors of a root that the import of a connection uses when it checks the root.
+    // The starts of the descriptors of a root that the import of a connection uses when it checks the root; the
+    // starts of the import of the write executor are the master's, reported as WriteExecutor.
     public static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
 
     // The estimate of an addition of the entity to a batch: its encoded root and PerMemberBytes.
