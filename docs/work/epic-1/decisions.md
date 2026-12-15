@@ -35,6 +35,16 @@ connection then cannot make a write fail. The uncharged bytes are bounded in tim
 the master's Hello wait and `OpenTimeout`, and in number only by the trusted network the
 [replication guide](../../guide/replication.md#security-of-the-replication-port) requires.
 
+## S33F fixes from the independent review
+
+On 15 December 2026 an independent review of `b0ab94cf` found four
+defects, each confirmed against the code the same day: recovery accepts
+a base with a row missing, a refused checkpoint keeps part of its memory
+charge, the guide counts retention from the commit while the code counts
+it from the preparation of the group, and expired receipts are never
+removed from storage. The owner placed all four in one sprint,
+[S33F](sprints/s33f.md), after S33 and before S34.
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a

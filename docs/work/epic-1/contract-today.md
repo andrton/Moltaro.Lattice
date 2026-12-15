@@ -130,9 +130,9 @@ the master.
 
 Direct and forwarded calls use the same [write path](../../design/write-path.md#postgresql-admission-and-commit).
 Up to 32 operations are active. Callers waiting for room still hold
-their inputs. The master persists new operation identities first.
-A second transaction checks leadership and commits outcomes, journal
-changes and positions before publication. A semantic refusal retains
+their inputs. One transaction per group checks leadership and commits
+admissions, outcomes, journal changes and positions before
+publication. A semantic refusal retains
 its result without advancing the position. Resolve uncertain outcomes
 with the same operation ID under the [retry rules](../../design/operation-retry-protocol.md).
 A faulted instance requires reopening.
@@ -151,7 +151,7 @@ still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 
 | Feature | Sprint |
 | --- | --- |
-| Receipt retirement and storage failure recovery | [S29](sprints/s29.md) |
+| Physical cleanup of expired receipts | [S33F](sprints/s33f.md) |
 | Bounded delivery and child reconnect | S33–S34 |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
