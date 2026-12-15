@@ -18,7 +18,7 @@ internal sealed class LoadTurn : IDisposable
     private int _freed;
 
     // Completed at the next change for a waiter: a grant, a freed turn, an expiry; for the holder of a turn
-    // that waits for memory, its lead of the line of memory.
+    // that waits for memory, a change of the lead of the line of memory.
     private TaskCompletionSource? _signal;
 
     internal LoadTurn(LoadTurns turns, long? since)
@@ -39,6 +39,9 @@ internal sealed class LoadTurn : IDisposable
     internal LinkedListNode<LoadTurn>? Place { get; set; }
 
     internal LinkedListNode<LoadTurn>? MemoryPlace { get; set; }
+
+    // While it is in the line of memory: whether its load is running and waits for more of its copy buffer.
+    internal bool Running { get; set; }
 
     // True when the turn is granted, false when a turn freed for another connection and this one still
     // waits. TimeoutException at the master's OpenTimeout, counted from the later of the join and the last
@@ -91,28 +94,29 @@ internal sealed class LoadTurn : IDisposable
     }
 
     // For the holder of a turn: reserves the bytes of its load, and while the budget cannot hold them waits
-    // for released memory, one load at a time, oldest first, never by polling. TimeoutException once the
-    // master's OpenTimeout has passed since the turn came, even when memory is released at that instant;
+    // for released memory, one load at a time, never by polling. TimeoutException once the master's
+    // OpenTimeout has passed since the turn came, even when memory is released at that instant;
     // OperationCanceledException for the token.
     public Task ReserveAsync(long bytes, CancellationToken cancellationToken) =>
-        ReserveAsync(bytes, _turns.BeforeReservation, cancellationToken);
+        ReserveAsync(bytes, running: false, cancellationToken);
 
-    // During its load: reserves the bytes of a larger copy buffer, and waits for them as ReserveAsync does, for
-    // an OpenTimeout from the start of this wait.
+    // During its load: reserves the bytes of a larger copy buffer, and waits for them as ReserveAsync does,
+    // ahead of the loads that wait for their first reservation, for an OpenTimeout from the start of this wait.
     public Task ReserveMoreAsync(long bytes, CancellationToken cancellationToken) =>
-        ReserveAsync(bytes, beforeAttempt: null, cancellationToken);
+        ReserveAsync(bytes, running: true, cancellationToken);
 
-    private async Task ReserveAsync(long bytes, Action<long>? beforeAttempt, CancellationToken cancellationToken)
+    private async Task ReserveAsync(long bytes, bool running, CancellationToken cancellationToken)
     {
         var budget = _turns.Budget;
         var time = _turns.Time;
+        var beforeAttempt = running ? null : _turns.BeforeReservation;
         var hooked = true;
 
         beforeAttempt?.Invoke(bytes);
 
         lock (_turns.Gate)
         {
-            _turns.JoinMemoryLine(this);
+            _turns.JoinMemoryLine(this, running);
         }
 
         try
@@ -120,12 +124,13 @@ internal sealed class LoadTurn : IDisposable
             while (true)
             {
                 Task wait;
+                Task signal;
                 bool leads;
 
                 lock (_turns.Gate)
                 {
                     leads = _turns.LeadsMemoryLine(this);
-                    wait = leads ? Task.CompletedTask : (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                    signal = (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
                 }
 
                 if (leads)
@@ -157,7 +162,12 @@ internal sealed class LoadTurn : IDisposable
                         return;
                     }
 
-                    wait = budget.WhenFreedAfter(ticket);
+                    // A running load that joins ahead takes the lead and signals this one (LoadTurns.JoinMemoryLine).
+                    wait = Task.WhenAny(budget.WhenFreedAfter(ticket), signal);
+                }
+                else
+                {
+                    wait = signal;
                 }
 
                 hooked = false;

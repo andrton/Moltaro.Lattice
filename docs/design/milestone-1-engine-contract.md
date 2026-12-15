@@ -852,7 +852,7 @@ at its other end, from its Hello to the end of the connection. In its order:
    frames are sent after it has left the protection; no lock and no slot of the epoch
    table is held while bytes are sent. A root the buffer cannot grow for within the budget
    is copied again once the load has waited for that memory outside the protection, as it
-   waits at its turn.
+   waits at its turn but ahead of the loads waiting there, with the child watched as there.
 6. The stream, as long as the child is connected (DeliverAsync): every transaction of the
    tail after S, in their order, the first ones those the child applies before it is
    Ready, cut into Transaction frames, and the replies to the writes the child forwards;

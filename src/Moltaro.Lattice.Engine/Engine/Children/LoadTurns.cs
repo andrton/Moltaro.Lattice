@@ -4,9 +4,9 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // The turns of a master's children to load (LatticeDatabaseOptions.ConcurrentChildLoadLimit): the
 // first-come line of the connections that wait for a turn, the count of turns held, at most the limit, and
-// the line of the holders that wait for the memory of their loads, oldest first. A wait ends at the
-// master's OpenTimeout on the clock of delivery (docs/design/milestone-1-engine-contract.md, "Replication
-// transport and initial loading"). The lock protects both lines, the count and the state of every turn.
+// the line of the holders that wait for the memory of their loads, the running loads first. A wait ends at
+// the master's OpenTimeout on the clock of delivery (docs/design/milestone-1-engine-contract.md,
+// "Replication transport and initial loading"). The lock protects both lines, the count and every turn.
 internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
     Action<long>? beforeReservation = null)
 {
@@ -131,8 +131,27 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
         }
     }
 
-    // Under the lock: the holder joins the line of the loads that reserve their memory.
-    internal void JoinMemoryLine(LoadTurn turn) => turn.MemoryPlace = _memoryLine.AddLast(turn);
+    // Under the lock: the holder joins the line of the loads that reserve their memory. A running load goes
+    // behind the running ones and ahead of every load that waits for its first reservation, so that the loads
+    // already running go on; a leader it passes is told that it no longer leads.
+    internal void JoinMemoryLine(LoadTurn turn, bool running)
+    {
+        var leader = _memoryLine.First;
+        var place = leader;
+
+        while (running && place is not null && place.Value.Running)
+        {
+            place = place.Next;
+        }
+
+        turn.Running = running;
+        turn.MemoryPlace = running && place is not null ? _memoryLine.AddBefore(place, turn) : _memoryLine.AddLast(turn);
+
+        if (leader is not null && _memoryLine.First != leader)
+        {
+            leader.Value.Signal();
+        }
+    }
 
     // Under the lock: whether the holder is the oldest load that waits for memory, the one that tries.
     internal bool LeadsMemoryLine(LoadTurn turn) => _memoryLine.First == turn.MemoryPlace;

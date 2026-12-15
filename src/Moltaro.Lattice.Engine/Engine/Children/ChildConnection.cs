@@ -238,8 +238,8 @@ internal sealed class ChildConnection
         TakeLoadBuffers();
     }
 
-    // From its Hello until its load has its memory a child sends nothing: a byte or the end of the
-    // connection means that it left, and the connection ends with its place or its turn.
+    // From its Hello until LoadEnd a child sends nothing: while its connection waits for a turn or for memory,
+    // a byte or the end of the connection means that it left, and the connection ends with its place or turn.
     private async Task WatchAsync(CancellationToken stop)
     {
         try
@@ -348,7 +348,7 @@ internal sealed class ChildConnection
 
             var bytes = buffer.NextPieceBytes;
 
-            await _turn!.ReserveMoreAsync(bytes, closing).ConfigureAwait(false);
+            await WaitForPieceAsync(bytes, closing).ConfigureAwait(false);
 
             try
             {
@@ -359,6 +359,24 @@ internal sealed class ChildConnection
                 _writes.Budget.Release(bytes);
                 throw;
             }
+        }
+    }
+
+    // Reserves a piece of the copy buffer, waiting for it in the line of memory. A child sends nothing until
+    // LoadEnd, so the connection is watched as at its turn: a child that leaves ends the wait and the connection.
+    private async Task WaitForPieceAsync(long bytes, CancellationToken closing)
+    {
+        using var watching = new CancellationTokenSource();
+        var watch = WatchAsync(watching.Token);
+
+        try
+        {
+            await _turn!.ReserveMoreAsync(bytes, closing).ConfigureAwait(false);
+        }
+        finally
+        {
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
         }
     }
 
