@@ -12,6 +12,17 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S33 turns for loading children
+
+On 15 December 2026 the owner approved the
+[public contract of S33](sprints/s33.md#public-contract-for-review) as reviewed at
+`3ced6204`: `ConcurrentChildLoadLimit`, 10 by default; a child beyond it waits for a turn
+before its load, with a progress frame each time a turn frees; a load short of memory
+keeps its turn and waits for memory; both sides end the wait at their `OpenTimeout`.
+[Q86](../open-questions.md#q86-how-much-may-connections-awaiting-hello-hold) is answered
+without a new public limit. This approves the first sprint of stage 7; the contracts of
+its later sprints are approved before each starts.
+
 ## S29 failed checkpoints in the local status
 
 On 15 December 2026 the owner approved `CheckpointFailures`, a public
