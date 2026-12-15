@@ -3,12 +3,10 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A child of the tests of turns. It reaches its master through a relay that records every frame the master
-// sends it (FrameRelay), and the relay through a link that holds what the master sends once a handshake
-// and a part of a load have passed (HeldLink), so that a test decides when its load goes on and reads
-// whether it was sent HelloReply and how many Waiting frames. The link accepts one connection: a child
-// whose connection ended cannot reach its master again. The child has the open timeout given, beyond the
-// bound by default, and the inputs given.
+// A child of the tests of turns, with the open timeout given (beyond the bound by default). It reaches its
+// master through a relay that records the frames the master sends (FrameRelay), and the relay through a
+// link that holds a load in its middle (HeldLink), so that a test decides when its load goes on. The link
+// accepts one connection: a child whose connection ended cannot reach its master again.
 internal sealed class TurnChild : IAsyncDisposable
 {
     private readonly HeldLink _link;
@@ -46,6 +44,9 @@ internal sealed class TurnChild : IAsyncDisposable
 
     // Completes once the link holds the load of the child in its middle.
     public Task LoadingAsync() => _link.HeldAsync();
+
+    // Ends the connection of the child with a reset on both sides, as the network does when it fails.
+    public void Cut() => _link.Cut();
 
     // Lets the rest of the load through and returns once the child is Ready.
     public Task ReleaseAsync()

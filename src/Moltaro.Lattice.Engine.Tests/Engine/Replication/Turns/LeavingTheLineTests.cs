@@ -4,11 +4,11 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A child that leaves gives up its place: the master keeps a receive pending on a connection from its
-// Hello on, so the reset or the end in order of a child that waits for a turn takes it out of the line at
-// once, and the next child gets the turn when it frees; a child whose turn has come and that waits for the
-// memory of its load frees its turn when it leaves. The children that leave are connections of the test
-// (Peer) that send the Hello of a real child (Handshake), recorded before any turn is held.
+// A child that leaves gives up its place or its turn: the master keeps a receive pending from the Hello on,
+// so a waiting child that resets or ends in order leaves the line at once, and a child whose turn has come
+// frees it when it leaves while it waits for memory or when its load fails. The children that leave are
+// connections of the test (Peer) with the Hello of a real child (Handshake), or children of the test
+// (TurnChild).
 public sealed class LeavingTheLineTests
 {
     [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
@@ -19,7 +19,7 @@ public sealed class LeavingTheLineTests
         using var replies = new HeldReplies();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { BeforeMasterSend = replies.WaitAsync });
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         replies.Hold();
         using var holder = await Peer.ConnectAsync(master.ListenUri!);
         await holder.SendAsync(handshake.Hello);
@@ -64,7 +64,7 @@ public sealed class LeavingTheLineTests
             DisableBackgroundMaintenance = true,
         }, memoryLimit: 8L * InstanceBudget.Segment);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         var recorded = Volatile.Read(ref attempts);
         using var leaving = await Peer.ConnectAsync(master.ListenUri!);
         using var room = HeldInventory.LeaveAbout(master, 0, out _);
@@ -96,5 +96,27 @@ public sealed class LeavingTheLineTests
         room.Dispose();
         await next.ReleaseAsync();
         Pieces.ExpectSameAt(master, next.Child);
+    }
+
+    // The connection of the child that holds the turn is reset in the middle of its load (TurnChild.Cut).
+    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    public async Task A_load_that_fails_in_its_middle_frees_its_turn_and_the_next_child_loads()
+    {
+        await using var master = await TurnMaster.OpenAsync(limit: 1);
+        await Pieces.InsertBeyondALinkAsync(master);
+        await using var failing = TurnChild.Start(master);
+        await failing.LoadingAsync();
+        await using var next = TurnChild.Start(master);
+        await TurnMaster.WaitingAsync(master, 1);
+
+        failing.Cut();
+
+        await next.LoadingAsync();
+        await next.ReleaseAsync();
+        Pieces.ExpectSameAt(master, next.Child);
+        Assert.Equal(0, next.WaitingFrames);
+        await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 0 && master.Counters.ActiveCaptures == 0,
+            "The master holds a turn or a capture after the only child left to load has loaded.");
+        Assert.Equal(1, TurnMaster.Cursors(master));
     }
 }

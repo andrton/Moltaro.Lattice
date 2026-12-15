@@ -7,13 +7,11 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A connection whose turn has come reserves the bytes of its load, which are what a loading connection
-// holds, before its HelloReply; while the budget of the master cannot hold them it keeps its turn and
-// waits for released memory, with no HelloReply, no Waiting and no capture, one load at a time and the
-// oldest first, never trying again before memory is released (the remarks of
-// LatticeDatabaseOptions.ConcurrentChildLoadLimit). The wait ends at the master's OpenTimeout as the wait
-// for a turn does. A test counts the attempts to reserve (EngineTestInputs.BeforeChildLoadReservation) and
-// leaves the room it needs (LoadRoom); the bytes of a load are learnt from a child that loads first.
+// A connection whose turn has come reserves the bytes of its load, what a loading connection holds, before
+// its HelloReply, and while the budget cannot hold them keeps its turn and waits for released memory (the
+// remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit). A test counts the attempts to reserve
+// (EngineTestInputs.BeforeChildLoadReservation) and leaves the room it needs (LoadRoom); the bytes of a load
+// are learnt from a child that loads first.
 public sealed class LoadMemoryWaitTests
 {
     private const long Limit = 8L * InstanceBudget.Segment;
@@ -103,7 +101,7 @@ public sealed class LoadMemoryWaitTests
         await using var master = await OpenAsync(limit: 1, reservations, time);
         await using var measured = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
         var loadBytes = Assert.Single(reservations);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         var recorded = reservations.Count;
         using var room = LoadRoom.Leave(master, loadBytes - 1);
         var arms = time.ArmCount;
@@ -139,6 +137,43 @@ public sealed class LoadMemoryWaitTests
         Assert.Equal(FrameKindEnum.HelloReply, load[0].Kind);
     }
 
+    // The first child is held at the send of its roots (HeldMasterSend) when the budget is filled, and the
+    // second takes the other turn then. What the first lets go of at the end of its load, its frame payload
+    // and one piece of its copy buffer, is less than a load, so the second still waits once the first is Ready.
+    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    public async Task A_load_waiting_for_memory_lets_the_load_already_running_go_on_to_Ready()
+    {
+        var reservations = new ConcurrentQueue<long>();
+        using var roots = new HeldMasterSend(FrameKindEnum.Blocks);
+        await using var master = await TurnMaster.OpenAsync(limit: 2, new EngineTestInputs
+        {
+            DisableBackgroundMaintenance = true,
+            BeforeChildLoadReservation = reservations.Enqueue,
+            BeforeMasterSend = roots.WaitAsync,
+        }, OpenTimeout, Limit);
+        await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
+        await using var running = TurnChild.Start(master);
+        await roots.EnteredAsync();
+        using var full = HeldInventory.LeaveAbout(master, 0, out _);
+
+        await using var waiting = TurnChild.Start(master);
+        await Eventually.HoldsAsync(() => reservations.Count == 2 && master.LoadTurns!.Held == 2,
+            "The second child did not take the other turn and come to the memory of its load.");
+
+        roots.Dispose();
+        await running.ReleaseAsync();
+        Pieces.ExpectSameAt(master, running.Child);
+        await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 1 && master.Counters.ActiveCaptures == 0,
+            "The child that loaded did not free its turn.");
+        Assert.False(waiting.Replied);
+        Assert.Equal(LatticeDatabaseStateEnum.Connecting, waiting.Child.State);
+
+        full.Dispose();
+        await waiting.ReleaseAsync();
+        Pieces.ExpectSameAt(master, waiting.Child);
+    }
+
+    // Both wait for memory, each having come to its first attempt, before room for one load is given.
     [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
     public async Task Two_loads_short_of_memory_are_served_oldest_first()
     {
@@ -152,7 +187,8 @@ public sealed class LoadMemoryWaitTests
         await Eventually.HoldsAsync(() => reservations.Count == 2 && master.LoadTurns!.Held == 1,
             "The older child did not try to reserve its load.");
         await using var younger = TurnChild.Start(master);
-        await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 2, "The younger child was not given the second turn.");
+        await Eventually.HoldsAsync(() => reservations.Count == 3 && master.LoadTurns!.Held == 2,
+            "The younger child was not given the second turn and did not come to the memory of its load.");
 
         // Room for one load: the older loads, and the younger still waits.
         room.Give(1);

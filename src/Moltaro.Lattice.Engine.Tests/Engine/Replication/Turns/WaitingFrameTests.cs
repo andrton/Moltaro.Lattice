@@ -5,12 +5,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// The frame Waiting (Replication.FrameKindEnum.Waiting). Each time a turn frees, the master sends one to
-// every child that still waits, none to the child the turn is granted to, and nothing while no turn frees,
-// however long the children wait on its clock of delivery short of its OpenTimeout. A Waiting frame is
-// empty: no payload, no flags and the correlation id 0, in protocol version 3, and it comes only before
-// HelloReply. A child accepts such a frame and refuses any other: its open fails at once with Unavailable.
-// A child sends nothing before its turn: any frame from a waiting child ends its connection and its place.
+// The frame Waiting (Replication.FrameKindEnum.Waiting): sent at each freed turn to every child that still
+// waits, and only then. It is empty, with no flags and the correlation id 0, in protocol version 3, and
+// comes only before HelloReply; a child refuses any other at once with Unavailable. A child sends nothing
+// before its turn: any frame from a waiting child ends its connection and its place.
 public sealed class WaitingFrameTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
@@ -82,8 +80,9 @@ public sealed class WaitingFrameTests
     }
 
     // A Waiting frame that is not empty, or that comes after HelloReply, is put in the stream of a master
-    // with a free turn by a relay, before or after its HelloReply; the child refuses it, fails its open at
-    // once with Unavailable, long before its OpenTimeout, and holds nothing.
+    // with a free turn by a relay, before or after its HelloReply, and every later frame is numbered one
+    // further; the child refuses it, fails its open at once with Unavailable, long before its OpenTimeout,
+    // and holds nothing.
     [Theory]
     [InlineData("a payload")]
     [InlineData("a flag")]
@@ -93,14 +92,16 @@ public sealed class WaitingFrameTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
+        ulong inserted = 0;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
             if (frame.Kind != FrameKindEnum.HelloReply)
             {
-                return [frame];
+                return [inserted == 0 ? frame : frame.WithStreamSequence(frame.StreamSequence + inserted)];
             }
 
             var sequence = frame.StreamSequence;
+            inserted = 1;
 
             return damage switch
             {
@@ -129,7 +130,7 @@ public sealed class WaitingFrameTests
         using var replies = new HeldReplies();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { BeforeMasterSend = replies.WaitAsync });
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         replies.Hold();
         using var holder = await Peer.ConnectAsync(master.ListenUri!);
         await holder.SendAsync(handshake.Hello);
@@ -141,7 +142,7 @@ public sealed class WaitingFrameTests
         await waiter.SendAppliedAsync(0);
 
         Assert.Empty(await waiter.ReceiveUntilTheEndAsync());
-        Assert.Equal(0, master.LoadTurns!.Waiting);
+        await TurnMaster.WaitingAsync(master, 0);
 
         replies.Dispose();
         await holder.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);

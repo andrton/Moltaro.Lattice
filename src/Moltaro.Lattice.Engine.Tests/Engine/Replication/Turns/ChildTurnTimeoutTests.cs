@@ -6,14 +6,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A child that waits for a turn counts its OpenTimeout on its clock of delivery and starts it again at
-// each Waiting frame (the remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit): while turns free
-// more often than its OpenTimeout it waits, however long in all, and opens when its turn comes; a whole
-// OpenTimeout without a freed turn fails its open with Unavailable, holding nothing, and once a turn has
-// freed the message says that no turn to load freed and names the setting. The master, patient, holds each
-// turn before its HelloReply (HeldReplies) and lets one go at a time; the connections ahead of the child
-// are connections of the test (Peer). The child arms its wait on its clock before it reads the next frame,
-// and a test moves that clock only once it has (MasterSilence.AwaitReceiveAsync).
+// A child that waits for a turn counts its OpenTimeout on its clock of delivery from the start of its open
+// and again from each Waiting frame (the remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit). The
+// master holds each turn before its HelloReply (HeldReplies) and lets one go at a time; the connections
+// ahead of the child are connections of the test (Peer). A test moves the clock only once the child has
+// armed its wait (MasterSilence.AwaitReceiveAsync).
 public sealed class ChildTurnTimeoutTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
@@ -65,7 +62,8 @@ public sealed class ChildTurnTimeoutTests
         }
     }
 
-    // With no Waiting frame the OpenTimeout runs from the start of the open, with one from that frame.
+    // With no Waiting frame the OpenTimeout runs from the start of the open, with one from that frame. Once a
+    // turn has freed, the message says that no turn to load freed, names the setting and points to the guide.
     [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
     [InlineData(0)]
     [InlineData(1)]
@@ -109,6 +107,7 @@ public sealed class ChildTurnTimeoutTests
             {
                 Assert.Contains("turn", failure.Message, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains(nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit), failure.Message);
+                Assert.Contains("guide", failure.Message, StringComparison.OrdinalIgnoreCase);
             }
         }
         finally
@@ -120,7 +119,7 @@ public sealed class ChildTurnTimeoutTests
     // The first connection holds the turn before its HelloReply, and the others wait for one in order.
     private static async Task<List<Peer>> HoldTheLineAsync(EngineDatabase master, HeldReplies replies, int count)
     {
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         var peers = new List<Peer>();
 
         replies.Hold();

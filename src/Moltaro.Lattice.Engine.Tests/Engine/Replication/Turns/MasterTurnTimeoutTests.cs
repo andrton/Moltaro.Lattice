@@ -4,13 +4,11 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A master ends a connection that waits for a turn at its own OpenTimeout, counted on its clock of
-// delivery from the later of the join and the last turn that freed; it ends it by reset, and holds nothing
-// more for it. A waiter whose time is up when a turn frees, at that very instant included, is not given
-// the turn. The holder of the turn is held before its HelloReply (HeldReplies) and the waiters are
-// connections of the test (Peer). The master arms the wait of a connection on its clock when the
-// connection joins the line; a test moves the clock only once it has, and a restart takes effect before
-// the frame Waiting that announces it is sent.
+// A master resets a connection that waits for a turn at its own OpenTimeout, counted on its clock of
+// delivery from the later of the join and the last freed turn, and gives no turn to a waiter whose time is
+// up. The holder is held before its HelloReply (HeldReplies) and the waiters are connections of the test
+// (Peer). The master arms a wait when the connection joins the line, and a test moves the clock only once
+// it has; a restart takes effect before the Waiting frame that announces it is sent.
 public sealed class MasterTurnTimeoutTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(10);
@@ -24,7 +22,7 @@ public sealed class MasterTurnTimeoutTests
         using var replies = new HeldReplies();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = replies.WaitAsync }, OpenTimeout);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         replies.Hold();
         using var holder = await Peer.ConnectAsync(master.ListenUri!);
         await holder.SendAsync(handshake.Hello);
@@ -60,7 +58,7 @@ public sealed class MasterTurnTimeoutTests
         using var replies = new HeldReplies();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = replies.WaitAsync }, OpenTimeout);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         replies.Hold();
         using var holder = await Peer.ConnectAsync(master.ListenUri!);
         await holder.SendAsync(handshake.Hello);
@@ -100,7 +98,7 @@ public sealed class MasterTurnTimeoutTests
         using var replies = new HeldReplies();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = replies.WaitAsync }, OpenTimeout);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         replies.Hold();
         using var holder = await Peer.ConnectAsync(master.ListenUri!);
         await holder.SendAsync(handshake.Hello);

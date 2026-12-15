@@ -212,8 +212,9 @@ internal sealed class EngineTestInputs
     // queue locks and before the first recorded reply can be taken.
     public Func<CancellationToken, ValueTask>? BeforeMasterReplyDrain { get; init; }
 
-    // Outside locks, on the task of a master's connection whose turn to load has come, before each attempt
-    // to reserve the memory of its load, with the bytes of the load. A test counts the attempts.
+    // Outside locks, on the task of a master's connection, with the bytes of its load: once when its turn
+    // comes, even behind an older load that waits for memory, and before each later attempt to reserve them.
+    // A test counts the attempts.
     public Action<long>? BeforeChildLoadReservation { get; init; }
 
     // The most roots one save of a checkpoint holds, so that a test reaches the boundary of a batch

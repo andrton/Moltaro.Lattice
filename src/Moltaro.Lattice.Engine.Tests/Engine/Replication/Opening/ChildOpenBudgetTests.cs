@@ -145,10 +145,7 @@ public sealed class ChildOpenBudgetTests
         });
         await master.OpenAsync().AsTask().WaitAsync(Bound);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        var charged = master.Budget.Charged;
-        var handshake = await Handshake.RecordAsync(master);
-        await Eventually.HoldsAsync(() => master.Budget.Charged == charged && master.Counters.ActiveCaptures == 0,
-            "The master still holds the connection of the child that supplied the Hello.");
+        var handshake = await Handshake.RecordSettledAsync(master);
         var before = ExpectAtRest(master, allocator);
 
         // What a loaded child holds on the master: the buffers of its connection and its receiver of requests.

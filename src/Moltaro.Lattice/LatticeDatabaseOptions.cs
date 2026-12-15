@@ -292,15 +292,17 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// A child whose turn has come first reserves the memory of its load. When the master cannot
     /// hold it yet, the child keeps its turn and waits until memory is released; the children
-    /// behind it keep waiting for a turn, and the loads already running go on.
+    /// behind it keep waiting for a turn, and the loads already running go on. This wait sends
+    /// the child nothing, so its own <see cref="OpenTimeout"/> keeps running.
     /// </para>
     /// <para>
     /// A child beyond the limit waits for a turn; if no turn frees within its
     /// <see cref="OpenTimeout"/>, its open fails with <see cref="LatticeErrorEnum.Unavailable"/>.
     /// Raise the child's <see cref="OpenTimeout"/>, or the limit at the cost of memory and read
     /// latency on the master while the children load. The master ends a connection that waits for
-    /// a turn, or for the memory of its load, longer than the master's own
-    /// <see cref="OpenTimeout"/>.
+    /// a turn when no turn frees within the master's own <see cref="OpenTimeout"/>, which starts
+    /// again at each freed turn, and a connection that waits for the memory of its load when the
+    /// master's <see cref="OpenTimeout"/> has passed since its turn came.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> refuses zero and a negative value with

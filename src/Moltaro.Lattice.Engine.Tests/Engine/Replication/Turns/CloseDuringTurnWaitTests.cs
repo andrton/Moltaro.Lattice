@@ -6,12 +6,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// The close of a master, and the abort of its connections when a fault leaves its retirement uncertain,
-// end a connection that waits for a turn or for the memory of its load at once: neither waits for the
-// grace of SlowPeerTimeout, which lies beyond the bound (TurnMaster). The master holds nothing more, its
-// port is free once its close has completed, and the child that waited fails its open with Unavailable at
-// its OpenTimeout, counted on its clock of delivery. The fault is a breach of retirement on a delete, which
-// the reserve for one delete admits even when no memory is left (EngineTestInputs.BeforeRetirement).
+// The close of a master, and the abort of its connections after a fault, end a connection that waits for a
+// turn or for memory at once, without the grace of SlowPeerTimeout (TurnMaster): the master holds nothing
+// more, its port is free, and the child fails its open with Unavailable at its OpenTimeout. The fault is a
+// breach of retirement on a delete, which the reserve for one delete admits even when no memory is left
+// (EngineTestInputs.BeforeRetirement).
 public sealed class CloseDuringTurnWaitTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);

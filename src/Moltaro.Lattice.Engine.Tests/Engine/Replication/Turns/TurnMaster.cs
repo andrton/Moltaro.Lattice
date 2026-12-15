@@ -34,20 +34,6 @@ internal static class TurnMaster
         return master;
     }
 
-    // The Hello of a real child (Handshake), recorded with a child that loads and closes, once the master
-    // holds nothing more for that child: no capture, no delivery and the charge it had before. A test records
-    // it before it holds a turn, since the recording child needs one.
-    public static async Task<Handshake> RecordHandshakeAsync(EngineDatabase master)
-    {
-        var charged = master.Budget.Charged;
-        var handshake = await Handshake.RecordAsync(master);
-
-        await Eventually.HoldsAsync(
-            () => master.Budget.Charged == charged && master.Counters.ActiveCaptures == 0 && master.InspectHeld().DeliveryCapacityBytes == 0,
-            "The master still holds memory for the child that supplied the Hello.");
-        return handshake;
-    }
-
     // Waits until the master counts the connections given as waiting for a turn.
     public static Task WaitingAsync(EngineDatabase master, int count) =>
         Eventually.HoldsAsync(() => master.LoadTurns!.Waiting == count, $"The master does not count {count} connections waiting for a turn.");

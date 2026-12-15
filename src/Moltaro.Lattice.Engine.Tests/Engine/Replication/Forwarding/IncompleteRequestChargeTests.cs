@@ -6,15 +6,12 @@ using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// A connection that holds an incomplete forwarded request, from a child whose load has ended, returns all
-// it holds when it ends: by the reset of its child, by the expiry of its claim on delivery, or by the close
-// of the master. A child made by hand (LoadedPeer) sends an Upsert of "code" in frames of a few bytes but
-// its last one. Afterwards the master is at rest (HeldInventory.ExpectAtRest) and holds the arrays of the
-// healthy child's connection and no others, and the healthy child beside it goes on writing. The claim
-// expires on the master's clock of delivery: a write the hand-made child never acknowledges, made before
-// the healthy child connects, so that only the hand-made child has a claim when the clock moves.
+// A connection that holds an incomplete forwarded request returns all it holds when it ends: by the reset of
+// its child, by the expiry of its claim on delivery, or by the close of the master. A child made by hand
+// (LoadedPeer) sends all frames of an Upsert of "code" but its last. Afterwards the master is at rest
+// (HeldInventory.ExpectAtRest) and holds the arrays of the healthy child's connection and no others.
 public sealed class IncompleteRequestChargeTests
 {
     private static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
@@ -22,6 +19,9 @@ public sealed class IncompleteRequestChargeTests
     // The structures of a connection on a master that report arrays (HeldInventory.Structures).
     private static readonly string[] ConnectionStructures = ["FrameConnection", "MessageAssembler", "BlockImport", "RootFramer", "TransferBuffer"];
 
+    // The claim expires on the master's clock of delivery: a write the hand-made child never acknowledges,
+    // made before the healthy child connects, so that only the hand-made child has a claim when the clock
+    // moves. The healthy child goes on writing.
     [Theory]
     [InlineData("reset")]
     [InlineData("claim expiry")]
@@ -48,7 +48,7 @@ public sealed class IncompleteRequestChargeTests
 
         try
         {
-            var handshake = await TurnMaster.RecordHandshakeAsync(master);
+            var handshake = await Handshake.RecordSettledAsync(master);
             List<HeldArray> healthyArrays;
 
             if (end == "claim expiry")

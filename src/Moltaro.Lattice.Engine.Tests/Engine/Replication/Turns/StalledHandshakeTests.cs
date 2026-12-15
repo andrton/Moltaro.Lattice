@@ -5,22 +5,22 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// Connections that stall in their handshake, one that sends no byte and one that sends all of a Hello but
-// its last byte, hold only buffers the size of a handshake, not charged, until the master ends them at its
-// OpenTimeout, after which the master holds nothing for them; a healthy child loads and writes beside them
-// meanwhile (the remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit). The master gives a
-// connection the short OpenTimeout of the tests (ReplicationNodes.ShortOpenTimeout); the stalled
-// connections connect before the healthy child, so the master has accepted them when the child is Ready.
-// Once they have ended, a test waits until the master reports no array it does not charge.
+// Connections that stall in their handshake, one silent and one that sends all of a Hello but its last
+// byte, hold only buffers the size of a handshake, not charged, until the master ends them at its short
+// OpenTimeout (ReplicationNodes.ShortOpenTimeout); then it holds nothing for them (the remarks of
+// LatticeDatabaseOptions.ConcurrentChildLoadLimit). Once they have ended, a test waits until the master
+// reports no array it does not charge.
 public sealed class StalledHandshakeTests
 {
+    // The stalled connections connect before the healthy child, so the master has accepted them when the
+    // child is Ready.
     [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
     public async Task Stalled_handshakes_add_nothing_to_the_charge_while_a_healthy_child_loads_and_writes_beside_them()
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(allocator);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
 
         using var silent = await Peer.ConnectAsync(master.ListenUri!);
         using var partial = await Peer.ConnectAsync(master.ListenUri!);
@@ -34,8 +34,10 @@ public sealed class StalledHandshakeTests
         Assert.Empty(await partial.ReceiveUntilTheEndAsync());
         var after = await SettledAsync(master, allocator);
 
+        var stalled = HeldInventory.Added(beside.Arrays, after.Arrays);
         Assert.Equal(after.Charged, beside.Charged);
-        Assert.All(HeldInventory.Added(beside.Arrays, after.Arrays), array => Assert.InRange(array.Length, 0, TurnMaster.HandshakeFrame));
+        Assert.NotEmpty(stalled);
+        Assert.All(stalled, array => Assert.InRange(array.Length, 0, TurnMaster.HandshakeFrame));
         Assert.NotNull(master.Set<PieceSchema.Piece>().Get(3L));
         Assert.Equal(LatticeConnectionStateEnum.Connected, healthy.GetLocalStatus().Connection);
     }
@@ -45,7 +47,7 @@ public sealed class StalledHandshakeTests
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(allocator);
-        var handshake = await TurnMaster.RecordHandshakeAsync(master);
+        var handshake = await Handshake.RecordSettledAsync(master);
         var rest = HeldInventory.ExpectAtRest(master, allocator);
 
         using var silent = await Peer.ConnectAsync(master.ListenUri!);

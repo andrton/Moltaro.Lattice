@@ -44,6 +44,20 @@ internal sealed class Handshake
         return new Handshake(hello, HelloOf(hello), HelloOf(reply));
     }
 
+    // Records the handshake, then waits until the master holds nothing more for the child that supplied it:
+    // no capture, no delivery and the charge it had before. A child of the test that needs a turn to load
+    // records first, before the test holds one.
+    public static async Task<Handshake> RecordSettledAsync(EngineDatabase master)
+    {
+        var charged = master.Budget.Charged;
+        var handshake = await RecordAsync(master);
+
+        await Eventually.HoldsAsync(
+            () => master.Budget.Charged == charged && master.Counters.ActiveCaptures == 0 && master.InspectHeld().DeliveryCapacityBytes == 0,
+            "The master still holds memory for the child that supplied the Hello.");
+        return handshake;
+    }
+
     // The frame of the child's Hello with the body given in its place.
     public WireFrame HelloWith(in HelloBody body)
     {

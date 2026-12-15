@@ -3,12 +3,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
-// A listening master loads at most ConcurrentChildLoadLimit children at once and gives the turns in the
-// order it accepted the children (the remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit). Until
-// its turn a child gets no HelloReply, has no cursor of the delivery tail and adds nothing to the charge
-// of the budget: what its connection holds is at most one frame of the handshake per array. Its turn comes
-// when the capture of a child before it ends. Each child loads through a link that holds its load in the
-// middle (TurnChild), so that a turn frees only when the test lets a load go on.
+// A listening master loads at most ConcurrentChildLoadLimit children at once, in the order it accepted
+// them (the remarks of LatticeDatabaseOptions.ConcurrentChildLoadLimit). Until its turn a child gets no
+// HelloReply, has no cursor and adds nothing to the charge: each array of its connection holds at most one
+// frame of the handshake. Each child loads through a link that holds its load in the middle (TurnChild),
+// so that a turn frees only when the test lets a load go on.
 public sealed class LoadTurnLineTests
 {
     [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]

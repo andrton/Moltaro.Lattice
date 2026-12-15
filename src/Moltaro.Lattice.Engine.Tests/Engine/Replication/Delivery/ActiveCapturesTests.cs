@@ -10,11 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 // EngineCounters.ActiveCaptures counts the captures a master has registered and not ended
 // (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): one for each
-// child from the hold that takes its start position until its load has ended. A master with no child
-// loading has none; while two children are held in the middle of their loads (HeldLink) it has two — the
-// capture of a child is registered before the child is sent its HelloReply, so a child that is Loading has
-// its capture —; once both are Ready it has none again. The engine does not limit the number of captures
-// yet.
+// child from the hold that takes its start position until its load has ended. A capture is registered
+// before the child is sent its HelloReply, so a child that is Loading has its capture.
 public sealed class ActiveCapturesTests
 {
     // The room left holds the frame buffers of a connection but not the rest of its load, which it reserves
@@ -40,10 +37,7 @@ public sealed class ActiveCapturesTests
             DisableBackgroundMaintenance = true,
         });
         await master.OpenAsync().AsTask().WaitAsync(Bound);
-        var baseline = master.Budget.Charged;
-        var handshake = await Handshake.RecordAsync(master);
-        await Eventually.HoldsAsync(() => master.Budget.Charged == baseline && master.InspectHeld().DeliveryCapacityBytes == 0,
-            "The child that supplied the Hello is still connected.");
+        var handshake = await Handshake.RecordSettledAsync(master);
 
         var frames = RuntimeLayout.ArrayBytes(typeof(byte), 2 * Protocol.MaxFrame)
             + RuntimeLayout.ArrayBytes(typeof(byte), Protocol.AppliedAndMaxFrame);

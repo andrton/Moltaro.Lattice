@@ -127,9 +127,9 @@ public sealed class HeldInventoryTests
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(Limit, allocator, listen: true);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        var handshake = await Handshake.RecordAsync(master);
-        await Eventually.HoldsAsync(() => master.Counters.ActiveCaptures == 0 && Settled(master.InspectHeld()),
-            "The child that supplied the Hello is still connected.");
+        var handshake = await Handshake.RecordSettledAsync(master);
+        await Eventually.HoldsAsync(() => Settled(master.InspectHeld()),
+            "The master reports arrays it does not charge.");
         var before = ExpectAtRest(master, allocator);
         using (var peer = await Peer.ConnectAsync(master.ListenUri!))
         {
