@@ -1,9 +1,7 @@
 using System.Buffers;
 using System.Data;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Moltaro.Lattice.PostgreSql;
 
@@ -71,14 +69,15 @@ internal sealed partial class PostgreSqlSession
     // one at a time, and awaited by the close.
     private Task _extending = Task.CompletedTask;
 
+    // Each image is copied into one buffer, which grows to the longest image and is reused for the next.
     public async IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        NpgsqlBinaryExporter export;
+        await using var read = new NpgsqlCommand($"SELECT data FROM ONLY {schema}.base", connection);
+        NpgsqlDataReader rows;
         try
         {
-            export = await connection.BeginBinaryExportAsync(
-                $"COPY (SELECT data FROM ONLY {schema}.base) TO STDOUT (FORMAT BINARY)", cancellationToken).ConfigureAwait(false);
+            rows = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -86,16 +85,26 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not read the PostgreSQL base.", error);
         }
 
-        await using (export.ConfigureAwait(false))
+        await using (rows.ConfigureAwait(false))
         {
+            var image = Array.Empty<byte>();
             while (true)
             {
-                byte[]? image;
+                int length;
                 try
                 {
-                    image = await export.StartRowAsync(cancellationToken).ConfigureAwait(false) == -1
-                        ? null
-                        : await export.ReadAsync<byte[]>(NpgsqlDbType.Bytea, cancellationToken).ConfigureAwait(false);
+                    if (!await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    length = checked((int)rows.GetBytes(0, 0, null, 0, 0));
+                    if (image.Length < length)
+                    {
+                        image = new byte[Math.Max(length, 2 * image.Length)];
+                    }
+
+                    rows.GetBytes(0, 0, image, 0, length);
                 }
                 catch (Exception error)
                 {
@@ -103,12 +112,7 @@ internal sealed partial class PostgreSqlSession
                     throw Unavailable("Could not read the PostgreSQL base.", error);
                 }
 
-                if (image is null)
-                {
-                    break;
-                }
-
-                yield return new ReadOnlySequence<byte>(image);
+                yield return new ReadOnlySequence<byte>(image, 0, length);
             }
         }
     }
@@ -118,14 +122,14 @@ internal sealed partial class PostgreSqlSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         var types = new int[roots.Length];
-        var keys = new byte[roots.Length][];
+        var keys = new ReadOnlyMemory<byte>[roots.Length];
         var ids = new long[roots.Length];
         var images = new ReadOnlyMemory<byte>[roots.Length];
         for (var index = 0; index < roots.Length; index++)
         {
             var root = roots.Span[index];
             types[index] = root.TypeId;
-            keys[index] = StoredKey(root.Key.Span);
+            keys[index] = root.Key;
             ids[index] = root.RootId;
             images[index] = root.Image.IsSingleSegment ? root.Image.First : root.Image.ToArray();
         }
@@ -145,14 +149,19 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(remove);
             }
 
-            // A later root of a key in one save replaces an earlier one, as a later save does.
+            // A later root of a key in one save replaces an earlier one, as a later save does. The stored key is
+            // the raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
             if (!roots.IsEmpty)
             {
                 var save = new NpgsqlBatchCommand($"""
                     INSERT INTO {schema}.base (type_id, key, root_id, data)
-                    SELECT DISTINCT ON (r.type_id, r.key) r.type_id, r.key, r.root_id, r.data
-                    FROM unnest($1::integer[], $2::bytea[], $3::bigint[], $4::bytea[]) WITH ORDINALITY AS r(type_id, key, root_id, data, place)
-                    ORDER BY r.type_id, r.key, r.place DESC
+                    SELECT DISTINCT ON (r.type_id, r.stored) r.type_id, r.stored, r.root_id, r.data
+                    FROM (
+                        SELECT u.type_id, u.root_id, u.data, u.place, CASE WHEN length(u.key) <= {LongestStoredKey}
+                            THEN '\x00'::bytea || u.key ELSE '\x01'::bytea || sha256(u.key) END AS stored
+                        FROM unnest($1::integer[], $2::bytea[], $3::bigint[], $4::bytea[]) WITH ORDINALITY AS u(type_id, key, root_id, data, place)
+                    ) AS r
+                    ORDER BY r.type_id, r.stored, r.place DESC
                     ON CONFLICT (type_id, key) DO UPDATE SET root_id = EXCLUDED.root_id, data = EXCLUDED.data
                     """);
                 save.Parameters.AddWithValue(types);
@@ -404,22 +413,6 @@ internal sealed partial class PostgreSqlSession
 
     // Waits for every earlier base transaction still open on the server, and holds the base until COMMIT.
     private NpgsqlBatchCommand HoldPosition() => new($"SELECT FROM ONLY {schema}.base_position FOR UPDATE");
-
-    // A raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
-    private static byte[] StoredKey(ReadOnlySpan<byte> key)
-    {
-        if (key.Length <= LongestStoredKey)
-        {
-            var stored = new byte[key.Length + 1];
-            key.CopyTo(stored.AsSpan(1));
-            return stored;
-        }
-
-        var digest = new byte[SHA256.HashSizeInBytes + 1];
-        digest[0] = 1;
-        SHA256.HashData(key, digest.AsSpan(1));
-        return digest;
-    }
 
     // Under _maintaining.
     private async ValueTask<NpgsqlConnection> MaintenanceAsync(CancellationToken cancellationToken)

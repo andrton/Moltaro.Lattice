@@ -85,8 +85,13 @@ first image is placed.
   | Inline (`STORAGE MAIN`, `toast_tuple_target`) | 1.30 | 0.77 | cannot hold it | — |
 
   lz4 reads as fast as uncompressed storage in a third of its space.
-- Load reads with `COPY … TO STDOUT (FORMAT BINARY)` in one stream; ranges over several
-  connections only if one stream becomes the floor.
+- Load reads the images with one query in one stream, each copied into one buffer that the
+  next reuses. A binary `COPY … TO STDOUT` gives each image as a new array: on the 102,000
+  roots of the reference fixture the query read allocated 31.6 MiB in the whole open
+  instead of 52.7, in the same time (five interleaved pairs, ratios 0.89 to 1.02). Ranges
+  over several connections only if one stream becomes the floor.
+- A save passes each key as the engine holds it; the statement forms the stored key, the
+  first byte and the key or its SHA-256.
 - The journal is partitioned by sequence range, 262,144 sequences a partition. A
   partition wholly at or below the position is detached with `DETACH PARTITION …
   CONCURRENTLY` and then dropped, after each move of the position; `DROP` or `CREATE …
