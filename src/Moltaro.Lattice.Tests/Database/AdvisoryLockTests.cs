@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Tests.Database;
 
 public sealed class AdvisoryLockTests
 {
-    private const string Planned = "Advisory locks are not implemented yet.";
+    private const string Planned = AdvisoryLocks.Planned;
     private const string Team = "department:42";
 
     [Fact]
