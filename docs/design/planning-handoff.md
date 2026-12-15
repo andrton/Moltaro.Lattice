@@ -94,7 +94,7 @@ changes, without reopening the already accepted behavior.
   with a timeout on any child. Waiting does not freeze data or wait for every replica.
 - One-arena full reload when retained history is unavailable, bounded read waiting,
   history mismatch handling, and local unconstrained reads during disconnection as specified.
-- Stable schema identities and explicit eager migration with affected data paused.
+- Stable schema identities and explicit eager migration by an offline tool while the master is stopped.
   Diagnostic APIs, automatic maintenance and infrastructure-owned PostgreSQL backup/restore.
 
 Use the detailed owning contracts for edge cases; this list is a planning checklist,

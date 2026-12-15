@@ -82,8 +82,8 @@ is a read replica.
 - **Bindings:** typed .NET access and runtime access by schema share the same engine.
   A generated domain class is optional.
 - **Evolution:** stable type/field identities and versioned layouts are required.
-  Explicit migration pauses all writes, makes the affected entity types unavailable and
-  has every child reload; lazy mixed-format conversion is deferred.
+  A separate tool migrates a stopped store into a new one with the application's converters,
+  and every child reloads; lazy mixed-format conversion is deferred.
 
 ## Memory and strings
 

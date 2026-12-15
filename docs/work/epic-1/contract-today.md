@@ -154,5 +154,5 @@ still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 | Receipt retirement and storage failure recovery | [S29](sprints/s29.md) |
 | Bounded delivery and child reconnect | S33–S34 |
 | Activation of a restored database | S36 |
-| Schema migration | S37–S38 |
+| Schema migration | S37 |
 | Diagnostics | S39 |

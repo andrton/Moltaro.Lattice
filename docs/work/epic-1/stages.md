@@ -193,8 +193,7 @@ proposing any change to how absent fields are stored.
 
 ## Stage 8. Operation
 
-- [S37 · Schema migration on the master](sprints/s37.md)
-- [S38 · Migration across the database](sprints/s38.md)
+- [S37 · Schema migration by an offline tool](sprints/s37.md)
 - [S39 · Diagnostics](sprints/s39.md)
 
 ## Stage 9. Release gates

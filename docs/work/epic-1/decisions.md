@@ -12,6 +12,20 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S37 schema migration by an offline tool
+
+On 15 December 2026 the owner decided that a schema migration is a
+separate tool run while the master is stopped, not a migration inside
+a running master. The tool reads the stopped store, converts the
+changed entity types with the application's converters and writes a
+new store; the source is never modified, and the master then opens on
+the new store while every child reloads. The database is unavailable
+while the tool runs; the owner accepts that downtime to avoid the
+complexity, the time and the risk of a migration at run time. S37 is
+rewritten to it and S38 is removed; its unique-index and child checks
+move into S37. [Q03](../../decisions/schema-and-types.md#q03-how-should-the-schema-change)
+records the narrowing.
+
 ## S29 failed checkpoints in the local status
 
 On 15 December 2026 the owner approved `CheckpointFailures`, a public
