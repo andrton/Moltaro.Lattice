@@ -283,26 +283,29 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Turns are given in the order the master accepted the children. A waiting child gets no
+    /// Turns are given in the order the handshakes of the children arrived. A waiting child gets no
     /// reply to its handshake until its turn. Meanwhile the master keeps no change history for it
-    /// and holds only a few hundred bytes for its connection, which <see cref="MemoryLimit"/> does
-    /// not count. Each time a turn frees, the master tells every child that still waits, and that
-    /// child's <see cref="OpenTimeout"/> starts again.
+    /// and holds only a few hundred bytes of buffers for its connection, which
+    /// <see cref="MemoryLimit"/> does not count. Each time a turn frees, the master tells every
+    /// child that still waits, and that child's <see cref="OpenTimeout"/> starts again.
     /// </para>
     /// <para>
     /// A child whose turn has come first reserves the memory of its load. When the master cannot
     /// hold it yet, the child keeps its turn and waits until memory is released; the children
     /// behind it keep waiting for a turn, and the loads already running go on. This wait sends
-    /// the child nothing, so its own <see cref="OpenTimeout"/> keeps running.
+    /// the child nothing, so its own <see cref="OpenTimeout"/> keeps running. A load that needs
+    /// more memory for a large entity waits in the same way.
     /// </para>
     /// <para>
-    /// A child beyond the limit waits for a turn; if no turn frees within its
-    /// <see cref="OpenTimeout"/>, its open fails with <see cref="LatticeErrorEnum.Unavailable"/>.
-    /// Raise the child's <see cref="OpenTimeout"/>, or the limit at the cost of memory and read
-    /// latency on the master while the children load. The master ends a connection that waits for
-    /// a turn when no turn frees within the master's own <see cref="OpenTimeout"/>, which starts
-    /// again at each freed turn, and a connection that waits for the memory of its load when the
-    /// master's <see cref="OpenTimeout"/> has passed since its turn came.
+    /// A child beyond the limit waits for a turn; if no turn frees within its own
+    /// <see cref="OpenTimeout"/> or the master's, its open fails with
+    /// <see cref="LatticeErrorEnum.Unavailable"/>. Raise <see cref="OpenTimeout"/> on the master and
+    /// the child, or the limit at the cost of memory and read latency on the master while the
+    /// children load. The master ends a connection that waits for a turn when no turn frees
+    /// within the master's own <see cref="OpenTimeout"/>, which starts again at each freed turn,
+    /// and a connection that waits for the memory of its load when the master's
+    /// <see cref="OpenTimeout"/> has passed since its turn came, or during its load since that wait
+    /// began.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> refuses zero and a negative value with

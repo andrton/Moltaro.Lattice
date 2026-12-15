@@ -119,4 +119,43 @@ public sealed class LeavingTheLineTests
             "The master holds a turn or a capture after the only child left to load has loaded.");
         Assert.Equal(1, TurnMaster.Cursors(master));
     }
+
+    // The turn of a load that fails in its middle frees only once its capture has ended and its buffers are
+    // released: at the first thing the next child does with its turn, the attempt to reserve its load
+    // (EngineTestInputs.BeforeChildLoadReservation), no capture is active and the charge is what it was before
+    // the failing child came.
+    [Fact]
+    public async Task A_load_that_fails_has_ended_its_capture_and_released_its_buffers_before_the_next_child_is_granted_the_turn()
+    {
+        EngineDatabase? observed = null;
+        var reservations = 0;
+        var atGrant = new TaskCompletionSource<(int Captures, long Charged)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
+        {
+            BeforeChildLoadReservation = _ =>
+            {
+                if (Interlocked.Increment(ref reservations) == 2)
+                {
+                    atGrant.TrySetResult((observed!.Parts!.Delivery.ActiveCaptures, observed.Budget.Charged));
+                }
+            },
+            DisableBackgroundMaintenance = true,
+        });
+        observed = master;
+        await Pieces.InsertBeyondALinkAsync(master);
+        var charged = master.Budget.Charged;
+        await using var failing = TurnChild.Start(master);
+        await failing.LoadingAsync();
+        await using var next = TurnChild.Start(master);
+        await TurnMaster.WaitingAsync(master, 1);
+
+        failing.Cut();
+
+        await BoundedWait.ForAsync(atGrant.Task, "The turn of the next child");
+        var (captures, chargedAtGrant) = await atGrant.Task;
+        Assert.Equal(0, captures);
+        Assert.Equal(charged, chargedAtGrant);
+        await next.ReleaseAsync();
+        Pieces.ExpectSameAt(master, next.Child);
+    }
 }

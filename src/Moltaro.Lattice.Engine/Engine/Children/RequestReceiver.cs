@@ -43,6 +43,8 @@ internal sealed class RequestReceiver : IDisposable
 
     private readonly MessageAssembler _requests;
 
+    // The checker of received roots: its own buffer, used by this task alone, and never to place a root, which
+    // only the write path does under the lock of the writes (Writes.WriteExecutor).
     private readonly BlockImport _import;
 
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
@@ -51,13 +53,14 @@ internal sealed class RequestReceiver : IDisposable
     // The correlation id of the last request of the connection.
     private ulong _lastId;
 
-    public RequestReceiver(ForwardedWrites writes, RecordedReplies replies, Action<RequestReceiver>? observeFrame = null)
+    // Takes the import, which the receiver disposes.
+    public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, Action<RequestReceiver>? observeFrame = null)
     {
         _writes = writes;
+        _import = import;
         _replies = replies;
         _observeFrame = observeFrame;
         _requests = new MessageAssembler(writes.Budget);
-        _import = writes.NewImport();
     }
 
     // Adds the pieces of the request being received and the arrays of the import.

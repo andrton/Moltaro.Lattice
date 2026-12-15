@@ -11,7 +11,8 @@ internal sealed class LoadTurn : IDisposable
 
     // While it waits: the start of its OpenTimeout, its join or the last freed turn, and the turns freed for
     // others that it has not reported yet. While it holds the turn: when the turn came, or null for a turn
-    // granted at its join until its load first waits for memory.
+    // granted at its join until its load first waits for memory; once the load has its memory, the start of
+    // a later wait for memory, null until then.
     private long? _since;
 
     private int _freed;
@@ -65,7 +66,11 @@ internal sealed class LoadTurn : IDisposable
                     return false;
                 }
 
-                if (_state == StateEnum.Waiting && ExpiredAt(time.GetTimestamp()))
+                // One reading of the clock decides the expiry and the time left, so that what is left is
+                // never negative.
+                var now = time.GetTimestamp();
+
+                if (_state == StateEnum.Waiting && ExpiredAt(now))
                 {
                     _turns.Leave(this);
                     Expire();
@@ -76,25 +81,34 @@ internal sealed class LoadTurn : IDisposable
                     throw new TimeoutException($"No turn to load freed within the open timeout of {_turns.OpenTimeout}.");
                 }
 
-                left = _turns.OpenTimeout - time.GetElapsedTime(_since!.Value);
+                left = _turns.OpenTimeout - time.GetElapsedTime(_since!.Value, now);
                 signal = (_signal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             }
 
             // The time passed or the state changed: the next round looks at which.
-            await WaitOrTimeAsync(signal, left, cancellationToken).ConfigureAwait(false);
+            await WaitAtMostAsync(signal, left, cancellationToken).ConfigureAwait(false);
         }
     }
 
     // For the holder of a turn: reserves the bytes of its load, and while the budget cannot hold them waits
-    // for released memory, one load at a time, oldest first, never by polling. TimeoutException at the
-    // master's OpenTimeout; OperationCanceledException for the token.
-    public async Task ReserveAsync(long bytes, CancellationToken cancellationToken)
+    // for released memory, one load at a time, oldest first, never by polling. TimeoutException once the
+    // master's OpenTimeout has passed since the turn came, even when memory is released at that instant;
+    // OperationCanceledException for the token.
+    public Task ReserveAsync(long bytes, CancellationToken cancellationToken) =>
+        ReserveAsync(bytes, _turns.BeforeReservation, cancellationToken);
+
+    // During its load: reserves the bytes of a larger copy buffer, and waits for them as ReserveAsync does, for
+    // an OpenTimeout from the start of this wait.
+    public Task ReserveMoreAsync(long bytes, CancellationToken cancellationToken) =>
+        ReserveAsync(bytes, beforeAttempt: null, cancellationToken);
+
+    private async Task ReserveAsync(long bytes, Action<long>? beforeAttempt, CancellationToken cancellationToken)
     {
         var budget = _turns.Budget;
         var time = _turns.Time;
         var hooked = true;
 
-        _turns.BeforeReservation?.Invoke(bytes);
+        beforeAttempt?.Invoke(bytes);
 
         lock (_turns.Gate)
         {
@@ -118,11 +132,11 @@ internal sealed class LoadTurn : IDisposable
                 {
                     if (!hooked)
                     {
-                        _turns.BeforeReservation?.Invoke(bytes);
+                        beforeAttempt?.Invoke(bytes);
                     }
 
                     // The ticket counts the frees from before the attempt, so that a free between the attempt
-                    // and the wait is not missed (Storage.Budgeting.MemoryBudget, "The wait").
+                    // and the wait is not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
                     var ticket = budget.BeginRetry();
                     bool reserved;
 
@@ -137,6 +151,9 @@ internal sealed class LoadTurn : IDisposable
 
                     if (reserved)
                     {
+                        // A later wait of the load counts its OpenTimeout from its own start.
+                        _since = null;
+
                         return;
                     }
 
@@ -148,11 +165,24 @@ internal sealed class LoadTurn : IDisposable
                 // Once granted, only the holder uses the start of its turn. A turn granted at its join starts
                 // here, at its first wait, so that a load that waits for nothing reads no clock.
                 _since ??= time.GetTimestamp();
-                var left = _turns.OpenTimeout - time.GetElapsedTime(_since.Value);
 
-                if (left <= TimeSpan.Zero || !await WaitOrTimeAsync(wait, left, cancellationToken).ConfigureAwait(false))
+                // Whatever ends the wait, the time is read before the next attempt, and a timer that fires
+                // before the time is up is waited again.
+                while (true)
                 {
-                    throw new TimeoutException($"No memory for a load was freed within the open timeout of {_turns.OpenTimeout}.");
+                    var left = _turns.OpenTimeout - time.GetElapsedTime(_since.Value);
+
+                    if (left <= TimeSpan.Zero)
+                    {
+                        throw new TimeoutException($"No memory for a load was freed within the open timeout of {_turns.OpenTimeout}.");
+                    }
+
+                    if (wait.IsCompleted)
+                    {
+                        break;
+                    }
+
+                    await WaitAtMostAsync(wait, left, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -218,18 +248,21 @@ internal sealed class LoadTurn : IDisposable
         _signal = null;
     }
 
-    // Waits for the task at most the time given on the clock of delivery; false when the time passed.
-    private async Task<bool> WaitOrTimeAsync(Task wait, TimeSpan left, CancellationToken cancellationToken)
+    // Waits for the task until the time given has passed on the clock of delivery, whichever comes first;
+    // the caller reads the clock to tell which. The timer is armed for the exact time: Task.WaitAsync would
+    // cut it to whole milliseconds and end the wait early. OperationCanceledException for the token.
+    private async Task WaitAtMostAsync(Task wait, TimeSpan left, CancellationToken cancellationToken)
     {
+        using var timeLeft = new CancellationTokenSource(left, _turns.Time);
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token);
+
         try
         {
-            await wait.WaitAsync(left, _turns.Time, cancellationToken).ConfigureAwait(false);
-
-            return true;
+            await wait.WaitAsync(ends.Token).ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        catch (OperationCanceledException) when (timeLeft.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            return false;
+            // The time has passed.
         }
     }
 }

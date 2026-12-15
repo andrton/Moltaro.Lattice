@@ -84,8 +84,9 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
         turn.Place = null;
     }
 
-    // Under the lock: a turn frees. The waiters whose OpenTimeout has passed are skipped, the oldest other one
-    // is granted the turn, and every connection still waiting is told and waits a whole OpenTimeout again.
+    // Under the lock: a turn frees. The waiters whose OpenTimeout has passed leave the line expired, the oldest
+    // other one is granted the turn, and every connection still waiting is told and waits a whole OpenTimeout
+    // again.
     internal void Free()
     {
         _held--;
@@ -113,9 +114,20 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
             }
         }
 
-        foreach (var waiter in _line)
+        for (var place = _line.First; place is not null;)
         {
-            waiter.Wake(now);
+            var waiter = place.Value;
+            place = place.Next;
+
+            if (waiter.ExpiredAt(now))
+            {
+                Leave(waiter);
+                waiter.Expire();
+            }
+            else
+            {
+                waiter.Wake(now);
+            }
         }
     }
 

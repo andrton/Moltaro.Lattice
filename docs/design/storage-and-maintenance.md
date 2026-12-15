@@ -531,8 +531,12 @@ and cancellation end the wait. Before Ready, a child that cannot hold its initia
 ends its open with `Unavailable`.
 
 On a master the oldest load that cannot reserve its memory at its turn waits in the same
-way, with the same two marks, until the master's `OpenTimeout` from its turn; the loads
-behind it wait for it to leave, so that one waiter at a time tries.
+way, with the same two marks, but with no retry pause: only a free counted after its ticket
+wakes it, until the master's `OpenTimeout` from its turn, and memory freed at that instant
+is not given to it. A load whose copy buffer needs another piece for a large root, and is
+refused it under the protection of reads, leaves the protection and waits in the same line
+for that piece, for an `OpenTimeout` from the start of that wait, then copies the root
+again. The loads behind the oldest wait for it to leave, so that one waiter at a time tries.
 
 <a id="backup-and-restore-q09.4"></a>
 

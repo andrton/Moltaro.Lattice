@@ -72,9 +72,10 @@ disconnects a child you want to keep, or when children that start together fail 
   connections together that long to finish when the master closes. Increase it for a long
   load under writes if the extra retention and longer shutdown are acceptable.
 - `ConcurrentChildLoadLimit`, 10 by default, is how many children the master loads at once.
-  A child beyond the limit waits for a turn; if no turn frees within its `OpenTimeout`, its
-  open fails with `Unavailable`. Raise the child's `OpenTimeout`, or the limit at the cost of
-  memory and read latency on the master while the children load.
+  A child beyond the limit waits for a turn; if no turn frees within its own `OpenTimeout` or
+  the master's, its open fails with `Unavailable`. Raise `OpenTimeout` on the master and the
+  child, or the limit at the cost of memory and read latency on the master while the children
+  load.
 
 ```csharp
 var masterOptions = new LatticeDatabaseOptions

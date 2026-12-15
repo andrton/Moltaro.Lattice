@@ -841,14 +841,18 @@ at its other end, from its Hello to the end of the connection. In its order:
    released memory, within the same OpenTimeout, and the others wait behind it. A child
    sends nothing until its HelloReply, so a receive kept pending from the Hello sees a child
    that leaves, and the connection gives up its place or its turn. The turn frees once its
-   capture has ended (Capture.End).
+   capture has ended (Capture.End); a connection that ends before then frees it last, once
+   its registration has ended and its buffers are released, so that the next load never
+   starts beside a capture or memory still held for this one.
 4. The registration of its capture (Capture.Register), under the lock of the writes: its
    start S, its fence and its cursor in the tail. The master goes on writing.
 5. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
    with S, R and the number of roots sent (Capture.End gives R). The capture copies one
    root at a time under the protection of reads into the buffer of the connection and the
    frames are sent after it has left the protection; no lock and no slot of the epoch
-   table is held while bytes are sent.
+   table is held while bytes are sent. A root the buffer cannot grow for within the budget
+   is copied again once the load has waited for that memory outside the protection, as it
+   waits at its turn.
 6. The stream, as long as the child is connected (DeliverAsync): every transaction of the
    tail after S, in their order, the first ones those the child applies before it is
    Ready, cut into Transaction frames, and the replies to the writes the child forwards;

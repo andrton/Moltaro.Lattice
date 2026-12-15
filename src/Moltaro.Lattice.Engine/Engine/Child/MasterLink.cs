@@ -86,9 +86,9 @@ internal sealed class MasterLink : IDisposable
 
             try
             {
-                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                using (var timeLeft = new CancellationTokenSource(remaining, time))
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token))
                 {
-                    deadline.CancelAfter(remaining);
                     await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
                 }
 
@@ -306,7 +306,7 @@ internal sealed class MasterLink : IDisposable
         new(LatticeErrorEnum.Unavailable, $"The master at {masterUri} did not accept this child within the open timeout of {openTimeout}: it replied nothing to the Hello.", innerException);
 
     private static LatticeException NoTurn(Uri masterUri, TimeSpan openTimeout, Exception? innerException) =>
-        new(LatticeErrorEnum.Unavailable, $"The master at {masterUri} gave this child no turn to load within the open timeout of {openTimeout} after the last turn that freed: it loads at most {nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit)} children at once. Raise the OpenTimeout of this child, or that limit on the master; the replication guide, \"Delivery settings on the master\", says what each costs.", innerException);
+        new(LatticeErrorEnum.Unavailable, $"The master at {masterUri} gave this child no turn to load within the open timeout of {openTimeout} after the last turn that freed: it loads at most {nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit)} children at once. Raise OpenTimeout on this child and on the master, or that limit on the master; the replication guide, \"Delivery settings on the master\", says what each costs.", innerException);
 
     private static void Close(FrameConnection? connection, Socket socket)
     {

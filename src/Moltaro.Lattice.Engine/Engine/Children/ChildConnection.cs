@@ -11,24 +11,10 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Children;
 
 // One connection that a master accepted, and the node at its other end, from its Hello to the end of the
-// connection (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): the
-// Hello and its check, its turn, the registration of its capture, the load, then the stream and what the child sends
-// beside it. "A connection on the master" there walks through the steps, the replies, the close of the
-// master, the waits and how the connection ends.
-//
-// Two tasks run on the connection, one sending (DeliverAsync) and one receiving (ReceiveAsync); the end of
-// either ends both, but for the close of the master. The capture copies one root at a time under the
-// protection of reads, and no lock and no slot of the epoch table is held while bytes are sent. Every end of
-// the connection ends the registration, whatever the step and whatever the reason.
-//
-// What it guarantees. The child never receives the transaction of a write it forwarded before the reply of
-// that write: the sender sends every reply recorded before it frames its next transaction, and between the
-// frames of one (Delivery.RecordedReplies, "The order that matters"); a reply is sent whole. A master that
-// closes in order sends one frame Closed after the replies and the tail it owes, and Closed is true when it
-// is sent: every request of the connection not answered before it was not executed and will not be. The end
-// of the connection leaves nothing waiting on the side of the master, and its port is free once the close
-// has completed. An expired or oversized history claim is revoked under the lock of the writes,
-// then the connection is reset outside it.
+// connection: its steps, its replies, the close of the master, its waits, what it guarantees and how it ends
+// are docs/design/milestone-1-engine-contract.md, "A connection on the master". Two tasks run on it, one
+// sending (DeliverAsync), one receiving (ReceiveAsync). Its registration and its end are protected by the
+// lock of the writes; no lock and no slot of the epoch table is held while bytes are sent.
 internal sealed class ChildConnection
 {
     // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
@@ -103,7 +89,8 @@ internal sealed class ChildConnection
 
     private RequestReceiver? _requests;
 
-    // A revoked claim or an expired deadline ends the connection by reset.
+    // A claim revoked under the lock of the writes, or an expired deadline, ends the connection by reset,
+    // outside that lock.
     public void Reset() => End(inOrder: false);
 
     private void End(bool inOrder)
@@ -221,14 +208,16 @@ internal sealed class ChildConnection
         {
             await watching.CancelAsync().ConfigureAwait(false);
             await watch.ConfigureAwait(false);
-            _turn?.Dispose();
             _framer?.Dispose();
             _copies?.Dispose();
             _requests?.Dispose();
 
-            // The buffers go before the socket, so that a peer that sees the end finds nothing held for it.
+            // The buffers go before the socket, so that a peer that sees the end finds nothing held for it, and
+            // the turn goes last, so that the next load starts only once this capture has ended and its memory
+            // is back.
             ReleaseBacking();
             End(inOrder);
+            _turn?.Dispose();
         }
     }
 
@@ -279,9 +268,9 @@ internal sealed class ChildConnection
         {
             _connection.TakeFullBuffers();
             left -= FrameConnection.FullBufferBytes;
-            _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
+            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true), _replies, _observeRequestFrame);
             left -= BlockImport.ScratchBytes;
-            _framer = new RootFramer(_connection, budget, reserved: true);
+            _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
 
             var copies = new TransferBuffer(budget);
@@ -310,9 +299,7 @@ internal sealed class ChildConnection
 
         for (var slot = 0; slot < start.SlotExtent; slot++)
         {
-            buffer.Clear();
-
-            if (_capture.TryCopy((uint)slot, buffer, closing))
+            if (await CopyAsync((uint)slot, buffer, closing).ConfigureAwait(false))
             {
                 await framer.AddAsync(buffer, closing).ConfigureAwait(false);
             }
@@ -339,6 +326,40 @@ internal sealed class ChildConnection
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
         return readiness;
+    }
+
+    // Copies the root of the slot into the buffer, false when the slot holds none. A root that needs a piece the
+    // budget refuses leaves the protection of reads, waits in the line of memory for that piece and is copied
+    // again: any copy between the start and the end of the capture is a state the child may load
+    // (docs/design/milestone-1-engine-contract.md, "Applying what a child receives").
+    private async ValueTask<bool> CopyAsync(uint slot, TransferBuffer buffer, CancellationToken closing)
+    {
+        while (true)
+        {
+            buffer.Clear();
+
+            try
+            {
+                return _capture.TryCopy(slot, buffer, closing);
+            }
+            catch (BudgetRefusedException)
+            {
+            }
+
+            var bytes = buffer.NextPieceBytes;
+
+            await _turn!.ReserveMoreAsync(bytes, closing).ConfigureAwait(false);
+
+            try
+            {
+                buffer.TakeReservedPiece();
+            }
+            catch
+            {
+                _writes.Budget.Release(bytes);
+                throw;
+            }
+        }
     }
 
     // The stream, until the connection ends: true when the child ended it in order.

@@ -3,42 +3,11 @@ using System.Runtime.CompilerServices;
 
 namespace Moltaro.Lattice.Storage.Budgeting;
 
-// The memory budget of one instance, charged by structure (docs/decisions/write-admission.md, Q14;
-// milestone contract, "Initial bounded settings"). Every instance has one, never null; a structure
-// made alone in a test takes an unlimited one.
-//
-// What it charges, and when, is the rule of docs/design/storage-and-maintenance.md, "The memory
-// budget": native segments with their metadata, the arrays that grow with the data, one headroom and
-// the estimates of the write units.
-//
-// The arrays released after the reads. An array that a read may hold, which a structure replaced by a
-// copy or dropped (a directory grown larger, a leaf of the text locator or a branch of its pages), is
-// handed over here (ReleaseAfterReads) and keeps its charge until the retirement of the database
-// releases it, once no read that could hold it is inside (Engine.Protection.RetiredMemory). The store
-// keeps them first in, first out, as the retirement queue keeps what it retired: the retirement tags
-// the arrays handed over since it last tagged with the epoch of the moment (TagAfterReads), so the
-// epochs rise from the oldest array to the newest, and it releases from the oldest while its epoch is
-// safe (ReleaseAfterReadsUpTo). Each array is tagged once and released once; neither step touches an
-// array that waits for a later one. The store is a ring (RetiredQueue) charged by its bytes before it
-// grows; room is made in it before the structure changes (TryReserveAfterReads), so the hand-over
-// allocates nothing and cannot fail. When the retirement finds the store holding no array, emptied by a
-// release or holding only room made for a change that handed nothing over, it lets the store go with its
-// charge (LetGoAfterReadsStore), and so does the close, so that nothing is charged at rest for nothing. Only
-// the thread that holds the lock of the writes uses the store.
-//
-// The reserve for one delete. A part of the headroom of a master that no structure takes, which the budget
-// lends beyond its limit to the publishing thread for the one try of a single delete that its resolution
-// refused for memory, and to nothing else (OpenReserve; docs/decisions/write-admission.md, "Master writes
-// under memory pressure"). It lends nothing to a segment of the arena or to the growth of its table of
-// segments, which the part does not count (TryReserveWithinLimit, TryReserveAfterReadsWithinLimit). It is
-// whole again once the delete has ended and released its charge.
-//
-// What protects its state. The charge is one counter changed by compare-and-swap: a reservation
-// never passes the limit, but by the reserve for one delete on the thread it is open on, a release
-// subtracts, and close replaces the counter by a closed mark, so that neither changes it after close.
-// The lock is taken only by the waiter (see _waiting) and by a release that finds its flag set, and it
-// protects the count of frees and the signal of the wait. No lock is held across an allocation, I/O or
-// a wait.
+// The memory budget of one instance, charged by structure: what it charges and when, the arrays released
+// after the reads, the reserve for one delete and the wait are docs/design/storage-and-maintenance.md, "The
+// memory budget". The charge is one counter changed by compare-and-swap, which close replaces by a closed
+// mark; the lock is taken only by the waiter and by a release that finds its flag set (_waiting). No lock is
+// held across an allocation, I/O or a wait. A structure made alone in a test takes an unlimited budget.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
 {
     // The header of an array on a 64-bit runtime: the object header, the method table and the
@@ -72,16 +41,17 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private TaskCompletionSource? _freed;
 
-    // The arrays released after the reads (see the class), on a ring of their own, the oldest first. The
-    // first _afterReadsTagged of them carry their epoch, the others 0. A place an array leaves is cleared, so
-    // that the ring keeps no array alive after its release.
+    // The arrays released after the reads (docs/design/storage-and-maintenance.md), on a ring of their own,
+    // used only under the lock of the writes, the oldest first. The first _afterReadsTagged of them carry
+    // their epoch, the others 0. A place an array leaves is cleared, so that the ring keeps no array alive
+    // after its release.
     private readonly RetiredQueue<ReplacedArray> _afterReads = new();
 
     private int _afterReadsTagged;
 
-    // The reserve for one delete (see the class): the bytes of the headroom it may lend, and the managed id of
-    // the thread it is open on, 0 while it is closed. Only that thread opens and closes it; another thread
-    // reads 0 or that id, never its own.
+    // The reserve for one delete (docs/design/storage-and-maintenance.md): the bytes of the headroom it may
+    // lend, and the managed id of the thread it is open on, 0 while it is closed. Only that thread opens and
+    // closes it; another thread reads 0 or that id, never its own.
     private long _deleteReserve;
 
     private int _reserveThread;
@@ -253,7 +223,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     }
 
     // Under the lock of the writes, before a structure replaces or drops arrays a read may hold: makes room
-    // for that many more arrays released after the reads (see the class). False when the budget cannot hold
+    // for that many more arrays released after the reads. False when the budget cannot hold
     // the room; room made stays for the next change, or until a look finds the store holding no array.
     public bool TryReserveAfterReads(int count) => TryReserveAfterReads(count, lendsReserve: true);
 
@@ -302,7 +272,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     }
 
     // Under the lock of the writes, after TryReserveAfterReads: the array the structure replaced keeps
-    // its charge until the retirement releases it (see the class). An empty array is not charged and is
+    // its charge until the retirement releases it. An empty array is not charged and is
     // not kept.
     public void ReleaseAfterReads<T>(T[] replaced)
     {
@@ -349,7 +319,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // For the retirement, under the lock of the writes: releases, oldest first, the charge of each tagged
     // array whose epoch is at most the safe epoch given, at most limit of them, lets them go and returns how
     // many. It stops at the first array that a read may still hold, as every array after it is as young or
-    // younger. A store left with no array is let go with its charge (see the class).
+    // younger. A store left with no array is let go with its charge.
     public int ReleaseAfterReadsUpTo(long safe, int limit)
     {
         var released = 0;

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
@@ -31,7 +30,7 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
     // The list of the pieces takes room for four at its first growth (MemoryBudget.EnsureCapacity).
     private const int FirstListCapacity = 4;
 
-    // The bytes of the first piece and of the list that holds it (TakeReservedPiece).
+    // The bytes of the first piece and of the list that holds it: NextPieceBytes of an empty buffer.
     public static readonly long FirstPieceBytes = PieceBytes + MemoryBudget.ArrayBytes<TransferPiece>(FirstListCapacity);
 
     private readonly List<TransferPiece> _pieces = [];
@@ -86,15 +85,31 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
         }
     }
 
-    // For an empty buffer: takes its first piece and the list that holds it, whose bytes the caller has
-    // reserved (FirstPieceBytes); the buffer holds that charge from now on, and charges what it takes beyond.
+    // The bytes the next piece takes: the piece, and the larger list when the list is full.
+    public long NextPieceBytes =>
+        PieceBytes + (_pieces.Count == _pieces.Capacity ? MemoryBudget.ArrayBytes<TransferPiece>(NextListCapacity) : 0);
+
+    // The capacity of the list after its next growth, as MemoryBudget.EnsureCapacity grows it.
+    private int NextListCapacity => _pieces.Capacity == 0 ? FirstListCapacity : 2 * _pieces.Capacity;
+
+    // Takes the next piece, whose bytes the caller has reserved (NextPieceBytes); the buffer holds that charge
+    // from now on and charges what it takes beyond. When an allocation fails, the buffer is as it was and holds
+    // none of the bytes.
     public void TakeReservedPiece()
     {
-        Debug.Assert(_pieces.Capacity == 0, "Only an empty buffer takes a reserved piece.");
-
         var piece = new TransferPiece();
+        var previous = _pieces.Capacity;
 
-        _pieces.Capacity = FirstListCapacity;
+        if (_pieces.Count == previous)
+        {
+            _pieces.Capacity = NextListCapacity;
+
+            if (previous != 0)
+            {
+                budget.Release(MemoryBudget.ArrayBytes<TransferPiece>(previous));
+            }
+        }
+
         _pieces.Add(piece);
     }
 
