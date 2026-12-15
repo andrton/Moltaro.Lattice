@@ -227,16 +227,16 @@ public sealed class SilenceDuringWritesTests
         var previous = time.ArmCount;
         var original = child.Position;
         var idle = ExpectAtRest(child, allocator).Charged;
-        using var full = LeaveAbout(master, 0, out _);
+
+        // A body announced above the MemoryLimit of the master is refused at its first frame.
         var batch = child.CreateWriteBatch();
-        batch.Insert(PieceSchema.Of(1, 8, data: 150_000));
+        batch.Insert(PieceSchema.Of(1, 8, data: (int)(4L * Segment)));
         batch.Insert(PieceSchema.Of(2, 8));
         var writing = batch.CommitAsync().AsTask();
         await blocked.Task.WaitAsync(Bound);
         var refusal = await RefusedAsync(writing, LatticeLimitEnum.Memory);
-        full.Dispose();
         await AwaitReceiveAsync(time, previous);
-        Assert.True(body > 150_000);
+        Assert.True(body > 4L * Segment);
         Assert.Equal(idle + body, child.Budget.Charged);
         var stale = delivery.QueueNotification();
         delivery.Advance(Interval - Tick);
