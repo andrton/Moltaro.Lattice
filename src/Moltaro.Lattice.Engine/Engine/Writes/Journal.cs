@@ -9,15 +9,10 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// One versioned logical transaction, independent of arena layout and provider
-// fragmentation (milestone-1-engine-contract.md, "Independent base, journal
-// and recovery"). SHA-256 covers the header and every effect. The provider
-// assigns the sequence from the expected prefix, and replay checks that it
-// agrees with the position sealed here. Zero effects is a successful no-op.
-//
-// Under the write lock the group reserves IDs for unpublished insertions.
-// Until commit, no published root or committed counter changes. Release the
-// encoded bytes on every path after the provider's borrow ends.
+// The journal format, written and read here: one versioned logical transaction, independent of arena layout
+// and provider fragmentation (milestone-1-engine-contract.md, "Independent base, journal and recovery").
+// SHA-256 covers the header and every effect; zero effects is a successful no-op. An update, the fourth
+// code on the wire, is read as a Replace with IsUpdate (JournalEffect).
 internal static class Journal
 {
     public const int HeaderSize = 64;
@@ -27,6 +22,8 @@ internal static class Journal
     // 2: an inserted or replaced root is its image (BlockExport), not its field values.
     public const int Version = 2;
 
+    // Under the write lock: reserves stored root IDs for the unpublished insertions. Until commit, no published
+    // root or committed counter changes.
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
         int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
@@ -65,10 +62,13 @@ internal static class Journal
         }
     }
 
+    // On every path, after the provider's borrow of the encoded bytes ends.
     public static void Release(ReadOnlySequence<byte> effects) =>
         ((JournalBuffer)effects.Start.GetObject()!).Release();
 
     // False when the header does not match the entry or the schema, or the digest does not match the bytes.
+    // The provider assigns the sequence from the expected prefix; the header checks that it agrees with the
+    // position sealed at encoding.
     public static bool TryOpen(in LatticeJournalEntry entry, int schemaVersion, out ReadOnlySequence<byte> effects,
         out int count)
     {

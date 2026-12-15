@@ -2,14 +2,10 @@ using Moltaro.Lattice.Engine.Writes;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The schedule of one checkpoint, after PostgreSQL's (checkpointer.c, IsCheckpointOnSchedule and
-// CheckpointWriteDelay; PostgreSQL Licence). A checkpoint is on schedule while the share of its work done,
-// scaled by the completion target, is at least the share of CheckpointAge elapsed since it began and the
-// share of CheckpointJournalBytes written since it began: the two triggers of the next checkpoint. On
-// schedule it pauses between its saves, a nap at a time, so that its writes spread over the interval and
-// leave the store to the commits of the journal; behind, it saves without pausing, so that it keeps up
-// with the writes. A checkpoint in a hurry, of a close or of a test, never pauses. Only the task of the
-// checkpoint uses it (docs/design/checkpoint-and-load.md, "Checkpoint").
+// The schedule of one checkpoint (docs/design/checkpoint-and-load.md, "Checkpoint", step 5), after
+// PostgreSQL, tag REL_17_12, commit 702b3dc86d35bcc08c8e23cffa3c4d9fe9d32c85,
+// src/backend/postmaster/checkpointer.c (IsCheckpointOnSchedule, CheckpointWriteDelay), PostgreSQL Licence;
+// no code is ported. Only the task of the checkpoint uses it.
 internal sealed class CheckpointSchedule
 {
     // The share of the interval between two checkpoints in which one should end: the default of

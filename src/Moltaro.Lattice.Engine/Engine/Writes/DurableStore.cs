@@ -3,11 +3,11 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its
-// last commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction
-// ends as docs/design/milestone-1-engine-contract.md, "One store has one master", says, within one deadline
-// for every attempt of the call (StoreRecovery). EngineDatabase releases the session after the close barrier
-// and the child senders.
+// The provider session of a Durable master, used in one turn at a time (_turn), and the admission state
+// its last commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed
+// transaction ends as docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says,
+// within one deadline for every attempt of the call (StoreRecovery). EngineDatabase releases the session
+// after the close barrier and the child senders.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, long lastRootId, UnsavedChanges unsaved)
