@@ -123,6 +123,31 @@ internal static class ProviderBase
         });
     }
 
+    // A base of many images, small ones beside ones larger than any buffer a provider reads with, each
+    // comes back whole and as itself, whatever its neighbours.
+    public static async Task ImagesOfMixedSizesAsync(ILatticePersistenceProvider provider)
+    {
+        int[] sizes = [1, 100, 8_191, 8_192, 8_193, 70_000, 1, 300_000, 2_000_000];
+        var random = new Random(29);
+        var roots = new List<LatticeSavedRoot>();
+        for (var id = 1; id <= 4 * sizes.Length; id++)
+        {
+            var image = new byte[sizes[id % sizes.Length]];
+            random.NextBytes(image);
+            roots.Add(Root(1, BitConverter.GetBytes(id), id, image));
+        }
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.SaveBaseAsync(default, roots.ToArray(), token);
+        }, create: true);
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            AssertImages([.. roots.Select(root => root.Image.ToArray())], await ReadAsync(session, token));
+        });
+    }
+
     public static async Task<List<byte[]>> ReadAsync(ILatticePersistenceSession session, CancellationToken token)
     {
         var images = new List<byte[]>();
