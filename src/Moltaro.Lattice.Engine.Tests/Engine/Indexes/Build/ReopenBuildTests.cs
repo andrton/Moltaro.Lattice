@@ -35,7 +35,7 @@ public sealed class ReopenBuildTests
     {
         var provider = new ControlledProvider();
 
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(BuildSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(BuildSchema.Schema))
         {
             await BuildSchema.InsertAsync(master, 1, count);
         }
@@ -45,6 +45,7 @@ public sealed class ReopenBuildTests
         await BuildSchema.InsertAsync(inserted, 1, count);
 
         await using var reopened = await ReopenAsync(provider);
+        Assert.True(count == 0 || provider.JournalEntriesRead > 0);
 
         BuiltIndexes.ExpectSame(inserted, reopened);
         BuiltIndexes.ExpectBuilt(reopened);
@@ -61,13 +62,14 @@ public sealed class ReopenBuildTests
         const int Count = 2_000;
         var provider = new ControlledProvider();
 
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(BuildSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(BuildSchema.Schema))
         {
             await BuildSchema.InsertAsync(master, 1, Count);
         }
 
         await using var inserted = await EngineMaster.OpenAsync(BuildSchema.Schema);
         await using var reopened = await ReopenAsync(provider);
+        Assert.True(provider.JournalEntriesRead > 0);
 
         await BuildSchema.InsertAsync(inserted, 1, Count);
         await BuildSchema.ChangeAsync(inserted, Count);
