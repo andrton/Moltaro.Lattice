@@ -154,15 +154,6 @@ in the meantime.
 | **Until answered** | Four leading equalities and an optional range on the next field. Equal inclusive bounds cannot stand for a null. This concerns secondary indexes, independent of composite primary keys. |
 | **Decides** | The owner with the public search contract of [S25Q](epic-1/sprints/s25q.md). |
 
-### Q86. How much may connections awaiting Hello hold?
-
-| | |
-| --- | --- |
-| **Found** | 12 December 2026, review of `ChildListener.Serve` and `ChildConnection` at `97cbaeb8`. |
-| **Question** | The master reserves connection buffers before Hello and before capture admission. Measure peak and released charges while many handshakes are pending. Compare delaying large reservations until Hello with limiting concurrent handshakes. Check cancellation, refusal, close and a healthy child alongside stalled handshakes. |
-| **Until answered** | The instance budget and opening deadline apply. Neither a capture limit nor the retained history limit bounds the number of handshakes. Use a trusted network. |
-| **Decides** | The planner before [S33](epic-1/sprints/s33.md). A new public limit needs the owner's approval. |
-
 ### Q87. Can a failure while notifying writers strand a close?
 
 | | |
@@ -191,6 +182,15 @@ in the meantime.
 | **Decides** | The planner, before [S40](epic-1/sprints/s40.md), whose gates time the write path. |
 
 ## Answered
+
+### Q86. How much may connections awaiting Hello hold?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `ChildListener.Serve` and `ChildConnection` at `97cbaeb8`. |
+| **Question** | The master reserves connection buffers before Hello and before capture admission. Measure peak and released charges while many handshakes are pending. Compare delaying large reservations until Hello with limiting concurrent handshakes. Check cancellation, refusal, close and a healthy child alongside stalled handshakes. |
+| **Answered** | In [S33](epic-1/sprints/s33.md#public-contract-for-review), without a new public limit; the owner [chose](epic-1/decisions.md#s33-buffers-of-a-connection-before-its-turn) on 15 December 2026 how a connection waits. Until its turn a connection holds only buffers the size of a handshake, about 272 B, not charged; it reserves its full buffers with its load when its turn comes. Each handshake is bounded by the master's Hello wait, each waiting connection by the master's `OpenTimeout`, and their number only by the trusted network the [replication guide](../guide/replication.md#security-of-the-replication-port) requires. |
+| **Check** | `StalledHandshakeTests` (1,000 stalled handshakes beside a healthy child, nothing charged), `LoadTurnLineTests`, `MasterTurnTimeoutTests`, `CloseDuringTurnWaitTests` and `IncompleteRequestChargeTests`. |
 
 ### Q89. Can a single delete always retain its receipt?
 
@@ -254,7 +254,7 @@ in the meantime.
 | **Found** | 5 December 2026, the independent review of the fix of Q73, Epic 1, after S25 |
 | **Question** | `RootFramer._payload` (`Replication/Load/RootFramer.cs:29`) is a managed array of `Protocol.MaxDataPayload` bytes, 65,560 B as the budget sizes an array, made for every load a master sends. It is neither charged nor reported. [The memory budget](../design/storage-and-maintenance.md#the-memory-budget) lists the buffers of a load in transfer among the managed structures that are charged. The balance at rest holds, since the array is left out of both the charge and the inventory, but the code and the design document disagree. Is the payload charged and reported like the other buffers of a load, or does the document name it as not charged, with the reason? |
 | **Answer** | The planner, 5 December 2026: the payload is charged and reported like the other buffers of a load, and the design document stays as it is. |
-| **What the code does** | Since the fix on `fix/q74-load-framer-charge`: a framer charges its payload before it allocates it and releases the charge when it is disposed (`Replication/Load/RootFramer.cs`). The master's connection disposes it with the copy buffer after the last frame of roots is flushed and before LoadEnd is sent, and on every failure (`Engine/Children/ChildConnection.cs`, `LoadAsync`). While it lives, the payload is reported under the owner `RootFramer`, which the memory gate counts as control and gate metadata (`EngineFootprint`). A framer whose payload the budget cannot hold is refused and charges nothing, and the load ends like any other refused load. One existing test, `CompoundCollectionRelocationTests`, had set its limit without room for the payload; the limit now includes it, and no assertion changed. |
+| **What the code does** | Since the fix on `fix/q74-load-framer-charge`, and since S33 as part of the bytes a load reserves when its turn comes: a framer takes a payload its caller has reserved and releases the charge when it is disposed (`Replication/Load/RootFramer.cs`). The master's connection disposes it with the copy buffer after the last frame of roots is flushed and before LoadEnd is sent, and on every failure (`Engine/Children/ChildConnection.cs`, `LoadAsync`). While it lives, the payload is reported under the owner `RootFramer`, which the memory gate counts as control and gate metadata (`EngineFootprint`). A load whose bytes the budget cannot hold waits for memory with its turn, as [S33](epic-1/sprints/s33.md) states. One existing test, `CompoundCollectionRelocationTests`, had set its limit without room for the payload; the limit now includes it, and no assertion changed. |
 
 ### Q73. Memory held at rest after a refused forwarded batch, once on the windows check
 
