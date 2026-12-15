@@ -166,22 +166,4 @@ public sealed class OperationPressureTests
         Assert.Equal(atCapacity, node.Position);
         Assert.Equal(0, node.Counters.QueuedWrites);
     }
-
-    // Nothing else runs in this MemoryOnly master. Every absent delete completes
-    // synchronously until the last charged place for a retained result is taken.
-    private static async Task<Task<LatticeWriteResult>> FillUntilWaitingAsync(ILatticeSet<PieceSchema.Piece> items, CancellationToken token)
-    {
-        for (var call = 0; call < 4096; call++)
-        {
-            var attempt = items.DeleteAsync(1L, token);
-            if (!attempt.IsCompleted)
-            {
-                return attempt.AsTask();
-            }
-
-            Assert.False((await attempt).Changed);
-        }
-
-        throw new InvalidOperationException("The repeatable absent deletes never reached the full receipt budget.");
-    }
 }
