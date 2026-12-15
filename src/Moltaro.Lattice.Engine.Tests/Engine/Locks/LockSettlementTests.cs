@@ -12,6 +12,53 @@ public sealed class LockSettlementTests
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
     [Fact]
+    public async Task One_uncertain_attempt_delays_every_release_across_independent_names()
+    {
+        var time = new ControlledTime();
+        var storage = new HeldPersistence();
+        LatticeOperationId id = default;
+        await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
+        try
+        {
+            var locks = master.Locks;
+            var holders = new List<ILatticeLockHandle>();
+            for (var index = 0; index < 64; index++)
+            {
+                var name = $"ledger:{index}";
+                var grant = await locks.TryAcquireExclusiveAsync(name);
+                Assert.NotNull(grant);
+                holders.Add(grant);
+            }
+
+            var original = master.Set("Piece").DeleteAsync(1L).AsTask();
+            await storage.NextAsync();
+            await EndRepeatAsync(master, time, id, cancel: false);
+            var releases = new List<Task>();
+            foreach (var holder in holders)
+            {
+                var name = holder.Name;
+                var release = holder.DisposeAsync().AsTask();
+                Assert.False(release.IsCompleted);
+                Assert.Null(await locks.TryAcquireSharedAsync(name));
+                releases.Add(release);
+            }
+
+            storage.ReleaseAll();
+            await original.WaitAsync(Bound);
+            await Task.WhenAll(releases).WaitAsync(Bound);
+            for (var index = 0; index < holders.Count; index++)
+            {
+                await using var next = await locks.TryAcquireExclusiveAsync($"ledger:{index}");
+                Assert.NotNull(next);
+            }
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+    }
+
+    [Fact]
     public async Task Cancelling_a_durable_join_cannot_transfer_exclusive_ownership_before_publication()
     {
         var provider = new ControlledProvider();
