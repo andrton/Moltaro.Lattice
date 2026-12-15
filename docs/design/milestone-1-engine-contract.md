@@ -620,7 +620,7 @@ Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility and role. Reject unsupported formats before allocation.
-The frame protocol version is 2. A different version is a malformed frame.
+The frame protocol version is 3. A different version is a malformed frame.
 Hello and HelloReply each carry 76 payload bytes. After the role comes the
 heartbeat interval in milliseconds as a little-endian Int32. A child requests
 one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
@@ -832,14 +832,24 @@ at its other end, from its Hello to the end of the connection. In its order:
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
    registered for it.
-3. The registration of its capture (Capture.Register), under the lock of the writes: its
+3. The turn (LoadTurns): at most `ConcurrentChildLoadLimit` loads run at once, and the
+   others wait in the order they came, with the buffers of the handshake only. Each turn
+   that frees for another sends a waiting connection one `Waiting`; the master's OpenTimeout,
+   counted from the later of its arrival in the line and the last turn that freed, ends it
+   by reset. At its turn the connection reserves the memory of its load in one piece and
+   gives it to its buffers; while the budget cannot hold it, the oldest such load waits for
+   released memory, within the same OpenTimeout, and the others wait behind it. A child
+   sends nothing until its HelloReply, so a receive kept pending from the Hello sees a child
+   that leaves, and the connection gives up its place or its turn. The turn frees once its
+   capture has ended (Capture.End).
+4. The registration of its capture (Capture.Register), under the lock of the writes: its
    start S, its fence and its cursor in the tail. The master goes on writing.
-4. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
+5. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
    with S, R and the number of roots sent (Capture.End gives R). The capture copies one
    root at a time under the protection of reads into the buffer of the connection and the
    frames are sent after it has left the protection; no lock and no slot of the epoch
    table is held while bytes are sent.
-5. The stream, as long as the child is connected (DeliverAsync): every transaction of the
+6. The stream, as long as the child is connected (DeliverAsync): every transaction of the
    tail after S, in their order, the first ones those the child applies before it is
    Ready, cut into Transaction frames, and the replies to the writes the child forwards;
    and, beside it, what the child sends (ReceiveAsync): what it has applied, which lets
@@ -886,7 +896,8 @@ failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-an
 the master ends replication without sending Closed. The child cannot infer
 nonexecution from the absence of a reply.
 
-**The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
+**The waits.** OpenTimeout bounds the Hello, the wait for a turn and the wait for the memory
+of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
 It cannot extend the time to confirm application. An idle child owes
@@ -1165,6 +1176,14 @@ after take ends the link. Further sends stop, even retries after a short
 send. Ending the link also interrupts the follower's waits for capacity
 and permission to apply.
 
+**The send deadline.** Every send of a Ready child, a standalone Applied
+included, has the child's `SlowPeerTimeout` from the start of each part
+the socket is given, so each part the socket takes starts it again. When
+it passes, the link ends with `ConnectionLost`, or `WriteTimeout` when a
+taken call has expired too. A call admitted before the part began expires
+no later, so the part arms no timer of its own while such a call heads the
+list. A child with nothing to send waits for no deadline.
+
 **Delivery evidence.** Admitting a send that includes the final byte makes
 delivery possible. Only a short count returned before the terminal decision
 can restore proof of incompleteness. Failure of the socket operation alone
@@ -1257,6 +1276,10 @@ applied, until no suspension is left. The lock that guards the suspensions is ta
 for a few instructions.
 
 **Waiting.** Before Ready, OpenTimeout bounds receipt of each frame.
+Before its HelloReply a child accepts the frame `Waiting`, empty, with no flags and
+no correlation id: no turn to load has come yet, and its OpenTimeout starts again. After one,
+an open that times out says that no turn freed, names `ConcurrentChildLoadLimit` and points
+to the replication guide. A `Waiting` after the HelloReply is a malformed frame.
 After Ready, `MasterSilenceTimeout` bounds one wait for the next complete
 frame. A whole buffered frame needs no wait. A partial frame gets one
 monotonic interval across all socket reads. Each complete valid frame,
@@ -1622,7 +1645,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write on a child. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
-| Concurrent captures | Up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
+| Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 
 An internal group or a batch of base application takes a transaction
@@ -1643,7 +1666,11 @@ set — is charged by the bytes of its backing array when it grows: the new arra
 when it is dropped or, for a generation a reader may still hold — the replaced table of a
 primary index, a replaced directory, a leaf of the text locator that a change replaced or
 dropped and a branch of its pages that a change dropped —, once the reads that could hold
-it have left, so a replacement is charged while its predecessor is held. Small fixed bookkeeping — the owner objects of the
+it have left, so a replacement is charged while its predecessor is held. The buffers of a
+connection on the master are charged from the turn of its child: before it, the connection
+holds only the buffers of one frame of the handshake, which are not charged, and at its turn
+the load reserves its frame buffers, the scratch of its receiver of requests, the payload of
+its framer and the first piece of its copy buffer together. Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
 index — is not charged object by object: a headroom computed from the schema, the options
 and the read slots of the host when the instance opens covers it and is reported as its

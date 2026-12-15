@@ -219,9 +219,9 @@ the data and by fixed estimates elsewhere.
 
 The budget is one counter of charged bytes (`Storage/Budgeting/MemoryBudget` in the
 engine). A reservation is a compare-and-swap that never passes the limit, a release an
-interlocked subtraction; neither takes a lock, except a child that waits for memory and a
-release that has such a waiter to wake. Every instance has one; a structure made alone in
-a test has an unlimited one.
+interlocked subtraction; neither takes a lock, except a waiter for memory — a child, or on a
+master the oldest load that waits — and a release that has such a waiter to wake. Every
+instance has one; a structure made alone in a test has an unlimited one.
 
 **What is charged, and when.**
 
@@ -248,8 +248,10 @@ a test has an unlimited one.
   publication on a master and the end of the attempt on a child. A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
   The two buffers of a connection, the bytes it receives and the frames it sends, are
-  charged by their arrays in the same way, but once, when the connection is made, and
-  they never grow; a frame that would not fit is refused as a defect of its sender, and
+  charged by their arrays in the same way, but once, and they never grow: a child's when
+  it connects, and a master's at the turn of its child, which reserves them with the rest
+  of its load; until then a connection on a master holds buffers of one frame of the
+  handshake, not charged. A frame that would not fit is refused as a defect of its sender, and
   nothing of it is charged. The frames a connection sends at once are at most an Applied
   and the largest frame, which a child's sender adds before one send, and a sender that
   collects frames, the delivery of a master and its load, sends what waits before it adds
@@ -527,6 +529,10 @@ attempt that follows it, and memory freed after it moves the count past the tick
 attempt's own rollback is not counted as a free, so the child does not wake itself. Close
 and cancellation end the wait. Before Ready, a child that cannot hold its initial state
 ends its open with `Unavailable`.
+
+On a master the oldest load that cannot reserve its memory at its turn waits in the same
+way, with the same two marks, until the master's `OpenTimeout` from its turn; the loads
+behind it wait for it to leave, so that one waiter at a time tries.
 
 <a id="backup-and-restore-q09.4"></a>
 
