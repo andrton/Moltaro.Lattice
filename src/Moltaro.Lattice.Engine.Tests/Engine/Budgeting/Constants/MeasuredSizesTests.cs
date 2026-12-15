@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Measurements;
 using Moltaro.Lattice.Schema;
@@ -18,6 +19,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 public sealed class MeasuredSizesTests
 {
     private const int Members = 1_024;
+
+    [Fact]
+    public void The_fixed_lock_segment_charge_covers_the_segment_its_gate_and_its_empty_dictionary()
+    {
+        var bytes = Allocated(() => new LockSegment());
+        TestContext.Current.TestOutputHelper?.WriteLine($"An empty lock segment allocates {bytes} bytes on .NET {Environment.Version}.");
+        Assert.InRange(bytes, 1, Headroom.LockSegmentBytes);
+    }
 
     [Fact]
     public void ArrayBytes_is_what_the_runtime_allocates_for_an_array_with_its_header_of_24_bytes()

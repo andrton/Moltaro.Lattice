@@ -9,7 +9,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 {
     // On ARM64, 32 segments gave four independent names 4.99x the throughput of one gate
     // (median paired ratio) at 360 B per uncontended cycle. Collisions still compare full names ordinally.
-    private const int SegmentCount = 32;
+    internal const int SegmentCount = 32;
+
     private readonly LockSegment[] _segments = options.Role == LatticeRoleEnum.Child ? [] : CreateSegments();
     private readonly Lock _uncertainGate = new();
     private volatile bool _hasUncertain;

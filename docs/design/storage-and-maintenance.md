@@ -405,8 +405,15 @@ schema and the options (`Engine/Headroom`):
 | Each entity type | 1,024 |
 | Each index: the primary index of each entity type and each secondary index | 1,344 |
 | A child | 19,456 |
+| The advisory lock directory on a master | 6,168 |
 | A master that listens for children | 3,584 |
 | The reserve for one delete, on a master | computed from the schema (below) |
+
+Only a master holds the 32 advisory lock segments. Their reference array takes
+24 + 32 × 8 = 280 bytes. An empty segment with its gate and dictionary allocated
+152 bytes on Windows x64 with .NET 10.0.16. The budget allows 184 bytes per segment
+(21 % above that measurement), for 280 + 32 × 184 = 6,168 bytes in all.
+This fixed part covers no live names, handles or waiters.
 
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
@@ -423,8 +430,8 @@ cases, the parts measured before it at their constants; each constant is 10 to 2
 its figure, the margin for a host that was not measured, and the constants in the code
 state each figure. A child retains more for each type and index than a master, and the
 parts of a type and of an index follow the child. For the schema of the reference fixture,
-four entity types and six secondary indexes, the headroom with 128 slots is 73,816 bytes
-on a master, of which 32,704 are the reserve for one delete, 77,400 on a master that
+four entity types and six secondary indexes, the headroom with 128 slots is 79,984 bytes
+on a master, of which 32,704 are the reserve for one delete, 83,568 on a master that
 listens and 60,568 on a child.
 
 **The reserve for one delete.** A single delete, one entity in one call, is not refused for

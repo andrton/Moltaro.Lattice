@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Schema;
@@ -10,6 +11,7 @@ using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.TestSupport.Memory;
+using MasterLocks = Moltaro.Lattice.Engine.Locks.AdvisoryLocks;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 
@@ -62,9 +64,15 @@ internal static class HeldInventory
         return RuntimeLayout.ArrayBytes(typeof(ArenaRegion), regions) + 3 * RuntimeLayout.ArrayBytes(typeof(ulong), regions * ArenaSegment.SlotWordsPerRegion);
     }
 
-    // The parts of the headroom measured on one host (Headroom) that every node holds: InstanceBytes,
-    // EntityTypeBytes for each entity type and IndexBytes for each entity type and each secondary index.
+    // A master alone holds a directory of advisory lock segments. Size the reference
+    // array independently of the budget and add the measured cost of the empty segments.
     public static long MeasuredHeadroomParts(LatticeSchema schema)
+    {
+        var count = MasterLocks.SegmentCount;
+        return CommonParts(schema) + RuntimeLayout.ArrayBytes(typeof(LockSegment), count) + count * Headroom.LockSegmentBytes;
+    }
+
+    private static long CommonParts(LatticeSchema schema)
     {
         var types = schema.EntityTypes.Count;
         var indexes = types + schema.EntityTypes.Sum(entityType => entityType.Indexes.Count);
@@ -76,7 +84,9 @@ internal static class HeldInventory
     // its measured parts, and for a master the part for one delete (DeleteReserve), for a child ChildBytes,
     // since a child admits no write.
     public static long HeadroomParts(LatticeSchema schema, LatticeRoleEnum role) =>
-        MeasuredHeadroomParts(schema) + (role == LatticeRoleEnum.Child ? Headroom.ChildBytes : DeleteReserve.Part(schema));
+        role == LatticeRoleEnum.Child
+            ? CommonParts(schema) + Headroom.ChildBytes
+            : MeasuredHeadroomParts(schema) + DeleteReserve.Part(schema);
 
     // The native bytes the allocator granted, the reserve included.
     public static long NativeBytes(HeldMemory held) => (long)held.GrantedSegments * held.SegmentBytes;
