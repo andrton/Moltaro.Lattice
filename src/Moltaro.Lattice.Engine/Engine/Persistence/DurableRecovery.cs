@@ -81,9 +81,9 @@ internal sealed class DurableRecovery
         _live = new(ById, parts.Arena.Budget);
         _missing = new(EqualityComparer<long>.Default, parts.Arena.Budget);
         _import = new(parts.Arena);
-        _runChanges = parts.Arena.Budget.Allocate<PreparedChange>(BaseRun.MostRoots);
-        _runStamps = parts.Arena.Budget.Allocate<ulong>(BaseRun.MostRoots);
-        _runKeys = new(BaseRun.MostRoots, parts.Arena.Budget);
+        _runChanges = parts.Arena.Budget.Allocate<PreparedChange>(CheckpointBatch.MostRoots);
+        _runStamps = parts.Arena.Budget.Allocate<ulong>(CheckpointBatch.MostRoots);
+        _runKeys = new(CheckpointBatch.MostRoots, parts.Arena.Budget);
         _baseLastRootId = baseLastRootId;
         _lastRootId = baseLastRootId;
     }

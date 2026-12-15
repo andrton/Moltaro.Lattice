@@ -28,9 +28,6 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // as the shutdown checkpoint of PostgreSQL does (SaveAtCloseAsync).
 internal sealed class Checkpoint
 {
-    // The most roots of one save (CheckpointBatch says why it is bounded).
-    private const int BatchRoots = 1024;
-
     // The most removed IDs of one save: 128 KiB of parameter.
     private const int RemovalsPerSave = 16 * 1024;
 
@@ -83,7 +80,7 @@ internal sealed class Checkpoint
         _store = store;
         _age = age;
         _timeout = timeout;
-        _batchRoots = batchRoots ?? BatchRoots;
+        _batchRoots = batchRoots ?? CheckpointBatch.MostRoots;
         _beforeCopy = beforeCopy;
         _beforeRemovals = beforeRemovals;
         _position = session.HeadAtOpen.BaseSequence;

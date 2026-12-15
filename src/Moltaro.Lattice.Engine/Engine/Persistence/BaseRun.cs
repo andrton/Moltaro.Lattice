@@ -10,32 +10,31 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // time uses it.
 internal sealed class BaseRun : IDisposable
 {
-    // The most roots of one run, as of one save of a checkpoint (CheckpointBatch).
-    public const int MostRoots = 1024;
-
-    // The most bytes of the images of one run, as of one save of a checkpoint; a longer image is a run of its
-    // own. The room grows to it as the base needs, so that a small base takes a small run.
-    private const int MostBytes = 4 << 20;
-
     private readonly MemoryBudget _budget;
 
     private readonly Row[] _rows;
 
     private byte[] _images = [];
 
+    // The end of the images in _images, and the bytes of the whole rows they came from.
     private int _used;
+
+    private long _rowBytes;
 
     // BudgetRefusedException when the budget cannot hold the run.
     public BaseRun(MemoryBudget budget)
     {
         _budget = budget;
-        _rows = budget.Allocate<Row>(MostRoots);
+        _rows = budget.Allocate<Row>(CheckpointBatch.MostRoots);
     }
 
     public int Count { get; private set; }
 
-    // Whether the run has room for the row given; an empty run takes any row.
-    public bool Fits(in ReadOnlySequence<byte> row) => Count == 0 || (Count < MostRoots && _used + row.Length <= MostBytes);
+    // Whether the run has room for the row given within the bounds of one save of a checkpoint
+    // (CheckpointBatch), counted in whole rows as a save counts them; an empty run takes any row. The room
+    // of the images grows as the base needs, so that a small base takes a small run.
+    public bool Fits(in ReadOnlySequence<byte> row) =>
+        Count == 0 || (Count < CheckpointBatch.MostRoots && _rowBytes + row.Length <= CheckpointBatch.MostBytes);
 
     public ref readonly Row this[int index] => ref _rows[index];
 
@@ -50,12 +49,13 @@ internal sealed class BaseRun : IDisposable
         var end = checked(_used + length);
         if (end > _images.Length)
         {
-            _budget.Grow(ref _images, Math.Max(end, Math.Min(MostBytes, 2 * _images.Length)));
+            _budget.Grow(ref _images, Math.Max(end, Math.Min(CheckpointBatch.MostBytes, 2 * _images.Length)));
         }
 
         image.CopyTo(_images.AsSpan(_used));
         _rows[Count++] = new Row(typeId, rootId, lastMutation, member, _used, length, row.Length);
         _used = end;
+        _rowBytes += row.Length;
     }
 
     // Once the run is placed: empty again, keeping its room.
@@ -63,6 +63,7 @@ internal sealed class BaseRun : IDisposable
     {
         Count = 0;
         _used = 0;
+        _rowBytes = 0;
     }
 
     public void Dispose()

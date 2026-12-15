@@ -12,9 +12,12 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // checkpoint. Only the task of the checkpoint uses it.
 internal sealed class CheckpointBatch : IDisposable
 {
-    // About the most bytes of the rows of one save: one save is one transaction of the provider, which a
-    // commit of the journal may wait beside.
-    private const long MostBytes = 4L << 20;
+    // The most roots of one save, and about the most bytes of their rows: one save is one transaction of the
+    // provider, which a commit of the journal may wait beside. A reopen reads the base in runs of the same
+    // bounds (BaseRun).
+    public const int MostRoots = 1024;
+
+    public const int MostBytes = 4 << 20;
 
     private readonly TransferBuffer _buffer;
 
