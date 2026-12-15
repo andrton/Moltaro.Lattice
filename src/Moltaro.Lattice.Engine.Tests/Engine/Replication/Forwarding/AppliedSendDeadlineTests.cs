@@ -19,7 +19,7 @@ public sealed class AppliedSendDeadlineTests
         var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs { DeliveryTime = time });
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await NothingToSendAsync(master);
 
         time.Advance(2 * Interval);
         time.DeliverDueTimers();
@@ -44,7 +44,7 @@ public sealed class AppliedSendDeadlineTests
             AfterMasterLost = () => lost.TrySetResult(),
             ChildSocketSend = SendAsync,
         });
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await NothingToSendAsync(master);
         Volatile.Write(ref holding, true);
 
         using (withheld)
@@ -93,7 +93,7 @@ public sealed class AppliedSendDeadlineTests
             AfterMasterLost = () => lost.TrySetResult(),
             ChildSocketSend = SendAsync,
         });
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await NothingToSendAsync(master);
         Volatile.Write(ref holding, true);
 
         using (first)
@@ -136,6 +136,16 @@ public sealed class AppliedSendDeadlineTests
             await rest.HoldAsync();
             return bytes.Length;
         }
+    }
+
+    // An empty master has nothing to wait for while the child's first Applied, of its load, may still be on its
+    // way; once the master has the Applied of one write, the child has nothing left to send, and the next send
+    // is the one the test means.
+    private static async Task NothingToSendAsync(EngineDatabase master)
+    {
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, name: 8));
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
     }
 
     private static bool IsApplied(ReadOnlyMemory<byte> bytes) =>

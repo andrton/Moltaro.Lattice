@@ -10,10 +10,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 // so that a turn frees only when the test lets a load go on.
 public sealed class LoadTurnLineTests
 {
+    // Background maintenance is off, so that nothing but the connections moves the charge compared.
     [Fact]
     public async Task A_child_beyond_the_limit_gets_no_HelloReply_holds_no_cursor_and_no_charge_and_loads_once_the_capture_before_it_ends()
     {
-        await using var master = await TurnMaster.OpenAsync(limit: 1);
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { DisableBackgroundMaintenance = true });
         await Pieces.InsertBeyondALinkAsync(master);
         await using var first = TurnChild.Start(master);
         await first.LoadingAsync();
