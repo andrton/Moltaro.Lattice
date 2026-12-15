@@ -30,7 +30,7 @@ public sealed class AppliedSendDeadlineTests
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
 
-    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Fact]
     public async Task A_withheld_standalone_Applied_disconnects_the_child_at_its_SlowPeerTimeout_with_ConnectionLost_and_its_reads_go_on()
     {
         var time = new ControlledTime();
@@ -77,7 +77,7 @@ public sealed class AppliedSendDeadlineTests
     }
 
     // The socket takes the first byte of the Applied one tick before the deadline, and then nothing more.
-    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Fact]
     public async Task A_part_of_a_standalone_Applied_taken_by_the_socket_starts_its_SlowPeerTimeout_again()
     {
         var time = new ControlledTime();

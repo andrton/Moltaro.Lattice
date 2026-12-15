@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // The only writer to the child's socket once it is following. Send the
 // newest Applied before each request frame or on its own when idle.
-// PendingRequests owns queue order, reply matching and the deadline.
+// PendingRequests owns queue order, reply matching and the deadlines, that of each send included.
 // Socket storage stays with the connection until both loops have stopped.
 internal sealed class ChildSender(MasterLink link, PendingRequests pending, EngineTestInputs? inputs)
 {
@@ -112,10 +112,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             }
 
             remaining = remaining[sent..];
-            if (final && !remaining.IsEmpty)
-            {
-                pending.SentOnlyPart();
-            }
+            pending.SentPart(onlyPartOfFinal: final && !remaining.IsEmpty);
         }
     }
 

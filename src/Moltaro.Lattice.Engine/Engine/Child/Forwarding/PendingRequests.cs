@@ -26,6 +26,10 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     private readonly TimeProvider _time = inputs?.DeliveryTime ?? TimeProvider.System;
     private readonly Action<ulong>? _beforeEvidenceDecision = inputs?.BeforeChildEvidenceDecision;
     private ITimer? _timer;
+
+    // The start of the part of a send in the socket, and the timer of its deadline (ArmSend).
+    private long? _partStarted;
+    private ITimer? _sendTimer;
     private readonly TimeProvider _silenceTime = inputs?.SilenceTime ?? TimeProvider.System;
     private readonly Action<CancellationToken>? _afterMasterTimeout = inputs?.AfterMasterTimeout;
     private ITimer? _receiveTimer;
@@ -288,8 +292,12 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 return false;
             }
 
-            if (!TakenExpired(_time.GetTimestamp()))
+            var now = _time.GetTimestamp();
+            if (!TakenExpired(now))
             {
+                _partStarted = now;
+                ArmSend();
+
                 if (final)
                 {
                     _sending!.MayHaveArrived = true;
@@ -305,11 +313,21 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         return false;
     }
 
-    public void SentOnlyPart()
+    // After the socket took a part of a send: the next part starts the interval of the send again. A final
+    // frame the socket took only in part has not arrived.
+    public void SentPart(bool onlyPartOfFinal)
     {
         lock (_lock)
         {
-            if (!_ended)
+            if (_ended)
+            {
+                return;
+            }
+
+            _partStarted = null;
+            ArmSend();
+
+            if (onlyPartOfFinal)
             {
                 _sending!.MayHaveArrived = false;
             }
@@ -434,6 +452,35 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         {
             await _receiveTimer.DisposeAsync().ConfigureAwait(false);
         }
+
+        if (_sendTimer is not null)
+        {
+            await _sendTimer.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    // The deadline of a send passed: the link ends as an expired taken call ends it, or with ConnectionLost.
+    private void ExpireSend()
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended || _partStarted is not { } started)
+            {
+                return;
+            }
+
+            var now = _time.GetTimestamp();
+            if (_time.GetElapsedTime(started, now) < interval)
+            {
+                ArmSend();
+                return;
+            }
+
+            failed = StopTaken(TakenExpired(now) ? LatticeStatusReasonEnum.WriteTimeout : LatticeStatusReasonEnum.ConnectionLost);
+        }
+
+        StopExpired(failed);
     }
 
     private void Expire()
@@ -493,6 +540,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         _ended = true;
         _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _receiveTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _sendTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         ForwardedCall? failed = null;
         while (_first is { } call && call != _queued)
         {
@@ -563,6 +611,23 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         }
 
         _timer!.Change(due, Timeout.InfiniteTimeSpan);
+        ArmSend();
+    }
+
+    // Under the lock. Every send has the interval from the start of each part the socket is given (exception
+    // X6). A call admitted before the part began expires no later, so the timer of the part runs only while
+    // no such call heads the list; a new head is checked here again (Arm).
+    private void ArmSend()
+    {
+        var due = Timeout.InfiniteTimeSpan;
+        if (_partStarted is { } started && (_first is null || _first.QueuedAt > started))
+        {
+            var remaining = interval - _time.GetElapsedTime(started);
+            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            _sendTimer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).ExpireSend(), this);
+        }
+
+        _sendTimer?.Change(due, Timeout.InfiniteTimeSpan);
     }
 
     private void Remove(ForwardedCall call)

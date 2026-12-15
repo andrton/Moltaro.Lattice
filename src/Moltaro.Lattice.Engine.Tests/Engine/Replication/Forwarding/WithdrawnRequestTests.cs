@@ -13,7 +13,7 @@ public sealed class WithdrawnRequestTests
     private ChildSender? _sender;
 
     // The first timer of the forwarded writes is created after registration and body reservation; the open
-    // has made its own on the same clock.
+    // and the Applied sent before the write have made theirs on the same clock.
     // Failed admission must undo both before the connection itself ends.
     [Fact]
     public async Task Failure_to_create_the_first_timer_leaves_no_request_to_release_again_on_loss()
