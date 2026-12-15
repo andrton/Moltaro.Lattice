@@ -23,6 +23,18 @@ keeps its turn and waits for memory; both sides end the wait at their `OpenTimeo
 without a new public limit. This approves the first sprint of stage 7; the contracts of
 its later sprints are approved before each starts.
 
+## S33 buffers of a connection before its turn
+
+A connection charged its fixed frame buffers, 196,800 B, to the instance budget at
+accept, the budget that admits writes: 30 children waiting for a turn would take about
+6 MiB from writes and 1,000 stalled handshakes about 188 MiB, so a write that fits beside
+the stored data could be refused. On 15 December 2026 the owner chose: until its turn a
+connection holds only buffers the size of a handshake, about 272 B, not charged; it
+reserves its full buffers with its load when its turn comes. A waiting or stalled
+connection then cannot make a write fail. The uncharged bytes are bounded in time by
+the master's Hello wait and `OpenTimeout`, and in number only by the trusted network the
+[replication guide](../../guide/replication.md#security-of-the-replication-port) requires.
+
 ## S29 failed checkpoints in the local status
 
 On 15 December 2026 the owner approved `CheckpointFailures`, a public
