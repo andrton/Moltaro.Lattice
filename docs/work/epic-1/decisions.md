@@ -35,6 +35,20 @@ connection then cannot make a write fail. The uncharged bytes are bounded in tim
 the master's Hello wait and `OpenTimeout`, and in number only by the trusted network the
 [replication guide](../../guide/replication.md#security-of-the-replication-port) requires.
 
+## S33 the time a forwarded write has left
+
+A write a child forwards could wait on the master for memory or for a slot to record its
+outcome far longer than the child allows it, up to 20 minutes for a slot, while the child
+ends its link at its `SlowPeerTimeout`, 30 seconds by default: the call ended
+`IndeterminateOutcome`, the child lost its master, and the master could still execute the
+write later. On 15 December 2026 the owner allowed the time a call has left, a duration,
+not an instant of a clock, to travel with a forwarded request. A master that has to wait
+for memory or for a slot ends that wait at half of that time and replies `Unavailable`:
+the write was not executed, and the child keeps its master. Nothing changes on a path
+that does not wait. This replaces "No timeout travels over the wire" of
+[S25T](sprints/s25t.md#goal-and-public-contract); the caller's cancellation after the
+sender took the write still does not reach the master.
+
 ## S33F fixes from the independent review
 
 On 15 December 2026 an independent review of `b0ab94cf` found four

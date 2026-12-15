@@ -1119,8 +1119,10 @@ A call, in its order:
 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
    expected revision, the position of the session, the key, and for an insert, a replace
    or an upsert the root of the entity in the load format, which the root writer writes
-   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). No
-   timeout travels.
+   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). At
+   take the sender adds the time the call has left under `SlowPeerTimeout`, a duration;
+   a master that has to wait for memory or for a slot to record the outcome ends that
+   wait at half of it with `Unavailable`, not executed.
 3. Admission to the sender's queue (ChildSender). The child looks up the sender before
    encoding the request. After reserving the request, it registers for cancellation
    outside the queue lock. A callback that runs before admission finds no queued call.

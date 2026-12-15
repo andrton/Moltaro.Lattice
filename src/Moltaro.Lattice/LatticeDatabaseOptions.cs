@@ -243,6 +243,10 @@ public sealed class LatticeDatabaseOptions
     /// on the master count. Progress and other traffic never extend it. At the deadline
     /// the child removes an unsent queued write with <see cref="LatticeErrorEnum.Unavailable"/>.
     /// If the sender already took the write, the child disconnects. Notification may come later.
+    /// The time a write has left travels with it: a master that has to wait for memory or for
+    /// room to record the outcome stops waiting at half of that time and replies
+    /// <see cref="LatticeErrorEnum.Unavailable"/>. The write was not executed, and the child
+    /// stays connected.
     /// Status lookups have the same deadline and disconnect rule. A timed-out lookup
     /// returns <see cref="LatticeOperationStateEnum.Unknown"/>. Check outstanding writes
     /// on the master or another connected child.
@@ -353,9 +357,9 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// When an operation takes a session that sets its own value, that value bounds the waits of
     /// the operation on this instance instead of this one: the wait for the position of the
-    /// session and, on a child, the wait of a write until the child has applied it. No timeout
-    /// travels with a write through a child: the master orders the write after the position of
-    /// the session and bounds that wait with its own value. On a child that has lost its master
+    /// session and, on a child, the wait of a write until the child has applied it. This value
+    /// does not travel with a write through a child: the master orders the write after the
+    /// position of the session and bounds that wait with its own value. On a child that has lost its master
     /// the wait ends at once, because the position cannot arrive; so does the wait of a write
     /// through a child that has faulted after its master committed the write.
     /// </remarks>
