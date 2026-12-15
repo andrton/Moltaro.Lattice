@@ -1,6 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
-using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Sets;
@@ -143,7 +141,11 @@ internal sealed class DurableRecovery
                     throw Damaged();
                 }
 
-                var payload = Verify(entry, parts.Schema.Version, out var count);
+                if (!Journal.TryOpen(entry, parts.Schema.Version, out var payload, out var count))
+                {
+                    throw Damaged();
+                }
+
                 lock (parts.Writes)
                 {
                     if (!seen.Add((entry.OperationId.Generation, entry.OperationId.Value)))
@@ -202,36 +204,6 @@ internal sealed class DurableRecovery
     private static LatticeException NoMemory() =>
         new(LatticeErrorEnum.Unavailable, "The committed prefix could not be recovered within the available memory.");
 
-    private static ReadOnlySequence<byte> Verify(in LatticeJournalEntry entry, int schemaVersion, out int count)
-    {
-        var bytes = entry.Effects;
-        const int DigestSize = SHA256.HashSizeInBytes;
-        var length = bytes.Length - Journal.HeaderSize - DigestSize;
-        if (length < 0)
-        {
-            throw Damaged();
-        }
-
-        Span<byte> actual = stackalloc byte[Journal.HeaderSize];
-        Span<byte> expected = stackalloc byte[Journal.HeaderSize];
-        bytes.Slice(0, Journal.HeaderSize).CopyTo(actual);
-        count = BinaryPrimitives.ReadInt32LittleEndian(actual[^sizeof(int)..]);
-        Journal.WriteHeader(expected, schemaVersion, entry.Sequence, entry.OperationId, length, count);
-        if (!actual.SequenceEqual(expected) || count < 0 || count > length / Journal.EffectSize)
-        {
-            throw Damaged();
-        }
-
-        bytes.Slice(bytes.Length - DigestSize).CopyTo(actual);
-        Journal.Digest(bytes.Slice(0, bytes.Length - DigestSize), expected);
-        if (!actual[..DigestSize].SequenceEqual(expected[..DigestSize]))
-        {
-            throw Damaged();
-        }
-
-        return bytes.Slice(Journal.HeaderSize, length);
-    }
-
     // Under the write lock: places the roots of the run and publishes them together, each with the stamp of
     // its last mutation, as roots of a load. The position is published once the whole base is placed.
     private void Load(BaseRun run, in LatticePersistenceHead head)
@@ -249,15 +221,8 @@ internal sealed class DurableRecovery
                 throw Damaged();
             }
 
-            var input = new SequenceReader<byte>(run.Image(index));
-            var received = _import.Check(ref input, table.Layout);
-            if (!input.End)
-            {
-                throw Damaged();
-            }
-
             // A key of an earlier run is published; one of this run is not yet.
-            var key = ReceivedKey.Of(table, _import, received);
+            var key = CheckImage(table, run.Image(index), out var received);
             if (table.TryFind(key, out _, out _) || !_runKeys.TryAdd(table, key))
             {
                 throw Damaged();
@@ -266,12 +231,7 @@ internal sealed class DurableRecovery
             var handle = _parts.Roots.Add(row.TypeId);
             _parts.Roots.Entry(handle).StoredRootId = row.RootId;
             _live.Add((row.RootId, handle));
-            var root = _import.Place(received, handle, out _);
-            if (root.IsNull)
-            {
-                throw NoMemory();
-            }
-
+            var root = PlaceImage(received, handle);
             changes[index] = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = row.Member };
             stamps[index] = row.LastMutation;
             _baseRoots++;
@@ -368,24 +328,17 @@ internal sealed class DurableRecovery
     // Reads one effect and prepares its change; false when the rule skips it (see the class).
     private bool TryPrepare(ref SequenceReader<byte> input, ulong sequence, out PreparedChange change, out uint member)
     {
-        if (!input.TryRead(out var code) || !input.TryReadLittleEndian(out int typeId) ||
-            !input.TryReadLittleEndian(out int number) || number < 0 ||
-            !input.TryReadLittleEndian(out long id) || !input.TryReadLittleEndian(out long mutation) ||
-            !_parts.Tables.TryGetStored((uint)typeId, out var table))
+        if (!Journal.TryReadEffect(ref input, out var effect) || !_parts.Tables.TryGetStored(effect.TypeId, out var table))
         {
             throw Damaged();
         }
 
-        member = (uint)number;
+        member = effect.Member;
         change = default;
-        var kind = (ChangeKindEnum)code;
-        var image = code is (byte)ChangeKindEnum.Insert or (byte)ChangeKindEnum.Replace;
-        if (!image && code != Journal.Update && kind != ChangeKindEnum.Delete)
-        {
-            throw Damaged();
-        }
-
-        var body = image || code == Journal.Update ? ReadBody(ref input) : default;
+        var kind = effect.Kind;
+        var id = effect.RootId;
+        var mutation = effect.LastMutation;
+        var body = effect.Body;
         var live = _live.TryGet((id, default), out var found);
         if (kind == ChangeKindEnum.Insert)
         {
@@ -398,7 +351,7 @@ internal sealed class DurableRecovery
             {
                 // The base holds the root this insert made, at this sequence or later.
                 ref readonly var held = ref _parts.Roots.Entry(found.Handle);
-                if (held.TypeId != (uint)typeId || held.LastMutationSequence < sequence)
+                if (held.TypeId != effect.TypeId || held.LastMutationSequence < sequence)
                 {
                     throw Damaged();
                 }
@@ -431,7 +384,7 @@ internal sealed class DurableRecovery
             else
             {
                 _missing.Add(id);
-                CheckSkipped(table, body, code == Journal.Update);
+                CheckSkipped(table, body, effect.IsUpdate);
             }
 
             return false;
@@ -439,7 +392,7 @@ internal sealed class DurableRecovery
 
         var handle = found.Handle;
         ref var entry = ref _parts.Roots.Entry(handle);
-        if (entry.TypeId != (uint)typeId)
+        if (entry.TypeId != effect.TypeId)
         {
             throw Damaged();
         }
@@ -452,7 +405,7 @@ internal sealed class DurableRecovery
                 throw Damaged();
             }
 
-            CheckSkipped(table, body, code == Journal.Update);
+            CheckSkipped(table, body, effect.IsUpdate);
             return false;
         }
 
@@ -471,7 +424,7 @@ internal sealed class DurableRecovery
             return true;
         }
 
-        if (code == Journal.Update)
+        if (effect.IsUpdate)
         {
             var reader = new SequenceReader<byte>(body);
             var commands = UpdateCommands.ReadEffect(table.Layout, ref reader, rfcGuids: true);
@@ -520,18 +473,6 @@ internal sealed class DurableRecovery
         _live.Add((id, handle));
         change = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, PlaceImage(received, handle), default) { Member = member };
         return true;
-    }
-
-    private static ReadOnlySequence<byte> ReadBody(ref SequenceReader<byte> input)
-    {
-        if (!input.TryReadLittleEndian(out long length) || length < 0 || length > input.Remaining)
-        {
-            throw Damaged();
-        }
-
-        var body = input.UnreadSequence.Slice(0, length);
-        input.Advance(length);
-        return body;
     }
 
     // An inserted or replaced root travels as the image a child loads: it is checked whole against the
