@@ -185,6 +185,7 @@ proposing any change to how absent fields are stored.
 ## Stage 7. Replication to release level
 
 - [S33 · Bounded delivery and slow children](sprints/s33.md)
+- [S33F · Fixes from the independent review and receipt cleanup](sprints/s33f.md)
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34A · Advisory locks](sprints/s34a.md)
