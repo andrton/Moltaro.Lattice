@@ -10,7 +10,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using Moltaro.Lattice.TestSupport.Replication;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
 
 public sealed class JournalReplayTests
 {

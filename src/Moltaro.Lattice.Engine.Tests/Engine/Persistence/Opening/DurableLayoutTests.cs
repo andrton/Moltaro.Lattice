@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 
 public sealed class DurableLayoutTests
 {

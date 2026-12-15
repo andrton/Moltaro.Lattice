@@ -4,7 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
 
 // The same cases exercise replication and recovery. Their source tests compare
 // the key parts and collection shapes with the supported sets.

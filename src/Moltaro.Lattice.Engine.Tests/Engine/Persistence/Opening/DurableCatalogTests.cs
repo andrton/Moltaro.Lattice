@@ -4,7 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 
 public sealed class DurableCatalogTests
 {
