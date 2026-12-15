@@ -191,7 +191,6 @@ internal sealed class Checkpoint
                 await _beforeRemovals(cancellationToken).ConfigureAwait(false);
             }
 
-
             int removed;
             int nextFence;
             List<ReadOnlyMemory<long>> removals;
@@ -203,6 +202,9 @@ internal sealed class Checkpoint
             }
 
             await CopyAsync(batch, fence, nextFence, cancellationToken).ConfigureAwait(false);
+
+            // A root copied and then deleted before the removals were taken goes with its own removal.
+            batch.LeaveOut(removals);
             await RemoveAsync(batch, removals, removed, cancellationToken).ConfigureAwait(false);
 
             using (var deadline = Deadline(cancellationToken))

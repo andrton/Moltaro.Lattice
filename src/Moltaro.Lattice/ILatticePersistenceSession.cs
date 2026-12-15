@@ -106,10 +106,15 @@ public interface ILatticePersistenceSession
     /// </summary>
     /// <remarks>
     /// A removal names a lifetime, not a key: it never removes the row of a later lifetime
-    /// of the same key, so the order of removals and roots does not matter.
+    /// of the same key. The engine never passes a root whose ID is among the removals of the
+    /// same call, so the order in which a store applies the two within one call does not
+    /// matter. Saves and moves take effect in the order the engine makes them: one that
+    /// follows a call reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> waits
+    /// until that transaction can no longer commit, so a removal never misses a row an
+    /// earlier save commits afterwards.
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
-    /// <param name="roots">Roots to store, with distinct root IDs.</param>
+    /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed, including lost

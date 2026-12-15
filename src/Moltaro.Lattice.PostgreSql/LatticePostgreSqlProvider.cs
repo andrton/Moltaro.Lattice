@@ -97,6 +97,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             var session = await AcquireAsync(connection, initialCatalog, cancellationToken).ConfigureAwait(false);
             await using var commit = new NpgsqlCommand("COMMIT", connection);
             await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return session;
         }
@@ -283,10 +284,23 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
         // ONLY confines the single-row tables to this store even if inheritance changes
         // after validation; the journal is read with its partitions. Any failure rolls
-        // back the advance, including bigint overflow.
-        await using var read = new NpgsqlCommand($"""
+        // back the advance, including bigint overflow: the open is one transaction.
+        // The advance waits for every transaction of an earlier master that still holds
+        // the leadership, a move of the base among them. The head is read by the next
+        // statement, whose snapshot holds what that transaction committed; a snapshot
+        // taken before the wait would hold an older base position, behind partitions that
+        // the earlier master may drop after its move.
+        await using var advance = new NpgsqlCommand($"""
             WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
-            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced),
+            SELECT (SELECT number FROM advanced)
+            """, connection);
+        if (await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number <= 1)
+        {
+            throw Incomplete();
+        }
+
+        await using var read = new NpgsqlCommand($"""
+            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog),
                 sequence, last_root_id, admission_state,
                 EXISTS (SELECT FROM ONLY {_quotedSchema}.receipts),
                 EXISTS (SELECT FROM {_quotedSchema}.journal WHERE sequence > control.sequence),
@@ -302,21 +316,20 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         read.Parameters.AddWithValue(_schemaName);
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
-            reader.IsDBNull(0) || reader.IsDBNull(1) || reader.GetInt64(1) <= 1 || reader.IsDBNull(7) || reader.IsDBNull(8))
+            reader.IsDBNull(0) || reader.IsDBNull(6) || reader.IsDBNull(7))
         {
             throw Incomplete();
         }
 
         var catalog = reader.GetFieldValue<byte[]>(0);
-        var number = reader.GetInt64(1);
         var head = new LatticePersistenceHead(
-            checked((ulong)reader.GetDecimal(2)), reader.GetInt64(3), reader.GetFieldValue<byte[]>(4),
-            checked((ulong)reader.GetDecimal(7)), reader.GetFieldValue<byte[]>(8));
-        var partitions = reader.GetFieldValue<decimal[]>(9).Select(lower => checked((ulong)lower)).ToHashSet();
+            checked((ulong)reader.GetDecimal(1)), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3),
+            checked((ulong)reader.GetDecimal(6)), reader.GetFieldValue<byte[]>(7));
+        var partitions = reader.GetFieldValue<decimal[]>(8).Select(lower => checked((ulong)lower)).ToHashSet();
         // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
-        if (head.LastRootId < 0 || reader.GetBoolean(6) || head.BaseSequence > head.Sequence ||
-            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(5))) ||
+        if (head.LastRootId < 0 || reader.GetBoolean(5) || head.BaseSequence > head.Sequence ||
+            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(4))) ||
             await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             throw Incomplete();
