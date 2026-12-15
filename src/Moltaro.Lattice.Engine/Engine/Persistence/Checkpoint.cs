@@ -58,6 +58,10 @@ internal sealed class Checkpoint
     // The position of the base. Changed only by a checkpoint, under the lock of the writes.
     private ulong _position;
 
+    // For the measurement program: the slots of the root table the last checkpoint that moved the base scanned
+    // for changed roots. Changed with the position.
+    public int ScannedSlots { get; private set; }
+
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
         TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? afterSwap,
         Func<CancellationToken, Task>? beforeRemovals)
@@ -216,6 +220,7 @@ internal sealed class Checkpoint
             {
                 _store.Unsaved.Forget(removed);
                 _position = position;
+                ScannedSlots = nextFence;
             }
 
             return new CheckpointResult(position, batch.Saves, batch.Roots, removed);
