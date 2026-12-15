@@ -413,7 +413,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// running, then what changed after it. After ordinary writes that is what
     /// <see cref="LatticeDatabaseOptions.CheckpointJournalBytes"/> of journal or
     /// <see cref="LatticeDatabaseOptions.CheckpointAge"/> of writes changed; after writes that
-    /// outran the background checkpoint, more. Each transaction is bounded by
+    /// outran the background checkpoint, more: the close, and a dispose, has no bound of its own and
+    /// takes as long as saving that backlog takes. Each transaction is bounded by
     /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>. A failure of that save
     /// is not reported by the close and loses nothing: the journal behind it stays, and the
     /// next open replays it. A process that ends before the save finished loses nothing either.

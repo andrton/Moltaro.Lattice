@@ -44,11 +44,17 @@ a set of changed roots writes only what changed, which suits hot data changed no
    removal never misses a row that save commits afterwards.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
-   the base is missing; both are options of the instance, validated when it opens. After
-   each transaction it pauses as long as the transaction took, so it never holds the store
-   for more than half the time and journal commits are not starved (Tarantool's
-   `snap_io_rate_limit` is the precedent **[E]**; **[O]** a share of time instead of a rate
-   needs no figure of the disk to tune).
+   the base is missing; both are options of the instance, validated when it opens. It
+   keeps to the schedule of PostgreSQL's checkpointer **[E]** (`checkpoint_completion_target`,
+   `IsCheckpointOnSchedule`): it should end within 0.9 of the interval to the next one,
+   measured by both triggers. Between two transactions it naps 100 ms at a time while it is
+   on schedule, that is while the share of its work done (the slots it has scanned) times
+   0.9 is at least the share of `CheckpointAge` elapsed and the share of
+   `CheckpointJournalBytes` written since it began; behind, it saves without pausing. So a
+   checkpoint spreads its writes over the interval and leaves the store to journal
+   commits, and under sustained writes it saves without pausing instead of halving its
+   rate. A checkpoint of a close, or one a test starts, runs at once, as the shutdown
+   checkpoint and the `CHECKPOINT` command do.
 6. A graceful close of a Durable master does what the shutdown checkpoint of PostgreSQL
    does **[E]**: once no write runs, it saves what the base is missing, without pauses,
    so that the next open replays no journal. A checkpoint the close finds running goes on
@@ -60,24 +66,21 @@ a set of changed roots writes only what changed, which suits hot data changed no
    a fault refuses, and before the arena is freed. A master opened without background
    work, as some engine tests open one, saves nothing at its close.
 
-Under a sustained import the paced checkpoint falls behind. On `durable-reopen-graphs`,
-8 callers inserting 100,000 graphs of about 3 KiB in write batches of 100, the base
-position stood at 200 to 521 of 1,000 entries when the writes ended (eight imports), and the
-close then saved the rest at full speed. Two causes add up. The pause halves the rate of
-saving. And a root inserted while a checkpoint runs is saved twice: the checkpoint saves
-it, in the pass between the two slot fences or by its stamp past P, and the next one saves
-it again, since its stamp is past the position the first one moved to. Each was taken out
-in an experiment, each import timed beside an import with no checkpoint, on a shared
-workstation whose import rates varied by a factor of two between rounds. With the pause,
-six imports ran at 0.95 to 1.14 of those beside them, median 0.98. Without it, the
-position stood at 764 to 800 and the close took about a third as long, but six imports
-ran at 0.81 to 1.10, median 0.93. Without the pass between the fences, pauses kept, the
-position stood at 596 to 808 in three imports, at 1.05 to 1.10 of those beside them.
-Neither is built, and the choice is open: the first costs the writes more than a few
-percent, and the second changes step 3, which saves the roots that writes since P placed
-in new slots. A schedule in the manner of PostgreSQL's
-`checkpoint_completion_target`, a pause only while the checkpoint is ahead of its
-triggers, is the established form of the first.
+Measured on `durable-reopen-graphs`, 8 callers inserting 100,000 graphs of about 3 KiB in
+write batches of 100, each import beside an import with no checkpoint, on a shared
+workstation whose import rates varied by a factor of two between rounds; nine imports
+each, interleaved. With the earlier fixed pause, as long as each save took, the base
+position stood at 199 to 408 of 1,000 entries when the writes ended, median 200. With
+the schedule it stood at 446 to 626, median 458; the close, which saves the rest, took a
+median 0.81 of its time before (0.34 to 1.64); the imports ran at a median 1.02 of those
+beside them (0.88 to 1.27), against 1.10 (0.67 to 1.74) with the fixed pause, a difference
+within the spread of the rounds. Besides the schedule, which lets a checkpoint take up to
+0.9 of the interval by design, what keeps the base behind is that a root inserted while
+a checkpoint runs is saved twice: by that checkpoint, in the pass between the two slot
+fences or by its stamp past P, and by the next, since its stamp is past the position the
+first one moved to. Step 3 keeps that pass. In two earlier experiments, three imports each,
+a checkpoint without any pause left the position at 764 to 800 with the imports at a
+median 0.93 of those beside it, and one without the pass at 596 to 808.
 
 Recovery loads the base, then replays the journal after the position. An entry whose
 root already holds an image at or past its sequence is skipped; a write batch that
