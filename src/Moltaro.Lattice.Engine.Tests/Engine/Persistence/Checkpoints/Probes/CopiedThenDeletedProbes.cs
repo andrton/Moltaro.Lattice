@@ -6,9 +6,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Probes;
 // (docs/design/checkpoint-and-load.md, "Checkpoint", steps 2 to 4).
 //
 // The delete is held at the store until the checkpoint has taken its position, and released as it
-// starts to copy: it then publishes while the checkpoint copies the other changed roots. Whether it
-// lands inside that window depends on the scheduler, so the scenario runs several times and each run
-// states the guarantee; Hits counts the runs whose last save carried the removal and the row together.
+// starts to copy, on a thread of its own: it then publishes while the checkpoint copies the other
+// changed roots, whose images are large enough to keep the copy busy. Whether it lands inside that
+// window depends on the scheduler, so the scenario runs several times and each run states the
+// guarantee; the failure message says whether the last save carried the removal and the row together.
 public sealed class CopiedThenDeletedProbes
 {
     private const int Others = 1500;
@@ -33,13 +34,13 @@ public sealed class CopiedThenDeletedProbes
     private static async Task<bool> RunAsync()
     {
         var provider = new ControlledProvider();
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool hit;
         await using (var master = await CheckpointMaster.OpenAsync(provider, PieceSchema.Schema, batchRoots: 4 * Others,
             afterSwap: _ =>
             {
-                release.TrySetResult();
+                release.Set();
                 return Task.CompletedTask;
             }))
         {
@@ -62,7 +63,7 @@ public sealed class CopiedThenDeletedProbes
             {
                 for (var id = 1; id <= Others + 1; id++)
                 {
-                    batch.Replace(PieceSchema.Of(id, 2));
+                    batch.Replace(PieceSchema.Of(id, 1000));
                 }
 
                 await batch.CommitAsync();
@@ -71,7 +72,8 @@ public sealed class CopiedThenDeletedProbes
             provider.Committing = async token =>
             {
                 held.TrySetResult();
-                await release.Task.WaitAsync(token);
+                // The commit resumes on a thread of its own, at once, and not behind the queue of the pool.
+                await Task.Factory.StartNew(() => release.Wait(token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             };
             var delete = pieces.DeleteAsync(1L).AsTask();
             await held.Task.WaitAsync(TestWait.Bound);
