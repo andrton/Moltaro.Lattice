@@ -11,6 +11,110 @@ public sealed class LockSettlementTests
     private const string Name = "balance";
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
+    [Fact(Skip = Planned)]
+    public async Task Publication_of_an_unrelated_earlier_write_cannot_release_an_uncertain_insert()
+    {
+        var time = new ControlledTime();
+        var storage = new HeldPersistence();
+        LatticeOperationId id = default;
+        await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
+        try
+        {
+            var edit = await master.Locks.AcquireExclusiveAsync(Name);
+            var earlier = master.Set("Piece").DeleteAsync(1L).AsTask();
+            var first = await storage.NextAsync();
+            var pieces = master.Set<PieceSchema.Piece>();
+            var insert = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
+            var insertId = id;
+            await TimeOutInsertRepeatAsync(master, time, insertId);
+
+            var release = edit.DisposeAsync().AsTask();
+            var reader = master.Locks.AcquireSharedAsync(Name).AsTask();
+            first.Release();
+            await earlier.WaitAsync(Bound);
+            var second = await storage.NextAsync();
+            Assert.False(insert.IsCompleted);
+            Assert.Null(pieces.Get(2L));
+            Assert.False(release.IsCompleted);
+            Assert.False(reader.IsCompleted);
+            Assert.Null(await master.Locks.TryAcquireSharedAsync(Name));
+
+            second.Release();
+            await using var granted = await reader.WaitAsync(Bound);
+            Assert.NotNull(pieces.Get(2L));
+            var observed = master.Position;
+            await release.WaitAsync(Bound);
+            var result = await insert.WaitAsync(Bound);
+            Assert.Equal(insertId, result.OperationId);
+            Assert.Equal(result.Position, observed);
+            Assert.Equal(2, storage.Commits.Count);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task An_uncertain_repeat_after_disposal_begins_cannot_extend_the_original_release()
+    {
+        var time = new ControlledTime();
+        var storage = new HeldPersistence();
+        LatticeOperationId id = default;
+        await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
+        try
+        {
+            var edit = await master.Locks.AcquireExclusiveAsync(Name);
+            var original = master.Set("Piece").DeleteAsync(1L).AsTask();
+            var first = await storage.NextAsync();
+            await EndRepeatAsync(master, time, id, cancel: false);
+            var release = edit.DisposeAsync().AsTask();
+            var reader = master.Locks.AcquireSharedAsync(Name).AsTask();
+            Assert.False(release.IsCompleted);
+            Assert.False(reader.IsCompleted);
+
+            var pieces = master.Set<PieceSchema.Piece>();
+            var later = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
+            var laterId = id;
+            await TimeOutInsertRepeatAsync(master, time, laterId);
+            Assert.False(release.IsCompleted);
+            Assert.False(reader.IsCompleted);
+
+            first.Release();
+            var result = await original.WaitAsync(Bound);
+            await storage.NextAsync();
+            await release.WaitAsync(Bound);
+            var granted = await reader.WaitAsync(Bound);
+            Assert.Equal(result.Position, master.Position);
+            Assert.False(later.IsCompleted);
+            Assert.Null(pieces.Get(2L));
+            Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(laterId)).State);
+
+            storage.ReleaseAll();
+            await later.WaitAsync(Bound);
+            await granted.DisposeAsync();
+            Assert.Equal(2, storage.Commits.Count);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+    }
+
+    private static async Task TimeOutInsertRepeatAsync(EngineDatabase master, ControlledTime time, LatticeOperationId id)
+    {
+        Assert.True(id.IsValid);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var repeated = pieces.InsertAsync(PieceSchema.Of(2, 8), LatticeSession.ForRetry(id)).AsTask();
+        Assert.False(repeated.IsCompleted);
+        time.Advance(JoinTimeout);
+        time.DeliverDueTimers();
+        var error = await Assert.ThrowsAsync<LatticeException>(() => repeated.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, error.Error);
+        Assert.Equal(id, error.OperationId);
+        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id)).State);
+    }
+
     [Theory(Skip = Planned)]
     [InlineData(true)]
     [InlineData(false)]
