@@ -25,7 +25,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 //
 // Then journal and checkpointed are opened again in turn, five times each, without background work, each
 // timed from the call of the open to Ready, with the managed bytes allocated meanwhile and what it loaded.
-// The ratio of each pair is the time of a reopen from a complete base to that of a pure journal replay.
+// The ratio of each pair is the time of a reopen from a complete base to that of a pure journal replay. After
+// each pair the base is streamed through the provider alone, with nothing placed, and its time is given as a
+// share of the reopen from the base: what the reader takes of it.
 //
 // The database is the one LATTICE_MEASURE_POSTGRES names; the scenario drops the schemas it creates.
 internal static class DurableReopenGraphsScenario
@@ -125,21 +127,28 @@ internal static class DurableReopenGraphsScenario
             }
 
             var ratios = new List<double>();
+            var readShares = new List<double>();
 
             for (var round = 1; round <= TimedReopens; round++)
             {
                 var (replayTime, replayLine) = await TimedReopenAsync(journal);
                 var (baseTime, baseLine) = await TimedReopenAsync(checkpointed);
+                var (readTime, readLine) = await TimedReadAsync(checkpointed);
                 var ratio = baseTime.TotalMilliseconds / replayTime.TotalMilliseconds;
+                var readShare = readTime.TotalMilliseconds / baseTime.TotalMilliseconds;
 
                 ratios.Add(ratio);
+                readShares.Add(readShare);
                 report.Add($"Round {round}: journal replay {replayLine}");
                 report.Add($"Round {round}: from the base {baseLine}");
-                report.Add($"Round {round}: base / journal {ratio.ToString("F2", CultureInfo.InvariantCulture)}");
+                report.Add($"Round {round}: the base read alone {readLine}");
+                report.Add($"Round {round}: base / journal {ratio.ToString("F2", CultureInfo.InvariantCulture)}, read alone / base {readShare.ToString("F2", CultureInfo.InvariantCulture)}");
             }
 
             ratios.Sort();
+            readShares.Sort();
             report.Add($"Base / journal over {TimedReopens} rounds: min {ratios[0]:F2}, median {ratios[TimedReopens / 2]:F2}, max {ratios[^1]:F2}");
+            report.Add($"Read alone / base over {TimedReopens} rounds: min {readShares[0]:F2}, median {readShares[TimedReopens / 2]:F2}, max {readShares[^1]:F2}");
             report.Add($"Process: peak working set {Mebibytes(Process.GetCurrentProcess().PeakWorkingSet64)} MiB");
         }
         finally
@@ -232,6 +241,44 @@ internal static class DurableReopenGraphsScenario
         }
 
         return (time, $"Ready in {time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms; managed {Mebibytes(allocated)} MiB allocated; {Loaded(reopened)}");
+    }
+
+    // The base streamed through the provider alone, as a reopen reads it, with nothing placed: the share of
+    // the reader in a reopen from the base.
+    private static async Task<(TimeSpan Time, string Line)> TimedReadAsync(LatticePostgreSqlProvider provider)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        var allocated = GC.GetTotalAllocatedBytes(precise: true);
+        var started = Stopwatch.GetTimestamp();
+        var session = await ((ILatticePersistenceProvider)provider).OpenAsync(null, CancellationToken.None);
+        var rows = 0L;
+        var bytes = 0L;
+
+        try
+        {
+            await foreach (var row in session.ReadBaseAsync(CancellationToken.None))
+            {
+                rows++;
+                bytes += row.Length;
+            }
+        }
+        finally
+        {
+            await session.CloseAsync(CancellationToken.None);
+        }
+
+        var time = Stopwatch.GetElapsedTime(started);
+        allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+
+        if (rows != Roots)
+        {
+            throw new InvalidOperationException($"The base holds {rows} rows of {Roots}.");
+        }
+
+        return (time, $"in {time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms; managed {Mebibytes(allocated)} MiB allocated; {ReadSeries.Number(rows)} rows of {Mebibytes(bytes)} MiB");
     }
 
     private static string Loaded(EngineDatabase reopened)
