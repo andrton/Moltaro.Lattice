@@ -667,6 +667,16 @@ internal sealed partial class WriteCoordinator
         return outcome;
     }
 
+    private Action<Task>? JoinObserver(ForwardedOrigin? forwarded)
+    {
+        if (forwarded is null)
+        {
+            return _uncertainJoin;
+        }
+
+        return forwarded.Attempt is { } attempt ? attempt.Observe : null;
+    }
+
     private async ValueTask<LatticeWriteResult> ReplayAsync(ValueTask<OperationAnswer> duplicate, WriteSubmission submission,
         LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
@@ -684,7 +694,7 @@ internal sealed partial class WriteCoordinator
             }
 
             answer = await OperationReceipts.JoinAsync(duplicate, id, started, _operationTime, _admissionTimeout,
-                cancellationToken, forwarded is null ? _uncertainJoin : null).ConfigureAwait(false);
+                cancellationToken, JoinObserver(forwarded)).ConfigureAwait(false);
             if (answer.Failure(submission) is { } failure)
             {
                 throw failure;

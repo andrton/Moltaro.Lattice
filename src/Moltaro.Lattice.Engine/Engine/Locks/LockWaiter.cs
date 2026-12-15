@@ -12,11 +12,12 @@ internal sealed class LockWaiter
     private CancellationTokenRegistration _registration;
 
     public LockWaiter(AdvisoryLocks owner, string name, LatticeLockModeEnum mode,
-        TimeProvider time, TimeSpan timeout, CancellationToken token)
+        TimeProvider time, TimeSpan timeout, CancellationToken token, MasterClaim? remote)
     {
         Name = name;
         Mode = mode;
         Token = token;
+        Remote = remote;
         _owner = owner;
         _time = time;
         _started = time.GetTimestamp();
@@ -28,6 +29,7 @@ internal sealed class LockWaiter
     public string Name { get; }
     public LatticeLockModeEnum Mode { get; }
     public CancellationToken Token { get; }
+    public MasterClaim? Remote { get; }
     public LinkedListNode<LockWaiter> Node { get; }
     public TimeSpan Remaining => _timeout - _time.GetElapsedTime(_started);
     public TaskCompletionSource<ILatticeLockHandle?> Outcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

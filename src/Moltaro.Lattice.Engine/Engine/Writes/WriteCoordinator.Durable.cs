@@ -203,7 +203,7 @@ internal sealed partial class WriteCoordinator
         try
         {
             await OperationReceipts.JoinAsync(active, id, started, _operationTime, _admissionTimeout,
-                cancellationToken, submission.Forwarded is null ? _uncertainJoin : null).ConfigureAwait(false);
+                cancellationToken, JoinObserver(submission.Forwarded)).ConfigureAwait(false);
         }
         catch (Exception failure)
         {

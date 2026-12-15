@@ -10,11 +10,12 @@ internal sealed class LockQueue
     public bool Compatible(LatticeLockModeEnum mode) =>
         Holders.Count == 0 || (!Exclusive && mode == LatticeLockModeEnum.Shared);
 
-    public LockHandle Grant(AdvisoryLocks owner, string name, LatticeLockModeEnum mode)
+    public LockHandle Grant(AdvisoryLocks owner, string name, LatticeLockModeEnum mode, MasterClaim? remote)
     {
         var handle = new LockHandle(owner, name, mode);
         Holders.Add(handle);
         Exclusive = mode == LatticeLockModeEnum.Exclusive;
+        remote?.Granted();
         return handle;
     }
 }

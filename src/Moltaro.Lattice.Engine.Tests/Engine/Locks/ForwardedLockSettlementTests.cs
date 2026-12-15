@@ -4,14 +4,13 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 
 public sealed class ForwardedLockSettlementTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -66,7 +65,7 @@ public sealed class ForwardedLockSettlementTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task The_connection_cutoff_refuses_or_covers_each_registration_racing_the_end()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -92,7 +91,7 @@ public sealed class ForwardedLockSettlementTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_live_release_covers_only_earlier_attempts_but_ending_with_a_grant_still_held_covers_all(bool end)
@@ -145,7 +144,7 @@ public sealed class ForwardedLockSettlementTests
         await Task.WhenAll(release, repeated).WaitAsync(Bound);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Refusing_a_later_attempt_cannot_stand_in_for_an_earlier_outstanding_write()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -176,7 +175,7 @@ public sealed class ForwardedLockSettlementTests
         owner.End();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Replaying_a_completed_write_releases_its_input_without_delaying_the_next_grant(bool durable)
@@ -207,7 +206,7 @@ public sealed class ForwardedLockSettlementTests
         owner.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_request_waiting_for_a_real_admission_slot_is_still_covered_after_disconnect()
     {
         var provider = new ControlledProvider();
@@ -234,7 +233,7 @@ public sealed class ForwardedLockSettlementTests
         rival.End();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false, false, false, false)]
     [InlineData(false, false, true, false)]
     [InlineData(false, false, false, true)]
@@ -344,7 +343,7 @@ public sealed class ForwardedLockSettlementTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_durable_commit_must_publish_and_a_definite_rollback_needs_no_phantom_position(bool rollback)
@@ -389,7 +388,7 @@ public sealed class ForwardedLockSettlementTests
         rival.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task An_uncertain_local_repeat_does_not_hold_a_remote_owners_grant()
     {
         var storage = new HeldPersistence();
@@ -422,7 +421,7 @@ public sealed class ForwardedLockSettlementTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_faulted_master_cannot_transfer_an_outstanding_grant()
     {
         await using var master = await OpenAsync(new ControlledTime());

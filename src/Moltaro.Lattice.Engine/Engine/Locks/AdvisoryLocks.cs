@@ -66,7 +66,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         await request.ConfigureAwait(false) ?? throw new LatticeException(
             LatticeErrorEnum.LockAcquisitionTimeout, "The advisory lock was still busy when its wait expired.");
 
-    private ValueTask<ILatticeLockHandle?> Request(string name, LatticeLockModeEnum mode, TimeSpan timeout, CancellationToken token)
+    internal ValueTask<ILatticeLockHandle?> Request(string name, LatticeLockModeEnum mode, TimeSpan timeout,
+        CancellationToken token, MasterClaim? remote = null)
     {
         LockCodec.Validate(name, timeout);
 
@@ -100,7 +101,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
             if (queue.Waiting.Count == 0 && queue.Compatible(mode))
             {
-                return ValueTask.FromResult<ILatticeLockHandle?>(queue.Grant(this, name, mode));
+                return ValueTask.FromResult<ILatticeLockHandle?>(queue.Grant(this, name, mode, remote));
             }
 
             if (timeout == TimeSpan.Zero)
@@ -108,7 +109,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 return default;
             }
 
-            var waiter = new LockWaiter(this, name, mode, time, timeout, token);
+            var waiter = new LockWaiter(this, name, mode, time, timeout, token, remote);
             queue.Waiting.AddLast(waiter.Node);
             waiter.Start();
             return new ValueTask<ILatticeLockHandle?>(waiter.Outcome.Task);
@@ -180,7 +181,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 }
 
                 waiter.Remove();
-                waiter.Outcome.SetResult(queue.Grant(this, waiter.Name, waiter.Mode));
+                waiter.Outcome.SetResult(queue.Grant(this, waiter.Name, waiter.Mode, waiter.Remote));
             }
         }
     }
@@ -225,7 +226,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         }
     }
 
-    public ValueTask Release(LockHandle handle)
+    public ValueTask Release(LockHandle handle, bool remote = false)
     {
         var segment = Segment(handle.Name);
         lock (segment.Gate)
@@ -240,7 +241,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 return default;
             }
 
-            var earlier = EarlierWrites();
+            // A remote holder has already waited for its own connection.
+            var earlier = remote ? null : EarlierWrites();
             if (earlier is null || earlier.IsCompleted || lifecycle.Read().RefusesReads)
             {
                 Remove(segment, queue, handle);
