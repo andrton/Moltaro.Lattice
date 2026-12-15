@@ -1684,8 +1684,10 @@ dropped and a branch of its pages that a change dropped —, once the reads that
 it have left, so a replacement is charged while its predecessor is held. The buffers of a
 connection on the master are charged from the turn of its child: before it, the connection
 holds only the buffers of one frame of the handshake, which are not charged, and at its turn
-the load reserves its frame buffers, the scratch of its receiver of requests, the payload of
-its framer and the first piece of its copy buffer together. Small fixed bookkeeping — the owner objects of the
+the load reserves its frame buffers, the scratch of its receiver of requests with the starts
+of as many descriptors as the largest root of the schema has, so that the check of a root
+takes no memory afterwards, the payload of its framer and the first piece of its copy buffer
+together. Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
 index — is not charged object by object: a headroom computed from the schema, the options
 and the read slots of the host when the instance opens covers it and is reported as its

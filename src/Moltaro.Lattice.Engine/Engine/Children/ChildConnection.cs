@@ -18,10 +18,10 @@ namespace Moltaro.Lattice.Engine.Children;
 internal sealed class ChildConnection
 {
     // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
-    // full frame buffers, the scratch of its receiver of requests, the payload of the framer and the first
-    // piece of the copy buffer with its list. Its turn reserves them before the capture (LoadTurn.ReserveAsync).
-    private static readonly long LoadBytes =
-        FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
+    // full frame buffers, the scratch of its receiver of requests with the starts of the most descriptors of the
+    // schema, the payload of the framer and the first piece of the copy buffer with its list. Its turn reserves
+    // them before the capture (LoadTurn.ReserveAsync).
+    private readonly long _loadBytes;
 
     private readonly FrameConnection _connection;
     private long _generation;
@@ -67,6 +67,8 @@ internal sealed class ChildConnection
     {
         _capture = capture;
         _writes = writes;
+        _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.MostDescriptors) +
+            RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
         _turns = turns;
         _helloTimeout = helloTimeout;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
@@ -234,7 +236,7 @@ internal sealed class ChildConnection
             await _connection.SendAsync(finishing).ConfigureAwait(false);
         }
 
-        await _turn.ReserveAsync(LoadBytes, finishing).ConfigureAwait(false);
+        await _turn.ReserveAsync(_loadBytes, finishing).ConfigureAwait(false);
         TakeLoadBuffers();
     }
 
@@ -258,18 +260,19 @@ internal sealed class ChildConnection
         Reset();
     }
 
-    // At the turn: the buffers of the load take the bytes their turn reserved, each its part (LoadBytes).
+    // At the turn: the buffers of the load take the bytes their turn reserved, each its part (_loadBytes).
     private void TakeLoadBuffers()
     {
         var budget = _writes.Budget;
-        var left = LoadBytes;
+        var left = _loadBytes;
 
         try
         {
             _connection.TakeFullBuffers();
             left -= FrameConnection.FullBufferBytes;
-            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true), _replies, _observeRequestFrame);
-            left -= BlockImport.ScratchBytes;
+            var descriptors = _writes.MostDescriptors;
+            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _observeRequestFrame);
+            left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
 

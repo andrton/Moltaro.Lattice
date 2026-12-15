@@ -29,8 +29,8 @@ namespace Moltaro.Lattice.Replication.Load;
 // transfer."
 //
 // Its scratch arrays are charged to the budget of the arena from its construction until Dispose, and
-// the starts of the descriptors when they grow (docs/design/storage-and-maintenance.md,
-// "The memory budget").
+// the starts of the descriptors from its construction when it is given their most, else when they grow
+// (docs/design/storage-and-maintenance.md, "The memory budget").
 internal sealed class BlockImport : IDisposable
 {
     private const int PayloadLength = Arena.MaxBlockSize - BlockHeader.Size;
@@ -60,13 +60,15 @@ internal sealed class BlockImport : IDisposable
     // by the index of the descriptor; as long as the most descriptors a root checked had.
     private long[] _starts = [];
 
-    // Reserved: the caller has reserved ScratchBytes, and the import holds that charge from now on.
-    public BlockImport(Arena arena, bool reserved = false)
+    // Reserved: the caller has reserved ScratchBytes and StartsBytes of the descriptors given, and the import
+    // holds that charge from now on. Descriptors: the most a root it checks has, so that a check takes no memory;
+    // 0 lets the starts grow with the roots.
+    public BlockImport(Arena arena, bool reserved = false, int descriptors = 0)
     {
         ArgumentNullException.ThrowIfNull(arena);
 
         _arena = arena;
-        var bytes = ScratchBytes;
+        var bytes = ScratchBytes + StartsBytes(descriptors);
 
         if (!reserved)
         {
@@ -78,6 +80,7 @@ internal sealed class BlockImport : IDisposable
             _payload = new byte[PayloadLength];
             _record = new byte[ValueBlocks.ChunkPayload];
             _inline = new uint[InlineLength];
+            _starts = descriptors == 0 ? [] : new long[descriptors];
         }
         catch
         {
@@ -94,6 +97,9 @@ internal sealed class BlockImport : IDisposable
     public static long ScratchBytes =>
         MemoryBudget.ArrayBytes<byte>(PayloadLength) + MemoryBudget.ArrayBytes<byte>(ValueBlocks.ChunkPayload) +
         MemoryBudget.ArrayBytes<uint>(InlineLength);
+
+    // The bytes of the starts of that many descriptors, which the budget charges as their array (Dispose).
+    public static long StartsBytes(int descriptors) => descriptors == 0 ? 0 : MemoryBudget.ArrayBytes<long>(descriptors);
 
     // Releases the scratch arrays; the import is not used afterwards. A second call does nothing.
     public void Dispose()

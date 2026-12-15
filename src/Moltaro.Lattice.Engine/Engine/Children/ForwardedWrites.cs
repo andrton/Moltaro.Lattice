@@ -18,7 +18,12 @@ internal sealed class ForwardedWrites
         Lifecycle = lifecycle;
         Tables = tables;
         Arena = arena;
+        MostDescriptors = tables.InSchemaOrder.Select(table => table.Layout.Structure.DescriptorCount).DefaultIfEmpty().Max();
     }
+
+    // The most descriptors a root of an entity type the master stores has: the length of the starts the check
+    // of a received root keeps (Replication.Load.BlockImport).
+    public int MostDescriptors { get; }
 
     public WriteCoordinator Coordinator { get; }
 

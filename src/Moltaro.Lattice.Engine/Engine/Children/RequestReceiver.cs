@@ -115,12 +115,6 @@ internal sealed class RequestReceiver : IDisposable
                 {
                     Submit(correlationId, body, ref charged);
                 }
-                catch (BudgetRefusedException exception)
-                {
-                    // The catch covers the whole of Submit, in which only the checks of a root (RootOf) refuse
-                    // by memory: a root of the request that the budget cannot hold.
-                    Refuse(correlationId, WriteRejection.Of(exception.Limit));
-                }
                 finally
                 {
                     // A request that did not reach its record, refused or not valid, keeps no charge.
