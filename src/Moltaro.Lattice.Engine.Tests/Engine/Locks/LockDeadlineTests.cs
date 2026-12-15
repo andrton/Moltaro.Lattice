@@ -12,6 +12,44 @@ public sealed class LockDeadlineTests
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(4);
 
     [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cancellation_only_wins_if_observed_before_the_contention_deadline(int ticks)
+    {
+        var time = new ControlledTime();
+        await using var master = await OpenAsync(time);
+        var locks = master.Locks;
+        var holder = await locks.AcquireExclusiveAsync(Name);
+        using var cancel = new CancellationTokenSource();
+        var required = locks.AcquireSharedAsync(Name, DefaultWait, cancel.Token).AsTask();
+        var optional = locks.TryAcquireSharedAsync(Name, DefaultWait, cancel.Token).AsTask();
+        Assert.False(required.IsCompleted);
+        Assert.False(optional.IsCompleted);
+
+        time.Advance(DefaultWait + TimeSpan.FromTicks(ticks));
+        await cancel.CancelAsync();
+        time.Advance(Tick);
+        time.DeliverDueTimers();
+        if (ticks < 0)
+        {
+            var first = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => required.WaitAsync(Bound));
+            var second = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => optional.WaitAsync(Bound));
+            Assert.Equal(cancel.Token, first.CancellationToken);
+            Assert.Equal(cancel.Token, second.CancellationToken);
+        }
+        else
+        {
+            await ExpectTimeoutAsync(required);
+            Assert.Null(await optional.WaitAsync(Bound));
+        }
+
+        await holder.DisposeAsync();
+        await using var next = await locks.TryAcquireExclusiveAsync(Name);
+        Assert.NotNull(next);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Each_call_has_its_own_contention_budget_and_the_holder_has_no_lease(bool shared)
