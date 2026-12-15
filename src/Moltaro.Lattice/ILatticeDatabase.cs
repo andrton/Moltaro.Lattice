@@ -406,6 +406,19 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// instance can listen at the address as soon as the close has completed.
     /// </para>
     /// <para>
+    /// A Durable master saves, once its writes have ended, the entities that changed since its
+    /// last checkpoint into the saved base, so that the next open replays no journal. This
+    /// costs the close the time of writing those entities to the store, at full speed and
+    /// without the pauses of the background checkpoint: the rest of a checkpoint the close finds
+    /// running, then what changed after it. After ordinary writes that is what
+    /// <see cref="LatticeDatabaseOptions.CheckpointJournalBytes"/> of journal or
+    /// <see cref="LatticeDatabaseOptions.CheckpointAge"/> of writes changed; after writes that
+    /// outran the background checkpoint, more. Each transaction is bounded by
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>. A failure of that save
+    /// is not reported by the close and loses nothing: the journal behind it stays, and the
+    /// next open replays it. A process that ends before the save finished loses nothing either.
+    /// </para>
+    /// <para>
     /// A close or dispose shares the instance's close. Successful completion means the
     /// native memory has been released. A Durable master releases leadership once with
     /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. A caller's cancellation token ends only that caller's

@@ -577,9 +577,12 @@ roots changed since the last checkpoint, read from the live arena under the prot
 of reads, one row per root, in bounded transactions that check the leadership, and moves
 its position only after the last of them committed. It starts after
 `CheckpointJournalBytes` of journal since its position or `CheckpointAge` after the first
-change, both options of the instance. Images written while writes go on may be newer
+change, both options of the instance; a graceful close finishes the checkpoint in progress
+without its pauses and then saves what the base is still missing, and a failure of that
+save loses nothing, since the journal behind it stays. Images written while writes go on may be newer
 than the position. A master reopens into a new arena, keeping no secondary index
-meanwhile: it loads the images of the base, checking each as a child does, replays the
+meanwhile: it loads the images of the base in runs, checking each as a child does and
+publishing a run of up to 1,024 roots at once, each with its own last mutation, replays the
 journal after the position and skips an entry whose root image is already at or past its
 sequence, the same rule a child uses on load. It then builds each index once from the
 live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.

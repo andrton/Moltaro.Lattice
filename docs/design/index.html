@@ -352,9 +352,11 @@ batch gives the caller atomicity across multiple changes.</p>
 no-op or a whole batch. A background checkpoint inside the master
 copies the images of the roots changed since its last position from
 the arena into the saved base, in bounded transactions, and then moves
-the position. It starts on journal bytes or on age. Recovery loads the
-base, replays the journal after its position, skipping what the base
-already holds, and builds the indexes once. Journal partitions wholly
+the position. It starts on journal bytes or on age, and a graceful close
+saves what the base is still missing. Recovery reads the base on a task of
+its own while it places it in runs, replays the journal after its
+position, skipping what the base already holds, and builds the indexes
+once. Journal partitions wholly
 behind the position are dropped; stored receipts are not yet removed.
 The base holds images, never arena addresses, so compaction of the
 arena does not touch it (<a href="checkpoint-and-load.md">checkpoint and loading</a>).</p>

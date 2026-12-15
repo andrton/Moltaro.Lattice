@@ -124,7 +124,8 @@ entities that changed into the base and removes the journal behind it,
 262,144 positions at a time.
 That starts once 64 MiB of journal has been written since the last save
 (`CheckpointJournalBytes`) or five seconds after the first change
-(`CheckpointAge`). Lower either to shorten a reopen after heavy writes,
+(`CheckpointAge`), and a close saves the rest. Lower either to shorten
+a reopen after a crash during heavy writes,
 at the cost of more writing to PostgreSQL. Stored receipts are not yet
 removed when they expire.
 
@@ -1004,6 +1005,15 @@ This includes operations through sets obtained earlier, the first step of an
 asynchronous enumeration and commits of prepared updates or batches. Await
 successful completion of `CloseAsync` to know that the instance has released
 its native memory.
+
+A Durable master's close first saves the entities that changed since its
+last background save, so that the next open loads the saved base and
+replays no journal. That makes the close as long as writing them to
+PostgreSQL takes: little after ordinary use, longer after a bulk import
+that wrote faster than the background save could follow. Cancelling the
+`CloseAsync` token stops only your wait, not the save. If the save fails,
+or the process ends before it finished, nothing is lost: the next open
+replays the journal instead.
 
 ### With dependency injection
 
