@@ -941,8 +941,9 @@ frames, checks it and submits it to the write path.
 **What is checked, before anything of a request is used.** The correlation id of each request
 is the one after the id of the request before, from 1: 0 stays the load and the stream,
 and an id given again would be one still in flight. The frames of a request
-(MessageAssembler). Its body (ForwardEncoding): a kind of write, no expected revision for
-an insert, an entity type the engine stores, a key of that type, and for an insert, a
+(MessageAssembler). Its body (ForwardEncoding): a time left that is positive and at most a
+day, as a child's `SlowPeerTimeout` is, a kind of write, no expected revision for an insert,
+an entity type the engine stores, a key of that type, and for an insert, a
 replace or an upsert a root of its entity type and a last mutation of 0, which passes the
 check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and
 whose key is the key of the request, the text of a String key code unit for code unit. A
@@ -1149,10 +1150,11 @@ A call, in its order:
 
 A write batch is one call (WriteBatchAsync): its request carries its members in their
 order, each with the root the batch of the core encoded when it was added, after the head
-that carries the operation ID and session position (Replication.Forwarding.ForwardEncoding); the
-rest of the call is that of one write. The child applies the transaction of the batch at
-its one position (Loading.ReceivedChanges), so once its clock has that position every
-member is visible, and it acknowledges no part of it.
+that carries the operation ID, the time left and the session position
+(Replication.Forwarding.ForwardEncoding); the rest of the call is that of one write. The
+child applies the transaction of the batch at its one position (Loading.ReceivedChanges),
+so once its clock has that position every member is visible, and it acknowledges no part
+of it.
 
 On a unique violation the master identifies the index and, for a
 batch, the operation. There is no separate reply field for the key.

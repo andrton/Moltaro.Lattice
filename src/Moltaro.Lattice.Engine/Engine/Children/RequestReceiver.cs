@@ -50,8 +50,11 @@ internal sealed class RequestReceiver : IDisposable
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
     private readonly Action<RequestReceiver>? _observeFrame;
 
-    // The correlation id of the last request of the connection.
+    // The correlation id of the last request of the connection, and when its first frame arrived on the
+    // operation clock (Writes.ForwardedDeadline).
     private ulong _lastId;
+
+    private long _arrival;
 
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, Action<RequestReceiver>? observeFrame = null)
@@ -89,6 +92,7 @@ internal sealed class RequestReceiver : IDisposable
             }
 
             _lastId = frame.CorrelationId;
+            _arrival = _writes.OperationTime.GetTimestamp();
         }
 
         var memoryLimit = _writes.MemoryLimit;
@@ -134,7 +138,7 @@ internal sealed class RequestReceiver : IDisposable
     {
         var reader = new SequenceReader<byte>(body);
 
-        var (id, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
+        var (id, timeLeft, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
         if (status)
         {
             _replies.Observe(correlationId, id);
@@ -143,9 +147,10 @@ internal sealed class RequestReceiver : IDisposable
 
         var fingerprint = RequestEncoding.Fingerprint(_writes.Coordinator.SchemaFingerprint, reader.UnreadSequence);
         var operation = new OperationIdentity(id, fingerprint);
+        var deadline = new ForwardedDeadline(_arrival, timeLeft);
         if (ForwardEncoding.IsBatch(reader))
         {
-            SubmitBatch(correlationId, operation, minimum, ref reader, ref charged);
+            SubmitBatch(correlationId, operation, deadline, minimum, ref reader, ref charged);
 
             return;
         }
@@ -165,7 +170,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, operation);
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
     }
@@ -205,7 +210,7 @@ internal sealed class RequestReceiver : IDisposable
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.
-    private void SubmitBatch(ulong correlationId, OperationIdentity operation, LatticePosition? minimumPosition,
+    private void SubmitBatch(ulong correlationId, OperationIdentity operation, ForwardedDeadline deadline, LatticePosition? minimumPosition,
         ref SequenceReader<byte> reader, ref long charged)
     {
         var count = ForwardEncoding.ReadBatchHead(ref reader);
@@ -251,7 +256,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, operation);
+        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
     }

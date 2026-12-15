@@ -22,6 +22,9 @@ internal sealed class ForwardedWrites
 
     public WriteCoordinator Coordinator { get; }
 
+    // The clock the arrival of a request is read on, and its deadline decided by (Writes.ForwardedDeadline).
+    public TimeProvider OperationTime => Coordinator.OperationTime;
+
     // The lifecycle of the master, which a refusal of a request by memory is ranked below
     // (RequestReceiver).
     public InstanceLifecycle Lifecycle { get; }

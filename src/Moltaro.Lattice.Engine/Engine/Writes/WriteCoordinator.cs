@@ -199,6 +199,9 @@ internal sealed partial class WriteCoordinator
 
     public LatticeFingerprint SchemaFingerprint { get; }
 
+    // The clock of admissions and of the deadlines of forwarded writes.
+    public TimeProvider OperationTime => _operationTime;
+
     public long Generation => _store?.Generation ?? _receipts!.Generation;
 
     public void MaintainReceipts() => _receipts?.Maintain();

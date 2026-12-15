@@ -263,6 +263,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                     _unanswered.Add(id, call);
                     _lastId = id;
                     call.CorrelationId = id;
+                    ForwardEncoding.WriteTimeLeft(call.Request, interval - _time.GetElapsedTime(call.QueuedAt, now));
                     call.Unregister();
                     _queued = call.Next;
                     _queuedCount--;

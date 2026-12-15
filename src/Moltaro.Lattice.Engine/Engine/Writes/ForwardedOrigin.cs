@@ -30,7 +30,7 @@ internal sealed class ForwardedOrigin
     private long _charged;
 
     public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root,
-        MemoryBudget budget, long charged, OperationIdentity operation)
+        MemoryBudget budget, long charged, OperationIdentity operation, ForwardedDeadline deadline)
     {
         Replies = replies;
         CorrelationId = correlationId;
@@ -38,11 +38,14 @@ internal sealed class ForwardedOrigin
         _budget = budget;
         _charged = charged;
         Operation = operation;
+        Deadline = deadline;
     }
 
     public int? IndexId { get; set; }
 
     public OperationIdentity Operation { get; }
+
+    public ForwardedDeadline Deadline { get; }
 
     public RecordedReplies Replies { get; }
 

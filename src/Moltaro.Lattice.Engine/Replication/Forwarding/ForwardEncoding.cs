@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). Every
 // number is little-endian; a mark of presence is one byte, 0 or 1.
 //
-// Request: operation ID, dependency (2 for a status lookup, which ends
+// Request: operation ID, the time its call has left, dependency (2 for a status lookup, which ends
 // there), then the canonical single write or batch of RequestEncoding.
 // Replies: 0 a new result, 1 a refusal, 2 a replay, 3 a status observation.
 // The latter two repeat the ID so an earlier position is accepted only
@@ -35,20 +35,34 @@ internal static class ForwardEncoding
 
     // The time a call has left when the sender of the child takes it, a duration in ticks of a TimeSpan
     // (Int64), lies in the head of every request right after its operation ID, so that the sender writes it
-    // in place in the first frame. Not written or read yet: the head is still the ID and the dependency.
+    // in place in the first frame (WriteTimeLeft).
     public const int TimeLeftLength = sizeof(long);
 
     public static void WriteRequestHead(IBufferWriter<byte> output, LatticeOperationId id, LatticePosition? minimumPosition)
     {
         WriteId(output, id);
+        SkipTimeLeft(output);
         WritePosition(output, minimumPosition);
     }
 
     public static void WriteStatusRequest(IBufferWriter<byte> output, LatticeOperationId id)
     {
         WriteId(output, id);
+        SkipTimeLeft(output);
         output.GetSpan(1)[0] = 2;
         output.Advance(1);
+    }
+
+    // At take: the time the call has left, written in place into the head of its complete request.
+    public static void WriteTimeLeft(OutgoingMessage request, TimeSpan left) =>
+        BinaryPrimitives.WriteInt64LittleEndian(request.BodyStart[IdLength..], left.Ticks);
+
+    // The place of the time left in a head being written: a new request writes its head into its first frame,
+    // whose first piece holds it whole (OutgoingMessage).
+    private static void SkipTimeLeft(IBufferWriter<byte> output)
+    {
+        output.GetSpan(TimeLeftLength)[..TimeLeftLength].Clear();
+        output.Advance(TimeLeftLength);
     }
 
     private static void WriteId(IBufferWriter<byte> output, LatticeOperationId id)
@@ -73,17 +87,30 @@ internal static class ForwardEncoding
         return id.IsValid ? id : throw Protocol.Invalid("An operation ID is invalid.");
     }
 
-    public static (LatticeOperationId Id, LatticePosition? Minimum, bool Status) ReadRequestHead(ref SequenceReader<byte> body)
+    public static (LatticeOperationId Id, TimeSpan TimeLeft, LatticePosition? Minimum, bool Status) ReadRequestHead(ref SequenceReader<byte> body)
     {
         var id = ReadId(ref body);
+        var left = ReadTimeLeft(ref body);
         if (body.TryPeek(out var mark) && mark == 2)
         {
             body.Advance(1);
             ExpectEnd(body);
-            return (id, null, true);
+            return (id, left, null, true);
         }
 
-        return (id, ReadPosition(ref body, "its minimum position"), false);
+        return (id, left, ReadPosition(ref body, "its minimum position"), false);
+    }
+
+    // A child takes a call only before its SlowPeerTimeout has passed, which is at most one day.
+    private static TimeSpan ReadTimeLeft(ref SequenceReader<byte> body)
+    {
+        if (!body.TryReadLittleEndian(out long ticks))
+        {
+            throw Truncated("the time its call has left");
+        }
+
+        var left = TimeSpan.FromTicks(ticks);
+        return LatticeDatabaseOptions.IsFiniteTimeout(left) ? left : throw Protocol.Invalid($"A forwarded request has {left} left, not a time a child gives.");
     }
 
     // The head of a write batch, before its first member.

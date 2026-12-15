@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // ends shorter than a frame and the next one begins. A receiver takes any cut (Protocol, MessageAssembler).
 //
 // One thread at a time writes a message; once it is complete, the sender of the connection reads its
-// pieces, and nothing writes it any more.
+// pieces, and nothing writes it any more but the sender, which writes the time left of a request in place
+// at take (ForwardEncoding.WriteTimeLeft).
 internal sealed class OutgoingMessage : IBufferWriter<byte>
 {
     // The first capacity of a piece, enough for the body of a small write without growing.
@@ -45,6 +46,9 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
 
     // The payload of a frame of the message, once it is complete.
     public ReadOnlySpan<byte> Frame(int index) => _pieces[index].AsSpan(0, _lengths[index]);
+
+    // The bytes of the body in its first frame, once it is complete.
+    public Span<byte> BodyStart => _pieces[0].AsSpan(sizeof(ulong), _lengths[0] - sizeof(ulong));
 
     // Ends the body: its length goes into the first frame. Nothing is written afterwards.
     public void Complete()
