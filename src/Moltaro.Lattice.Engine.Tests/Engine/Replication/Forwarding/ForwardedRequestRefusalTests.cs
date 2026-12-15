@@ -5,18 +5,15 @@ using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
-using static Moltaro.Lattice.TestSupport.Memory.RuntimeLayout;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
-// A request a child forwards reserves its estimate on the master when its handling starts, before its
-// roots are checked, and the check of a root takes memory of its own: the first root of Piece that the
-// import of a connection checks grows the starts of its three descriptors to a long[3]. A request the
-// master cannot hold at either point is refused with WriteRejected and Memory, the child keeps its
-// master, and the same write is accepted once memory is freed. The import of the connection has not grown
-// after the refusal, so it came at the estimate or at the check of the root and not later, in the write
-// path; it has grown once the same write is accepted. The test holds the memory of the master once the
-// request has arrived whole, before its handling starts, leaving the room given.
+// A request a child forwards reserves its estimate on the master when the coordinator first tries it, as a
+// write submitted on the master does, and the check of its roots takes no memory after the turn of the
+// connection (Memory.RootCheckTests). A request the master cannot hold beside what it stores is refused
+// with WriteRejected and Memory, the child keeps its master, and the same write is accepted once memory is
+// freed. The test holds the memory of the master once the request has arrived whole, before its handling
+// starts, leaving the room given.
 public sealed class ForwardedRequestRefusalTests
 {
     private const long Limit = 16L * Segment;
@@ -25,10 +22,8 @@ public sealed class ForwardedRequestRefusalTests
     [
         new("nothing", false),
         new("less than the estimate", false),
-        new("the estimate but not the check of the root", false),
         new("nothing", true),
         new("less than the estimate", true),
-        new("the estimate but not the check of the root", true),
     ];
 
     [Theory]
@@ -36,12 +31,10 @@ public sealed class ForwardedRequestRefusalTests
     public async Task A_forwarded_write_the_master_cannot_hold_is_refused_with_Memory_and_the_child_keeps_its_master(string room, bool batch)
     {
         // A held array leaves between the room and 7 bytes more (LeaveAbout).
-        var startsOfPiece = ArrayBytes(typeof(long), 3);
         var left = room switch
         {
             "nothing" => 0,
-            "less than the estimate" => UnitEstimate(1) - 8,
-            _ => UnitEstimate(1) + startsOfPiece - 8,
+            _ => UnitEstimate(1) - 8,
         };
         var allocator = new CountingNativeAllocator();
         IDisposable? held = null;
@@ -78,7 +71,7 @@ public sealed class ForwardedRequestRefusalTests
         }
 
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
-        Assert.DoesNotContain(ExpectAtRest(master, allocator).Arrays, StartsOfTheImport);
+        ExpectAtRest(master, allocator);
 
         var written = await WriteAsync(child, batch).WaitAsync(Bound);
         await child.WaitForPositionAsync(written.Position, Bound);
@@ -86,7 +79,7 @@ public sealed class ForwardedRequestRefusalTests
         Assert.Contains(master.InspectHeld().Arrays, StartsOfTheImport);
     }
 
-    // The starts of the descriptors that the import of the connection grows when it checks a root.
+    // The starts of the descriptors that the import of the connection uses when it checks a root.
     private static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
 
     private static async Task<LatticeWriteResult> WriteAsync(EngineDatabase child, bool batch)

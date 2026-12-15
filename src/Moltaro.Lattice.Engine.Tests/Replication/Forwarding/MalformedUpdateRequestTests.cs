@@ -25,7 +25,7 @@ public sealed class MalformedUpdateRequestTests
             await update.CommitAsync();
             var frame = Assert.Single(relay.FromChild, frame => frame.Kind == ForwardPayload.WriteRequest);
             Assert.True(frame.EndsABody);
-            request = ForwardPayload.BodyOf([frame])[ForwardPayload.OperationIdLength..];
+            request = ForwardPayload.BodyOf([frame])[ForwardPayload.HeadLength..];
         }
 
         Assert.Equal(5, request[1]);

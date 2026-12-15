@@ -83,14 +83,15 @@ internal sealed class LoadedPeer : IDisposable
     }
 
     // The frames of such a request, numbered from the next stream sequence of the peer, for a test that
-    // sends only some of them.
+    // sends only some of them. Every request has an hour left, more than any test waits.
     public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
     {
-        var request = new byte[ForwardPayload.OperationIdLength + body.Length];
+        var request = new byte[ForwardPayload.HeadLength + body.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
         BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(8), _generation);
         Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
-        body.CopyTo(request, ForwardPayload.OperationIdLength);
+        BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), TimeSpan.FromHours(1).Ticks);
+        body.CopyTo(request, ForwardPayload.HeadLength);
         return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, Peer.NextStreamSequence, request, announcedLength, framePayload);
     }
 
