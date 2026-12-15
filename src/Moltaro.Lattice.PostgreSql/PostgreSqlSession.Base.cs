@@ -404,7 +404,7 @@ internal sealed partial class PostgreSqlSession
     {
         var leader = new NpgsqlBatchCommand($"""
             WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
-            SELECT CASE count(*) WHEN 1 THEN 0 ELSE ('another master leads this store: ' || count(*))::integer END
+            SELECT CASE count(*) WHEN 1 THEN 0 ELSE ('{Superseding}: ' || count(*))::integer END
             FROM held
             """);
         leader.Parameters.AddWithValue(leadershipNumber);
@@ -423,42 +423,27 @@ internal sealed partial class PostgreSqlSession
         }
 
         await DropMaintenanceAsync().ConfigureAwait(false);
-        var maintenance = new NpgsqlConnection(connectionString);
-        Task? negotiation = null;
         try
         {
-            negotiation = maintenance.OpenAsync(cancellationToken);
-            await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
-            negotiation = null;
-            await using var setup = new NpgsqlCommand($"""
+            _maintenance = await ConnectAsync($"""
                 SET search_path = pg_catalog;
                 SET synchronous_commit = on;
                 SET lock_timeout = '{MaintenanceLockTimeout}'
-                """, maintenance);
-            await setup.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                """, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            if (negotiation is null)
-            {
-                await maintenance.DisposeAsync().ConfigureAwait(false);
-            }
-            else
-            {
-                _ = LatticePostgreSqlProvider.DisposeAfterNegotiationAsync(negotiation, maintenance);
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
             throw Unavailable("Could not connect to the PostgreSQL store for its base.", error);
         }
 
-        _maintenance = maintenance;
-        return maintenance;
+        return _maintenance;
     }
 
     // A failed save or move rolls back with its connection, which the next one replaces. Only an
     // error the server reported proves that nothing committed; after a lost connection or a
-    // cancellation the transaction may have reached its COMMIT.
+    // cancellation the transaction may have reached its COMMIT. The maintenance connection holds
+    // no lock of the leadership: only the check of the number tells that another master leads.
     private async ValueTask ExecuteMaintenanceAsync(NpgsqlBatch batch, string failure, CancellationToken cancellationToken)
     {
         try
@@ -468,9 +453,9 @@ internal sealed partial class PostgreSqlSession
         catch (Exception error)
         {
             await DropMaintenanceAsync().ConfigureAwait(false);
-            if (error is PostgresException { InvariantSeverity: "ERROR" })
+            if (error is PostgresException { InvariantSeverity: "ERROR" } rejected)
             {
-                throw Unavailable(failure, error);
+                throw Superseded(rejected) ? LeadershipLost(error) : Unavailable(failure, error);
             }
 
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);

@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // request again succeed. A trigger on the receipts makes the store refuse.
 public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task A_group_postgresql_rolled_back_leaves_the_master_ready_and_stores_nothing()
     {
         var ids = new List<LatticeOperationId>();

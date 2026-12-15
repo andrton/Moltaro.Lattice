@@ -634,6 +634,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? following;
         Task? maintaining;
         Task? checkpointing;
+        Task? watching;
 
         lock (_stateLock)
         {
@@ -641,6 +642,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             loaded = _loaded?.Task;
             maintaining = _maintaining;
             checkpointing = _checkpointing;
+            watching = _watching;
         }
 
         try
@@ -659,6 +661,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         if (checkpointing is not null)
         {
             await checkpointing.ConfigureAwait(false);
+        }
+
+        // So does the check of the leadership, which calls the session under its turn.
+        if (watching is not null)
+        {
+            await watching.ConfigureAwait(false);
         }
 
         try
@@ -788,6 +796,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _maintaining = null;
             _checkpointing = null;
             _checkpoint = null;
+            _watching = null;
         }
 
         _budget.Close();

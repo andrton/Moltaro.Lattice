@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures;
 // (ILatticePersistenceSession, the three kinds of failure). An unknown outcome and a lost store end otherwise.
 public sealed class DefiniteRollbackTests
 {
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task A_definite_rollback_publishes_nothing_gives_back_what_the_group_held_stores_no_receipt_and_leaves_the_master_ready()
     {
         var provider = new ControlledProvider();
@@ -59,7 +59,7 @@ public sealed class DefiniteRollbackTests
         Assert.Equal(3, provider.Journal.Count);
     }
 
-    [Theory(Skip = FailureAndLeadership.NotImplemented)]
+    [Theory]
     [InlineData("rollback")]
     [InlineData("unknown")]
     [InlineData("leadership")]
@@ -95,7 +95,7 @@ public sealed class DefiniteRollbackTests
         Assert.Equal(kind == "rollback" ? 0 : 1, provider.Confirmations);
     }
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task A_group_refused_for_lost_leadership_is_sent_again_once_the_leadership_is_back()
     {
         var provider = new ControlledProvider();

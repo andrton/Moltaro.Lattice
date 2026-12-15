@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 // and harms no write: writes go on, and the count returns to zero once a checkpoint succeeds.
 public sealed class CheckpointFailureTests
 {
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task A_failing_checkpoint_shows_in_the_local_status_while_writes_go_on_and_clears_once_one_succeeds()
     {
         var failing = true;
@@ -56,7 +56,7 @@ public sealed class CheckpointFailureTests
         Assert.Equal(2, provider.Base.Count);
     }
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task Only_a_ready_durable_master_reports_checkpoint_failures()
     {
         await using var memory = await PieceSchema.OpenAsync();

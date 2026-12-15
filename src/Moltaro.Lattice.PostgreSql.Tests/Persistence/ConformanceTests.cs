@@ -27,7 +27,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     public Task Already_cancelled_provider_calls_leave_the_store_untouched() =>
         ProviderWrites.CancelledAsync(database.Provider("cancel_attempt"));
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public Task A_session_reports_a_definite_rejection_an_unknown_outcome_and_the_loss_of_leadership_and_takes_back_only_its_own_number() =>
         ProviderFailures.KindsAsync(database.Provider("failure_kinds"), () => database.EndLeadershipAsync("failure_kinds"));
 

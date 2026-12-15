@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // master faults. The proxy makes the server unreachable without touching it.
 public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHelper output) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task Writes_during_a_short_outage_wait_and_complete_once_the_server_returns()
     {
         await using var proxy = new OutageProxy(database.ConnectionString);
@@ -38,7 +38,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 3 }, await StoredAsync(database.ConnectionString, "short_outage"));
     }
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task Writes_during_an_outage_longer_than_the_recovery_wait_are_reported_uncertain_or_refused_and_run_at_most_once()
     {
         var ids = new List<LatticeOperationId>();

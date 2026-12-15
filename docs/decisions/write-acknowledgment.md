@@ -1,7 +1,7 @@
 # Durable write acknowledgment
 
 Accepted Moltaro.Lattice completion guarantee, rationale and remaining engineering.
-The storage guarantee is settled; no production write pipeline is implemented.
+The storage guarantee is settled and implemented for a Durable master on PostgreSQL, failure outcomes included.
 
 [Decision index](README.md) · [Question register](../design/questions.md) · [Measured evidence](../design/prototype-evidence.md#postgresql-storage-and-streaming) · [Persistence modes](persistence-modes.md)
 

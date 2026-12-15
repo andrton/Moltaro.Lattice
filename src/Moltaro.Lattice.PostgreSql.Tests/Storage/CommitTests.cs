@@ -331,7 +331,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             LatticePersistenceDecision[] group = empty ? [] : [ProviderWrites.Success(first)];
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
                 session.CommitAsync(0, group.Length, new byte[] { 2 }, group, token).AsTask());
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, failure.Error);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>

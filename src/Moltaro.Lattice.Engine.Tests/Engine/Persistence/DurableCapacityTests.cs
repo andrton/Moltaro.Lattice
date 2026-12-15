@@ -67,6 +67,8 @@ public sealed class DurableCapacityTests
         }
         else
         {
+            // Another master has taken the store, so the master cannot settle the outcome and faults.
+            provider.Confirming = _ => Task.FromResult(false);
             provider.Committed = () => throw new IOException("Lost confirmation.");
             held.Release();
             await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
@@ -137,6 +139,9 @@ public sealed class DurableCapacityTests
         time.OnNextTimer(timer.Hold);
         var later = Task.Run(() => pieces.DeleteAsync(100L, caller.Token).AsTask());
         await timer.ReachedAsync(later);
+
+        // Another master has taken the store, so the master cannot settle the outcome and faults.
+        provider.Confirming = _ => Task.FromResult(false);
         provider.Committed = () => throw new IOException("Lost confirmation.");
         held.Release();
         await FailureAsync(writes[0], LatticeErrorEnum.IndeterminateOutcome, ids[0]);

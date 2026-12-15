@@ -13,7 +13,7 @@ public sealed class StoreOutageTests
 {
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
 
-    [Theory(Skip = FailureAndLeadership.NotImplemented)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_unknown_commit_is_settled_by_its_operation_id_once_the_store_is_back_and_runs_exactly_once(bool reached)
@@ -56,7 +56,7 @@ public sealed class StoreOutageTests
         Assert.Equal(2UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
     }
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task Writes_wait_within_one_recovery_deadline_and_are_then_reported_uncertain_or_refused_and_never_run_later()
     {
         var provider = new ControlledProvider();

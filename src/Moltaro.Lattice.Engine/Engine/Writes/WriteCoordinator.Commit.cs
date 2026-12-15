@@ -10,7 +10,8 @@ internal sealed partial class WriteCoordinator
     // One session turn and one provider transaction: the admissions, effects and receipts of
     // the group commit together. The group owns its unpublished roots while the provider borrows
     // the encoded records. No other group can reserve an ID or publish until this turn installs
-    // the confirmed counter or faults the instance.
+    // the confirmed counter, gives the group back after a definite failure or faults the instance. A
+    // failure of another kind is recovered inside the store within the storage recovery wait (DurableStore).
     private async ValueTask<Hold> CommitDurableAsync(DurableStore store)
     {
         var hold = default(Hold);
@@ -73,17 +74,15 @@ internal sealed partial class WriteCoordinator
                 // advance leaves the ID usable after a UTC correction.
                 if (advance is { } floor)
                 {
-                    using var deadline = store.Deadline();
-                    await store.AdvanceAsync(floor, deadline.Token).ConfigureAwait(false);
+                    await store.AdvanceAsync(floor, CancellationToken.None).ConfigureAwait(false);
                     continue;
                 }
 
                 var count = _group.Writes.Count;
                 if (count != 0)
                 {
-                    using var deadline = store.Deadline();
                     dispatched = true;
-                    var committed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), deadline.Token)
+                    var committed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), CancellationToken.None)
                         .ConfigureAwait(false);
                     if (committed != expected)
                     {
@@ -121,10 +120,13 @@ internal sealed partial class WriteCoordinator
         {
             lock (_writes)
             {
+                // A definite failure while the store still leads changed nothing: the group gives back what
+                // it took, as a write withdrawn before dispatch does, and the master goes on.
+                var definite = !store.Ended && !_lifecycle.Read().IsFaulted && DurableStore.Definite(error);
                 _groupPending = false;
                 foreach (var prepared in _group.Writes)
                 {
-                    if (!_lifecycle.Read().RetirementUncertain)
+                    if (definite || !_lifecycle.Read().RetirementUncertain)
                     {
                         _changes.Release(prepared.Changes);
                     }
@@ -133,7 +135,14 @@ internal sealed partial class WriteCoordinator
                 }
 
                 _group.Clear();
-                FaultStore(ref hold);
+                if (definite)
+                {
+                    StartReadyAndCommit(ref hold);
+                }
+                else
+                {
+                    FaultStore(ref hold);
+                }
             }
 
             return hold;

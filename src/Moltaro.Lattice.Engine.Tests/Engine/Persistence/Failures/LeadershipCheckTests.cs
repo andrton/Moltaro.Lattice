@@ -10,7 +10,7 @@ public sealed class LeadershipCheckTests
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task With_nobody_writing_the_master_checks_at_the_interval_and_faults_once_another_master_took_the_store()
     {
         var provider = new ControlledProvider();
@@ -34,7 +34,7 @@ public sealed class LeadershipCheckTests
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
     }
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task A_master_whose_session_ended_takes_the_leadership_back_while_the_number_is_its_own_and_goes_on()
     {
         var provider = new ControlledProvider();
@@ -61,7 +61,7 @@ public sealed class LeadershipCheckTests
         Assert.Equal(1UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4))).Position.Sequence);
     }
 
-    [Fact(Skip = FailureAndLeadership.NotImplemented)]
+    [Fact]
     public async Task A_master_that_cannot_take_its_leadership_back_within_the_recovery_wait_faults_and_refuses_the_writes_that_waited()
     {
         var provider = new ControlledProvider();

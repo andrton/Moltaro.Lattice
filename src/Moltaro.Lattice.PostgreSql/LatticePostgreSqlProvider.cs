@@ -137,9 +137,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     {
         // The first key identifies Lattice ("LATT"). The namespace OID identifies a
         // live schema within this database only. It never becomes a stored identity.
-        const int lockNamespace = 0x4C415454;
         await using var acquire = new NpgsqlCommand($"""
-            SELECT pg_try_advisory_lock({lockNamespace}, oid::integer)
+            SELECT pg_try_advisory_lock({PostgreSqlSession.LockNamespace}, oid::integer)
             FROM pg_namespace WHERE nspname::text COLLATE "C" = $1
             """, connection);
         acquire.Parameters.AddWithValue(_schemaName);

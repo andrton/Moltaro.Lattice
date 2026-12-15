@@ -275,7 +275,7 @@ internal sealed partial class WriteCoordinator
             var hold = default(Hold);
             try
             {
-                using (var deadline = store.Deadline())
+                using (var deadline = store.TurnDeadline())
                 {
                     await store.EnterAsync(deadline.Token).ConfigureAwait(false);
                 }
@@ -330,6 +330,42 @@ internal sealed partial class WriteCoordinator
             }
 
             CarryOutDecisions(ref hold);
+        }
+    }
+
+    // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
+    // that a master whose session ended notices it even when nobody writes: it takes the store back while it
+    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the close or the fault.
+    public async Task WatchLeadershipAsync()
+    {
+        var store = _store!;
+        while (await store.WaitForCheckAsync().ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
+        {
+            try
+            {
+                await store.CheckLeadershipAsync().ConfigureAwait(false);
+            }
+            catch (Exception) when (store.Ended)
+            {
+                // A close that ended the wait leaves nothing to fault.
+                if (_lifecycle.Read().IsClosed)
+                {
+                    return;
+                }
+
+                var hold = default(Hold);
+                lock (_writes)
+                {
+                    FaultStore(ref hold);
+                }
+
+                CarryOutDecisions(ref hold);
+                return;
+            }
+            catch (Exception)
+            {
+                // The close, or a turn not had within its deadline: the next check tries again.
+            }
         }
     }
 

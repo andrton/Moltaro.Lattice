@@ -59,7 +59,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             await ExecuteAsync("UPDATE base_fence.leadership SET number = number + 1", token);
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
                 session.SaveBaseAsync(new long[] { 1 }, new[] { newer }, token).AsTask());
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, failure.Error);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
@@ -67,7 +67,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             await ExecuteAsync("UPDATE base_fence.leadership SET number = number + 1", token);
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
                 session.MoveBaseAsync(1, new byte[] { 1 }, token).AsTask());
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, failure.Error);
         });
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>

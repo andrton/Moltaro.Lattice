@@ -140,7 +140,8 @@ public sealed class LatticeDatabaseOptions
     /// store reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>; check it with
     /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> after you reopen the database. Every
     /// other waiting write reports <see cref="LatticeErrorEnum.Unavailable"/> and never runs later.
-    /// A write whose caller cancels it while it waits ends at once and never runs later.
+    /// A waiting write that was not sent to the store yet ends at once when its caller cancels it,
+    /// and never runs later.
     /// </para>
     /// <para>
     /// Raise it to ride out longer interruptions of the store, such as a failover of PostgreSQL,

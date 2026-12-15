@@ -19,6 +19,10 @@ internal sealed partial class EngineDatabase
 
     private Task? _checkpointing;
 
+    // On a Durable master that is Ready: the check of its leadership, which the close waits for before it
+    // closes the session. Set under the state lock with the session.
+    private Task? _watching;
+
     private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
         try
@@ -73,7 +77,9 @@ internal sealed partial class EngineDatabase
             Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, token).ConfigureAwait(false);
             CheckDeadline();
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
-                _options.PersistenceAttemptTimeout, _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved);
+                _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
+                _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token,
+                _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved);
             await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,
@@ -93,6 +99,9 @@ internal sealed partial class EngineDatabase
                 {
                     _checkpointing = InstanceWorker.Start(() => checkpoint.RunWorkerAsync(_closing.Token));
                 }
+
+                // The check of the leadership is no maintenance: it keeps a master from serving after it lost its store.
+                _watching = InstanceWorker.Start(parts.Coordinator.WatchLeadershipAsync);
 
                 session = null;
             }

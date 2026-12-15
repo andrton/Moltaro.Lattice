@@ -12,7 +12,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(200);
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task A_master_whose_session_was_ended_takes_the_store_back_and_goes_on()
     {
         await using var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "taken_back"));
@@ -25,7 +25,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
         await DurableOpening.RefusedAsync(database.Provider("taken_back"), "taken_back");
     }
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task With_nobody_writing_a_master_whose_session_was_ended_takes_the_store_back_within_the_check_interval()
     {
         await using var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "idle_taken_back",
@@ -38,19 +38,25 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
         await items.InsertAsync(Item(items, 1, 1));
     }
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task With_nobody_writing_a_master_faults_once_another_master_took_its_store_and_commits_nothing_after()
     {
         var ids = new List<LatticeOperationId>();
-        await using var first = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "taken",
+        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var first = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "taken",
             interval: Interval, capture: ids.Add));
         var items = first.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
+
+        // The first master connects again only once the second has taken the store, so that it cannot take
+        // its own leadership back first.
+        proxy.Refuse();
         Assert.True(await database.EndLeadershipAsync("taken"));
         await using (var second = await OpenWhenFreeAsync("taken"))
         {
             var others = second.Set("Item");
             await others.InsertAsync(Item(others, 2, 2));
+            proxy.Restore();
 
             await HoldsAsync(() => Task.FromResult(first.State == LatticeDatabaseStateEnum.Faulted),
                 "The first master did not notice that another master took its store.");
@@ -63,7 +69,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2 }, await StoredAsync(database.ConnectionString, "taken"));
     }
 
-    [PostgreSqlFact(Skip = FailureAndLeadership.NotImplemented)]
+    [PostgreSqlFact]
     public async Task A_master_whose_store_another_master_took_and_gave_up_faults_at_its_next_write_and_that_write_never_commits()
     {
         var ids = new List<LatticeOperationId>();

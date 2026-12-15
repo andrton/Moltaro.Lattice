@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
 // A TCP proxy in front of the PostgreSQL server of the tests, which a test cuts to make the server unreachable
 // and restores to bring it back, without touching the server. Cut ends every connection through it and makes
-// it close each new one at once; Restore lets new connections through again. ConnectionString is the given
+// it close each new one at once; Refuse only closes the new ones; Restore lets new connections through again.
+// ConnectionString is the given
 // one with the address of the proxy.
 internal sealed class OutageProxy : IAsyncDisposable
 {
@@ -32,6 +33,15 @@ internal sealed class OutageProxy : IAsyncDisposable
     }
 
     public string ConnectionString { get; }
+
+    // Closes each new connection at once and leaves those that are open.
+    public void Refuse()
+    {
+        lock (_gate)
+        {
+            _cut = true;
+        }
+    }
 
     public void Cut()
     {

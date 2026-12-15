@@ -159,11 +159,38 @@ is released before a failed open returns.
 A successful write has both a committed PostgreSQL transaction and a
 published in-memory result. The master commits each group of writes,
 with the receipts of their operation IDs, in one transaction sent in
-one round trip. If storage fails during a write, close the
-faulted master and reopen the same store. An `IndeterminateOutcome`
-means PostgreSQL may have committed the write. Use its operation ID to
-[check the outcome](#write-outcomes) after reopening. Submitting a new
-write could apply the change twice.
+one round trip.
+
+If PostgreSQL rejects a group, for example because a statement of it
+failed, nothing of the group is stored and its writes get `Unavailable`.
+The master stays Ready. Send the write again once the cause is fixed.
+
+If the server cannot be reached, or the connection ends while a commit
+is under way, the writes wait and reads go on from what was already
+published. The master connects again, checks whether the commit arrived,
+and then completes each waiting write once. It waits at most
+`PersistenceRecoveryTimeout`, 30 seconds by default, counted from the
+first failure. If the server is still unreachable by then, a write that
+may have committed gets `IndeterminateOutcome`, every other waiting write
+gets `Unavailable`, and the master becomes Faulted. Close it and reopen
+the same store once the server is back. Use the operation ID of an
+`IndeterminateOutcome` to [check the outcome](#write-outcomes) after
+reopening. Submitting a new write could apply the change twice. A longer
+wait rides out longer outages, and callers wait longer before they learn
+of one.
+
+Every `LeadershipCheckInterval`, five seconds by default, the master
+checks that it still holds its store, even when nobody writes. If its
+PostgreSQL session was ended, for example by an administrator, it takes
+the store back, unless another master has taken it in the meantime. In
+that case it becomes Faulted and stops answering, and it writes nothing
+more. A shorter interval notices sooner, at the cost of one small query
+each time.
+
+A failed background save of the base does not affect writes. It is
+tried again after a pause that doubles from 100 ms up to `CheckpointAge`.
+`CheckpointFailures` in the [local status](#checking-local-status)
+counts the failures in a row.
 
 `PersistenceAttemptTimeout` defaults to five seconds per provider
 attempt after opening. A receipt lookup and a commit each have their
@@ -181,7 +208,8 @@ time returns `Unknown`. See the
 | Indexes | Every node maintains declared indexes, including paths into owned values. Searches support paging in either direction and return each entity at most once. | `IndexKey.Equal` matches up to four leading fields. A range can follow on the next field. |
 | Writes | Write whole entities, assign fields or edit collections, individually or in atomic batches. The master enforces unique indexes. Each write has an ID for [lookup and safe repeat](#write-outcomes). | The master retains outcomes for 15 minutes by default. Closing a MemoryOnly master ends recovery. |
 | Children | A child loads the whole database over TCP while the master keeps writing, builds local indexes, applies changes at their committed positions and forwards writes. | Children can lag. Use a session for dependent reads. Automatic reconnection is planned. |
-| Inspection | [Local status](#checking-local-status) reports lifecycle, connection, progress, memory and queued writes on either role. | A child cannot request live master status yet. |
+| Storage failures | A Durable master rides out an outage of PostgreSQL within the storage recovery wait and completes each waiting write once. A rejected group leaves it Ready. It checks its leadership at an interval and takes back a store no other master took. | A master that cannot recover in time, or whose store another master took, becomes Faulted and has to be reopened. |
+| Inspection | [Local status](#checking-local-status) reports lifecycle, connection, progress, memory, queued writes and failed checkpoints. | A child cannot request live master status yet. |
 | Memory | Each instance budgets storage, write preparation, publication and active connections. Bounded background work compacts storage, releases empty segments and shrinks collection lookups. | Earlier readers keep their storage until they finish. The master budgets delivery history separately. |
 
 The [engine design reference](docs/design/README.md),
@@ -800,6 +828,11 @@ transactions once across children. It cannot tell you how far one child lags.
 On a Ready child it counts only writes still waiting for the sender.
 An active send and requests awaiting replies are excluded. A batch
 counts once.
+
+On a Ready Durable master, `CheckpointFailures` counts the background
+saves of the base that failed in a row; it returns to zero when one
+succeeds. Writes go on meanwhile, but a reopen replays more journal.
+A count that keeps growing points to a problem with PostgreSQL.
 
 Check `MaintenanceFailure` separately. With `StoppedBeforeMutation`,
 service can continue, but space may run short. With `IntegrityUncertain`,

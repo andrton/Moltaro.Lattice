@@ -62,6 +62,12 @@ internal sealed class Checkpoint
     // for changed roots. Changed with the position.
     public int ScannedSlots { get; private set; }
 
+    // The checkpoints the worker started that failed in a row since the last that succeeded, for the local
+    // status. Written by the worker only.
+    public int Failures => _failures;
+
+    private volatile int _failures;
+
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
         TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? beforeCopy,
         Func<CancellationToken, Task>? beforeRemovals)
@@ -79,7 +85,8 @@ internal sealed class Checkpoint
     }
 
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
-    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause.
+    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause, and the
+    // failures in a row show in the local status (Failures).
     public async Task RunWorkerAsync(CancellationToken closing)
     {
         var unsaved = _store.Unsaved;
@@ -106,6 +113,7 @@ internal sealed class Checkpoint
 
                 await RunAsync(closing).ConfigureAwait(false);
                 retry = TimeSpan.Zero;
+                _failures = 0;
             }
             catch (Exception) when (closing.IsCancellationRequested)
             {
@@ -114,6 +122,7 @@ internal sealed class Checkpoint
             catch (Exception)
             {
                 // The checkpoint gave back what it took; the base is as it was, and saved again later.
+                _failures++;
                 var doubled = retry == TimeSpan.Zero ? FirstRetry : retry * 2;
                 retry = doubled < _age ? doubled : _age;
             }

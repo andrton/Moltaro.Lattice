@@ -29,7 +29,14 @@ internal sealed partial class WriteCoordinator
                     DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: false), ref hold);
                 }
 
-                FaultStore(ref hold);
+                if (store.Ended)
+                {
+                    FaultStore(ref hold);
+                }
+                else
+                {
+                    StartReadyAndCommit(ref hold);
+                }
             }
 
             return hold;
