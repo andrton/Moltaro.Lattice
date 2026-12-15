@@ -145,9 +145,14 @@ A read is protected by an epoch and takes no lock: what a write replaces or remo
 freed only after every read that could reach it has left. A read is coherent for one
 entity. Several reads, an enumeration or a graph walk do not create a shared snapshot.
 
-The [advisory lock contract](../decisions/advisory-locks.md) defines how
-applications can coordinate across nodes using a shared name. Ordinary entity
-operations never check these locks. The engine does not grant them yet.
+The master keeps a queue per [advisory lock name](../decisions/advisory-locks.md).
+An ordinal hash selects one of 32 gates on the master. Names that share a
+gate still have separate queues. Consecutive shared requests can enter together.
+An exclusive request waits for every holder ahead of it. Ordinary reads and
+writes need no lock handle. When a local retry stops waiting for a write that
+can still publish, the master records that pending outcome. A release keeps
+incompatible requests waiting for the outcomes recorded by then, even if the
+caller's disposal deadline passes. Child acquisition is still planned.
 
 | Access path | Selected mechanism |
 | --- | --- |

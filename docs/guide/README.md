@@ -9,6 +9,7 @@ pages add what you need once the first program runs.
 | [Schema](schema.md) | You declare entity types: text settings, nested values, keys with several fields, open enums, unique indexes, the compiled form |
 | [Reading](reading.md) | You read data: owned copies, reading in place, searching an index, reading your own writes with a session |
 | [Writes and their outcomes](writes-and-outcomes.md) | You write data: batches, partial updates, and what to do when a write fails or its reply is lost |
+| [Named advisory locks](advisory-locks.md) | Several callers on one master need to coordinate an edit across reads and writes |
 | [Master and children](replication.md) | You run read replicas: securing the port, a child that falls behind or disconnects, local status |
 | [Hosting a database](hosting.md) | You keep data in PostgreSQL, size the memory budget, close a database, register it with dependency injection |
 

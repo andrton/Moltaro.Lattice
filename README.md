@@ -37,6 +37,8 @@ Works today:
   indexes, with paging in either direction.
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
   unique indexes; an ID for every write to look up its outcome or repeat it safely.
+- [Named advisory locks](docs/guide/advisory-locks.md) on the master. Callers using
+  the same name can share a lock for reading or take it exclusively for editing.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
 - A durable master in PostgreSQL that survives a restart, saves its base in the background
@@ -48,8 +50,7 @@ Not yet:
 - Kept write outcomes grow with use; their physical cleanup is planned.
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
-- [Named advisory locks](docs/decisions/advisory-locks.md) have a public contract.
-  The engine refuses acquisition with `NotSupportedException`.
+- A child refuses advisory lock acquisition with `NotSupportedException`.
 - There is no schema migration.
 - The ASP.NET Core Identity stores are a contract only.
 
