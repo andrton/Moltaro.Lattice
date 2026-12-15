@@ -71,12 +71,12 @@ public sealed class MemoryWaitProbes
     }
 
     // The load waits for memory from t0. Half a millisecond later (a whole one in the control) a release too small
-    // for it wakes it: it tries, fails and waits again for what is left of its OpenTimeout. One tick before
-    // t0 + OpenTimeout it still waits.
+    // for it does not wake it: it makes no attempt and goes on waiting. One tick before t0 + OpenTimeout it still
+    // waits; at it the load ends, and it never tried again.
     [Theory]
     [InlineData(5_000)]
     [InlineData(10_000)]
-    public async Task A_load_woken_by_a_release_too_small_still_waits_one_tick_before_the_masters_OpenTimeout(long ticks)
+    public async Task A_load_not_woken_by_a_release_too_small_still_waits_one_tick_before_the_masters_OpenTimeout(long ticks)
     {
         var time = new ControlledTime();
         var reservations = new ConcurrentQueue<long>();
@@ -105,10 +105,7 @@ public sealed class MemoryWaitProbes
             "The connection did not come to its memory wait.");
 
         time.Advance(TimeSpan.FromTicks(ticks));
-        arms = time.ArmCount;
         room.Give(1);
-        await Eventually.HoldsAsync(() => reservations.Count == recorded + 2 && time.ArmCount > arms,
-            "The release did not wake the load to try again and wait.");
 
         // The only timer of the clock of delivery is that of the memory wait: no connection has sent a frame and
         // no capture is registered.
@@ -130,6 +127,9 @@ public sealed class MemoryWaitProbes
         var (frames, inOrder) = await waiting.ReceiveToTheEndAsync();
         Assert.Empty(frames);
         Assert.False(inOrder);
+
+        // The load ends only after any attempt a wake would have made, so an attempt would be counted by now.
+        Assert.True(reservations.Count == recorded + 1, "The release too small woke the load to try again.");
     }
 
     // The memory is released at the instant the OpenTimeout of the load is up, before the master has delivered

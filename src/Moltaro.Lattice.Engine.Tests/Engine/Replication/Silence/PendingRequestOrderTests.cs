@@ -32,8 +32,9 @@ public sealed class PendingRequestOrderTests
             // No loop runs and no code under test touches the link.
             var sender = new ChildSender(null!, pending, null);
             using var cancellation = new CancellationTokenSource();
+            // A request head, into which the take writes the time the call has left.
             var body = new OutgoingMessage();
-            body.Write([1, 2, 3]);
+            ForwardEncoding.WriteStatusRequest(body, default);
             body.Complete();
             Assert.True(budget.TryReserve(body.BodyLength));
             var call = new ForwardedCall(body, entityType: null, attempted: null, sender, updates: null);
@@ -92,7 +93,7 @@ public sealed class PendingRequestOrderTests
 
                 var decided = withdrawn || answered || ended;
                 Assert.Equal(decided, outcome.IsCompleted);
-                Assert.Equal(decided && !sending ? 0 : 3, budget.Charged);
+                Assert.Equal(decided && !sending ? 0 : body.BodyLength, budget.Charged);
             }
 
             if (sending)

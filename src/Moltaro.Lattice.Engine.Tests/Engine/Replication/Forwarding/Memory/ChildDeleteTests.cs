@@ -84,6 +84,9 @@ public sealed class ChildDeleteTests
             }
 
             held.Release();
+
+            // A full child cannot apply what its master commits, which is not under test, as in the first test.
+            full.Dispose();
             Assert.True((await first.WaitAsync(Bound)).Changed);
         }
         finally

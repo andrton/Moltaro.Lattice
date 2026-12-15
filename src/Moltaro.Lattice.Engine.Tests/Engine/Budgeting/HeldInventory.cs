@@ -78,7 +78,8 @@ internal static class HeldInventory
 
     // The headroom of a node that does not listen, beside the array of the slots of the protection of reads:
     // its measured parts, and for a master the part for one delete (DeleteReserve), for a child ChildBytes,
-    // since a child admits no write.
+    // since a child admits no write. A child holds beside them the reserve for one delete it forwards
+    // (Headroom.ChildDeleteReserveBytes), which a test names on its own.
     public static long HeadroomParts(LatticeSchema schema, LatticeRoleEnum role) =>
         MeasuredHeadroomParts(schema) + (role == LatticeRoleEnum.Child ? Headroom.ChildBytes : DeleteReserve.Part(schema));
 

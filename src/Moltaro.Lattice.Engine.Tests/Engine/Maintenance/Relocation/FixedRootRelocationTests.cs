@@ -8,6 +8,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
@@ -706,10 +707,13 @@ public sealed class FixedRootRelocationTests
         return locations;
     }
 
+    // Sixteen blocks, and beside them the import a master holds from its open, for a schema whose roots have no
+    // descriptor (docs/design/storage-and-maintenance.md, "The import of a master"): without it a child that
+    // loads from a master holding a view finds no room for its load.
     private static EngineTestInputs Inputs(CountingNativeAllocator? allocator = null, HeldPersistence? persistence = null) => new()
     {
         DisableBackgroundMaintenance = true,
-        Arena = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = 16L * Arena.MaxBlockSize },
+        Arena = new ArenaOptions { SegmentSize = Arena.MaxBlockSize, MemoryLimit = 16L * Arena.MaxBlockSize + BlockImport.ScratchBytes },
         Allocator = allocator,
         Persistence = persistence,
     };

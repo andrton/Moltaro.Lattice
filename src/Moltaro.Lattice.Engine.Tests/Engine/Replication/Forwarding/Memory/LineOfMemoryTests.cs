@@ -31,6 +31,11 @@ public sealed class LineOfMemoryTests
         await using var nodes = await ForwardingNodes.OpenAsync();
         var master = nodes.Master;
         var measured = Assert.Single(nodes.LoadReservations);
+
+        // The first stored piece makes the first page of the root table, which the room released later does not
+        // hold, and nothing retired is left to be freed into that room.
+        await nodes.StoreAsync(1);
+        master.DrainRetired();
         var filler = 0L;
         IDisposable? full = null;
 
@@ -81,7 +86,10 @@ public sealed class LineOfMemoryTests
     {
         await using var nodes = await ForwardingNodes.OpenAsync(limit: 8L * Segment);
         var master = nodes.Master;
-        await Pieces.InsertBeyondALinkAsync(master);
+
+        // The forwarding child follows each piece: one that lags beyond what the tail of the master holds is
+        // revoked, which is not under test here.
+        await Pieces.InsertBeyondALinkAsync(master, nodes.Child);
         var larger = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Larger, name: 8, data: LargerData));
         await nodes.Child.WaitForPositionAsync(larger.Position, Bound);
         var filler = 0L;
@@ -92,6 +100,8 @@ public sealed class LineOfMemoryTests
             await using var running = TurnChild.Start(master);
             await running.LoadingAsync();
 
+            // Nothing retired is left to be freed into the room released for the running load.
+            master.DrainRetired();
             Assert.True(master.Budget.TryReserveWithinLimit(PieceBytes), "No room for the piece released later.");
             filler = PieceBytes;
             full = LeaveAbout(master, 0, out var left);

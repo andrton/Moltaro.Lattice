@@ -73,6 +73,9 @@ public sealed class ForwardedReceiptSlotTests
             full.Dispose();
         }
 
+        // The deletes the master made while it was full took its reserve for one delete beyond the limit, by
+        // design (docs/decisions/write-admission.md, Q70); what follows is measured from here.
+        nodes.Master.ResetBudgetPeak();
         await nodes.ExpectTheChildKeptItsMasterAsync(7);
         Assert.Equal(filled.Sequence + 1, nodes.Master.Position.Sequence);
         ExpectAtRest(nodes.Master, nodes.Allocator);
