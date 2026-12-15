@@ -1098,7 +1098,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 Headroom.HoldDeleteNodeBlocks(arena, tables);
             }
 
-            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery);
+            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery,
+                child ? null : new BlockImport(arena, descriptors: tables.MostDescriptors));
             var coordinator = new WriteCoordinator(
                 writes,
                 executor,

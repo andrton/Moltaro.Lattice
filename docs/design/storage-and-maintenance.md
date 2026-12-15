@@ -267,6 +267,11 @@ instance has one; a structure made alone in a test has an unlimited one.
   builds and the separator of a split, charged when the index opens and kept while it is
   open. Their length follows the schema, up to the widest entry a node holds, so no fixed
   part of the headroom covers them.
+- *The import of a master*: the scratch that checks and places the roots a child forwards
+  and the members of a batch, charged when the master opens and kept while it is open, so
+  that placing a root takes no memory for it: 147,456 bytes, and, when the largest root of
+  the schema has descriptors, 24 bytes and 8 for each of them. A child, which places no such
+  root, holds none.
 - *The index of waiting writes*: the hash set of active entity keys is charged
   by its allocated array. It holds a write reference and member number for
   each distinct key. The last departure releases the array. The coordinator

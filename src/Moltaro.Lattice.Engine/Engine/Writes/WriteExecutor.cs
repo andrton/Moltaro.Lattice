@@ -54,10 +54,10 @@ internal sealed class WriteExecutor
 
     private readonly DeliveryTail _delivery;
 
-    // Places the roots that children forward; made by the first of them, since only a master with
-    // children receives one, and used under the lock of the writes alone. Its arrays are charged to the
-    // budget of the arena from then on.
-    private BlockImport? _import;
+    // Places the roots that children forward and the members of a batch, under the lock of the writes alone.
+    // A master holds it from its open with the starts of the most descriptors of its schema, charged to the
+    // budget of the arena, so that placing a root never makes it; a child, which places none, holds none.
+    private readonly BlockImport? _import;
 
     // The fault point a test armed, with the times it lets through first (Arm); default when none is
     // armed, which is all reaching a point loads.
@@ -69,11 +69,12 @@ internal sealed class WriteExecutor
     // looked (TakeDelivered).
     private bool _delivered;
 
-    // For the inspection of the tests (EngineDatabase.InspectHeld): the arrays of the import of forwarded
-    // roots, once it is made.
-    public void ReportHeld(List<HeldArray> held) => _import?.ReportHeld(held);
+    // For the inspection of the tests (EngineDatabase.InspectHeld): the arrays of the import, which the
+    // executor owns, not a connection.
+    public void ReportHeld(List<HeldArray> held) => _import?.ReportHeld(held, nameof(WriteExecutor));
 
-    public WriteExecutor(Arena arena, RootTable roots, RetiredMemory retired, PositionClock clock, ChangePublisher changes, DeliveryTail delivery)
+    public WriteExecutor(Arena arena, RootTable roots, RetiredMemory retired, PositionClock clock, ChangePublisher changes, DeliveryTail delivery,
+        BlockImport? import)
     {
         _arena = arena;
         _roots = roots;
@@ -81,6 +82,7 @@ internal sealed class WriteExecutor
         _clock = clock;
         _changes = changes;
         _delivery = delivery;
+        _import = import;
     }
 
     // Prepares the write (docs/design/write-path.md, "What the executor does"): Reserved with what its
@@ -555,7 +557,7 @@ internal sealed class WriteExecutor
         bool replaces, out long size, out LatticeException? refusal)
     {
         var layout = table.Layout;
-        var import = _import ??= new BlockImport(_arena);
+        var import = _import!;
         var reader = new SequenceReader<byte>(bytes);
         var received = import.Check(ref reader, layout);
 

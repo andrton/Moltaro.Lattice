@@ -1687,7 +1687,10 @@ holds only the buffers of one frame of the handshake, which are not charged, and
 the load reserves its frame buffers, the scratch of its receiver of requests with the starts
 of as many descriptors as the largest root of the schema has, so that the check of a root
 takes no memory afterwards, the payload of its framer and the first piece of its copy buffer
-together. Small fixed bookkeeping — the owner objects of the
+together. A master also holds from its open, charged, the import that checks and places the
+roots its children forward and the members of its batches, with the starts of the same
+descriptors ([storage and maintenance](storage-and-maintenance.md#the-memory-budget), "The
+import of a master", gives its bytes). Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
 index — is not charged object by object: a headroom computed from the schema, the options
 and the read slots of the host when the instance opens covers it and is reported as its

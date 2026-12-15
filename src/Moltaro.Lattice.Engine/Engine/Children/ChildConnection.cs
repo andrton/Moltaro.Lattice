@@ -67,7 +67,7 @@ internal sealed class ChildConnection
     {
         _capture = capture;
         _writes = writes;
-        _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.MostDescriptors) +
+        _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.Tables.MostDescriptors) +
             RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
         _turns = turns;
         _helloTimeout = helloTimeout;
@@ -270,7 +270,7 @@ internal sealed class ChildConnection
         {
             _connection.TakeFullBuffers();
             left -= FrameConnection.FullBufferBytes;
-            var descriptors = _writes.MostDescriptors;
+            var descriptors = _writes.Tables.MostDescriptors;
             _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _observeRequestFrame);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);

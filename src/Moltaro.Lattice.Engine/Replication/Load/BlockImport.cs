@@ -117,19 +117,20 @@ internal sealed class BlockImport : IDisposable
         _starts = [];
     }
 
-    // Adds the scratch arrays and the starts of the descriptors, until Dispose.
-    public void ReportHeld(List<HeldArray> held)
+    // Adds the scratch arrays and the starts of the descriptors, until Dispose. The write executor gives its own
+    // name as their owner, since its import belongs to no connection.
+    public void ReportHeld(List<HeldArray> held, string owner = nameof(BlockImport))
     {
         if (_payload.Length != 0)
         {
-            held.Add(new HeldArray(nameof(BlockImport), typeof(byte), _payload.Length));
-            held.Add(new HeldArray(nameof(BlockImport), typeof(byte), _record.Length));
-            held.Add(new HeldArray(nameof(BlockImport), typeof(uint), _inline.Length));
+            held.Add(new HeldArray(owner, typeof(byte), _payload.Length));
+            held.Add(new HeldArray(owner, typeof(byte), _record.Length));
+            held.Add(new HeldArray(owner, typeof(uint), _inline.Length));
         }
 
         if (_starts.Length != 0)
         {
-            held.Add(new HeldArray(nameof(BlockImport), typeof(long), _starts.Length));
+            held.Add(new HeldArray(owner, typeof(long), _starts.Length));
         }
     }
 
