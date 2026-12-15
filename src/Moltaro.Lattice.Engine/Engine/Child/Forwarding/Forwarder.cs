@@ -239,7 +239,8 @@ internal sealed class Forwarder
 
     // A single delete the memory of the child cannot hold, whose request is one frame: it takes the reserve for
     // one delete, waiting while another delete holds it (DeleteReserve.TakeAsync), and is decided at the call
-    // again once it holds it, since it may have waited.
+    // again once it holds it, since it may have waited. A wait counts in the one deadline of the call, which
+    // then runs on through its queue from its call (ForwardedCall.WaitedFrom).
     private async ValueTask<LatticeWriteResult> DeleteWithReserveAsync(EntityTable table, ForwardedCall call, LatticeSession? session,
         LatticePosition? minimum, long started, CancellationToken cancellationToken)
     {
@@ -247,7 +248,11 @@ internal sealed class Forwarder
 
         try
         {
-            await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false);
+            if (await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false))
+            {
+                call.WaitedFrom = started;
+            }
+
             reply = QueueWithReserve(table, call, session, minimum, cancellationToken);
         }
         catch (LatticeException refusal)

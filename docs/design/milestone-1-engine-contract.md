@@ -1152,8 +1152,10 @@ A call, in its order:
    (Child.Forwarding.DeleteReserve). One delete holds it, from those reservations until
    its request is released; another waits for it until `SlowPeerTimeout` has passed since
    its call, on the clock of delivery, then ends `Unavailable`, not executed, or ends by
-   its token. The reserve does not cover the application of the delete: the call waits
-   for it as for any write (step 4).
+   its token. A delete that waited keeps that one deadline through the queue: it is
+   queued with the time of its call, so its wait counts in the time it has left at take,
+   and the queue ends it at that deadline even behind older calls. The reserve does not
+   cover the application of the delete: the call waits for it as for any write (step 4).
 3. Admission to the sender's queue (ChildSender). The child looks up the sender before
    encoding the request. After reserving the request, it registers for cancellation
    outside the queue lock. A callback that runs before admission finds no queued call.

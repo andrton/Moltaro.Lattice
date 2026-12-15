@@ -12,11 +12,12 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
 
     // Takes the reserve, waiting while another delete holds it until the timeout has passed since the call
     // started, on the clock given: Unavailable, not executed, then; OperationCanceledException for the token.
-    public async Task TakeAsync(long started, CancellationToken cancellationToken)
+    // True when it waited.
+    public async Task<bool> TakeAsync(long started, CancellationToken cancellationToken)
     {
         if (_holder.Wait(0, CancellationToken.None))
         {
-            return;
+            return false;
         }
 
         var left = timeout - time.GetElapsedTime(started);
@@ -38,6 +39,8 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
 
             throw NotTaken();
         }
+
+        return true;
     }
 
     // For the delete that holds the reserve: reserves the bytes within the limit and the reserve.

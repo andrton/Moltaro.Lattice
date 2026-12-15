@@ -7,8 +7,9 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // One ordered list for a connection. All calls get the same interval on
-// admission, so the oldest outstanding call has the earliest deadline.
-// Taken requests precede the queue. Their correlations can be answered in
+// admission, so the oldest outstanding call has the earliest deadline, but for
+// a delete that waited for the reserve of its child, whose interval runs from
+// its call (_waited). Taken requests precede the queue. Their correlations can be answered in
 // any order. An early answer leaves the current send in the list until it
 // finishes. See "A write through a child" in milestone-1-engine-contract.md.
 //
@@ -39,6 +40,10 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     private ForwardedCall? _last;
     private ForwardedCall? _queued;
     private ForwardedCall? _sending;
+
+    // The delete that waited for the reserve of its child, from its admission until it leaves the list: at most
+    // one, since one delete holds the reserve at a time. Its deadline may come before that of the oldest call.
+    private ForwardedCall? _waited;
     private ulong _lastId;
     private volatile bool _ended;
 
@@ -185,7 +190,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
                 // Timer setup counts against the interval. Until it succeeds
                 // the caller still owns the body, so publish no link to it.
-                call.QueuedAt = _time.GetTimestamp();
+                call.QueuedAt = call.WaitedFrom ?? _time.GetTimestamp();
                 if (_last is null)
                 {
                     _timer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Expire(), this);
@@ -201,6 +206,12 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 _last = call;
                 _queued ??= call;
                 _queuedCount++;
+                if (call.WaitedFrom is not null)
+                {
+                    _waited = call;
+                    Arm(_first);
+                }
+
                 admitted = true;
                 return true;
             }
@@ -499,19 +510,21 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 }
 
                 var now = _time.GetTimestamp();
-                if (!Expired(_first, now))
+                var earliest = Earliest();
+                if (!Expired(earliest, now))
                 {
                     Arm(_first);
                     return;
                 }
 
-                if (_first != _queued)
+                // A taken call ends the link at its deadline; a queued one is refused.
+                if (earliest.CorrelationId != 0)
                 {
                     failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
                     break;
                 }
 
-                call = _first;
+                call = earliest;
                 refusal = call.QueueRefusal(lifecycle, ended: false, expired: true);
                 Remove(call);
             }
@@ -596,18 +609,23 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         }
     }
 
-    private bool TakenExpired(long now) => _first != _queued && Expired(_first!, now);
+    private bool TakenExpired(long now) =>
+        (_first != _queued && Expired(_first!, now)) || (_waited is { CorrelationId: not 0 } waited && Expired(waited, now));
 
     private bool Expired(ForwardedCall call, long now) => _time.GetElapsedTime(call.QueuedAt, now) >= interval;
 
+    // Under the lock: the call whose deadline comes first, the head or the delete that waited for the reserve.
+    private ForwardedCall Earliest() => _waited is { } waited && waited.QueuedAt < _first!.QueuedAt ? waited : _first!;
+
     // Under the lock. The timer can wake late or deliver a stale notification.
-    // The timestamp of the current head remains authoritative.
+    // The timestamp of the current head, or of a delete that waited before it, remains authoritative.
     private void Arm(ForwardedCall? head)
     {
         var due = Timeout.InfiniteTimeSpan;
         if (head is not null)
         {
-            var remaining = interval - _time.GetElapsedTime(head.QueuedAt);
+            var start = _waited is { } waited && waited.QueuedAt < head.QueuedAt ? waited.QueuedAt : head.QueuedAt;
+            var remaining = interval - _time.GetElapsedTime(start);
             due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
@@ -637,6 +655,12 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         {
             _queuedCount--;
             call.Unregister();
+        }
+
+        // Before the head is armed again below.
+        if (_waited == call)
+        {
+            _waited = null;
         }
 
         if (_queued == call)

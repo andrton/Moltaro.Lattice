@@ -70,7 +70,14 @@ internal sealed class ForwardedCall
     // has settled. Drop it then, even if a loop still holds the call on its stack.
     public OutgoingMessage Request { get; private set; }
 
+    // Where the deadline of the call starts on the clock of delivery: its queue, or the time of its call when it
+    // waited before its queue (WaitedFrom).
     public long QueuedAt { get; set; }
+
+    // For a delete that waited for the reserve of its child: the time of its call, so that its one deadline covers
+    // that wait and its queue (PendingRequests.TryQueue); null for a call that waited for nothing.
+    public long? WaitedFrom { get; set; }
+
     public bool MayHaveArrived { get; set; }
 
     // A single delete that holds the reserve for one delete of its child, which it gives back with its request.
