@@ -51,13 +51,16 @@ internal sealed class Checkpoint
 
     private readonly Func<CancellationToken, Task>? _afterSwap;
 
+    private readonly Func<CancellationToken, Task>? _beforeRemovals;
+
     private readonly SemaphoreSlim _running = new(1, 1);
 
     // The position of the base. Changed only by a checkpoint, under the lock of the writes.
     private ulong _position;
 
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
-        TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? afterSwap)
+        TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? afterSwap,
+        Func<CancellationToken, Task>? beforeRemovals)
     {
         _session = session;
         _parts = parts;
@@ -67,6 +70,7 @@ internal sealed class Checkpoint
         _timeout = timeout;
         _batchRoots = batchRoots ?? BatchRoots;
         _afterSwap = afterSwap;
+        _beforeRemovals = beforeRemovals;
         _position = session.HeadAtOpen.BaseSequence;
     }
 
@@ -182,6 +186,11 @@ internal sealed class Checkpoint
             }
 
             await CopyAsync(batch, 0, fence, cancellationToken).ConfigureAwait(false);
+            if (_beforeRemovals is not null)
+            {
+                await _beforeRemovals(cancellationToken).ConfigureAwait(false);
+            }
+
 
             int removed;
             int nextFence;

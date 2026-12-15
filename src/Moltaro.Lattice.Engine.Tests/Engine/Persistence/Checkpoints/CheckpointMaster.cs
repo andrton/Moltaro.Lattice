@@ -8,7 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 internal static class CheckpointMaster
 {
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider, LatticeSchema? schema,
-        int? batchRoots = null, Func<CancellationToken, Task>? afterSwap = null)
+        int? batchRoots = null, Func<CancellationToken, Task>? afterSwap = null,
+        Func<CancellationToken, Task>? beforeRemovals = null)
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -20,6 +21,7 @@ internal static class CheckpointMaster
             DisableBackgroundMaintenance = true,
             CheckpointBatchRoots = batchRoots,
             AfterCheckpointSwap = afterSwap,
+            BeforeCheckpointRemovals = beforeRemovals,
         });
 
         await master.OpenAsync().AsTask().WaitAsync(Bound);
