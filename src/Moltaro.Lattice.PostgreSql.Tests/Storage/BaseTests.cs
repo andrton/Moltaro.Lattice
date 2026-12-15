@@ -1,11 +1,13 @@
 using System.Buffers;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
 
 // The saved base in PostgreSQL: a row per entity type and key that updates in place, and saves and
-// moves that a superseded master cannot make (docs/design/checkpoint-and-load.md).
+// moves that a superseded master cannot make, each waiting for an earlier one still open on the server
+// (docs/design/checkpoint-and-load.md).
 public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
@@ -115,6 +117,86 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             Assert.Equal(1UL, await commit);
             await session.MoveBaseAsync(1, new byte[] { 1 }, token);
         }, create: true);
+    }
+
+    [PostgreSqlFact]
+    public async Task A_save_waits_for_an_earlier_base_transaction_still_open_and_removes_the_row_it_inserted()
+    {
+        var provider = database.Provider("base_order");
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.CommitAsync(0, 2, new byte[] { 1 },
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
+            var kept = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
+            await session.SaveBaseAsync(default, new[] { kept }, token);
+
+            // An earlier save whose reply was lost is still open on the server, as a base transaction is:
+            // it holds the base position and has inserted the row of root 2, which is deleted since.
+            await using var earlier = await ConnectAsync();
+            await using var open = new NpgsqlCommand("""
+                BEGIN;
+                SELECT FROM base_order.base_position FOR UPDATE;
+                INSERT INTO base_order.base VALUES (1, '\x0002', 2, '\x14')
+                """, earlier);
+            await open.ExecuteNonQueryAsync(token);
+
+            var removal = session.SaveBaseAsync(new long[] { 2 }, default, token).AsTask();
+            await BlockedOrDoneAsync(removal, earlier.ProcessID, token);
+            await using var commit = new NpgsqlCommand("COMMIT", earlier);
+            await commit.ExecuteNonQueryAsync(token);
+            await removal;
+
+            Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
+        }, create: true);
+    }
+
+    [PostgreSqlFact]
+    public async Task A_master_that_takes_the_store_while_a_move_of_the_base_is_open_opens_at_the_position_that_move_commits()
+    {
+        var provider = database.Provider("base_takeover");
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.CommitAsync(0, 2, new byte[] { 1 },
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
+        }, create: true);
+
+        // The move of a master whose own connection is gone, still open on its connection for the base.
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        await using var mover = await ConnectAsync();
+        await using var move = new NpgsqlCommand("""
+            BEGIN;
+            SELECT FROM base_takeover.leadership FOR SHARE;
+            SELECT FROM base_takeover.base_position FOR UPDATE;
+            UPDATE base_takeover.base_position SET sequence = 2, state = '\x02'
+            """, mover);
+        await move.ExecuteNonQueryAsync(limit.Token);
+
+        var opening = provider.OpenAsync(null, limit.Token).AsTask();
+        await BlockedOrDoneAsync(opening, mover.ProcessID, limit.Token);
+        await using var commit = new NpgsqlCommand("COMMIT", mover);
+        await commit.ExecuteNonQueryAsync(limit.Token);
+        var session = await opening;
+        try
+        {
+            Assert.Equal(2UL, session.HeadAtOpen.BaseSequence);
+            Assert.Equal([2], session.HeadAtOpen.BaseState.ToArray());
+        }
+        finally
+        {
+            await session.CloseAsync(limit.Token);
+        }
+    }
+
+    // Until the call ends or waits for a lock the given backend holds.
+    private async Task BlockedOrDoneAsync(Task call, int holder, CancellationToken token)
+    {
+        await using var observer = await ConnectAsync();
+        await using var blocked = new NpgsqlCommand("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))", observer);
+        blocked.Parameters.AddWithValue(holder);
+        while (!call.IsCompleted && await blocked.ExecuteScalarAsync(token) is not true)
+        {
+            token.ThrowIfCancellationRequested();
+        }
     }
 
     private async Task ExecuteAsync(string sql, CancellationToken token)

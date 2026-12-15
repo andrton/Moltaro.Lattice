@@ -584,9 +584,12 @@ journal after the position and skips an entry whose root image is already at or 
 sequence, the same rule a child uses on load. It then builds each index once from the
 live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.
 A damaged image, a base that does not match the catalog or the layout, and a value of a
-unique index held twice after the replay are a damaged store. The journal is partitioned
-by sequence; a partition wholly behind the checkpoint position is dropped. Receipts keep
-their own retention. [Checkpoint and loading](checkpoint-and-load.md) has the design and
+unique index held twice after the replay are a damaged store. A save never stores a root
+whose row it removes, and the saves and moves of the base take effect in the order the
+checkpoint makes them, even after one whose outcome was lost. The journal is partitioned
+by sequence; partitions are created ahead of the commits that need them, so a commit
+never waits for one, and a partition wholly behind the checkpoint position is dropped.
+Receipts keep their own retention. [Checkpoint and loading](checkpoint-and-load.md) has the design and
 says which of its loading steps are built.
 
 Use one arena; on failure dispose it after readers drain and report recovery failure.
@@ -1618,7 +1621,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Base application | Up to 256 transactions / 8 MiB effects per batch, 32 MiB working set; <=100 ms idle cadence, immediate continuation when behind |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of images, and 16,384 removals, in one save, each one transaction; after each save a pause as long as it took; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge` |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |

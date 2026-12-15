@@ -11,11 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 public sealed class CheckpointRaceTests
 {
     [Fact]
-    public async Task A_delete_and_a_delete_then_insert_of_the_same_key_between_the_swap_and_the_copy_leave_exact_rows()
+    public async Task A_delete_and_a_delete_then_insert_of_the_same_key_between_the_position_and_the_copy_leave_exact_rows()
     {
         var provider = new ControlledProvider();
         EngineDatabase? running = null;
-        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, afterSwap: async token =>
+        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, beforeCopy: async token =>
         {
             var items = running!.Set<UpdateItem>();
             await items.DeleteAsync("Ada", token);
@@ -45,6 +45,38 @@ public sealed class CheckpointRaceTests
         Assert.Equal("Hopper", grace.Login);
         Assert.True(reopenedItems.TryGet("linus", out _));
         Assert.Equal(2, reopenedItems.Enumerate().Count());
+    }
+
+    [Fact]
+    public async Task A_root_deleted_after_its_copy_and_before_the_removals_are_taken_is_not_saved_with_its_removal_and_stays_deleted()
+    {
+        var provider = new ControlledProvider();
+        EngineDatabase? running = null;
+        var deletes = 0;
+        await using (var master = await CheckpointMaster.OpenAsync(provider, PieceSchema.Schema, beforeRemovals: async token =>
+        {
+            if (Interlocked.Increment(ref deletes) == 1)
+            {
+                await running!.Set<PieceSchema.Piece>().DeleteAsync(1L, token);
+            }
+        }))
+        {
+            var pieces = master.Set<PieceSchema.Piece>();
+            await pieces.InsertAsync(PieceSchema.Of(1, 4));
+            await pieces.InsertAsync(PieceSchema.Of(2, 4));
+            running = master;
+
+            // The copy took piece 1 before its delete; the one save removes it and stores piece 2 alone.
+            Assert.Equal(new CheckpointResult(2, 1, 1, 1), await master.CheckpointAsync());
+            Assert.Single(provider.Base);
+
+            // A later checkpoint, whose position passes the delete, forgets the removal.
+            await pieces.InsertAsync(PieceSchema.Of(3, 4));
+            Assert.Equal(new CheckpointResult(4, 1, 1, 0), await master.CheckpointAsync());
+        }
+
+        await using var reopened = await CheckpointMaster.ReopenAsync(provider);
+        Assert.Equal([2L, 3L], reopened.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order());
     }
 
     [Fact]
@@ -170,7 +202,7 @@ public sealed class CheckpointRaceTests
     {
         var provider = new ControlledProvider();
         EngineDatabase? running = null;
-        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, afterSwap: async token =>
+        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, beforeCopy: async token =>
         {
             var update = running!.Set<UpdateItem>().CreateUpdate("Grace");
             update.Assign("Login", "Hopper");
@@ -182,7 +214,7 @@ public sealed class CheckpointRaceTests
             await items.InsertAsync(UpdateSchema.Item("Grace"));
             running = master;
 
-            // Grace changes after the swap at position 2 and is copied as she is after it.
+            // Grace changes after the checkpoint took position 2 and is copied as she is after it.
             Assert.Equal(2UL, (await master.CheckpointAsync()).Position);
 
             var grace = items.CreateUpdate("grace");

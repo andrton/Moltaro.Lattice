@@ -14,8 +14,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 //
 // Writes: 16 callers insert the users by name, each its own share, each insert awaited before its next, so
 // that the master forms groups of several writes; then one caller inserts 2,000 more. Each is timed and
-// reported as inserts per second. Then one checkpoint saves the base, timed, so that every reopen loads
-// the whole base and no journal after it.
+// reported as inserts per second. Then one checkpoint saves the base, timed and with the slots of the root
+// table it scanned for changed roots, so that every reopen loads the whole base and no journal after it.
 //
 // Reopen: the master is closed and opened again five times from the same store, each timed from the call
 // of OpenAsync to its end, which is Ready, and checked to hold every user; each reports what it loaded
@@ -80,7 +80,8 @@ internal static class DurableReopenScenario
             var checkpoint = Stopwatch.StartNew();
             var saved = await ((EngineDatabase)master).CheckpointAsync();
             checkpoint.Stop();
-            report.Add($"Checkpoint: position {saved.Position}, {ReadSeries.Number(saved.Roots)} roots in {saved.Saves} saves, {saved.Removed} removed, in {ReadSeries.Seconds(checkpoint.Elapsed)} s");
+            report.Add($"Checkpoint: position {saved.Position}, {ReadSeries.Number(saved.Roots)} roots in {saved.Saves} saves, {saved.Removed} removed, " +
+                $"{ReadSeries.Number(((EngineDatabase)master).CheckpointScannedSlots)} slots scanned, in {ReadSeries.Seconds(checkpoint.Elapsed)} s");
         }
 
         var expected = users.Count + SingleCallerInserts;

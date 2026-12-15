@@ -49,15 +49,22 @@ internal sealed class Checkpoint
 
     private readonly TimeSpan _timeout;
 
-    private readonly Func<CancellationToken, Task>? _afterSwap;
+    private readonly Func<CancellationToken, Task>? _beforeCopy;
+
+    private readonly Func<CancellationToken, Task>? _beforeRemovals;
 
     private readonly SemaphoreSlim _running = new(1, 1);
 
     // The position of the base. Changed only by a checkpoint, under the lock of the writes.
     private ulong _position;
 
+    // For the measurement program: the slots of the root table the last checkpoint that moved the base scanned
+    // for changed roots. Changed with the position.
+    public int ScannedSlots { get; private set; }
+
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
-        TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? afterSwap)
+        TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? beforeCopy,
+        Func<CancellationToken, Task>? beforeRemovals)
     {
         _session = session;
         _parts = parts;
@@ -66,7 +73,8 @@ internal sealed class Checkpoint
         _age = age;
         _timeout = timeout;
         _batchRoots = batchRoots ?? BatchRoots;
-        _afterSwap = afterSwap;
+        _beforeCopy = beforeCopy;
+        _beforeRemovals = beforeRemovals;
         _position = session.HeadAtOpen.BaseSequence;
     }
 
@@ -118,7 +126,7 @@ internal sealed class Checkpoint
         await _running.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await SaveAsync(cancellationToken).ConfigureAwait(false);
+            return await CheckpointAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -147,7 +155,7 @@ internal sealed class Checkpoint
         }
     }
 
-    private async Task<CheckpointResult> SaveAsync(CancellationToken cancellationToken)
+    private async Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken)
     {
         ulong position;
         byte[] state;
@@ -176,12 +184,16 @@ internal sealed class Checkpoint
         var batch = new CheckpointBatch(budget, _batchRoots);
         try
         {
-            if (_afterSwap is not null)
+            if (_beforeCopy is not null)
             {
-                await _afterSwap(cancellationToken).ConfigureAwait(false);
+                await _beforeCopy(cancellationToken).ConfigureAwait(false);
             }
 
             await CopyAsync(batch, 0, fence, cancellationToken).ConfigureAwait(false);
+            if (_beforeRemovals is not null)
+            {
+                await _beforeRemovals(cancellationToken).ConfigureAwait(false);
+            }
 
             int removed;
             int nextFence;
@@ -194,6 +206,9 @@ internal sealed class Checkpoint
             }
 
             await CopyAsync(batch, fence, nextFence, cancellationToken).ConfigureAwait(false);
+
+            // A root copied and then deleted before the removals were taken goes with its own removal.
+            batch.LeaveOut(removals);
             await RemoveAsync(batch, removals, removed, cancellationToken).ConfigureAwait(false);
 
             using (var deadline = Deadline(cancellationToken))
@@ -205,6 +220,7 @@ internal sealed class Checkpoint
             {
                 _store.Unsaved.Forget(removed);
                 _position = position;
+                ScannedSlots = nextFence;
             }
 
             return new CheckpointResult(position, batch.Saves, batch.Roots, removed);
@@ -232,7 +248,7 @@ internal sealed class Checkpoint
             cancellationToken.ThrowIfCancellationRequested();
             if (TryCopy((uint)slot, batch, cancellationToken) && batch.IsFull)
             {
-                await SaveAsync(batch, ReadOnlyMemory<long>.Empty, cancellationToken).ConfigureAwait(false);
+                await SaveBatchAsync(batch, ReadOnlyMemory<long>.Empty, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -268,7 +284,7 @@ internal sealed class Checkpoint
                     return;
                 }
 
-                await SaveAsync(batch, chunk.AsMemory(0, filled), cancellationToken).ConfigureAwait(false);
+                await SaveBatchAsync(batch, chunk.AsMemory(0, filled), cancellationToken).ConfigureAwait(false);
             }
             while (piece < removals.Count);
         }
@@ -279,7 +295,7 @@ internal sealed class Checkpoint
     }
 
     // One save of the provider, then a pause as long as it took.
-    private async Task SaveAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CancellationToken cancellationToken)
+    private async Task SaveBatchAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CancellationToken cancellationToken)
     {
         var time = _store.Unsaved.Time;
         var started = time.GetTimestamp();

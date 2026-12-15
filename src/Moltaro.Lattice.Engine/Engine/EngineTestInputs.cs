@@ -213,7 +213,11 @@ internal sealed class EngineTestInputs
 
     // After a checkpoint has taken its position and the roots deleted before it, before it copies the
     // first root: a test writes there to change what the copy finds.
-    public Func<CancellationToken, Task>? AfterCheckpointSwap { get; init; }
+    public Func<CancellationToken, Task>? BeforeCheckpointCopy { get; init; }
+
+    // After a checkpoint has copied the roots of the slots it found at its position, before it takes the
+    // IDs of the roots deleted since: a test deletes there a root the copy has already taken.
+    public Func<CancellationToken, Task>? BeforeCheckpointRemovals { get; init; }
 
     // The clock of the age that starts a checkpoint, and of the pause after a failed one. Null uses
     // system time.

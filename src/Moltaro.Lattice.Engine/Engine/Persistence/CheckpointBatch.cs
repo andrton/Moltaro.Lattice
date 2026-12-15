@@ -95,6 +95,52 @@ internal sealed class CheckpointBatch : IDisposable
         Count++;
     }
 
+    // Leaves out every root copied before its delete, whose ID the save removes: the row is not stored
+    // again, and the store need not apply the removals of a save after its roots. Its bytes stay in the
+    // buffer until Saved.
+    public void LeaveOut(List<ReadOnlyMemory<long>> removals)
+    {
+        if (Count == 0 || removals.Count == 0)
+        {
+            return;
+        }
+
+        var live = new HashSet<long>(Count);
+        for (var index = 0; index < Count; index++)
+        {
+            live.Add(_roots[index].RootId);
+        }
+
+        var anyDeleted = false;
+        foreach (var piece in removals)
+        {
+            foreach (var rootId in piece.Span)
+            {
+                anyDeleted |= live.Remove(rootId);
+            }
+        }
+
+        if (!anyDeleted)
+        {
+            return;
+        }
+
+        var kept = 0;
+        for (var index = 0; index < Count; index++)
+        {
+            if (live.Contains(_roots[index].RootId))
+            {
+                _roots[kept] = _roots[index];
+                _starts[kept] = _starts[index];
+                _ends[kept] = _ends[index];
+                kept++;
+            }
+        }
+
+        Array.Clear(_roots, kept, Count - kept);
+        Count = kept;
+    }
+
     // The roots to save, valid until Saved.
     public ReadOnlyMemory<LatticeSavedRoot> Take()
     {

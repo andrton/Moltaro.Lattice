@@ -72,14 +72,10 @@ internal sealed partial class PostgreSqlSession(
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-        if (successes != 0)
-        {
-            await EnsurePartitionsAsync(expectedSequence + 1, expectedSequence + (uint)successes, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
         await ExecuteAsync(batch, cancellationToken).ConfigureAwait(false);
-        return expectedSequence + (uint)successes;
+        var committed = expectedSequence + (uint)successes;
+        AfterCommit(committed);
+        return committed;
     }
 
     private static int Validate(ReadOnlySpan<LatticePersistenceDecision> decisions)
@@ -291,8 +287,11 @@ internal sealed partial class PostgreSqlSession(
         }
         finally
         {
+            await _closing.CancelAsync().ConfigureAwait(false);
             await connection.DisposeAsync().ConfigureAwait(false);
+            await _extending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await DropMaintenanceAsync().ConfigureAwait(false);
+            _closing.Dispose();
         }
     }
 }

@@ -511,4 +511,8 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.
     internal RecoveryReport? Recovery { get; private set; }
+
+    // For the measurement program: the slots of the root table that the last checkpoint which moved the base
+    // scanned for changed roots; 0 on any instance that has not made one.
+    internal int CheckpointScannedSlots => _checkpoint?.ScannedSlots ?? 0;
 }
