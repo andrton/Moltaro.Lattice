@@ -11,16 +11,17 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
   A background checkpoint saves the changed roots to a base. A restart loads
   that base and replays only the journal after its position. Partitions of the
   journal behind the position are dropped. Receipts still accumulate.
-- **Reference run on ARM64.** Independent inserts reached 2,653/s
+- **S28 reference run on ARM64.** Independent inserts reached 2,653/s
   with 32 callers and 2,685/s with 64. With 100,000 products in batches
   of 500, the master reopened in 1.96 s and two new children opened
   concurrently in 1.44 and 1.26 s. These are separate workloads.
-  Keep the [measurements and limitations](sprints/s28.md#restart-results)
-  as the comparison point for the next change.
-- **Now · [S29](sprints/s29.md).** Fast start of a master and a child, one durable
-  transaction per commit group, a saved base written from the arena and journal
-  partitions, then failure handling, by the owner's decision of 14 December 2026.
-  Later sprint IDs stay unchanged.
+  The [S29 measurements](sprints/s29.md#measured-on-arm64) are now the comparison
+  point; the [S28 measurements and limitations](sprints/s28.md#restart-results) stay
+  for reference.
+- **Done · [S29](sprints/s29.md#record).** Fast start of a master and a child, one
+  durable transaction per commit group, a saved base written from the arena and
+  journal partitions, then failure handling. Later sprint IDs stay unchanged.
+- **Next · [S33](sprints/s33.md).** Bounded delivery and slow children.
 
 ## Goal
 
@@ -277,7 +278,7 @@ Why this order:
 | [S27C](sprints/s27c.md) | Close after a refused caller notification (Q87) | Full, corrective | Done on 14 December 2026. [Record](sprints/s27c.md#record) |
 | [S27R](sprints/s27r.md) | Coordinator ownership and memory refusal (U1, U3) | Refactoring | Done on 14 December 2026. [Record](sprints/s27r.md#record) |
 | [S28](sprints/s28.md) | Save, restart and replicate | Full | Done on 14 December 2026. [Results](sprints/s28.md#restart-results) |
-| [S29](sprints/s29.md) | Fast start, one durable transaction per group, saved base from the arena, recovery under failure | Full | In progress. |
+| [S29](sprints/s29.md) | Fast start, one durable transaction per group, saved base from the arena, recovery under failure | Full | Done on 15 December 2026. [Record](sprints/s29.md#record) and [measurements](sprints/s29.md#measured-on-arm64) |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |

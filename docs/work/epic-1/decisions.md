@@ -28,6 +28,11 @@ the rest of the base, however long that takes, so the next open reads
 the base instead of replaying the journal. Nothing is lost either way;
 a caller that must leave sooner need not await the close.
 
+He closed S29 with its goal of Ready in 10 seconds met on the
+workstation and missed on the measurement machine, whose cores are
+about half as fast ([measurements](sprints/s29.md#measured-on-arm64)).
+Parallel placement stays planned and is not part of S29.
+
 ## S25W detection of a silent master
 
 On 13 December 2026 the owner approved a configurable deadline of
