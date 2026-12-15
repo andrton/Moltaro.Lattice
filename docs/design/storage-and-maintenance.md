@@ -533,10 +533,12 @@ ends its open with `Unavailable`.
 On a master the load at the head of the line of memory that cannot reserve its memory at
 its turn waits in the same way, with the same two marks, but with no retry pause: only a free
 counted after its ticket wakes it, until the master's `OpenTimeout` from its turn, and memory
-freed at that instant is not given to it. A load whose copy buffer needs another piece for a
-large root, and is refused it under the protection of reads, leaves the protection and waits
-in the same line for that piece, for an `OpenTimeout` from the start of that wait, then copies
-the root again. Such a running load goes ahead of every load still waiting for the memory of
+freed at that instant is not given to it. It records the bytes it needs with its mark, and a
+release counts a free for it only when they then fit under the limit; a slot made reusable
+counts none (`MemoryBudget.BeginRetry`). The child's wait to apply keeps every free. A load
+whose copy buffer needs another piece for a large root, and is refused it under the
+protection of reads, leaves the protection and waits in the same line for that piece, for an
+`OpenTimeout` from the start of that wait, then copies the root again. Such a running load goes ahead of every load still waiting for the memory of
 its turn, so that the loads already running go on. The loads behind the head wait for it to
 leave, so that one waiter at a time tries.
 

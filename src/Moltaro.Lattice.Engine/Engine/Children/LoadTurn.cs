@@ -142,7 +142,7 @@ internal sealed class LoadTurn : IDisposable
 
                     // The ticket counts the frees from before the attempt, so that a free between the attempt
                     // and the wait is not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
-                    var ticket = budget.BeginRetry();
+                    var ticket = budget.BeginRetry(bytes);
                     bool reserved;
 
                     try

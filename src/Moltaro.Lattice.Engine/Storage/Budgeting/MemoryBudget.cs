@@ -36,6 +36,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private int _attemptThread;
 
+    // The bytes the waiter needs before a release counts as a free for it; 0 for a waiter that takes any free.
+    private long _wanted;
+
     // Under _gate: the frees counted while the flag was set, and the signal of the wait.
     private long _frees;
 
@@ -146,7 +149,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             charged = seen;
         }
 
-        NoteReusable();
+        NoteFree(bytesReleased: true);
     }
 
     // Reserves the bytes of a T[length], then allocates it. An empty array is the shared one and is
@@ -392,10 +395,17 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // the limit too.
     public void CloseReserve() => Volatile.Write(ref _reserveThread, 0);
 
-    // The wait of one waiter at a time (see _waiting). Sets the waiter's flag and the thread of its next
-    // attempt with an interlocked write and returns a ticket, the count of frees so far.
-    public long BeginRetry()
+    // The wait of one waiter at a time (see _waiting), for the wait of a child to apply, which any free wakes.
+    // Sets the waiter's flag and the thread of its next attempt with an interlocked write and returns a
+    // ticket, the count of frees so far.
+    public long BeginRetry() => BeginRetry(wanted: 0);
+
+    // As BeginRetry, for a waiter that needs the bytes given, a load or a piece of a forwarded request on a
+    // master: a release counts a free for it only when they then fit under the limit, and a slot made
+    // reusable without bytes counts none.
+    public long BeginRetry(long wanted)
     {
+        Interlocked.Exchange(ref _wanted, wanted);
         Interlocked.Exchange(ref _attemptThread, Environment.CurrentManagedThreadId);
         Interlocked.Exchange(ref _waiting, 1);
         lock (_gate)
@@ -403,11 +413,6 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             return _frees;
         }
     }
-
-    // As BeginRetry, for a waiter that needs the bytes given, a load or a piece of a forwarded request on a
-    // master: a release counts a free for it only when they then fit under the limit, and a slot made
-    // reusable without bytes counts none. BeginRetry() keeps any free, for the wait of a child to apply.
-    public long BeginRetry(long wanted) => throw new NotSupportedException("A wait for the bytes a waiter needs is not built yet.");
 
     // For the tests of the engine: the frees counted for the waiter so far, and whether a waiter is marked.
     internal long Frees
@@ -444,12 +449,20 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // Clears the waiter's flag; called in a finally when the wait ends.
     public void EndWait() => Interlocked.Exchange(ref _waiting, 0);
 
-    // Called where a native slot or a root slot becomes reusable without a release of bytes, and by
-    // every release: counts a free for the waiter, unless none waits or the call comes
-    // from its own attempt.
-    public void NoteReusable()
+    // Called where a native slot or a root slot becomes reusable without a release of bytes.
+    public void NoteReusable() => NoteFree(bytesReleased: false);
+
+    // Counts a free for the waiter, unless none waits, the call comes from its own attempt, or the waiter needs
+    // bytes this does not leave room for (BeginRetry).
+    private void NoteFree(bool bytesReleased)
     {
         if (Volatile.Read(ref _waiting) == 0 || Volatile.Read(ref _attemptThread) == Environment.CurrentManagedThreadId)
+        {
+            return;
+        }
+
+        var wanted = Volatile.Read(ref _wanted);
+        if (wanted != 0 && !(bytesReleased && Fits(wanted)))
         {
             return;
         }
@@ -478,6 +491,14 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // unlimited budget does not overflow.
     private bool LendsReserve(long bytes, long charged) =>
         IsReserveOpen && bytes - _deleteReserve <= Volatile.Read(ref _limit) - charged;
+
+    // Whether the bytes fit under the limit beside the charge now; a closed budget wakes its waiter.
+    private bool Fits(long bytes)
+    {
+        var charged = Volatile.Read(ref _charged);
+
+        return charged == ClosedCharge || bytes <= Volatile.Read(ref _limit) - charged;
+    }
 
     private void RaisePeak(long charged)
     {
