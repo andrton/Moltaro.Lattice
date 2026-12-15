@@ -184,21 +184,4 @@ public sealed class DurableCapacityTests
         Assert.False(provider.Receipts.ContainsKey(ids[^1]));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
-
-    private static async Task<Task<LatticeWriteResult>[]> FillAsync(
-        EngineDatabase master, ControlledProvider provider, HeldEngineCallback held)
-    {
-        var pieces = master.Set("Piece");
-        provider.Committing = _ => held.HoldAsync();
-        var writes = new Task<LatticeWriteResult>[CommitGroup.MaxOperations];
-        writes[0] = pieces.DeleteAsync(1L).AsTask();
-        await held.ReachedAsync(writes[0]);
-        provider.Committing = null;
-        for (var index = 1; index < writes.Length; index++)
-        {
-            writes[index] = pieces.DeleteAsync(index + 1L).AsTask();
-        }
-
-        return writes;
-    }
 }

@@ -57,6 +57,34 @@ public sealed class StoreOutageTests
     }
 
     [Fact]
+    public async Task A_retry_whose_receipt_lookup_lost_the_store_waits_for_it_and_returns_the_result_of_the_original_write()
+    {
+        var provider = new ControlledProvider();
+        var leadership = new ControlledTime();
+        await using var master = await OpenAsync(provider, leadership: leadership, interval: TimeSpan.FromDays(1));
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        provider.LookingUp = _ =>
+        {
+            provider.LookingUp = null;
+            return Task.FromException(new LatticeException(LatticeErrorEnum.LeadershipLost, "Session ended."));
+        };
+        var unreachable = 2;
+        provider.Confirming = _ => unreachable-- > 0
+            ? throw new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.")
+            : Task.FromResult(true);
+
+        var arms = leadership.ArmCount;
+        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), LatticeSession.ForRetry(original.OperationId)).AsTask();
+        await DriveAsync(leadership, arms, retry, Step);
+        Assert.Equal(original, await retry);
+        Assert.Equal(3, provider.Confirmations);
+        Assert.Equal(2, provider.Lookups.Count);
+        Assert.Single(provider.Journal);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
+    [Fact]
     public async Task Writes_wait_within_one_recovery_deadline_and_are_then_reported_uncertain_or_refused_and_never_run_later()
     {
         var provider = new ControlledProvider();

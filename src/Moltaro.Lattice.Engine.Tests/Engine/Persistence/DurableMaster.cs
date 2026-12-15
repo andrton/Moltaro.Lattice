@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
@@ -36,6 +38,31 @@ internal static class DurableMaster
         Assert.Equal(code, failure.Error);
         Assert.Equal(id, failure.OperationId);
         return failure;
+    }
+
+    // Takes every slot of admission: the first delete is held inside its commit, and the others wait behind
+    // it. With rollBack the store rolls the held commit back once it is released.
+    public static async Task<Task<LatticeWriteResult>[]> FillAsync(
+        EngineDatabase master, ControlledProvider provider, HeldEngineCallback held, bool rollBack = false)
+    {
+        var pieces = master.Set("Piece");
+        provider.Committing = rollBack
+            ? async _ =>
+            {
+                await held.HoldAsync();
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "Rolled back.");
+            }
+            : _ => held.HoldAsync();
+        var writes = new Task<LatticeWriteResult>[CommitGroup.MaxOperations];
+        writes[0] = pieces.DeleteAsync(1L).AsTask();
+        await held.ReachedAsync(writes[0]);
+        provider.Committing = null;
+        for (var index = 1; index < writes.Length; index++)
+        {
+            writes[index] = pieces.DeleteAsync(index + 1L).AsTask();
+        }
+
+        return writes;
     }
 
     // Moves the clock of the leadership one step at a time, each once the master has armed a timer on it
