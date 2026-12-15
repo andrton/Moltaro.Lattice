@@ -235,7 +235,7 @@ internal sealed partial class PostgreSqlSession
     private void AfterCommit(ulong committed)
     {
         Volatile.Write(ref _committed, committed);
-        if (_extending.IsCompleted && !HoldsAhead(committed))
+        if (_extending.IsCompleted && !HasPartitionsAhead(committed))
         {
             _extending = Task.Run(ExtendAsync);
         }
@@ -289,10 +289,10 @@ internal sealed partial class PostgreSqlSession
             return;
         }
 
-        var last = ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead;
+        var last = LastAhead(committed);
         for (var lower = (committed + 1) / PartitionSpan * PartitionSpan; ; lower += PartitionSpan)
         {
-            if (!Holds(lower))
+            if (!HasPartition(lower))
             {
                 await CreatePartitionAsync(target, lower, cancellationToken).ConfigureAwait(false);
             }
@@ -329,11 +329,14 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    private bool HoldsAhead(ulong committed) =>
-        committed == ulong.MaxValue ||
-        Holds((ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead) / PartitionSpan * PartitionSpan);
+    private bool HasPartitionsAhead(ulong committed) =>
+        committed == ulong.MaxValue || HasPartition(LastAhead(committed) / PartitionSpan * PartitionSpan);
 
-    private bool Holds(ulong lower)
+    // The sequence PartitionLead past the committed one, or the last sequence when that would pass it.
+    private static ulong LastAhead(ulong committed) =>
+        ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead;
+
+    private bool HasPartition(ulong lower)
     {
         lock (partitions)
         {
@@ -451,11 +454,8 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync($"""
-                SET search_path = pg_catalog;
-                SET synchronous_commit = on;
-                SET lock_timeout = '{MaintenanceLockTimeout}'
-                """, cancellationToken).ConfigureAwait(false);
+            opened = await ConnectAsync(connectionString, $"{Settings}; SET lock_timeout = '{MaintenanceLockTimeout}'",
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
