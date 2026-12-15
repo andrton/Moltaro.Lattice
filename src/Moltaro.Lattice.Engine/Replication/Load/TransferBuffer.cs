@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Load;
@@ -26,6 +27,12 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
     public const int PieceSize = 64 * 1024;
 
     private static readonly long PieceBytes = MemoryBudget.ArrayBytes<byte>(PieceSize);
+
+    // The list of the pieces takes room for four at its first growth (MemoryBudget.EnsureCapacity).
+    private const int FirstListCapacity = 4;
+
+    // The bytes of the first piece and of the list that holds it (TakeReservedPiece).
+    public static readonly long FirstPieceBytes = PieceBytes + MemoryBudget.ArrayBytes<TransferPiece>(FirstListCapacity);
 
     private readonly List<TransferPiece> _pieces = [];
 
@@ -77,6 +84,18 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
             return first is null ? ReadOnlySequence<byte>.Empty : new ReadOnlySequence<byte>(first, 0, last!, last!.Used);
         }
+    }
+
+    // For an empty buffer: takes its first piece and the list that holds it, whose bytes the caller has
+    // reserved (FirstPieceBytes); the buffer holds that charge from now on, and charges what it takes beyond.
+    public void TakeReservedPiece()
+    {
+        Debug.Assert(_pieces.Capacity == 0, "Only an empty buffer takes a reserved piece.");
+
+        var piece = new TransferPiece();
+
+        _pieces.Capacity = FirstListCapacity;
+        _pieces.Add(piece);
     }
 
     // Empties the buffer and keeps its pieces for the next root.

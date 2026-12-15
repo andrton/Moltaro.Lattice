@@ -15,7 +15,7 @@ public sealed class CloseDuringTurnWaitTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
 
-    [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Theory]
     [InlineData("turn", "close")]
     [InlineData("turn", "abort")]
     [InlineData("memory", "close")]

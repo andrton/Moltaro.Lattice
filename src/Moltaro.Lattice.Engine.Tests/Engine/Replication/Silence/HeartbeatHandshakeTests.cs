@@ -44,7 +44,7 @@ public sealed class HeartbeatHandshakeTests
     }
 
     // The Hello and the HelloReply carry the protocol version that has the Waiting frame, 3.
-    [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
     [InlineData(89_999, 2)]

@@ -40,12 +40,16 @@ internal sealed class RootFramer : IDisposable
 
     private uint _count;
 
-    // Refused with BudgetRefusedException when the budget cannot hold the payload.
-    public RootFramer(FrameConnection connection, MemoryBudget budget)
+    // The bytes of the payload, which the budget charges.
+    public static readonly long PayloadBytes = MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload);
+
+    // Refused with BudgetRefusedException when the budget cannot hold the payload. Reserved: the caller has
+    // reserved PayloadBytes, and the framer holds that charge from now on.
+    public RootFramer(FrameConnection connection, MemoryBudget budget, bool reserved = false)
     {
         _connection = connection;
         _budget = budget;
-        _payload = budget.Allocate<byte>(Protocol.MaxDataPayload);
+        _payload = reserved ? new byte[Protocol.MaxDataPayload] : budget.Allocate<byte>(Protocol.MaxDataPayload);
     }
 
     // The roots added so far: the count LoadEnd announces.

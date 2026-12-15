@@ -121,7 +121,7 @@ public sealed class HeldInventoryTests
 
     // The master accepts its connections one at a time, so a second peer whose Hello it refuses shows that it
     // has accepted the first, which has sent nothing and has no turn.
-    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Fact]
     public async Task A_connected_peer_is_charged_its_frame_buffers_from_its_turn_and_not_before_until_its_connection_ends()
     {
         var allocator = new CountingNativeAllocator();

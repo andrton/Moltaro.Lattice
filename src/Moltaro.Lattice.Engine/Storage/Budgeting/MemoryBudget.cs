@@ -36,7 +36,7 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // What protects its state. The charge is one counter changed by compare-and-swap: a reservation
 // never passes the limit, but by the reserve for one delete on the thread it is open on, a release
 // subtracts, and close replaces the counter by a closed mark, so that neither changes it after close.
-// The lock is taken only by the waiting child and by a release that finds the child's flag set, and it
+// The lock is taken only by the waiter (see _waiting) and by a release that finds its flag set, and it
 // protects the count of frees and the signal of the wait. No lock is held across an allocation, I/O or
 // a wait.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
@@ -59,9 +59,10 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private long _peak;
 
-    // The wait of the one child of the instance (see the class). The flag is set while the
-    // child retries or waits, the thread while its own attempt runs, so that the attempt's rollback
-    // does not count as a free. Both are written by interlocked operations and read without the lock.
+    // The wait of one waiter at a time: the child of the instance, or on a master the oldest load that waits
+    // for memory (Engine.Children.LoadTurns). The flag is set while the waiter retries or waits, the thread
+    // while its own attempt runs, so that the attempt's rollback does not count as a free. Both are written
+    // by interlocked operations and read without the lock.
     private int _waiting;
 
     private int _attemptThread;
@@ -151,7 +152,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
     }
 
-    // Subtracts the bytes, then wakes the waiting child if one is marked and the release does not
+    // Subtracts the bytes, then wakes the waiter if one is marked and the release does not
     // come from its own attempt. After close it changes nothing: close cleared the charge, and no
     // decision reads it afterwards.
     public void Release(long bytes)
@@ -421,7 +422,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // the limit too.
     public void CloseReserve() => Volatile.Write(ref _reserveThread, 0);
 
-    // The wait of the one child of the instance. Sets the waiter's flag and the thread of its next
+    // The wait of one waiter at a time (see _waiting). Sets the waiter's flag and the thread of its next
     // attempt with an interlocked write and returns a ticket, the count of frees so far.
     public long BeginRetry()
     {
@@ -455,8 +456,8 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     public void EndWait() => Interlocked.Exchange(ref _waiting, 0);
 
     // Called where a native slot or a root slot becomes reusable without a release of bytes, and by
-    // every release: counts a free for the waiting child, unless no child waits or the call comes
-    // from the child's own attempt.
+    // every release: counts a free for the waiter, unless none waits or the call comes
+    // from its own attempt.
     public void NoteReusable()
     {
         if (Volatile.Read(ref _waiting) == 0 || Volatile.Read(ref _attemptThread) == Environment.CurrentManagedThreadId)

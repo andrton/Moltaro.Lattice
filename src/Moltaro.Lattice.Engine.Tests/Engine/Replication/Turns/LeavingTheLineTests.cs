@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 // (TurnChild).
 public sealed class LeavingTheLineTests
 {
-    [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_waiting_child_that_resets_or_ends_in_order_leaves_the_line_and_the_next_child_gets_the_freed_turn(bool inOrder)
@@ -52,7 +52,7 @@ public sealed class LeavingTheLineTests
             "The master still counts a turn or a place in the line of a child that has left.");
     }
 
-    [Theory(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_child_waiting_for_the_memory_of_its_load_that_leaves_frees_its_turn_for_the_next(bool inOrder)
@@ -99,7 +99,7 @@ public sealed class LeavingTheLineTests
     }
 
     // The connection of the child that holds the turn is reset in the middle of its load (TurnChild.Cut).
-    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Fact]
     public async Task A_load_that_fails_in_its_middle_frees_its_turn_and_the_next_child_loads()
     {
         await using var master = await TurnMaster.OpenAsync(limit: 1);

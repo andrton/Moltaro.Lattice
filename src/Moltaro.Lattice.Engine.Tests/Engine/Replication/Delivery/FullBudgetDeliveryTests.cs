@@ -6,7 +6,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
-// The buffers of a connection are charged once, when the master accepts it
+// The buffers of a connection are charged once, at the turn of its child
 // (docs/design/storage-and-maintenance.md, "The memory budget"): delivery collects frames only while the
 // next one fits the buffer of the frames to send, and sends what waits before it adds one that does not,
 // so a full budget never ends the connection of a live child. The sender of the master is held before it

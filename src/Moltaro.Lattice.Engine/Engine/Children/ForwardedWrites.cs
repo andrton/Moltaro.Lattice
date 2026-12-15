@@ -38,6 +38,7 @@ internal sealed class ForwardedWrites
     public MemoryBudget Budget => _arena.Budget;
 
     // A checker of received roots for one receiver: its own buffer, used by its task alone, and never to
-    // place a root, which only the write path does under the lock of the writes (Writes.WriteExecutor).
-    public BlockImport NewImport() => new(_arena);
+    // place a root, which only the write path does under the lock of the writes (Writes.WriteExecutor). Its
+    // scratch is part of what the connection reserved with its load at its turn (ChildConnection).
+    public BlockImport NewImport() => new(_arena, reserved: true);
 }

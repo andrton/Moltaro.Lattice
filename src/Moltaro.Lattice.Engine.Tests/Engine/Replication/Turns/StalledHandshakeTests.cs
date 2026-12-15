@@ -14,7 +14,7 @@ public sealed class StalledHandshakeTests
 {
     // The stalled connections connect before the healthy child, so the master has accepted them when the
     // child is Ready.
-    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    [Fact]
     public async Task Stalled_handshakes_add_nothing_to_the_charge_while_a_healthy_child_loads_and_writes_beside_them()
     {
         var allocator = new CountingNativeAllocator();

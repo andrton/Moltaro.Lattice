@@ -60,13 +60,19 @@ internal sealed class BlockImport : IDisposable
     // by the index of the descriptor; as long as the most descriptors a root checked had.
     private long[] _starts = [];
 
-    public BlockImport(Arena arena)
+    // Reserved: the caller has reserved ScratchBytes, and the import holds that charge from now on.
+    public BlockImport(Arena arena, bool reserved = false)
     {
         ArgumentNullException.ThrowIfNull(arena);
 
         _arena = arena;
         var bytes = ScratchBytes;
-        arena.Budget.Reserve(bytes);
+
+        if (!reserved)
+        {
+            arena.Budget.Reserve(bytes);
+        }
+
         try
         {
             _payload = new byte[PayloadLength];
@@ -75,12 +81,17 @@ internal sealed class BlockImport : IDisposable
         }
         catch
         {
-            arena.Budget.Release(bytes);
+            if (!reserved)
+            {
+                arena.Budget.Release(bytes);
+            }
+
             throw;
         }
     }
 
-    private static long ScratchBytes =>
+    // The bytes of the scratch arrays, which the budget charges from the construction.
+    public static long ScratchBytes =>
         MemoryBudget.ArrayBytes<byte>(PayloadLength) + MemoryBudget.ArrayBytes<byte>(ValueBlocks.ChunkPayload) +
         MemoryBudget.ArrayBytes<uint>(InlineLength);
 

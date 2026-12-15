@@ -6,10 +6,17 @@ namespace Moltaro.Lattice.Engine.Children;
 // first-come line of the connections that wait for a turn, the count of turns held, at most the limit, and
 // the line of the holders that wait for the memory of their loads, oldest first. A wait ends at the
 // master's OpenTimeout on the clock of delivery (docs/design/milestone-1-engine-contract.md, "Replication
-// transport and initial loading").
-internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget)
+// transport and initial loading"). The lock protects both lines, the count and the state of every turn.
+internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
+    Action<long>? beforeReservation = null)
 {
-    public const string NotBuilt = "Turns for loading children are not built yet.";
+    private readonly Lock _lock = new();
+
+    private readonly LinkedList<LoadTurn> _line = [];
+
+    private readonly LinkedList<LoadTurn> _memoryLine = [];
+
+    private int _held;
 
     public int Limit { get; } = limit;
 
@@ -19,12 +26,123 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
 
     public MemoryBudget Budget { get; } = budget;
 
+    // The hook of the tests of the engine (EngineTestInputs.BeforeChildLoadReservation); null otherwise.
+    public Action<long>? BeforeReservation { get; } = beforeReservation;
+
     // The connections that wait for a turn.
-    public int Waiting => throw new NotSupportedException(NotBuilt);
+    public int Waiting
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _line.Count;
+            }
+        }
+    }
 
     // The turns held, from the grant to the end of the capture or of the connection.
-    public int Held => throw new NotSupportedException(NotBuilt);
+    public int Held
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _held;
+            }
+        }
+    }
 
-    // A place in the line, granted at once when a turn is free and nobody waits.
-    public LoadTurn Join() => throw new NotSupportedException(NotBuilt);
+    // A place in the line, granted at once when a turn is free and nobody waits. Only a connection that
+    // waits reads the clock here.
+    public LoadTurn Join()
+    {
+        lock (_lock)
+        {
+            if (_held < Limit && _line.Count == 0)
+            {
+                var granted = new LoadTurn(this, since: null);
+
+                Grant(granted, now: null);
+                return granted;
+            }
+
+            var waiter = new LoadTurn(this, Time.GetTimestamp());
+
+            waiter.Place = _line.AddLast(waiter);
+            return waiter;
+        }
+    }
+
+    // The protection of the state of the turns (see the class).
+    internal Lock Gate => _lock;
+
+    // Under the lock: the waiter leaves the line without a turn.
+    internal void Leave(LoadTurn turn)
+    {
+        _line.Remove(turn.Place!);
+        turn.Place = null;
+    }
+
+    // Under the lock: a turn frees. The waiters whose OpenTimeout has passed are skipped, the oldest other one
+    // is granted the turn, and every connection still waiting is told and waits a whole OpenTimeout again.
+    internal void Free()
+    {
+        _held--;
+
+        if (_line.Count == 0)
+        {
+            return;
+        }
+
+        var now = Time.GetTimestamp();
+
+        while (_held < Limit && _line.First is { } head)
+        {
+            var waiter = head.Value;
+
+            Leave(waiter);
+
+            if (waiter.ExpiredAt(now))
+            {
+                waiter.Expire();
+            }
+            else
+            {
+                Grant(waiter, now);
+            }
+        }
+
+        foreach (var waiter in _line)
+        {
+            waiter.Wake(now);
+        }
+    }
+
+    // Under the lock: the holder joins the line of the loads that reserve their memory.
+    internal void JoinMemoryLine(LoadTurn turn) => turn.MemoryPlace = _memoryLine.AddLast(turn);
+
+    // Under the lock: whether the holder is the oldest load that waits for memory, the one that tries.
+    internal bool LeadsMemoryLine(LoadTurn turn) => _memoryLine.First == turn.MemoryPlace;
+
+    // Under the lock: the holder leaves the line of memory, and the next one, if any, tries in its place.
+    internal void LeaveMemoryLine(LoadTurn turn)
+    {
+        var led = LeadsMemoryLine(turn);
+
+        _memoryLine.Remove(turn.MemoryPlace!);
+        turn.MemoryPlace = null;
+
+        if (led)
+        {
+            Budget.EndWait();
+            _memoryLine.First?.Value.Signal();
+        }
+    }
+
+    private void Grant(LoadTurn turn, long? now)
+    {
+        _held++;
+        turn.Grant(now);
+    }
 }

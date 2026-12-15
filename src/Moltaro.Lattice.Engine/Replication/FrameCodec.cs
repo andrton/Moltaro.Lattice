@@ -219,9 +219,9 @@ internal static class FrameCodec
             throw Protocol.Invalid($"A {header.Kind} frame has the flags 0x{header.Flags:X8}; only bit 0 is defined.");
         }
 
-        if (header.Kind == FrameKindEnum.Heartbeat && (header.Flags != 0 || header.CorrelationId != 0))
+        if (header.Kind is FrameKindEnum.Heartbeat or FrameKindEnum.Waiting && (header.Flags != 0 || header.CorrelationId != 0))
         {
-            throw Protocol.Invalid("A heartbeat carries neither flags nor a correlation id.");
+            throw Protocol.Invalid($"A {header.Kind} frame carries neither flags nor a correlation id.");
         }
 
         return header;

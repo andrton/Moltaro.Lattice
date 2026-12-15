@@ -921,7 +921,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // fingerprint (Replication.HelloBody).
             var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
             var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat);
-            var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget, token).ConfigureAwait(false);
+            var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
+                _testInputs?.DeliveryTime ?? TimeProvider.System, token).ConfigureAwait(false);
 
             lock (_stateLock)
             {

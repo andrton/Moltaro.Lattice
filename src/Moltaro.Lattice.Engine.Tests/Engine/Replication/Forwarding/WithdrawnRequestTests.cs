@@ -12,13 +12,14 @@ public sealed class WithdrawnRequestTests
     private readonly List<WeakReference> _watched = [];
     private ChildSender? _sender;
 
-    // The first timer is created after registration and body reservation.
+    // The first timer of the forwarded writes is created after registration and body reservation; the open
+    // has made its own on the same clock.
     // Failed admission must undo both before the connection itself ends.
     [Fact]
     public async Task Failure_to_create_the_first_timer_leaves_no_request_to_release_again_on_loss()
     {
         var injected = new InvalidOperationException("The timer could not be created.");
-        var time = new ControlledTime(afterFirstTimer: () => throw injected);
+        var time = new ControlledTime();
         var allocator = new CountingNativeAllocator();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
@@ -30,6 +31,7 @@ public sealed class WithdrawnRequestTests
             BeforeChildWriteAdmission = Watch,
         });
         await link.HoldOnceAcknowledgedAsync();
+        time.OnNextTimer(() => throw injected);
         var idle = ExpectAtRest(child, allocator).Charged;
         using var token = new CancellationTokenSource();
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8, data: 8192), token.Token).AsTask();

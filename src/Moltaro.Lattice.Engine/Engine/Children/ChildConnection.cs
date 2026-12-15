@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // One connection that a master accepted, and the node at its other end, from its Hello to the end of the
 // connection (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"): the
-// Hello and its check, the registration of its capture, the load, then the stream and what the child sends
+// Hello and its check, its turn, the registration of its capture, the load, then the stream and what the child sends
 // beside it. "A connection on the master" there walks through the steps, the replies, the close of the
 // master, the waits and how the connection ends.
 //
@@ -31,12 +31,20 @@ namespace Moltaro.Lattice.Engine.Children;
 // then the connection is reset outside it.
 internal sealed class ChildConnection
 {
+    // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
+    // full frame buffers, the scratch of its receiver of requests, the payload of the framer and the first
+    // piece of the copy buffer with its list. Its turn reserves them before the capture (LoadTurn.ReserveAsync).
+    private static readonly long LoadBytes =
+        FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
+
     private readonly FrameConnection _connection;
     private long _generation;
 
     private readonly Capture _capture;
 
     private readonly ForwardedWrites _writes;
+
+    private readonly LoadTurns _turns;
 
     private readonly TimeSpan _helloTimeout;
 
@@ -68,11 +76,12 @@ internal sealed class ChildConnection
 
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
-    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout,
+    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, TimeSpan helloTimeout,
         Func<long, bool> graceExpired, EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
+        _turns = turns;
         _helloTimeout = helloTimeout;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
@@ -82,8 +91,11 @@ internal sealed class ChildConnection
         _replies = new RecordedReplies(capture.Tail);
     }
 
-    // The framer of the load and the buffer of the roots it copies, while it runs, and the receiver of
-    // forwarded requests, from the registration of the child until the connection ends, for the inspection
+    // The place of the connection among the turns, from its Hello until its capture or the connection ends.
+    private LoadTurn? _turn;
+
+    // The framer of the load and the buffer of the roots it copies, from the turn of the child to the end of its
+    // load, and the receiver of forwarded requests, from the turn until the connection ends, for the inspection
     // of what the connection holds (ReportHeld).
     private RootFramer? _framer;
 
@@ -147,6 +159,8 @@ internal sealed class ChildConnection
     {
         var inOrder = false;
         var finishing = _finishing.Token;
+        using var watching = new CancellationTokenSource();
+        var watch = Task.CompletedTask;
 
         try
         {
@@ -171,6 +185,12 @@ internal sealed class ChildConnection
             }
 
             _heartbeatInterval = TimeSpan.FromMilliseconds(peer.HeartbeatIntervalMilliseconds);
+
+            watch = WatchAsync(watching.Token);
+            await TakeTurnAsync(finishing).ConfigureAwait(false);
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+
             CaptureStart start;
             lock (_capture.Tail.Writes)
             {
@@ -180,13 +200,9 @@ internal sealed class ChildConnection
                 }
 
                 start = _capture.Register(Reset);
-                // Even a failure reserving receiver scratch must return the cursor.
                 _cursor = start.Cursor;
             }
 
-            // The receiver of forwarded requests, with its charged buffers, exists from before the load,
-            // so that the child cannot be Ready before the master holds it.
-            _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
             _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
             await SchemaTransfer.AddAsync(_connection, _capture.SavedSchema, start.Counts, finishing).ConfigureAwait(false);
 
@@ -197,53 +213,127 @@ internal sealed class ChildConnection
         catch (Exception)
         {
             // The connection ends, whatever ended it (docs/design/milestone-1-engine-contract.md, "A connection
-            // on the master"): a peer that is gone, a frame that is not valid, the close of the master, or the
-            // database refusing to be read after a close or a fault. Nothing else depends on it.
+            // on the master"): a peer that is gone, a frame that is not valid, the close of the master, the end
+            // of a wait for a turn or for memory, or the database refusing to be read after a close or a fault.
+            // Nothing else depends on it.
         }
         finally
         {
-            End(inOrder);
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+            _turn?.Dispose();
+            _framer?.Dispose();
+            _copies?.Dispose();
             _requests?.Dispose();
+
+            // The buffers go before the socket, so that a peer that sees the end finds nothing held for it.
             ReleaseBacking();
+            End(inOrder);
         }
     }
 
-    // Sends the whole database from the start of the capture, and LoadEnd; returns R.
+    // Joins the line of the turns (LoadTurns) and tells the child of every turn that frees for another
+    // (Waiting); at its turn, reserves the memory of its load and gives it to the buffers of the load.
+    // TimeoutException at the master's OpenTimeout.
+    private async Task TakeTurnAsync(CancellationToken finishing)
+    {
+        _turn = _turns.Join();
+
+        while (!await _turn.WaitAsync(finishing).ConfigureAwait(false))
+        {
+            _connection.Add(FrameKindEnum.Waiting, 0, []);
+            await _connection.SendAsync(finishing).ConfigureAwait(false);
+        }
+
+        await _turn.ReserveAsync(LoadBytes, finishing).ConfigureAwait(false);
+        TakeLoadBuffers();
+    }
+
+    // From its Hello until its load has its memory a child sends nothing: a byte or the end of the
+    // connection means that it left, and the connection ends with its place or its turn.
+    private async Task WatchAsync(CancellationToken stop)
+    {
+        try
+        {
+            await _connection.WaitForPeerAsync(stop).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // A reset, or the end of the socket: the child has left.
+        }
+
+        Reset();
+    }
+
+    // At the turn: the buffers of the load take the bytes their turn reserved, each its part (LoadBytes).
+    private void TakeLoadBuffers()
+    {
+        var budget = _writes.Budget;
+        var left = LoadBytes;
+
+        try
+        {
+            _connection.TakeFullBuffers();
+            left -= FrameConnection.FullBufferBytes;
+            _requests = new RequestReceiver(_writes, _replies, _observeRequestFrame);
+            left -= BlockImport.ScratchBytes;
+            _framer = new RootFramer(_connection, budget, reserved: true);
+            left -= RootFramer.PayloadBytes;
+
+            var copies = new TransferBuffer(budget);
+            copies.TakeReservedPiece();
+            _copies = copies;
+            left -= TransferBuffer.FirstPieceBytes;
+        }
+        finally
+        {
+            // Only an allocation that failed leaves bytes that no buffer took.
+            if (left != 0)
+            {
+                budget.Release(left);
+            }
+        }
+    }
+
+    // Sends the whole database from the start of the capture, and LoadEnd; returns R. The turn frees once the
+    // capture has ended.
     private async Task<ulong> LoadAsync(CaptureStart start, CancellationToken closing)
     {
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
-        ulong roots;
+        var framer = _framer!;
+        var buffer = _copies!;
+
+        for (var slot = 0; slot < start.SlotExtent; slot++)
+        {
+            buffer.Clear();
+
+            if (_capture.TryCopy((uint)slot, buffer, closing))
+            {
+                await framer.AddAsync(buffer, closing).ConfigureAwait(false);
+            }
+        }
+
+        await framer.FlushAsync(closing).ConfigureAwait(false);
+        var roots = framer.Roots;
 
         // The framer and the copy buffer are released, and no longer reported, before LoadEnd is sent: a child
         // may be Ready as soon as it has LoadEnd, and from then on the master holds no charge for the buffers of
-        // its load. On a failure the disposed framer and buffer report nothing. The framer copies each root into
-        // its own payload and the connection's frames before AddAsync returns, and the last flush copies the
-        // last payload into the connection's frames, so nothing reads either after it.
-        using (var framer = new RootFramer(_connection, _writes.Budget))
-        using (var buffer = new TransferBuffer(_writes.Budget))
-        {
-            _framer = framer;
-            _copies = buffer;
-
-            for (var slot = 0; slot < start.SlotExtent; slot++)
-            {
-                buffer.Clear();
-
-                if (_capture.TryCopy((uint)slot, buffer, closing))
-                {
-                    await framer.AddAsync(buffer, closing).ConfigureAwait(false);
-                }
-            }
-
-            await framer.FlushAsync(closing).ConfigureAwait(false);
-            _copies = null;
-            _framer = null;
-            roots = framer.Roots;
-        }
+        // its load. The framer copies each root into its own payload and the connection's frames before AddAsync
+        // returns, and the last flush copies the last payload into the connection's frames, so nothing reads
+        // either after it.
+        _framer = null;
+        _copies = null;
+        framer.Dispose();
+        buffer.Dispose();
 
         var readiness = _capture.End(start.Cursor);
 
+        _turn!.Dispose();
         _generation = await _writes.Coordinator.GenerationAsync(closing).ConfigureAwait(false);
         AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
@@ -251,7 +341,7 @@ internal sealed class ChildConnection
         return readiness;
     }
 
-    // Step 5 of the class, until the connection ends: true when the child ended it in order.
+    // The stream, until the connection ends: true when the child ended it in order.
     private async Task<bool> StreamAsync(DeliveryCursor cursor, ulong readiness)
     {
         // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
@@ -510,7 +600,7 @@ internal sealed class ChildConnection
     }
 
     // Sends what is waiting when a frame of the payload length would not fit beside it: the buffer of the
-    // frames to send never grows once the connection is accepted, so a full budget does not end it
+    // frames to send never grows once the connection has its turn, so a full budget does not end it
     // (Replication.FrameConnection).
     private async ValueTask MakeRoomAsync(int payloadLength, CancellationToken cancellationToken)
     {

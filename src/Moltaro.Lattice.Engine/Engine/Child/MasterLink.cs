@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Loading;
@@ -21,8 +20,10 @@ namespace Moltaro.Lattice.Engine.Child;
 // OpenTimeout has passed since the first attempt: a child may be started before its master. A connection
 // the master refused or ended before it replied counts as not reached. Once connected, the child sends
 // its Hello and waits for the reply for what is left of OpenTimeout: the child has OpenTimeout to reach
-// its master and be accepted by it. A Refuse, a reply that is not valid, no reply in that time, and a
-// master the child cannot load from (Replication.HelloCheck) end the open at once.
+// its master and be accepted by it. A Waiting frame, which a master sends a child that waits for a turn to
+// load each time a turn frees for another, starts that time again (Engine.Children.LoadTurns); the clock is
+// the clock of delivery. A Refuse, a reply that is not valid, no reply in that time, and a master the child
+// cannot load from (Replication.HelloCheck) end the open at once.
 //
 // The load (ReceiveSchemaAsync, ReceiveRootsAsync). Every receive waits for the next frame at most
 // OpenTimeout: a load that keeps arriving is not ended by the timeout, however long it takes. The
@@ -59,21 +60,25 @@ internal sealed class MasterLink : IDisposable
     // Reaches the master at the address and is accepted by it (see the class). Unavailable when it
     // could not be reached within OpenTimeout, when it refused the child, or when the child cannot load
     // from it, also when it accepted the connection and replied nothing within the time left;
-    // ValidationFailed for a reply that is not valid; OperationCanceledException for the token.
+    // ValidationFailed for a reply that is not valid; OperationCanceledException for the token. The open
+    // clock runs on the clock given, and a Waiting frame starts it again.
     public static async Task<MasterLink> ConnectAsync(Uri masterUri, TimeSpan openTimeout, HelloBody hello, MemoryBudget budget,
-        CancellationToken cancellationToken)
+        TimeProvider time, CancellationToken cancellationToken)
     {
         var endPoint = EndPointOf(masterUri);
-        var started = Stopwatch.GetTimestamp();
+        var started = time.GetTimestamp();
+        var waited = false;
         var pause = default(RetryPause);
 
         while (true)
         {
-            var remaining = openTimeout - Stopwatch.GetElapsedTime(started);
+            var remaining = openTimeout - time.GetElapsedTime(started);
 
             if (remaining <= TimeSpan.Zero)
             {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, $"The master at {masterUri} could not be reached within the open timeout of {openTimeout}.");
+                throw waited
+                    ? NoTurn(masterUri, openTimeout, null)
+                    : new LatticeException(LatticeErrorEnum.Unavailable, $"The master at {masterUri} could not be reached within the open timeout of {openTimeout}.");
             }
 
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
@@ -91,17 +96,24 @@ internal sealed class MasterLink : IDisposable
                 connection.AddHello(FrameKindEnum.Hello, hello);
                 await connection.SendAsync(cancellationToken).ConfigureAwait(false);
 
-                var accepting = openTimeout - Stopwatch.GetElapsedTime(started);
-
-                if (accepting <= TimeSpan.Zero)
+                while (true)
                 {
-                    throw NotAccepted(masterUri, openTimeout, null);
+                    var reply = await ReceiveWithinAsync(connection, openTimeout - time.GetElapsedTime(started), time, cancellationToken).ConfigureAwait(false);
+
+                    // A turn freed for another child of a master that loads at most its limit at once: the
+                    // open clock starts again.
+                    if (reply.Kind == FrameKindEnum.Waiting)
+                    {
+                        started = time.GetTimestamp();
+                        waited = true;
+
+                        continue;
+                    }
+
+                    var master = MasterOf(reply, hello, masterUri);
+
+                    return new MasterLink(connection, master, openTimeout, budget);
                 }
-
-                var reply = await connection.ReceiveAsync(accepting, cancellationToken).ConfigureAwait(false);
-                var master = MasterOf(reply, hello, masterUri);
-
-                return new MasterLink(connection, master, openTimeout, budget);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -119,7 +131,7 @@ internal sealed class MasterLink : IDisposable
             {
                 Close(connection, socket);
 
-                throw NotAccepted(masterUri, openTimeout, exception);
+                throw waited ? NoTurn(masterUri, openTimeout, exception) : NotAccepted(masterUri, openTimeout, exception);
             }
             catch
             {
@@ -127,7 +139,7 @@ internal sealed class MasterLink : IDisposable
                 throw;
             }
 
-            var left = openTimeout - Stopwatch.GetElapsedTime(started);
+            var left = openTimeout - time.GetElapsedTime(started);
 
             if (left > TimeSpan.Zero)
             {
@@ -268,8 +280,33 @@ internal sealed class MasterLink : IDisposable
         }
     }
 
+    // The next frame of the handshake within the time given on the open clock; TimeoutException when it passes.
+    private static async Task<ReceivedFrame> ReceiveWithinAsync(FrameConnection connection, TimeSpan timeout, TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (timeout <= TimeSpan.Zero)
+        {
+            throw new TimeoutException("The open timeout passed before the master replied.");
+        }
+
+        using var deadline = new CancellationTokenSource(timeout, time);
+        using var waits = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+
+        try
+        {
+            return await connection.ReceiveAsync(timeout: null, waits.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No frame arrived from the master within {timeout}.");
+        }
+    }
+
     private static LatticeException NotAccepted(Uri masterUri, TimeSpan openTimeout, Exception? innerException) =>
         new(LatticeErrorEnum.Unavailable, $"The master at {masterUri} did not accept this child within the open timeout of {openTimeout}: it replied nothing to the Hello.", innerException);
+
+    private static LatticeException NoTurn(Uri masterUri, TimeSpan openTimeout, Exception? innerException) =>
+        new(LatticeErrorEnum.Unavailable, $"The master at {masterUri} gave this child no turn to load within the open timeout of {openTimeout} after the last turn that freed: it loads at most {nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit)} children at once. Raise the OpenTimeout of this child, or that limit on the master; the replication guide, \"Delivery settings on the master\", says what each costs.", innerException);
 
     private static void Close(FrameConnection? connection, Socket socket)
     {
