@@ -25,7 +25,9 @@ a set of changed roots writes only what changed, which suits hot data changed no
 2. Copy each changed root's image under the protection of reads, as a capture does.
    An image newer than P is allowed. Under the writes lock again, take the IDs deleted
    meanwhile and the new end of the used slots; copy the slots between the two ends,
-   which writes after P filled, and remove the rows of the deleted IDs.
+   which writes after P filled, and remove the rows of the deleted IDs. A root copied and
+   then deleted before the IDs were taken is left out of the save that removes it: a save
+   never stores a root whose row it removes, so a store may apply the two in any order.
 3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
    images and 16,384 removals. Move the checkpoint position to P only after the last of
    them committed: the position is written last, as every system studied does. After a
@@ -35,6 +37,9 @@ a set of changed roots writes only what changed, which suits hot data changed no
    is started again after a pause that doubles from 100 ms up to the age trigger.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
+   Saves and moves take effect in the order the checkpoint makes them: a save whose reply
+   was lost may still be open on the server, and the next one waits until it ended, so a
+   removal never misses a row that save commits afterwards.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
    the base is missing; both are options of the instance, validated when it opens. After
@@ -72,6 +77,12 @@ first image is placed.
   rows changed.
 - Saves and moves of the position run on a second connection of the provider, so that
   they neither wait for a journal commit on the connection of the leader nor delay one.
+  Each locks the row of the position after its check of the leadership, which orders it
+  after any earlier save or move still open on the server.
+- A master that takes the store advances the leadership number and reads the head in the
+  next statement. The advance waits for a move of the previous master still open; a
+  statement started before that wait would read the old position, behind partitions the
+  previous master may drop after its move.
 - Storage of the image was decided by measurement: `COMPRESSION lz4` **[O]**. Images of
   the reference fixture, about 190 bytes, stay inline in every form, and every form is
   the same. For images of 8 KiB and 64 KiB, read with a binary COPY, five rounds
@@ -94,13 +105,20 @@ first image is placed.
   first byte and the key or its SHA-256.
 - The journal is partitioned by sequence range, 262,144 sequences a partition. A
   partition wholly at or below the position is detached with `DETACH PARTITION …
-  CONCURRENTLY` and then dropped, after each move of the position; `DROP` or `CREATE …
-  PARTITION OF` on the parent would take an exclusive lock that stalls commits. A
-  partition is created when a commit first needs it, as a plain table with a matching
-  CHECK, and attached. Every statement that changes the partitions runs with a
-  `lock_timeout` of one second: a removal that gives up, or a detach that stopped
-  halfway, is finished after a later move; a creation that gives up fails the commit that
-  needed it.
+  CONCURRENTLY` and then dropped, after each move of the position, while the master still
+  leads the store; `DROP` or `CREATE … PARTITION OF` on the parent would take an
+  exclusive lock that stalls commits. PostgreSQL detaches only one partition of a table
+  at a time, so a detach that stopped halfway is finished first.
+- **[O]** Partitions exist half a partition, 131,072 sequences, past the committed one,
+  so a commit never runs or waits for DDL: attaching takes a lock that `VACUUM`,
+  `ANALYZE` or `CREATE INDEX CONCURRENTLY` on the journal also takes. The open creates
+  what is missing, waiting as long as the open may. After a commit that leaves fewer, a
+  task creates the next partition on the second connection, as a plain table with a
+  matching CHECK that is then attached, in a transaction that checks the leadership.
+- Statements on the second connection wait for a lock at most one second: a save or a
+  move that gives up fails and the checkpoint is tried again; a removal or a creation
+  that gives up is tried again after a later move or commit. Only if creations failed for
+  the whole lead, 131,072 commits, would a commit find no partition and fail.
 
 ## Fast loading
 
@@ -126,11 +144,14 @@ The same loader serves a child and a reopened master.
 ## What to test
 
 A crash between checkpoint batches; a delete, and a delete then a re-create of the same
-key, between the swap and the copy; a handle reused within one interval; two spellings
-the key comparer holds equal; a sparse update of a root missing from the base and of a
-newer image; a write batch that straddles the position; a stale master's checkpoint
-refused; a layout change during a checkpoint (the position stores the layout version
-and the schema fingerprint); a damaged image.
+key, between the position and the copy; a root deleted after its copy and before the
+removals are taken; a handle reused within one interval; two spellings the key comparer
+holds equal; a sparse update of a root missing from the base and of a newer image; a
+write batch that straddles the position; a stale master's checkpoint refused; a save
+that follows one still open on the server; a master that takes the store while a move
+commits; a partition left pending detach; a commit into a new partition while another
+session holds a lock on the journal; a layout change during a checkpoint (the position
+stores the layout version and the schema fingerprint); a damaged image.
 
 ## Sources
 

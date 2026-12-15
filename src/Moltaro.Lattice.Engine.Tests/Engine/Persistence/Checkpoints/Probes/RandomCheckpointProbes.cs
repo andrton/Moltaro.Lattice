@@ -4,7 +4,7 @@ using Entry = Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Probes
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Probes;
 
-// Rounds of random writes, checkpoints with writes at their swap, at their saves and at their move, some
+// Rounds of random writes, checkpoints with writes before their copy, at their saves and at their move, some
 // of them failing at a save or at the move, and a reopen after each round. The reopened master must show
 // exactly what the master showed before its close: every entity with its revision, every index answer
 // and the position. Each seed is deterministic: the writes and the hooks run one at a time.
@@ -23,7 +23,7 @@ public sealed class RandomCheckpointProbes
         for (var round = 0; round < 6; round++)
         {
             await using var master = await CheckpointMaster.OpenAsync(provider, round == 0 ? LedgerSchema.Schema : null,
-                batchRoots: 1 + random.Next(3), afterSwap: async _ =>
+                batchRoots: 1 + random.Next(3), beforeCopy: async _ =>
                 {
                     for (var step = random.Next(3); step > 0; step--)
                     {

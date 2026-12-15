@@ -8,7 +8,9 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
 - **Keep the measured path.** One master session commits admissions,
   outcomes and journal effects in one transaction before publication. Up to
   32 independent attempts can be active. More submissions can wait.
-  A restart replays the entire journal. Both journal and receipts grow.
+  A background checkpoint saves the changed roots to a base. A restart loads
+  that base and replays only the journal after its position. Partitions of the
+  journal behind the position are dropped. Receipts still accumulate.
 - **Reference run on ARM64.** Independent inserts reached 2,653/s
   with 32 callers and 2,685/s with 64. With 100,000 products in batches
   of 500, the master reopened in 1.96 s and two new children opened

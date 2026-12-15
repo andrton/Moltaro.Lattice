@@ -38,7 +38,7 @@ public sealed class CopiedThenDeletedProbes
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool hit;
         await using (var master = await CheckpointMaster.OpenAsync(provider, PieceSchema.Schema, batchRoots: 4 * Others,
-            afterSwap: _ =>
+            beforeCopy: _ =>
             {
                 release.Set();
                 return Task.CompletedTask;

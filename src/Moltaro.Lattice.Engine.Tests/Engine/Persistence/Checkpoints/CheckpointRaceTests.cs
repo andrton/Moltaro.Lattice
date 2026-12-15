@@ -11,11 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 public sealed class CheckpointRaceTests
 {
     [Fact]
-    public async Task A_delete_and_a_delete_then_insert_of_the_same_key_between_the_swap_and_the_copy_leave_exact_rows()
+    public async Task A_delete_and_a_delete_then_insert_of_the_same_key_between_the_position_and_the_copy_leave_exact_rows()
     {
         var provider = new ControlledProvider();
         EngineDatabase? running = null;
-        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, afterSwap: async token =>
+        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, beforeCopy: async token =>
         {
             var items = running!.Set<UpdateItem>();
             await items.DeleteAsync("Ada", token);
@@ -202,7 +202,7 @@ public sealed class CheckpointRaceTests
     {
         var provider = new ControlledProvider();
         EngineDatabase? running = null;
-        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, afterSwap: async token =>
+        await using (var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema, beforeCopy: async token =>
         {
             var update = running!.Set<UpdateItem>().CreateUpdate("Grace");
             update.Assign("Login", "Hopper");
@@ -214,7 +214,7 @@ public sealed class CheckpointRaceTests
             await items.InsertAsync(UpdateSchema.Item("Grace"));
             running = master;
 
-            // Grace changes after the swap at position 2 and is copied as she is after it.
+            // Grace changes after the checkpoint took position 2 and is copied as she is after it.
             Assert.Equal(2UL, (await master.CheckpointAsync()).Position);
 
             var grace = items.CreateUpdate("grace");

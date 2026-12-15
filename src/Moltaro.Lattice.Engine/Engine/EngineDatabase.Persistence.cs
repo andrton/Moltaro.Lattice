@@ -77,7 +77,7 @@ internal sealed partial class EngineDatabase
             await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,
-                _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.AfterCheckpointSwap,
+                _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
                 _testInputs?.BeforeCheckpointRemovals);
             CheckDeadline();
             var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
