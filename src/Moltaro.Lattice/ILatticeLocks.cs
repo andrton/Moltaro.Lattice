@@ -14,8 +14,9 @@ namespace Moltaro.Lattice;
 /// </para>
 /// <para>
 /// The name is compared ordinally, with case and whitespace preserved. A null name
-/// throws <see cref="ArgumentNullException"/>. An empty, whitespace-only, malformed
-/// or unencodable name throws <see cref="ArgumentException"/>. An explicit timeout
+/// throws <see cref="ArgumentNullException"/>. An empty or whitespace-only name,
+/// malformed Unicode or a name longer than 65,512 UTF-8 bytes throws
+/// <see cref="ArgumentException"/>. An explicit timeout
 /// outside zero through one day throws <see cref="ArgumentOutOfRangeException"/>.
 /// Argument errors are synchronous.
 /// </para>

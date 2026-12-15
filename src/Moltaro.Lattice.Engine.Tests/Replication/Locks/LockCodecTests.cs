@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Text;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Locks;
 
@@ -11,7 +10,7 @@ public sealed class LockCodecTests
     // One kind, an acquisition ID, one mode, the ticks and a UInt16 byte count.
     internal const int NameBytes = Protocol.MaxDataPayload - 20;
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public void One_acquisition_preserves_the_full_id_mode_ticks_and_exact_UTF8_spelling()
     {
         const string name = "e\u0301É🙂 ";
@@ -24,7 +23,7 @@ public sealed class LockCodecTests
         Assert.Equal(request, LockCodec.ReadRequest(encoded));
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public void Only_the_grant_carries_a_published_position()
     {
         var release = new LockRequest(LockRequestKindEnum.Release, ulong.MaxValue);
@@ -41,7 +40,7 @@ public sealed class LockCodecTests
         Check(new LockReply(LockReplyKindEnum.Unavailable, 5), "040500000000000000");
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void One_payload_allows_the_exact_byte_limit_and_never_truncates_a_name(bool supplementary)
@@ -63,7 +62,7 @@ public sealed class LockCodecTests
         InvalidRequest([.. overflow, 0x61]);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public void An_acquisition_rejects_bad_fields_invalid_text_and_inconsistent_lengths()
     {
         var valid = Encode(new LockRequest(LockRequestKindEnum.Acquire, 1, "key"));
@@ -86,7 +85,7 @@ public sealed class LockCodecTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public void A_reply_requires_a_known_kind_a_valid_id_and_a_real_history_on_a_grant()
     {
         InvalidReply(Convert.FromHexString("FF0100000000000000"));

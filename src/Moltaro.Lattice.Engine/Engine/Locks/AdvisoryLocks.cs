@@ -1,5 +1,5 @@
-using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Replication.Locks;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
@@ -68,16 +68,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
     private ValueTask<ILatticeLockHandle?> Request(string name, LatticeLockModeEnum mode, TimeSpan timeout, CancellationToken token)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (!WellFormedText.IsWellFormed(name))
-        {
-            throw new ArgumentException("The lock name must be well-formed Unicode.", nameof(name));
-        }
-
-        if (timeout != TimeSpan.Zero && !LatticeDatabaseOptions.IsFiniteTimeout(timeout))
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeout), "The contention timeout must be between zero and one day.");
-        }
+        LockCodec.Validate(name, timeout);
 
         if (options.Role == LatticeRoleEnum.Child)
         {
