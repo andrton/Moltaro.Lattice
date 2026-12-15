@@ -122,9 +122,7 @@ internal sealed partial class WriteCoordinator
                 }
 
                 var state = store.Candidate();
-                var expired = receipt is { } found
-                    ? state.Floor >= found.Admission.ExpiresAt.UtcTicks
-                    : !state.Accepts(id.Generation);
+                var expired = state.Expired(id, receipt);
                 if (expired)
                 {
                     try

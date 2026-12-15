@@ -16,6 +16,59 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S29
+
+Independent architectural review of `706b2949`, 15 December 2026. Paths are in
+`src/Moltaro.Lattice.Engine/Engine` unless another path is given. Sound on
+inspection: `Persistence` depends on `Writes` and never the reverse, the provider
+references only the contract, `BaseRuns` hands each run to one owner at a time, a
+failed checkpoint gives back what it took, the provider sorts driver errors once
+per connection, and the checkpoint and capture copies keep their own formats on
+purpose. S33 and S34 code was barely touched.
+
+- **A1, done in [S29R](epic-1/sprints/s29r.md#record).** The journal format is written in
+  `Writes/Journal.cs` and parsed in `Persistence/DurableRecovery.cs` (`Verify`, the
+  effect envelope in `TryPrepare`, `ReadBody`). Put `Journal.TryOpen` and
+  `Journal.TryReadEffect` beside the writer, returning false on damage, so `Writes`
+  does not come to depend on `Persistence`; `DurableRecovery` keeps only the rules of
+  recovery and throws `Damaged()`. `Load` calls `CheckImage` and `PlaceImage` instead
+  of repeating them. Keep journal replay, Ready from the base and the managed
+  allocation of an open.
+- **A2, done in S29R.** The heads of `Checkpoint`, `DurableRecovery`, `DurableStore`,
+  `UnsavedChanges`, `BaseRuns`, `PostgreSqlSession` and `PostgreSqlSession.Base`
+  repeat [checkpoint and load](../design/checkpoint-and-load.md) in 11 to 23 lines.
+  Cut each to five, moving what the document lacks into it or to the member. Give
+  `CheckpointSchedule` its source commit, one order to the two tokens of
+  `Checkpoint.RunAsync` and `CheckpointAsync`, and drop "the sprint" from the heads of
+  `DefiniteRollbackProbes` and `LateCommitProbes`.
+- **A3, done in S29R.** The expiry of an admission is written in `DurableStore` and
+  negated in `WriteCoordinator.Receipts`. One `AdmissionState.Expired(id, receipt)`.
+- **A4, done in S29R.** In `Moltaro.Lattice.PostgreSql`, the provider repeats
+  `PostgreSqlSession.ConnectAsync` twice and the session settings three times;
+  `Holds` means both "the session leads" and "a partition exists"; one saturating sum
+  is computed twice. One connect with one settings constant, `HasPartition`, one
+  helper for the sum. Keep the round trips at open.
+- **A5, done in S29R.** `Moltaro.Lattice.Engine.Tests/Engine/Persistence` holds 19
+  test classes at its root. Folders Admission, Commits, Opening and Replay (a namespace
+  ending in `Journal` would hide the engine type), beside
+  `Checkpoints` and `Failures`, with the two fixtures at the root.
+- **A6, refused.** Replacing the three-state switch of `DurableStore` (`StoreStepEnum`)
+  with two loops removes one enum on the durable failure path whose review found three
+  P1 defects in S29. The loops say the same with no fewer cases, and the change would
+  owe a fresh comparison of the insert rate for no gain a reader would name.
+- **A7, joined to the [parallel placement follow-up](epic-1/sprints/s29.md#follow-up).**
+  Master recovery uses `Child.Loading` (`ChildLoad.PresizeIndexes`, `ReceivedKey`,
+  `TransactionKeys`). When a child's load moves into runs, the shared placer goes to
+  `Engine/Loading`; moved alone now it would only move files.
+- **Refused as a refactoring.** Letting `DurableStore` fault the instance when the
+  store ends, instead of the seven callers that turn `store.Ended` into `FaultStore`,
+  would make the fault visible before the outcomes of a group are decided: a change of
+  behavior, not of structure.
+- **To the planner.** Whether the asynchronous MemoryOnly completion
+  (`WriteCoordinator.CompletePersistenceAsync`), now reached only through the
+  `HeldPersistence` test double, stays as a test seam:
+  [Q90](open-questions.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam).
+
 ## Coordinator before durable writes
 
 Replanned on 13 December 2026. U1 and U3 below move from the original

@@ -3,17 +3,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The saved base read on a task of its own into two runs (BaseRun), so that recovery places one run while
-// the next is read: one reader and one placer, as established loaders stream a snapshot past the thread
-// that inserts it (docs/design/checkpoint-and-load.md, "Fast loading"). The two overlap because a reopen
-// spends about as long waiting for the rows of the store as placing them; one after the other, a run
-// placed is a run the store does not send meanwhile.
-//
-// Ownership. A run belongs to one side at a time: the reader fills it and hands it over full; the placer
-// places it and hands it back empty (Placed). The two channels carry that hand-over, and nothing else
-// is shared. The reader ends by completing the channel of full runs; what it threw comes to the placer
-// from its task (NextAsync). Disposal stops the reader and waits for it before it releases the runs, so
-// that no row is read into a run released.
+// The saved base read on a task of its own into two runs (BaseRun) that alternate with the placer
+// (docs/design/checkpoint-and-load.md, "Fast loading", 1). A run belongs to one side at a time: the reader
+// fills it and hands it over full, the placer hands it back empty (Placed); the two channels carry that
+// hand-over, and nothing else is shared. Disposal stops the reader and waits for it before it releases the
+// runs, so that no row is read into a run released.
 internal sealed class BaseRuns : IAsyncDisposable
 {
     private readonly BaseRun _first;
@@ -48,7 +42,8 @@ internal sealed class BaseRuns : IAsyncDisposable
         _reading = Task.Run(() => ReadAsync(session, _stop.Token), CancellationToken.None);
     }
 
-    // The next run read, or null after the last; what the reading threw, if it failed.
+    // The next run read, or null once the reader completed the channel of full runs; what the reading threw,
+    // if it failed.
     public async ValueTask<BaseRun?> NextAsync(CancellationToken cancellationToken)
     {
         if (await _full.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false) && _full.Reader.TryRead(out var run))

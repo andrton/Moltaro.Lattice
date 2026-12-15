@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
 
 public sealed class DurableReplayBoundaryTests
 {

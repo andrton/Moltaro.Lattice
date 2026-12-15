@@ -5,26 +5,8 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// The saved base and the partitions of the journal (docs/design/checkpoint-and-load.md, "Base in
-// PostgreSQL"). A save or a move of the base runs on a connection of its own, the maintenance
-// connection, so that it never waits for a commit of the journal on the connection of the leader, nor
-// a commit for it. Each is one transaction that checks the leadership number, as a commit does, and then
-// the generation of its connection, a fencing token in the row of the base position. Each new maintenance
-// connection first takes the next generation. A base transaction whose reply was lost may still reach the
-// server later on the connection given up for it, and it then carries an old generation and rolls back; one
-// still open on the server holds the row, and the next generation waits for it. So a removal never misses a
-// row an earlier save commits afterwards. The maintenance connection holds no advisory lock, so nothing
-// else orders it against a request the network delivers late.
-//
-// The journal is partitioned by ranges of PartitionSpan sequences, each partition named for its lower
-// bound. Partitions exist through PartitionLead sequences past the committed one: the open creates them,
-// and a commit that leaves fewer starts their creation in the background, so that a commit never runs or
-// waits for DDL. A partition is created as a plain table with the CHECK of its range and then attached. A
-// move of the base detaches each partition wholly at or below its position concurrently and drops it,
-// finishing first a detach that stopped halfway. On the maintenance connection every statement waits for
-// a lock at most MaintenanceLockTimeout; what gives up is done by a later commit or move. Receipts keep
-// their own retention.
-//
+// The saved base on the maintenance connection, fenced by the generation it took, and the partitions of the
+// journal, each named for its lower bound (docs/design/checkpoint-and-load.md, "Base in PostgreSQL").
 // _maintaining orders every use of the maintenance connection: a save, a move with its removal of
 // partitions, and the creation of partitions ahead. The set of the partitions has its own lock.
 internal sealed partial class PostgreSqlSession
@@ -235,7 +217,7 @@ internal sealed partial class PostgreSqlSession
     private void AfterCommit(ulong committed)
     {
         Volatile.Write(ref _committed, committed);
-        if (_extending.IsCompleted && !HoldsAhead(committed))
+        if (_extending.IsCompleted && !HasPartitionsAhead(committed))
         {
             _extending = Task.Run(ExtendAsync);
         }
@@ -289,10 +271,10 @@ internal sealed partial class PostgreSqlSession
             return;
         }
 
-        var last = ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead;
+        var last = LastAhead(committed);
         for (var lower = (committed + 1) / PartitionSpan * PartitionSpan; ; lower += PartitionSpan)
         {
-            if (!Holds(lower))
+            if (!HasPartition(lower))
             {
                 await CreatePartitionAsync(target, lower, cancellationToken).ConfigureAwait(false);
             }
@@ -329,11 +311,14 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    private bool HoldsAhead(ulong committed) =>
-        committed == ulong.MaxValue ||
-        Holds((ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead) / PartitionSpan * PartitionSpan);
+    private bool HasPartitionsAhead(ulong committed) =>
+        committed == ulong.MaxValue || HasPartition(LastAhead(committed) / PartitionSpan * PartitionSpan);
 
-    private bool Holds(ulong lower)
+    // The sequence PartitionLead past the committed one, or the last sequence when that would pass it.
+    private static ulong LastAhead(ulong committed) =>
+        ulong.MaxValue - committed < PartitionLead ? ulong.MaxValue : committed + PartitionLead;
+
+    private bool HasPartition(ulong lower)
     {
         lock (partitions)
         {
@@ -451,11 +436,8 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync($"""
-                SET search_path = pg_catalog;
-                SET synchronous_commit = on;
-                SET lock_timeout = '{MaintenanceLockTimeout}'
-                """, cancellationToken).ConfigureAwait(false);
+            opened = await ConnectAsync(connectionString, $"{Settings}; SET lock_timeout = '{MaintenanceLockTimeout}'",
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
