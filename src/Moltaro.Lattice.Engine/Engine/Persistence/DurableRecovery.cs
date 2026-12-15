@@ -16,13 +16,12 @@ namespace Moltaro.Lattice.Engine.Persistence;
 
 // The recovery of a Durable master at its open, offline, into its only arena: the saved base, in runs of
 // roots placed and published together as roots of a load (BaseRun), each read on a task of its own while
-// the run before it is placed (BaseRuns), then the journal after the position of
-// the base, one publication per entry (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md,
-// "Independent base, journal and recovery"). No child or caller can see a prefix, and a failed open
-// discards the whole arena. Every row
-// and every entry must pass its digest and the checks of the schema, and reserve what it publishes before
-// publication; the secondary indexes are built once, at the end, and a value of a unique index held twice
-// then is damage.
+// the run before it is placed (BaseRuns), then the journal after the position of the base, one publication
+// per entry (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md, "Independent base, journal
+// and recovery"). No child or caller can see a prefix, and a failed open discards the whole arena. Every
+// row and every entry must pass its digest and the checks of the schema, and reserve what it publishes
+// before publication; the secondary indexes are built once, at the end, and a value of a unique index held
+// twice then is damage.
 //
 // The base may hold images newer than its position: a checkpoint copies each root as it is when it
 // reaches it, and one that ended between its saves leaves rows newer than the position it kept. So an

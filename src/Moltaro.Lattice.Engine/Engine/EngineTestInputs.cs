@@ -142,7 +142,8 @@ internal sealed class EngineTestInputs
 
     // Lets a test drive the ordinary bounded turn without the background cadence, and start each
     // checkpoint of a Durable master itself (EngineDatabase.CheckpointAsync) without the worker that
-    // starts them on their triggers.
+    // starts them on their triggers. A close then saves nothing to the base either: what the journal holds
+    // stays there for the next open to replay.
     public bool DisableBackgroundMaintenance { get; init; }
 
     // Invoked after Ready, outside the writes lock and close barrier, before the cadence waits.

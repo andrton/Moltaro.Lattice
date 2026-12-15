@@ -798,6 +798,12 @@ internal sealed class ChangePublisher
             Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0);
             Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamps[place]);
         }
+
+        // As PublishPositionAndAfter lets go of a scratch grown past KeptRoom.
+        if (_claims.Length > KeptRoom || _freed.Length > KeptRoom)
+        {
+            LetGoOfScratch();
+        }
     }
 
     // Under the lock of the writes, after PublishBeforePosition of the same changes with the same stamp:

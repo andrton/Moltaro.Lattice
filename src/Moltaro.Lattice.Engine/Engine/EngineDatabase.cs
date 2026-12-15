@@ -661,10 +661,17 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         // The checkpoint reads the arena and calls the session: it ends before either is let go. The
         // worker finishes the checkpoint in progress; then, with no write left, the close saves what the
         // base is still missing (Persistence.Checkpoint.SaveAtCloseAsync).
-        if (checkpointing is not null)
+        try
         {
-            await checkpointing.ConfigureAwait(false);
-            await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
+            if (checkpointing is not null)
+            {
+                await checkpointing.ConfigureAwait(false);
+                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            failure ??= exception;
         }
 
         try

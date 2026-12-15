@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Persistence;
 //    the slot fence and what the base is missing (Writes.UnsavedChanges).
 // 2. Outside the lock it copies, under the protection of reads, the root of each slot below the fence whose
 //    last mutation is past the position of the base, and saves them in bounded saves. An image newer than P
-//    is allowed. Each save pauses the next as long as it took, so that journal commits are not starved.
+//    is allowed. Between two saves it pauses only while it is ahead of its schedule (CheckpointSchedule).
 // 3. Under the lock again it takes the stored root IDs of the roots deleted since the base, and the new slot
 //    fence; it copies the slots between the two fences, which writes since P filled, and removes the rows of
 //    those IDs. Rows are removed by root ID, so that a slot reused for another key leaves no row behind.
@@ -54,8 +54,6 @@ internal sealed class Checkpoint
 
     private readonly SemaphoreSlim _running = new(1, 1);
 
-    // Cancelled once the checkpoint running is to make no more pauses: at the close. Set under _running.
-    private CancellationToken _hurry;
 
     // Whether a checkpoint failed after the close began; the close then saves nothing more.
     private bool _failedAtClose;
@@ -155,15 +153,15 @@ internal sealed class Checkpoint
         }
     }
 
-    // For the tests of the engine and the worker: one checkpoint (see the class). Once hurry is cancelled the
-    // checkpoint makes no more pauses between its saves.
-    public async Task<CheckpointResult> RunAsync(CancellationToken cancellationToken, CancellationToken hurry = default)
+    // For the tests of the engine and the worker: one checkpoint (see the class), on its schedule until hurry is
+    // cancelled and without pauses from then on; a checkpoint of a test passes it cancelled, as the CHECKPOINT
+    // command of PostgreSQL runs at once.
+    public async Task<CheckpointResult> RunAsync(CancellationToken cancellationToken, CancellationToken hurry)
     {
         await _running.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _hurry = hurry;
-            return await CheckpointAsync(cancellationToken).ConfigureAwait(false);
+            return await CheckpointAsync(hurry, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -192,7 +190,7 @@ internal sealed class Checkpoint
         }
     }
 
-    private async Task<CheckpointResult> CheckpointAsync(CancellationToken cancellationToken)
+    private async Task<CheckpointResult> CheckpointAsync(CancellationToken hurry, CancellationToken cancellationToken)
     {
         ulong position;
         byte[] state;
@@ -219,6 +217,7 @@ internal sealed class Checkpoint
 
         var budget = _parts.Arena.Budget;
         var batch = new CheckpointBatch(budget, _batchRoots);
+        var schedule = new CheckpointSchedule(_store.Unsaved, _age, hurry);
         try
         {
             if (_beforeCopy is not null)
@@ -226,7 +225,8 @@ internal sealed class Checkpoint
                 await _beforeCopy(cancellationToken).ConfigureAwait(false);
             }
 
-            await CopyAsync(batch, 0, fence, cancellationToken).ConfigureAwait(false);
+            await CopyAsync(batch, 0, fence, schedule, cancellationToken).ConfigureAwait(false);
+            schedule.Done = 1;
             if (_beforeRemovals is not null)
             {
                 await _beforeRemovals(cancellationToken).ConfigureAwait(false);
@@ -242,11 +242,11 @@ internal sealed class Checkpoint
                 nextFence = _parts.Roots.SlotExtent;
             }
 
-            await CopyAsync(batch, fence, nextFence, cancellationToken).ConfigureAwait(false);
+            await CopyAsync(batch, fence, nextFence, schedule, cancellationToken).ConfigureAwait(false);
 
             // A root copied and then deleted before the removals were taken goes with its own removal.
             batch.LeaveOut(removals);
-            await RemoveAsync(batch, removals, removed, cancellationToken).ConfigureAwait(false);
+            await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
 
             using (var deadline = Deadline(cancellationToken))
             {
@@ -277,22 +277,25 @@ internal sealed class Checkpoint
         }
     }
 
-    // Copies every root of the slots given changed since the base, and saves each full batch.
-    private async Task CopyAsync(CheckpointBatch batch, int from, int to, CancellationToken cancellationToken)
+    // Copies every root of the slots given changed since the base, and saves each full batch. The share of
+    // the slots scanned is the share of its work the checkpoint has done.
+    private async Task CopyAsync(CheckpointBatch batch, int from, int to, CheckpointSchedule schedule,
+        CancellationToken cancellationToken)
     {
         for (var slot = from; slot < to; slot++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (TryCopy((uint)slot, batch, cancellationToken) && batch.IsFull)
             {
-                await SaveBatchAsync(batch, ReadOnlyMemory<long>.Empty, cancellationToken).ConfigureAwait(false);
+                schedule.Done = Math.Max(schedule.Done, (double)slot / to);
+                await SaveBatchAsync(batch, ReadOnlyMemory<long>.Empty, schedule, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
     // Saves what the batch holds with the removals, in saves of RemovalsPerSave IDs at most.
     private async Task RemoveAsync(CheckpointBatch batch, List<ReadOnlyMemory<long>> removals, int count,
-        CancellationToken cancellationToken)
+        CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
         var chunk = count == 0 ? [] : batch.Budget.Allocate<long>(Math.Min(count, RemovalsPerSave));
         try
@@ -321,7 +324,7 @@ internal sealed class Checkpoint
                     return;
                 }
 
-                await SaveBatchAsync(batch, chunk.AsMemory(0, filled), cancellationToken).ConfigureAwait(false);
+                await SaveBatchAsync(batch, chunk.AsMemory(0, filled), schedule, cancellationToken).ConfigureAwait(false);
             }
             while (piece < removals.Count);
         }
@@ -331,32 +334,21 @@ internal sealed class Checkpoint
         }
     }
 
-    // One save of the provider, then a pause as long as it took, unless the close hurries the checkpoint.
-    private async Task SaveBatchAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CancellationToken cancellationToken)
+    // One save of the provider, after a pause while the checkpoint is ahead of its schedule if it saved before.
+    private async Task SaveBatchAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CheckpointSchedule schedule,
+        CancellationToken cancellationToken)
     {
-        var time = _store.Unsaved.Time;
-        var started = time.GetTimestamp();
+        if (batch.Saves != 0)
+        {
+            await schedule.PauseWhileOnScheduleAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         using (var deadline = Deadline(cancellationToken))
         {
             await _session.SaveBaseAsync(removals, batch.Take(), deadline.Token).ConfigureAwait(false);
         }
 
         batch.Saved();
-        var took = time.GetElapsedTime(started);
-        if (took <= TimeSpan.Zero || _hurry.IsCancellationRequested)
-        {
-            return;
-        }
-
-        using var pause = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _hurry);
-        try
-        {
-            await Task.Delay(took, time, pause.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // The close ended the pause.
-        }
     }
 
     // Under the protection of reads: the root of the slot into the batch when it is live and changed since

@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // never allocates and never fails. Reserve also keeps a free page ahead when the budget allows it: a write
 // is refused for this room only when the pages hold no room for it and the budget none for another page,
 // which takes PageIds deletes in a row with the budget full. Everything is under the lock of the writes,
-// but Wake, which runs after it, and the IDs a checkpoint reads, which no write changes once recorded.
+// but Wake, which runs after it, the IDs a checkpoint reads, which no write changes once recorded, and
+// the bytes the schedule of a checkpoint reads (BytesSinceTake).
 internal sealed class UnsavedChanges
 {
     public const int PageIds = 1024;
@@ -58,6 +59,14 @@ internal sealed class UnsavedChanges
     }
 
     public TimeProvider Time => _time;
+
+    // The journal bytes that start a checkpoint (LatticeDatabaseOptions.CheckpointJournalBytes).
+    public long JournalBytes => _journalBytes;
+
+    // The journal bytes published since the checkpoint running took what the base was missing (Take). Read
+    // without the lock by the schedule of that checkpoint (Persistence.CheckpointSchedule): a long is read
+    // whole, and a value a moment old only moves a pause by one nap.
+    public long BytesSinceTake => Volatile.Read(ref _bytes);
 
     public int Count => _count;
 
