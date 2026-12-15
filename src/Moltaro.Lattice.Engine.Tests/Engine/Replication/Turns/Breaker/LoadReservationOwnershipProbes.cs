@@ -348,9 +348,10 @@ public sealed class LoadReservationOwnershipProbes
         }
     }
 
-    // A load that ends in its middle because the budget refuses the growth of its copy buffer, after its turn
-    // reserved and handed out its buffers: the charge returns exactly to what it was before the child came, and
-    // no array of the connection stays reachable. The weak references are taken at the reservation.
+    // A load whose copy buffer the budget refuses to grow in its middle, after its turn reserved and handed out
+    // its buffers, waits for that memory and ends when the master's OpenTimeout, two seconds here, passes: the
+    // charge returns exactly to what it was before the child came, and no array of the connection stays
+    // reachable. The weak references are taken at the reservation.
     [Fact]
     public async Task A_load_refused_memory_in_its_middle_returns_the_charge_exactly_and_holds_no_array()
     {
@@ -371,7 +372,7 @@ public sealed class LoadReservationOwnershipProbes
                     Volatile.Write(ref weak, ConnectionProbe.Weak(Volatile.Read(ref self)!));
                 }
             },
-        }, memoryLimit: Limit);
+        }, TimeSpan.FromSeconds(2), memoryLimit: Limit);
         Volatile.Write(ref self, master);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!))
