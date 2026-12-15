@@ -43,6 +43,17 @@ migration is planned as a stop of writes for the whole database. Migration is fo
 Durable master only: a MemoryOnly master has nothing saved to convert, and its schema is
 changed by opening it with the new one.
 
+**Narrowed by the owner on 15 December 2026:** a migration is done by a separate tool
+while the master is stopped, not by a running master. The tool reads the stopped store
+with the old schema, converts the changed entity types with the application's converters
+and writes a new store with the new schema; the source stays untouched, so a failed or
+refused migration leaves the old store as it was. The master is then opened on the new
+store and every child reloads. The database is unavailable while the tool runs; the owner
+accepts that downtime to avoid the complexity and the risk of a migration inside a running
+master. This replaces, where they differ, the pause of writes, the reads of unaffected
+types during a migration and the schema-change boundary for children described above and
+in the [milestone contract](../design/milestone-1-engine-contract.md#schema-identity-migration-and-facade-integration).
+
 Temporary dataset unavailability does not require terminating the host process.
 A maintenance state can stop admission to affected data and drain active readers
 before conversion. This is not a reader/writer lock held during disk or network
