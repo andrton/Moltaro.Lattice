@@ -26,7 +26,7 @@ failed checkpoint gives back what it took, the provider sorts driver errors once
 per connection, and the checkpoint and capture copies keep their own formats on
 purpose. S33 and S34 code was barely touched.
 
-- **A1, taken ([S29R](epic-1/sprints/s29r.md)).** The journal format is written in
+- **A1, done in [S29R](epic-1/sprints/s29r.md#record).** The journal format is written in
   `Writes/Journal.cs` and parsed in `Persistence/DurableRecovery.cs` (`Verify`, the
   effect envelope in `TryPrepare`, `ReadBody`). Put `Journal.TryOpen` and
   `Journal.TryReadEffect` beside the writer, returning false on damage, so `Writes`
@@ -34,22 +34,23 @@ purpose. S33 and S34 code was barely touched.
   recovery and throws `Damaged()`. `Load` calls `CheckImage` and `PlaceImage` instead
   of repeating them. Keep journal replay, Ready from the base and the managed
   allocation of an open.
-- **A2, taken (S29R).** The heads of `Checkpoint`, `DurableRecovery`, `DurableStore`,
+- **A2, done in S29R.** The heads of `Checkpoint`, `DurableRecovery`, `DurableStore`,
   `UnsavedChanges`, `BaseRuns`, `PostgreSqlSession` and `PostgreSqlSession.Base`
   repeat [checkpoint and load](../design/checkpoint-and-load.md) in 11 to 23 lines.
   Cut each to five, moving what the document lacks into it or to the member. Give
   `CheckpointSchedule` its source commit, one order to the two tokens of
   `Checkpoint.RunAsync` and `CheckpointAsync`, and drop "the sprint" from the heads of
   `DefiniteRollbackProbes` and `LateCommitProbes`.
-- **A3, taken (S29R).** The expiry of an admission is written in `DurableStore` and
+- **A3, done in S29R.** The expiry of an admission is written in `DurableStore` and
   negated in `WriteCoordinator.Receipts`. One `AdmissionState.Expired(id, receipt)`.
-- **A4, taken (S29R).** In `Moltaro.Lattice.PostgreSql`, the provider repeats
+- **A4, done in S29R.** In `Moltaro.Lattice.PostgreSql`, the provider repeats
   `PostgreSqlSession.ConnectAsync` twice and the session settings three times;
   `Holds` means both "the session leads" and "a partition exists"; one saturating sum
   is computed twice. One connect with one settings constant, `HasPartition`, one
   helper for the sum. Keep the round trips at open.
-- **A5, taken (S29R).** `Moltaro.Lattice.Engine.Tests/Engine/Persistence` holds 17
-  test classes at its root. Folders Admission, Commits, Opening and Journal, beside
+- **A5, done in S29R.** `Moltaro.Lattice.Engine.Tests/Engine/Persistence` holds 19
+  test classes at its root. Folders Admission, Commits, Opening and Replay (a namespace
+  ending in `Journal` would hide the engine type), beside
   `Checkpoints` and `Failures`, with the two fixtures at the root.
 - **A6, refused.** Replacing the three-state switch of `DurableStore` (`StoreStepEnum`)
   with two loops removes one enum on the durable failure path whose review found three
