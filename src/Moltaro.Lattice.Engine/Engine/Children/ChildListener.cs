@@ -69,7 +69,8 @@ internal sealed class ChildListener
         _helloTimeout = helloTimeout;
         _testInputs = testInputs;
         Address = address;
-        Turns = new LoadTurns(loadLimit, helloTimeout, capture.Tail.Time, writes.Budget, testInputs?.BeforeChildLoadReservation);
+        Turns = new LoadTurns(loadLimit, helloTimeout, capture.Tail.Time, writes.Budget, testInputs?.BeforeChildLoadReservation,
+            testInputs?.BeforeForwardedPieceReservation);
     }
 
     // The address children are given: the host of ListenUri with the port the socket listens at.

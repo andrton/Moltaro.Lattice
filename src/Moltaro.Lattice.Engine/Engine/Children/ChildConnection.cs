@@ -79,7 +79,8 @@ internal sealed class ChildConnection
         _replies = new RecordedReplies(capture.Tail);
     }
 
-    // The place of the connection among the turns, from its Hello until its capture or the connection ends.
+    // The place of the connection among the turns, from its Hello until its capture or the connection ends, and in
+    // the line of memory afterwards, where a piece of a request waits (RequestReceiver).
     private LoadTurn? _turn;
 
     // The framer of the load and the buffer of the roots it copies, from the turn of the child to the end of its
@@ -271,7 +272,7 @@ internal sealed class ChildConnection
             _connection.TakeFullBuffers();
             left -= FrameConnection.FullBufferBytes;
             var descriptors = _writes.Tables.MostDescriptors;
-            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _observeRequestFrame);
+            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _observeRequestFrame);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
@@ -683,7 +684,8 @@ internal sealed class ChildConnection
     // Receives what the child sends, until the connection ends (docs/design/milestone-1-engine-contract.md, "A
     // connection on the master"): Applied and the frames of the writes it forwards, which it drops once Closed
     // is added. Any other frame, an Applied before R or one the child cannot have applied, and a forwarded
-    // write that is not valid end it.
+    // write that is not valid end it. A piece of a request the budget cannot hold stops the reading until it is
+    // reserved or its request is given up (RequestReceiver.AcceptAsync).
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;
@@ -707,7 +709,7 @@ internal sealed class ChildConnection
                 case FrameKindEnum.WriteRequest:
                     if (!_closed)
                     {
-                        requests.Accept(frame);
+                        await requests.AcceptAsync(frame, cancellationToken, _finishing.Token).ConfigureAwait(false);
                     }
 
                     break;

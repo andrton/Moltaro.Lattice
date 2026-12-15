@@ -963,6 +963,18 @@ limit of the master is refused at its first frame with WriteRejected and Limit M
 other frames are dropped as they come, and the connection goes on. For every other request
 the bytes taken grow with the bytes received, never with the length announced.
 
+**A piece the master cannot hold.** When the budget refuses the piece of a frame, the
+receiver keeps the frame and reads nothing more from the connection. It asks the write path
+to free what is retired and no read can reach, and waits for the bytes of the piece in the
+line of memory of the master, behind the loads already running and ahead of the loads that
+wait for their first reservation ([the memory
+budget](storage-and-maintenance.md#the-memory-budget)). Once they are reserved, the same
+frame is taken. The wait ends at the deadline of the request (see the time left), which
+gives the request up: its reply is Unavailable, it is not executed, its other frames are
+dropped and the connection goes on. A status request or a single delete received whole in
+that one frame needs no piece: it is read where it lies, and nothing of its body is kept
+once it is submitted.
+
 **The answers.** The write path records the outcome of every forwarded write as its reply
 before the write leaves the barrier of the close ([write
 path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
@@ -978,7 +990,7 @@ nothing else: a forwarded write is never resolved on the receiving task ([write
 path](write-path.md#the-refusal), step 3), so its wait for memory runs off it, and the
 Applied and the later requests of that child go on meanwhile. They wait while a batch is
 checked, every root of it on the receiving task, and prepared and published in one hold of
-the lock of the writes.
+the lock of the writes, and while a piece waits for memory.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
@@ -993,12 +1005,14 @@ passes to the record of the write (Writes.ForwardedOrigin), which releases it wh
 ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
 **The time left.** A forwarded write that waits on the master for memory — in the
-resolution of a refusal, or deferred behind one — or for a place to record the result of a
-delete waits until half of the time its call had left when the child took it, counted from
-the arrival of the first frame of its request on the operation clock
-(Writes.ForwardedDeadline). The deadline is armed only when such a wait begins. When it
-passes, the write is withdrawn, not executed, and its reply is Unavailable; the child keeps
-its master. A write already dispatched is not withdrawn.
+resolution of a refusal, or deferred behind one — for a place to record the result of a
+delete, or for a piece of its request, waits until half of the time its call had left when
+the child took it, counted from the arrival of the first frame of its request on the
+operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
+request, which a child sends in its first frame; a piece whose request has not brought its
+head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
+the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
+master. A write already dispatched is not withdrawn.
 
 ### The tail of the children
 

@@ -23,9 +23,11 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // for the bytes received only (docs/design/storage-and-maintenance.md, "The memory budget"). The caller
 // takes the charge of a whole body with TakeCharge and releases it once done with the body.
 //
-// The master can refuse an oversized request or one whose next piece it cannot hold, then check and drop
-// its remaining frames. A child cannot discard the outcome of a submitted write. A refused reply frame
-// changes nothing so the follower can retry that frame with every earlier piece still in place.
+// The master refuses an oversized request, then checks and drops its remaining frames. A request frame whose
+// piece the budget cannot hold changes nothing (NeedsMemory): the master takes it again once it has reserved the
+// piece (AcceptReserved), or gives the request up and drops it the same way (Refuse). A child cannot discard
+// the outcome of a submitted write. A refused reply frame changes nothing so the follower can retry that frame
+// with every earlier piece still in place.
 //
 // One thread at a time uses an assembler: the task that receives on the connection.
 internal sealed class MessageAssembler(MemoryBudget budget)
@@ -72,10 +74,30 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
     }
 
-    // Checks the frame against a copy of the progress until the budget has accepted its piece.
-    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, out ulong correlationId, out ReadOnlySequence<byte> body)
+    // The bytes the piece of the frame that NeedsMemory was returned for takes.
+    public long PieceBytes { get; private set; }
+
+    // The body of the message in progress, as far as its pieces hold it.
+    public ReadOnlySequence<byte> Received => TakeBody();
+
+    // Checks the frame against a copy of the progress until the budget has accepted its piece. NeedsMemory for a
+    // request frame whose piece the budget refuses: nothing changes, and body holds the body of the frame in place
+    // when the frame alone is a whole message.
+    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, out ulong correlationId, out ReadOnlySequence<byte> body) =>
+        Accept(frame, largest, TakeEnum.Reserve, out correlationId, out body);
+
+    // Takes the frame that NeedsMemory was returned for, once the caller has reserved PieceBytes for its piece.
+    public MessageStepEnum AcceptReserved(in ReceivedFrame frame, long largest, out ulong correlationId, out ReadOnlySequence<byte> body) =>
+        Accept(frame, largest, TakeEnum.Reserved, out correlationId, out body);
+
+    // Gives up the request of the frame that NeedsMemory was returned for: its pieces are released, and its later
+    // frames are dropped.
+    public void Refuse(in ReceivedFrame frame, long largest) => Accept(frame, largest, TakeEnum.Refuse, out _, out _);
+
+    private MessageStepEnum Accept(in ReceivedFrame frame, long largest, TakeEnum take, out ulong correlationId, out ReadOnlySequence<byte> body)
     {
         var payload = frame.Payload;
+        var begins = !_message.InProgress;
         var progress = _message;
         var tooLarge = false;
         bool complete;
@@ -127,10 +149,21 @@ internal sealed class MessageAssembler(MemoryBudget budget)
             return complete ? MessageStepEnum.Dropped : MessageStepEnum.Partial;
         }
 
-        var refused = tooLarge || !TryTake(payload.Span);
-        if (refused && frame.Kind == FrameKindEnum.WriteReply)
+        var refused = tooLarge || take == TakeEnum.Refuse;
+        if (!refused && !TryTake(payload.Span, reserved: take == TakeEnum.Reserved))
         {
-            return MessageStepEnum.Refused;
+            if (frame.Kind == FrameKindEnum.WriteReply)
+            {
+                return MessageStepEnum.Refused;
+            }
+
+            PieceBytes = MemoryBudget.ArrayBytes<byte>(payload.Length);
+            if (begins && complete)
+            {
+                body = new ReadOnlySequence<byte>(payload);
+            }
+
+            return MessageStepEnum.NeedsMemory;
         }
 
         _message = progress;
@@ -164,8 +197,9 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         budget.Release(TakeCharge());
     }
 
-    // Copies the bytes into a piece charged before it is made. A refusal keeps the earlier pieces.
-    private bool TryTake(ReadOnlySpan<byte> bytes)
+    // Copies the bytes into a piece charged before it is made, or with the bytes the caller reserved for it. A
+    // refusal keeps the earlier pieces.
+    private bool TryTake(ReadOnlySpan<byte> bytes, bool reserved)
     {
         if (bytes.IsEmpty)
         {
@@ -173,7 +207,7 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
 
         var bytesOfPiece = MemoryBudget.ArrayBytes<byte>(bytes.Length);
-        if (!budget.TryReserve(bytesOfPiece))
+        if (!reserved && !budget.TryReserve(bytesOfPiece))
         {
             return false;
         }
@@ -201,4 +235,12 @@ internal sealed class MessageAssembler(MemoryBudget budget)
     // caller takes them (TakeCharge).
     private ReadOnlySequence<byte> TakeBody() =>
         _first is null ? ReadOnlySequence<byte>.Empty : new ReadOnlySequence<byte>(_first, 0, _last!, _last!.Memory.Length);
+
+    // How a frame's piece is taken: reserved here, reserved by the caller, or not at all, as the request is given up.
+    private enum TakeEnum
+    {
+        Reserve,
+        Reserved,
+        Refuse,
+    }
 }

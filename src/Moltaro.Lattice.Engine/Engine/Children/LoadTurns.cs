@@ -4,11 +4,12 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // The turns of a master's children to load (LatticeDatabaseOptions.ConcurrentChildLoadLimit): the
 // first-come line of the connections that wait for a turn, the count of turns held, at most the limit, and
-// the line of the holders that wait for the memory of their loads, the running loads first. A wait ends at
-// the master's OpenTimeout on the clock of delivery (docs/design/milestone-1-engine-contract.md,
-// "Replication transport and initial loading"). The lock protects both lines, the count and every turn.
+// the line of memory, where loads wait for their memory and the connections of Ready children for a piece of a
+// request, by rank (MemoryRankEnum). A wait for a turn or for the memory of a load ends at the master's
+// OpenTimeout on the clock of delivery (docs/design/milestone-1-engine-contract.md, "Replication transport
+// and initial loading"). The lock protects both lines, the count and every turn.
 internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
-    Action<long>? beforeReservation = null)
+    Action<long>? beforeReservation = null, Action<long>? beforePieceReservation = null)
 {
     private readonly Lock _lock = new();
 
@@ -28,6 +29,9 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
 
     // The hook of the tests of the engine (EngineTestInputs.BeforeChildLoadReservation); null otherwise.
     public Action<long>? BeforeReservation { get; } = beforeReservation;
+
+    // The hook of the tests of the engine (EngineTestInputs.BeforeForwardedPieceReservation); null otherwise.
+    public Action<long>? BeforePieceReservation { get; } = beforePieceReservation;
 
     // The connections that wait for a turn.
     public int Waiting
@@ -131,21 +135,21 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
         }
     }
 
-    // Under the lock: the holder joins the line of the loads that reserve their memory. A running load goes
-    // behind the running ones and ahead of every load that waits for its first reservation, so that the loads
-    // already running go on; a leader it passes is told that it no longer leads.
-    internal void JoinMemoryLine(LoadTurn turn, bool running)
+    // Under the lock: the turn joins the line of memory with the rank given, behind every waiter of that rank or a
+    // lower one, so that the loads already running go on first and a piece goes ahead of the loads that wait for
+    // their first reservation; a leader it passes is told that it no longer leads.
+    internal void JoinMemoryLine(LoadTurn turn, MemoryRankEnum rank)
     {
         var leader = _memoryLine.First;
         var place = leader;
 
-        while (running && place is not null && place.Value.Running)
+        while (place is not null && place.Value.MemoryRank <= rank)
         {
             place = place.Next;
         }
 
-        turn.Running = running;
-        turn.MemoryPlace = running && place is not null ? _memoryLine.AddBefore(place, turn) : _memoryLine.AddLast(turn);
+        turn.MemoryRank = rank;
+        turn.MemoryPlace = place is not null ? _memoryLine.AddBefore(place, turn) : _memoryLine.AddLast(turn);
 
         if (leader is not null && _memoryLine.First != leader)
         {
@@ -153,10 +157,10 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
         }
     }
 
-    // Under the lock: whether the holder is the oldest load that waits for memory, the one that tries.
+    // Under the lock: whether the turn leads the line of memory, the one that tries.
     internal bool LeadsMemoryLine(LoadTurn turn) => _memoryLine.First == turn.MemoryPlace;
 
-    // Under the lock: the holder leaves the line of memory, and the next one, if any, tries in its place.
+    // Under the lock: the turn leaves the line of memory, and the next one, if any, tries in its place.
     internal void LeaveMemoryLine(LoadTurn turn)
     {
         var led = LeadsMemoryLine(turn);

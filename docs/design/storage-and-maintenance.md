@@ -547,8 +547,12 @@ counts none (`MemoryBudget.BeginRetry`). The child's wait to apply keeps every f
 whose copy buffer needs another piece for a large root, and is refused it under the
 protection of reads, leaves the protection and waits in the same line for that piece, for an
 `OpenTimeout` from the start of that wait, then copies the root again. Such a running load goes ahead of every load still waiting for the memory of
-its turn, so that the loads already running go on. The loads behind the head wait for it to
-leave, so that one waiter at a time tries.
+its turn, so that the loads already running go on. A piece of a request that a Ready child
+forwards, which the budget refused, waits in the same line behind the running loads and
+ahead of the loads waiting for their turn's memory, until the deadline of its request
+([the requests of a child on the
+master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)). The loads
+and pieces behind the head wait for it to leave, so that one waiter at a time tries.
 
 <a id="backup-and-restore-q09.4"></a>
 

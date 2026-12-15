@@ -42,6 +42,10 @@ internal sealed partial class WriteCoordinator
             return preparation;
         }
 
+        // Under the lock: frees what is retired and no read can reach, for a piece of a request a connection could
+        // not hold (WriteCoordinator.FreeRetired).
+        public void FreeRetired() => retired.Drain();
+
         private bool CanRetry(LatticeException refusal)
         {
             if (refusal.Limit != LatticeLimitEnum.RootSlots || retired.HasReusableRootSlot())

@@ -101,6 +101,16 @@ internal static class ForwardEncoding
         return (id, left, ReadPosition(ref body, "its minimum position"), false);
     }
 
+    // The time left of a request from the start of its body, which holds at least its ID and its time left: the
+    // master reads it from what it has received when a piece of the request waits for memory.
+    public static TimeSpan ReadTimeLeft(ReadOnlySequence<byte> start)
+    {
+        var reader = new SequenceReader<byte>(start);
+
+        ReadId(ref reader);
+        return ReadTimeLeft(ref reader);
+    }
+
     // A child takes a call only before its SlowPeerTimeout has passed, which is at most one day.
     private static TimeSpan ReadTimeLeft(ref SequenceReader<byte> body)
     {

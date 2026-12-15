@@ -1,8 +1,9 @@
 namespace Moltaro.Lattice.Engine.Children;
 
 // The place of one connection among the turns of its master (LoadTurns), from its Hello until it ends
-// its capture or its connection. Dispose frees the turn, grants the head of the line and wakes the others.
-// Its state is protected by the lock of its LoadTurns; its waits are taken outside it.
+// its capture or its connection, and its place in the line of memory until the connection ends. Dispose frees
+// the turn, grants the head of the line and wakes the others. Its state is protected by the lock of its
+// LoadTurns; its waits are taken outside it.
 internal sealed class LoadTurn : IDisposable
 {
     private readonly LoadTurns _turns;
@@ -17,8 +18,8 @@ internal sealed class LoadTurn : IDisposable
 
     private int _freed;
 
-    // Completed at the next change for a waiter: a grant, a freed turn, an expiry; for the holder of a turn
-    // that waits for memory, a change of the lead of the line of memory.
+    // Completed at the next change for a waiter: a grant, a freed turn, an expiry; for a turn in the line of
+    // memory, a change of its lead.
     private TaskCompletionSource? _signal;
 
     internal LoadTurn(LoadTurns turns, long? since)
@@ -40,8 +41,11 @@ internal sealed class LoadTurn : IDisposable
 
     internal LinkedListNode<LoadTurn>? MemoryPlace { get; set; }
 
+    // While it is in the line of memory: its rank there.
+    internal MemoryRankEnum MemoryRank { get; set; }
+
     // While it is in the line of memory: whether its load is running and waits for more of its copy buffer.
-    internal bool Running { get; set; }
+    internal bool Running => MemoryRank == MemoryRankEnum.RunningLoad;
 
     // True when the turn is granted, false when a turn freed for another connection and this one still
     // waits. TimeoutException at the master's OpenTimeout, counted from the later of the join and the last
@@ -98,80 +102,44 @@ internal sealed class LoadTurn : IDisposable
     // OpenTimeout has passed since the turn came, even when memory is released at that instant;
     // OperationCanceledException for the token.
     public Task ReserveAsync(long bytes, CancellationToken cancellationToken) =>
-        ReserveAsync(bytes, running: false, cancellationToken);
+        ReserveAsync(bytes, MemoryRankEnum.Load, cancellationToken);
 
     // During its load: reserves the bytes of a larger copy buffer, and waits for them as ReserveAsync does,
     // ahead of the loads that wait for their first reservation, for an OpenTimeout from the start of this wait.
     public Task ReserveMoreAsync(long bytes, CancellationToken cancellationToken) =>
-        ReserveAsync(bytes, running: true, cancellationToken);
+        ReserveAsync(bytes, MemoryRankEnum.RunningLoad, cancellationToken);
 
-    private async Task ReserveAsync(long bytes, bool running, CancellationToken cancellationToken)
+    // For the connection of a Ready child, whose turn has ended: reserves the bytes of a piece of a request that
+    // the budget refused, in the line of memory behind the running loads and ahead of the loads that wait for
+    // their first reservation, until the token ends the wait with OperationCanceledException.
+    public async Task ReservePieceAsync(long bytes, CancellationToken cancellationToken)
     {
-        var budget = _turns.Budget;
-        var time = _turns.Time;
-        var beforeAttempt = running ? null : _turns.BeforeReservation;
-        var hooked = true;
-
-        beforeAttempt?.Invoke(bytes);
-
-        lock (_turns.Gate)
-        {
-            _turns.JoinMemoryLine(this, running);
-        }
+        var beforeAttempt = _turns.BeforePieceReservation;
+        var hooked = JoinMemoryLine(bytes, MemoryRankEnum.Piece, beforeAttempt);
 
         try
         {
-            while (true)
+            while (!TryReserveInLine(bytes, beforeAttempt, ref hooked, out var wait))
             {
-                Task wait;
-                Task signal;
-                bool leads;
+                await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            LeaveMemoryLine();
+        }
+    }
 
-                lock (_turns.Gate)
-                {
-                    leads = _turns.LeadsMemoryLine(this);
-                    signal = (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
-                }
+    private async Task ReserveAsync(long bytes, MemoryRankEnum rank, CancellationToken cancellationToken)
+    {
+        var time = _turns.Time;
+        var beforeAttempt = rank == MemoryRankEnum.Load ? _turns.BeforeReservation : null;
+        var hooked = JoinMemoryLine(bytes, rank, beforeAttempt);
 
-                if (leads)
-                {
-                    if (!hooked)
-                    {
-                        beforeAttempt?.Invoke(bytes);
-                    }
-
-                    // The ticket counts the frees from before the attempt, so that a free between the attempt
-                    // and the wait is not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
-                    var ticket = budget.BeginRetry(bytes);
-                    bool reserved;
-
-                    try
-                    {
-                        reserved = budget.TryReserve(bytes);
-                    }
-                    finally
-                    {
-                        budget.EndRetry();
-                    }
-
-                    if (reserved)
-                    {
-                        // A later wait of the load counts its OpenTimeout from its own start.
-                        _since = null;
-
-                        return;
-                    }
-
-                    // A running load that joins ahead takes the lead and signals this one (LoadTurns.JoinMemoryLine).
-                    wait = Task.WhenAny(budget.WhenFreedAfter(ticket), signal);
-                }
-                else
-                {
-                    wait = signal;
-                }
-
-                hooked = false;
-
+        try
+        {
+            while (!TryReserveInLine(bytes, beforeAttempt, ref hooked, out var wait))
+            {
                 // Once granted, only the holder uses the start of its turn. A turn granted at its join starts
                 // here, at its first wait, so that a load that waits for nothing reads no clock.
                 _since ??= time.GetTimestamp();
@@ -195,13 +163,82 @@ internal sealed class LoadTurn : IDisposable
                     await WaitAtMostAsync(wait, left, cancellationToken).ConfigureAwait(false);
                 }
             }
+
+            // A later wait of the load counts its OpenTimeout from its own start.
+            _since = null;
         }
         finally
         {
-            lock (_turns.Gate)
-            {
-                _turns.LeaveMemoryLine(this);
-            }
+            LeaveMemoryLine();
+        }
+    }
+
+    // Joins the line of memory, once the hook has seen the bytes for the first attempt: true, as the hook ran.
+    private bool JoinMemoryLine(long bytes, MemoryRankEnum rank, Action<long>? beforeAttempt)
+    {
+        beforeAttempt?.Invoke(bytes);
+
+        lock (_turns.Gate)
+        {
+            _turns.JoinMemoryLine(this, rank);
+        }
+
+        return true;
+    }
+
+    // One round in the line of memory: when the turn leads it, it tries to reserve the bytes, and true once they
+    // are reserved. Otherwise wait completes at the next free counted for the bytes after the attempt, or when
+    // the lead of the line changes, and the caller waits for it within its bound before the next round.
+    private bool TryReserveInLine(long bytes, Action<long>? beforeAttempt, ref bool hooked, out Task wait)
+    {
+        var budget = _turns.Budget;
+        var hookedForThis = hooked;
+        Task signal;
+        bool leads;
+
+        hooked = false;
+
+        lock (_turns.Gate)
+        {
+            leads = _turns.LeadsMemoryLine(this);
+            signal = (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+
+        if (!leads)
+        {
+            wait = signal;
+            return false;
+        }
+
+        if (!hookedForThis)
+        {
+            beforeAttempt?.Invoke(bytes);
+        }
+
+        // The ticket counts the frees from before the attempt, so that a free between the attempt and the wait is
+        // not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
+        var ticket = budget.BeginRetry(bytes);
+        bool reserved;
+
+        try
+        {
+            reserved = budget.TryReserve(bytes);
+        }
+        finally
+        {
+            budget.EndRetry();
+        }
+
+        // A waiter that joins ahead takes the lead and signals this one (LoadTurns.JoinMemoryLine).
+        wait = reserved ? Task.CompletedTask : Task.WhenAny(budget.WhenFreedAfter(ticket), signal);
+        return reserved;
+    }
+
+    private void LeaveMemoryLine()
+    {
+        lock (_turns.Gate)
+        {
+            _turns.LeaveMemoryLine(this);
         }
     }
 

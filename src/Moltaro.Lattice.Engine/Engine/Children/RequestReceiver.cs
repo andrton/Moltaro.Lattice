@@ -22,7 +22,9 @@ namespace Moltaro.Lattice.Engine.Children;
 //
 // One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
 // of the writes for as long as one write takes in memory and waits for nothing else: a forwarded write that
-// waits for memory does so off this task (docs/design/write-path.md, "Forwarded writes").
+// waits for memory does so off this task (docs/design/write-path.md, "Forwarded writes"). A piece of a request
+// that the budget cannot hold stops the reading of the connection: the task waits for it in the line of memory
+// of the master (LoadTurn.ReservePieceAsync), and holds no lock while it waits.
 //
 // What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
 // a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
@@ -32,8 +34,9 @@ namespace Moltaro.Lattice.Engine.Children;
 // as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge passes to its record
 // (Writes.ForwardedOrigin), which releases it when the write ends; its estimate is computed here and reserved
 // by the write path at its first try. A body longer than the budget can hold is refused with WriteRejected
-// and Memory as its reply, or as the write path would refuse it when the master is Closed or Faulted
-// (Refuse), and the connection goes on.
+// and Memory as its reply, and a request whose piece did not come within its deadline is refused Unavailable,
+// not executed, or each as the write path would refuse it when the master is Closed or Faulted (Refuse); the
+// connection goes on.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -46,6 +49,9 @@ internal sealed class RequestReceiver : IDisposable
     // only the write path does under the lock of the writes (Writes.WriteExecutor).
     private readonly BlockImport _import;
 
+    // The place of the connection in the line of memory of the master, where a piece waits.
+    private readonly LoadTurn _line;
+
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
     private readonly Action<RequestReceiver>? _observeFrame;
 
@@ -56,11 +62,13 @@ internal sealed class RequestReceiver : IDisposable
     private long _arrival;
 
     // Takes the import, which the receiver disposes.
-    public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, Action<RequestReceiver>? observeFrame = null)
+    public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
+        Action<RequestReceiver>? observeFrame = null)
     {
         _writes = writes;
         _import = import;
         _replies = replies;
+        _line = line;
         _observeFrame = observeFrame;
         _requests = new MessageAssembler(writes.Budget);
     }
@@ -80,10 +88,14 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
-    // master"). ValidationFailed for a request that is not valid.
-    public void Accept(in ReceivedFrame frame)
+    // master"). A piece the budget cannot hold is waited for before the next frame is read, until the deadline of
+    // its request or the close of the master (finishing), which give the request up; a status request or a single
+    // delete received whole in that frame is read in place instead. ValidationFailed for a request that is not
+    // valid; OperationCanceledException once the connection ends (ending).
+    public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
-        if (!_requests.InProgress)
+        var begins = !_requests.InProgress;
+        if (begins)
         {
             if (frame.CorrelationId != _lastId + 1)
             {
@@ -97,6 +109,26 @@ internal sealed class RequestReceiver : IDisposable
         var memoryLimit = _writes.MemoryLimit;
 
         var step = _requests.Accept(frame, memoryLimit, out var correlationId, out var body);
+        if (step == MessageStepEnum.NeedsMemory && ReadsInPlace(body))
+        {
+            step = MessageStepEnum.Whole;
+        }
+        else if (step == MessageStepEnum.NeedsMemory)
+        {
+            // The head of the request is in the first frame, or among the pieces taken before this one.
+            var received = begins ? new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]) : _requests.Received;
+
+            if (!await WaitForPieceAsync(_requests.PieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false))
+            {
+                _requests.Refuse(frame, memoryLimit);
+                _observeFrame?.Invoke(this);
+                Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
+                return;
+            }
+
+            step = _requests.AcceptReserved(frame, memoryLimit, out correlationId, out body);
+        }
+
         _observeFrame?.Invoke(this);
         switch (step)
         {
@@ -122,6 +154,49 @@ internal sealed class RequestReceiver : IDisposable
                 }
 
                 break;
+        }
+    }
+
+    // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
+    // request, or a single delete, of whose body nothing is kept once it is submitted. Body is empty for a frame
+    // that was not the whole request.
+    private static bool ReadsInPlace(ReadOnlySequence<byte> body)
+    {
+        if (body.IsEmpty)
+        {
+            return false;
+        }
+
+        var reader = new SequenceReader<byte>(body);
+        var head = ForwardEncoding.ReadRequestHead(ref reader);
+
+        return head.Status || (!ForwardEncoding.IsBatch(reader) && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
+    }
+
+    // The time the call of a request had left, from the part of its body received; zero while that part does not
+    // hold the head, which a child always sends in the first frame, so that a piece of such a request does not wait.
+    private static TimeSpan TimeLeftIn(ReadOnlySequence<byte> received) =>
+        received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
+
+    // Waits in the line of memory for the bytes of a piece, once the write path has freed what is retired: true
+    // once they are reserved, false at the deadline of the request or at the close of the master.
+    // OperationCanceledException once the connection ends.
+    private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
+    {
+        _writes.Coordinator.FreeRetired();
+
+        using var deadline = new ForwardedDeadline(_arrival, timeLeft).Arm(_writes.OperationTime);
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing);
+
+        try
+        {
+            await _line.ReservePieceAsync(bytes, ends.Token).ConfigureAwait(false);
+
+            return true;
+        }
+        catch (OperationCanceledException) when (!ending.IsCancellationRequested)
+        {
+            return false;
         }
     }
 

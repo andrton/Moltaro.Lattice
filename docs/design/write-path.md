@@ -659,8 +659,11 @@ writes of its entity as any write does. A request received whole is a submitted 
 runs although its child's connection ends. It has no token until it begins to wait for
 memory, in a resolution or deferred behind one: then its deadline, half of the time its call
 had left, becomes its token (`PendingWrite.ArmDeadline`), and ends it as a token ends a
-write made here, with `Unavailable` as its reply. It is never resolved on the thread that
-submitted it, the receiver of its connection. It brings the root the child
+write made here, with `Unavailable` as its reply. Before it is submitted, a piece of its
+request that the budget refused waits on the receiver under the same deadline ([the requests
+of a child on the
+master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)). It is never
+resolved on the thread that submitted it, the receiver of its connection. It brings the root the child
 sent instead of values (`ForwardedOrigin`), which the executor places when it prepares the
 write. It has no caller: its outcome is its reply, recorded for the child before the write
 leaves the barrier of the close, whatever the outcome — a success in the hold that

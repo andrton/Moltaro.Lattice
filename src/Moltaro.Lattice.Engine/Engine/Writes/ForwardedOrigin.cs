@@ -67,13 +67,10 @@ internal sealed class ForwardedOrigin
     public ReadOnlySequence<byte> Root { get; private set; }
 
     // Under the lock of the writes, once, when the write begins to wait for memory: the token its deadline
-    // cancels. The timer is rounded up to the whole milliseconds the system timer counts, so that it never ends
-    // a wait early.
+    // cancels.
     public CancellationToken ArmDeadline(TimeProvider time)
     {
-        var left = Deadline.Left(time);
-
-        _deadline = new CancellationTokenSource(left > TimeSpan.Zero ? TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)) : TimeSpan.Zero, time);
+        _deadline = Deadline.Arm(time);
         return _deadline.Token;
     }
 

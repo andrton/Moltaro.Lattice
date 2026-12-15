@@ -311,6 +311,28 @@ internal sealed partial class WriteCoordinator
     public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
         SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
 
+    // For a connection whose piece of a request the budget refused, before the piece waits in the line of memory:
+    // frees what is retired and no read can reach, as a write refused for memory does first
+    // (docs/design/write-path.md, "The refusal"). Nothing once the master closes or faults.
+    public void FreeRetired()
+    {
+        if (!_barrier.TryEnter(out var scope))
+        {
+            return;
+        }
+
+        using (scope)
+        {
+            lock (_writes)
+            {
+                if (!_lifecycle.Read().IsFaulted)
+                {
+                    _memory.FreeRetired();
+                }
+            }
+        }
+    }
+
     // A forwarded write or batch enters the barrier of the close and is admitted, once the position of its
     // session is published when it has one; a refusal before its admission is its reply at once.
     private void SubmitForwarded(in WriteSubmission submission, LatticeSession? session)
