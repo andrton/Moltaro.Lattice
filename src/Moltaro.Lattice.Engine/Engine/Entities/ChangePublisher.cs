@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Positions;
@@ -779,6 +780,24 @@ internal sealed class ChangePublisher
         }
 
         OfferPublicationSwitch(PublicationPointEnum.BeforePosition);
+    }
+
+    // Under the lock of the writes, while the indexes wait for their build, for changes reserved: the
+    // publication of a run of roots a node loads, all inserts, each stored as PublishBeforePosition stores an
+    // insert but with a stamp of its own, the last mutation of its root, so that a run keeps the revision of
+    // every root. No position is published: the end of the load publishes it, and an insert after
+    // PublishPositionAndAfter has nothing to remove.
+    public void PublishLoaded(ReadOnlySpan<PreparedChange> changes, ReadOnlySpan<ulong> stamps)
+    {
+        Debug.Assert(_indexesDeferred && changes.Length == stamps.Length);
+
+        for (var place = 0; place < changes.Length; place++)
+        {
+            ref readonly var change = ref changes[place];
+
+            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0);
+            Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamps[place]);
+        }
     }
 
     // Under the lock of the writes, after PublishBeforePosition of the same changes with the same stamp:
