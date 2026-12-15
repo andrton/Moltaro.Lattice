@@ -3,8 +3,9 @@
 **Joint review completed on 15 December 2026.** The S34 developer confirmed
 parallel development and recorded four integration requirements in the S34 brief
 on `epic-1/sprint-33-bounded-delivery` at `f97add6b`, extended at `f9c679c0`.
-This is a source review.
-The S34 reconnect paths still need implementation and verification.
+The S34A branch now tests the [connection endpoints](#using-the-connection-endpoints)
+and payload format directly. The socket paths and S34 reconnect paths still
+need integration and verification.
 
 | S34 evidence to record | S34A cases | Current boundary |
 | --- | --- | --- |
@@ -138,10 +139,42 @@ the ended flag alone.
   Keep conflicts until publication or definitive refusal. If recovery exhausts
   `PersistenceRecoveryTimeout` and the master faults, no grant can follow.
 
+### Using the connection endpoints
+
+1. Create a fresh `ChildLockConnection` and `MasterLockConnection` for one
+   connection lifetime. The master uses the database's existing `AdvisoryLocks`
+   and published clock. Use the child's own applied clock on the other end.
+   A reconnect replaces both objects even when history and position match.
+2. On the child the sender notification only wakes the sender. Drain
+   `TryDequeue` in order, encoding with `LockCodec`. Keep release and
+   cancellation behind their acquisition. Order protected writes before
+   release, including a write still awaiting its outcome. A busy receiver
+   must still process position updates, lock replies and cancellation.
+3. On the master enter `AcceptAsync` in receive order without awaiting the
+   previous result in the receiver. Schedule the reply on the originating
+   connection only. Feed decoded replies to `Receive` on the same child
+   endpoint. A caller waiting for the grant position leaves that loop free.
+4. Bind `TryRegister` to each complete `ForwardedOrigin` before calling
+   `Forward`, for both single and batch submissions. If registration fails,
+   refuse the request and release its input exactly once. After success every
+   path must reach publication or definitive refusal, including a shutdown
+   between registration and admission. No local handle goes into a write.
+5. Tie master `End` to the actual acceptance cutoff. Call child `End` on
+   detected loss before exposing a replacement. The child's retirement
+   notification must shut down that specific link and report diagnostics
+   even if cancellation or release was the first operation to detect loss.
+   Preserve the failure of the protected work.
+
+The endpoint boundary is exercised directly in engine tests. The receiver
+and sender still need the S33 memory and progress checks for the combined
+traffic. In particular account for the queued payloads, active grants and
+pending write registrations before enabling child calls.
+
 ### Integration checks still to run
 
 Use the [acceptance cases](s34a.md#acceptance) for executable evidence. In
 particular, distinguish a missing release from a missing acknowledgement, cover
 a delayed old release after reacquisition and verify that a late callback cannot
-retire the replacement connection. Check the actual S33 deadline and frame
-layout before fixing the encoded name limit and enforcing it on both roles.
+retire the replacement connection. Recheck the [payload size](s34a.md#lock-payloads)
+and submission deadlines against the merged S33 transport. Both roles already
+enforce the encoded name limit before queueing.

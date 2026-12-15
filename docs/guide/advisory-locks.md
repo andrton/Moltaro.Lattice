@@ -80,6 +80,8 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   operation ID before repeating uncertain work.
 
 Names are scoped to a database. Use well-formed Unicode with at least one
-non-whitespace character. Case, spaces and Unicode spelling matter.
+non-whitespace character. The limit is 65,512 bytes in UTF-8. For example,
+an ASCII letter takes one byte and `🙂` takes four. An oversized name raises
+`ArgumentException` before the call can queue. Case, spaces and Unicode spelling matter.
 `department:42` and `Department:42` are independent. A colon has no special
 meaning. Use the same rule for constructing names across all callers.

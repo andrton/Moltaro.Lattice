@@ -284,7 +284,7 @@ Why this order:
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
-| [S34A](sprints/s34a.md) | Advisory locks | Full | Local grants on the master. Wire integration follows S33 and reconnect verification follows S34 |
+| [S34A](sprints/s34a.md) | Advisory locks | Full | Master grants, connection ownership and payloads. Wire integration follows S33 and reconnect verification follows S34 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
 | [S37](sprints/s37.md) | Schema migration by an offline tool | Full | Not started. S38 folded in by the owner's decision of 15 December 2026 |

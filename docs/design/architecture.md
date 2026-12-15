@@ -152,7 +152,15 @@ An exclusive request waits for every holder ahead of it. Ordinary reads and
 writes need no lock handle. When a local retry stops waiting for a write that
 can still publish, the master records that pending outcome. A release keeps
 incompatible requests waiting for the outcomes recorded by then, even if the
-caller's disposal deadline passes. Child acquisition is still planned.
+caller's disposal deadline passes.
+
+The internal endpoints for one connection share the same master queues.
+Each grant captures the published position. The child checks the grant's
+history, waits for local application and checks that the original connection
+still owns it. A [forwarded write](write-path.md#forwarded-writes) can outlive
+its input and its connection. Its outcome can therefore delay handoff.
+These endpoints and the payload codec are tested directly. The replication
+transport does not carry lock requests yet. A public child still refuses them.
 
 | Access path | Selected mechanism |
 | --- | --- |

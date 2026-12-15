@@ -5,7 +5,8 @@
 The [sprint brief](../work/epic-1/sprints/s34a.md) gives the signatures, timeout
 policy and acceptance cases. The [S34 handoff](../work/epic-1/sprints/s34a-handoff.md)
 covers integration with reconnect and reload. [Local acquisition](../guide/advisory-locks.md)
-works on the master. The rules below for children describe the planned transport.
+works on the master. Both connection endpoints and payloads exist internally.
+The public child path still needs transport integration.
 
 ## Problem and scope
 
