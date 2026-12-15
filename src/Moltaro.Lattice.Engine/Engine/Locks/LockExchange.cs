@@ -8,8 +8,9 @@ internal sealed class LockExchange(LockRequest request, TimeProvider time, TimeS
 {
     private readonly long _started = time.GetTimestamp();
     private readonly TimeSpan _limit = request.Timeout + slowPeerTimeout;
+    private readonly bool _cleanup = request.Kind != LockRequestKindEnum.Acquire;
 
-    public ulong Id => request.Id;
+    public ulong Id { get; } = request.Id;
     public TimeSpan Remaining => _limit - time.GetElapsedTime(_started);
     public TaskCompletionSource Signal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public LockReply? Reply { get; private set; }
@@ -17,8 +18,7 @@ internal sealed class LockExchange(LockRequest request, TimeProvider time, TimeS
     public bool Receive(LockReply reply)
     {
         // Cancellation can cross a grant, a refusal or a second acknowledgement.
-        var acquiring = request.Kind == LockRequestKindEnum.Acquire;
-        if (Reply.HasValue || acquiring == (reply.Kind == LockReplyKindEnum.Retired))
+        if (Reply.HasValue || _cleanup != (reply.Kind == LockReplyKindEnum.Retired))
         {
             return false;
         }

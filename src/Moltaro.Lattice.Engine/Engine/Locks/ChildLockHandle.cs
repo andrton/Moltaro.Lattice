@@ -25,11 +25,10 @@ internal sealed class ChildLockHandle(ChildLockConnection owner, ulong id, strin
 
     public void Released() => _released.TrySetResult();
 
-    public void Lose()
+    public void MarkLost()
     {
         Interlocked.Exchange(ref _owner, null);
         _ = SignalLossAsync();
-        Released();
     }
 
     private async Task SignalLossAsync() =>

@@ -230,6 +230,13 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
             _ended = true;
             handles = [.. _held.Values];
+            // CancelAsync marks each token synchronously but dispatches callbacks
+            // elsewhere. A concurrent End must see all marks before it returns.
+            foreach (var handle in handles)
+            {
+                handle.MarkLost();
+            }
+
             _held.Clear();
             _waiting.Clear();
             _outgoing.Clear();
@@ -237,15 +244,19 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
         foreach (var handle in handles)
         {
-            handle.Lose();
+            handle.Released();
         }
 
         _ = _disconnected.CancelAsync();
         if (notifyTransport)
         {
-            retire();
+            _ = NotifyRetirementAsync();
         }
     }
+
+    // Transport teardown cannot extend cleanup or replace the caller's error.
+    private async Task NotifyRetirementAsync() =>
+        await Task.Run(retire).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     private static LatticeException Unavailable() =>
         new(LatticeErrorEnum.Unavailable, "The advisory lock could not be confirmed on this connection.");
