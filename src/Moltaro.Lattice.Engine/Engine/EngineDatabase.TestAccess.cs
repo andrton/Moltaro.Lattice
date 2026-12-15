@@ -515,4 +515,7 @@ internal sealed partial class EngineDatabase
     // For the measurement program: the slots of the root table that the last checkpoint which moved the base
     // scanned for changed roots; 0 on any instance that has not made one.
     internal int CheckpointScannedSlots => _checkpoint?.ScannedSlots ?? 0;
+
+    // For the measurement program: the position of the saved base of a Durable master that is Ready.
+    internal ulong? CheckpointPosition => _checkpoint?.Position;
 }

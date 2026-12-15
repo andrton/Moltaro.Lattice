@@ -62,6 +62,9 @@ internal sealed class Checkpoint
     // for changed roots. Changed with the position.
     public int ScannedSlots { get; private set; }
 
+    // For the measurement program: the position of the base, read without the lock.
+    public ulong Position => Volatile.Read(ref _position);
+
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
         TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? beforeCopy,
         Func<CancellationToken, Task>? beforeRemovals)
