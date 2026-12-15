@@ -17,6 +17,7 @@ using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Positions;
@@ -174,6 +175,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
+
+    public ILatticeLocks Locks { get; } = new AdvisoryLocks();
 
     public LatticeSchema Schema
     {

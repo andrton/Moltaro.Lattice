@@ -234,6 +234,9 @@ under memory pressure, closing and entry when every protection slot is occupied.
 <p>A read is protected by an epoch and takes no lock: what a write replaces or removes is
 freed only after every read that could reach it has left. A read is coherent for one
 entity. Several reads, an enumeration or a graph walk do not create a shared snapshot.</p>
+<p>The <a href="../decisions/advisory-locks.md">advisory lock contract</a> defines how
+applications can coordinate across nodes using a shared name. Ordinary entity
+operations never check these locks. The engine does not grant them yet.</p>
 <table>
 <thead>
 <tr>

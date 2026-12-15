@@ -1,0 +1,91 @@
+namespace Moltaro.Lattice;
+
+/// <summary>
+/// Cooperative shared and exclusive locks within one database.
+/// Valid requests currently throw <see cref="NotSupportedException"/> after argument validation.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each acquisition has a distinct owner, even on the same thread or connection.
+/// There is no recursive privilege or mode conversion. The master grants requests
+/// in arrival order, allowing consecutive shared requests together. A waiting
+/// exclusive request holds back new readers. Acquire several names in a consistent
+/// order to avoid deadlocks.
+/// </para>
+/// <para>
+/// The name is compared ordinally, with case and whitespace preserved. A null name
+/// throws <see cref="ArgumentNullException"/>. An empty, whitespace-only, malformed
+/// or unencodable name throws <see cref="ArgumentException"/>. An explicit timeout
+/// outside zero through one day throws <see cref="ArgumentOutOfRangeException"/>.
+/// Argument errors are synchronous.
+/// </para>
+/// <para>
+/// All calls, even an immediate try, contact the master from a child. The timeout
+/// bounds only contention at the master. Zero checks eligibility once. A successful
+/// call waits for this instance to apply the master's position at grant, including
+/// the previous holder's completed writes. Reads on other instances have no such
+/// guarantee. The lock neither creates a snapshot nor prevents uncoordinated writes.
+/// </para>
+/// <para>
+/// Cancellation before delivery gives <see cref="OperationCanceledException"/>.
+/// Cancelling later does not release a grant. A closed instance gives
+/// <see cref="ObjectDisposedException"/>. A lost connection or missing reply gives
+/// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>.
+/// A child failing to catch up in time gives <see cref="LatticeErrorEnum.SynchronizationTimeout"/>.
+/// These outcomes arrive through the returned task. Dispose every successful grant.
+/// </para>
+/// </remarks>
+public interface ILatticeLocks
+{
+    /// <summary>Waits for a shared lock using <see cref="LatticeDatabaseOptions.LockAcquisitionTimeout"/>.</summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.LockAcquisitionTimeout"/> on contention at expiry.
+    /// See <see cref="ILatticeLocks"/> for errors common to all calls.
+    /// </exception>
+    ValueTask<ILatticeLockHandle> AcquireSharedAsync(
+        string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Waits up to <paramref name="timeout"/> at the master for a shared lock.</summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.LockAcquisitionTimeout"/> on contention at expiry.
+    /// See <see cref="ILatticeLocks"/> for errors common to all calls.
+    /// </exception>
+    ValueTask<ILatticeLockHandle> AcquireSharedAsync(
+        string name, TimeSpan timeout, CancellationToken cancellationToken = default);
+
+    /// <summary>Waits for an exclusive lock using <see cref="LatticeDatabaseOptions.LockAcquisitionTimeout"/>.</summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.LockAcquisitionTimeout"/> on contention at expiry.
+    /// See <see cref="ILatticeLocks"/> for errors common to all calls.
+    /// </exception>
+    ValueTask<ILatticeLockHandle> AcquireExclusiveAsync(
+        string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Waits up to <paramref name="timeout"/> at the master for an exclusive lock.</summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.LockAcquisitionTimeout"/> on contention at expiry.
+    /// See <see cref="ILatticeLocks"/> for errors common to all calls.
+    /// </exception>
+    ValueTask<ILatticeLockHandle> AcquireExclusiveAsync(
+        string name, TimeSpan timeout, CancellationToken cancellationToken = default);
+
+    /// <summary>Tries to take a shared lock without joining the queue.</summary>
+    /// <returns>The handle, or null only on confirmed contention. See <see cref="ILatticeLocks"/> for errors.</returns>
+    ValueTask<ILatticeLockHandle?> TryAcquireSharedAsync(
+        string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Tries to take a shared lock within <paramref name="timeout"/> at the master.</summary>
+    /// <returns>The handle, or null only on confirmed contention. See <see cref="ILatticeLocks"/> for errors.</returns>
+    ValueTask<ILatticeLockHandle?> TryAcquireSharedAsync(
+        string name, TimeSpan timeout, CancellationToken cancellationToken = default);
+
+    /// <summary>Tries to take an exclusive lock without joining the queue.</summary>
+    /// <returns>The handle, or null only on confirmed contention. See <see cref="ILatticeLocks"/> for errors.</returns>
+    ValueTask<ILatticeLockHandle?> TryAcquireExclusiveAsync(
+        string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Tries to take an exclusive lock within <paramref name="timeout"/> at the master.</summary>
+    /// <returns>The handle, or null only on confirmed contention. See <see cref="ILatticeLocks"/> for errors.</returns>
+    ValueTask<ILatticeLockHandle?> TryAcquireExclusiveAsync(
+        string name, TimeSpan timeout, CancellationToken cancellationToken = default);
+}

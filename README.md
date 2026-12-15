@@ -48,6 +48,8 @@ Not yet:
 - Kept write outcomes grow with use; their physical cleanup is planned.
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
+- [Named advisory locks](docs/decisions/advisory-locks.md) have a public contract.
+  The engine refuses acquisition with `NotSupportedException`.
 - There is no schema migration.
 - The ASP.NET Core Identity stores are a contract only.
 

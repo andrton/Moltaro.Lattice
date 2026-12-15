@@ -153,6 +153,7 @@ still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 | --- | --- |
 | Physical cleanup of expired receipts | [S33F](sprints/s33f.md) |
 | Bounded delivery and child reconnect | S33–S34 |
+| Named advisory locks, public contract only so far | [S34A](sprints/s34a.md) |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
 | Diagnostics | S39 |

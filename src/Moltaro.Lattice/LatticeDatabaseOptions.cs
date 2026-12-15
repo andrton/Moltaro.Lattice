@@ -323,6 +323,18 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan SynchronizationTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// How long a lock request without an explicit timeout may wait for other
+    /// holders and earlier waiters at the master. The default is 30 seconds.
+    /// </summary>
+    /// <remarks>
+    /// Increase this when other callers routinely hold the same name longer.
+    /// TryAcquire without a timeout never queues. This setting does not limit the
+    /// lifetime of a held lock, network delays or a child's wait for replication.
+    /// <see cref="Validate"/> requires one tick through one day on either role.
+    /// </remarks>
+    public TimeSpan LockAcquisitionTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// How long the master keeps the outcome available for lookup or safe repeat,
     /// starting at first admission. The default is 15 minutes. Repeats never extend it.
     /// </summary>
@@ -521,6 +533,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(SynchronizationTimeout))
         {
             throw Invalid($"{nameof(SynchronizationTimeout)} must be finite and positive.");
+        }
+
+        if (!IsFiniteTimeout(LockAcquisitionTimeout))
+        {
+            throw Invalid($"{nameof(LockAcquisitionTimeout)} must be positive and at most one day.");
         }
 
         // Checked for every role: a child waits for its master by it, and a master gives a

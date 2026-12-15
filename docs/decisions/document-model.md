@@ -88,9 +88,11 @@ the ordinary ID-result path as an owned copy made under engine-controlled
 protection. Q06.1 owns gate details; Q06.2 records the lifetime contract for the
 separate public protected-read operation.
 
-Application-held locks or snapshots covering a whole traversal, table or record
-set are deferred beyond v1. This does not prohibit short internal synchronization
-needed for root access or an atomic batch publication. A consistent copy may outlive that synchronization;
+Engine-enforced locks or snapshots covering a whole traversal, table or record
+set are deferred beyond v1. The [named advisory lock decision](advisory-locks.md)
+of 15 December 2026 allows applications to coordinate by name. Short internal
+synchronization still protects root access and atomic batch publication.
+A consistent copy may outlive that synchronization;
 the caller owns the copied arrays and can sort them locally without mutating storage.
 
 ### A. One record at a time — accepted ordinary-write baseline
@@ -367,7 +369,7 @@ to persisted records still go through the authoritative writer.
 Q01 specifies that v1 provides coherent reads/copies at record scope, not
 one frozen graph for a whole algorithm. A traversal can observe different commits
 at different nodes. Copying records individually during mutation does not turn
-them into a global snapshot. Broader snapshots and application-held table/set
+them into a global snapshot. Broader snapshots and engine-enforced table/set
 locks are deferred to a possible later version, not requirements for reference fields.
 
 An advisory-lock primitive alone would not provide this guarantee. PostgreSQL
@@ -406,7 +408,7 @@ Receiving/retaining changes is not the same as applying them. Pausing one table
 while applying dependent changes elsewhere can break the promised view; selective
 progress requires an explicit independence/order contract. Retention cannot be
 replaced by silently dropping or coalescing arbitrary deltas. These costs are why
-long application-held locks are not a small v1 extension.
+freezing data for the duration of application work remains outside v1.
 
 Safe storage lifetime and stable field values remain different guarantees.
 Pinning locations alone does not freeze their values. Short synchronization for

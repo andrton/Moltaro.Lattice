@@ -145,6 +145,10 @@ A read is protected by an epoch and takes no lock: what a write replaces or remo
 freed only after every read that could reach it has left. A read is coherent for one
 entity. Several reads, an enumeration or a graph walk do not create a shared snapshot.
 
+The [advisory lock contract](../decisions/advisory-locks.md) defines how
+applications can coordinate across nodes using a shared name. Ordinary entity
+operations never check these locks. The engine does not grant them yet.
+
 | Access path | Selected mechanism |
 | --- | --- |
 | Primary key | A hash table of the engine's own, read without locks while a write is published → stable root control entry |

@@ -75,6 +75,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     LatticePosition Position { get; }
 
     /// <summary>
+    /// Named advisory locks shared by all nodes of this database. Every participant
+    /// must use the same name. Entity operations do not acquire or check these locks.
+    /// </summary>
+    ILatticeLocks Locks { get; }
+
+    /// <summary>
     /// The address at which this master accepts its children, with the port it actually listens
     /// at: when <see cref="LatticeDatabaseOptions.ListenUri"/> names port 0, the port the system
     /// chose. <see langword="null"/> for a master opened without
