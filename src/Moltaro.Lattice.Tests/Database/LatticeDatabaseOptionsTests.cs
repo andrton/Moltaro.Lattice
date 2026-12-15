@@ -224,6 +224,39 @@ public sealed class LatticeDatabaseOptionsTests
     }
 
     [Fact]
+    public void Lock_requests_wait_for_thirty_seconds_by_default()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), new LatticeDatabaseOptions().LockAcquisitionTimeout);
+    }
+
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master)]
+    [InlineData(LatticeRoleEnum.Child)]
+    public void The_default_lock_wait_must_be_between_one_tick_and_one_day(LatticeRoleEnum role)
+    {
+        var tick = TimeSpan.FromTicks(1);
+        var day = TimeSpan.FromDays(1);
+
+        Options(tick).Validate();
+        Options(tick + tick).Validate();
+        Options(day - tick).Validate();
+        Options(day).Validate();
+        AssertInvalid(Options(day + tick));
+        AssertInvalid(Options(TimeSpan.Zero));
+        AssertInvalid(Options(-tick));
+        AssertInvalid(Options(Timeout.InfiniteTimeSpan));
+
+        LatticeDatabaseOptions Options(TimeSpan timeout) => new()
+        {
+            Role = role,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = role == LatticeRoleEnum.Master ? Schema : null,
+            MasterUri = role == LatticeRoleEnum.Child ? Master : null,
+            LockAcquisitionTimeout = timeout,
+        };
+    }
+
+    [Fact]
     public void Delivery_defaults_use_the_instance_budget_and_allow_thirty_seconds()
     {
         var options = new LatticeDatabaseOptions();
