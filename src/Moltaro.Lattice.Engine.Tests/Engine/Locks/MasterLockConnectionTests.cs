@@ -2,7 +2,6 @@ using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.Engine.Tests.Replication.Locks.LockCodecTests;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -11,7 +10,7 @@ public sealed class MasterLockConnectionTests
 {
     private const LatticeLockModeEnum Shared = LatticeLockModeEnum.Shared;
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Both_roles_use_the_same_encoded_limit_before_sending_or_granting(bool supplementary)
@@ -45,7 +44,7 @@ public sealed class MasterLockConnectionTests
         connection.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Two_connections_and_the_master_share_one_queue_and_a_blocked_request_leaves_the_receiver_free()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -77,7 +76,7 @@ public sealed class MasterLockConnectionTests
         await using var end = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Cancellation_or_end_removes_a_queued_writer_and_does_not_consume_the_next_grant(bool end)
@@ -106,7 +105,7 @@ public sealed class MasterLockConnectionTests
         old.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Reused_or_wrapped_acquisition_ids_cannot_acquire_a_second_name()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -124,7 +123,7 @@ public sealed class MasterLockConnectionTests
         connection.End();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(LatticeLockModeEnum.Shared)]
     [InlineData(LatticeLockModeEnum.Exclusive)]
     public async Task A_queued_grant_targets_the_position_at_handoff_even_when_consumed_after_another_publication(
@@ -161,7 +160,7 @@ public sealed class MasterLockConnectionTests
         connection.End();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(Shared, true)]
     [InlineData(Shared, false)]
     [InlineData(LatticeLockModeEnum.Exclusive, true)]
@@ -210,7 +209,7 @@ public sealed class MasterLockConnectionTests
         connection.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_handoff_before_the_master_deadline_can_arrive_after_the_contention_allowance()
     {
         var time = new ControlledTime();

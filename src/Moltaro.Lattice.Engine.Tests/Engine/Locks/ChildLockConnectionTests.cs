@@ -3,14 +3,13 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 
 public sealed class ChildLockConnectionTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Cancellation_before_submission_sends_nothing_and_after_delivery_cannot_revoke_a_handle(bool shared)
@@ -45,7 +44,7 @@ public sealed class ChildLockConnectionTests
         Assert.False(peer.Client.TryDequeue(out _));
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_cancel_crossing_a_grant_retires_it_even_before_the_reply_is_seen(bool duringCatchup)
@@ -94,7 +93,7 @@ public sealed class ChildLockConnectionTests
         connection.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Another_name_can_be_delivered_and_released_while_a_grant_waits_for_local_application()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -134,7 +133,7 @@ public sealed class ChildLockConnectionTests
         connection.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Another_name_can_be_acquired_and_released_before_a_cancel_is_confirmed()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -169,7 +168,7 @@ public sealed class ChildLockConnectionTests
         connection.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task An_applied_sequence_from_another_history_cannot_deliver_the_grant()
     {
         var peer = new LockPeer(history: 12);
@@ -190,7 +189,7 @@ public sealed class ChildLockConnectionTests
         await release.WaitAsync(Bound);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Cancellation_observed_before_the_callback_runs_prevents_delivery()
     {
         var peer = new LockPeer();
@@ -216,7 +215,7 @@ public sealed class ChildLockConnectionTests
         Assert.False(peer.Client.TryDequeue(out _));
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Loss_ends_all_waits_even_when_the_child_has_applied_the_position_but_not_notified_the_waiter()
     {
         var peer = new LockPeer();
@@ -259,7 +258,7 @@ public sealed class ChildLockConnectionTests
         await Eventually.HoldsAsync(() => peer.Time.LiveTimers == 0, "A waiter survived connection loss.");
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Lost_release_confirmation_on_the_old_link_cannot_retire_a_replacement_using_the_same_id()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -299,7 +298,7 @@ public sealed class ChildLockConnectionTests
         second.End();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Concurrent_requests_leave_in_acquisition_order_before_their_cancellations()
     {
         using var cancel = new CancellationTokenSource();
@@ -338,7 +337,7 @@ public sealed class ChildLockConnectionTests
         await Eventually.HoldsAsync(() => peer.Time.LiveTimers == 0, "A cancelled request kept its timer.");
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_notification_failure_cannot_leave_an_invisible_request()
     {
         var peer = new LockPeer(notify: () => throw new IOException("Sender failed."));
@@ -348,7 +347,7 @@ public sealed class ChildLockConnectionTests
         await ErrorAsync(peer.Request(), LatticeErrorEnum.Unavailable);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_blocked_transport_callback_cannot_block_the_receiver(bool sending)

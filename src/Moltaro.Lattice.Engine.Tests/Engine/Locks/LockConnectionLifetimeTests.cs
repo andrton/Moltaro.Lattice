@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -12,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LockConnectionLifetimeTests
 {
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Repeated_cancellations_and_releases_leave_no_names_or_timers_on_live_connections()
     {
         var time = new ControlledTime();
@@ -71,7 +70,7 @@ public sealed class LockConnectionLifetimeTests
         return watched;
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Repeated_loss_with_a_live_handle_and_a_queued_request_does_not_leave_a_waiter_or_timer()
     {
         var time = new ControlledTime();

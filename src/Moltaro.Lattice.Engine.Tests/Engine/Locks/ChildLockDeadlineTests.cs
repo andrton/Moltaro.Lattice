@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -10,7 +9,7 @@ public sealed class ChildLockDeadlineTests
 {
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 0)]
     [InlineData(true, 1)]
@@ -35,7 +34,7 @@ public sealed class ChildLockDeadlineTests
         Assert.Equal(0, peer.Retirements);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(0, false)]
     [InlineData(0, true)]
     [InlineData(1, false)]
@@ -71,7 +70,7 @@ public sealed class ChildLockDeadlineTests
         Assert.Equal(0, peer.Retirements);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Neither_an_unavailable_master_nor_a_late_busy_reply_establishes_contention(bool lateBusy)
@@ -93,7 +92,7 @@ public sealed class ChildLockDeadlineTests
         await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_missing_release_confirmation_fails_another_pending_request_on_the_same_connection()
     {
         var peer = new LockPeer();
@@ -118,7 +117,7 @@ public sealed class ChildLockDeadlineTests
         Assert.Equal(1, peer.Retirements);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Immediate_try_waits_for_local_application_on_its_own_deadline(bool expire)
@@ -156,7 +155,7 @@ public sealed class ChildLockDeadlineTests
         Assert.Equal(0, peer.Retirements);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Losing_cleanup_confirmation_invalidates_the_original_connection_once(bool cancelled)
@@ -201,7 +200,7 @@ public sealed class ChildLockDeadlineTests
         await ErrorAsync(peer.Request("new"), LatticeErrorEnum.Unavailable);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_lost_or_late_release_reply_does_not_replace_the_exception_from_protected_work(bool late)
