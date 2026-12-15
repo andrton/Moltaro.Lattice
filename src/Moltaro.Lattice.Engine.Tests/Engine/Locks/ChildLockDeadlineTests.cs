@@ -74,6 +74,53 @@ public sealed class ChildLockDeadlineTests
     [Theory(Skip = Planned)]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Neither_an_unavailable_master_nor_a_late_busy_reply_establishes_contention(bool lateBusy)
+    {
+        var peer = new LockPeer();
+        var limit = TimeSpan.FromSeconds(2);
+        var pending = peer.Request(timeout: limit, tryOnly: true);
+        Assert.Equal(Acquire(1, timeout: limit), await peer.NextAsync());
+        if (lateBusy)
+        {
+            peer.Time.Advance(limit + peer.Options.SlowPeerTimeout + Tick);
+            peer.Client.Receive(new LockReply(LockReplyKindEnum.Busy, 1));
+        }
+        else
+        {
+            peer.Client.Receive(new LockReply(LockReplyKindEnum.Unavailable, 1));
+        }
+
+        await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task A_missing_release_confirmation_fails_another_pending_request_on_the_same_connection()
+    {
+        var peer = new LockPeer();
+        var held = await peer.HoldAsync();
+        var lost = held.LockLostToken;
+        var waiting = peer.Request("other", timeout: Bound);
+        Assert.Equal(Acquire(2, "other", timeout: Bound), await peer.NextAsync());
+        var release = held.DisposeAsync().AsTask();
+        Assert.Equal(Release(1), await peer.NextAsync());
+        peer.Advance(peer.Options.SlowPeerTimeout - Tick);
+        Assert.False(waiting.IsCompleted);
+        Assert.False(release.IsCompleted);
+
+        peer.Advance(Tick);
+        await release.WaitAsync(Bound);
+        await ErrorAsync(waiting, LatticeErrorEnum.Unavailable);
+        Assert.True(lost.IsCancellationRequested);
+        await Eventually.HoldsAsync(() => peer.Retirements == 1, "The original connection was not retired.");
+        peer.Grant(2);
+        peer.Client.Receive(Retired(1));
+        Assert.False(peer.Client.TryDequeue(out _));
+        Assert.Equal(1, peer.Retirements);
+    }
+
+    [Theory(Skip = Planned)]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Immediate_try_waits_for_local_application_on_its_own_deadline(bool expire)
     {
         var peer = new LockPeer();

@@ -161,6 +161,55 @@ public sealed class MasterLockConnectionTests
         connection.End();
     }
 
+    [Theory(Skip = Planned)]
+    [InlineData(Shared, true)]
+    [InlineData(Shared, false)]
+    [InlineData(LatticeLockModeEnum.Exclusive, true)]
+    [InlineData(LatticeLockModeEnum.Exclusive, false)]
+    public async Task A_still_queued_request_gets_busy_at_the_master_deadline_before_the_timer_is_delivered(
+        LatticeLockModeEnum mode, bool tryOnly)
+    {
+        var time = new ControlledTime();
+        await using var master = await OpenAsync(time);
+        var connection = Connect(master);
+        var child = new LockPeer(master.Position.History);
+        var local = await master.Locks.AcquireExclusiveAsync("team");
+        var timeout = TimeSpan.FromSeconds(2);
+        var tick = TimeSpan.FromTicks(1);
+        var pending = child.Request(mode: mode, timeout: timeout, tryOnly: tryOnly);
+        var request = await child.NextAsync();
+        Assert.Equal(Acquire(1, mode: mode, timeout: timeout), request);
+        var arms = time.ArmCount;
+        var waiting = connection.AcceptAsync(request).AsTask();
+        Assert.True(time.ArmCount > arms);
+
+        time.Advance(timeout - tick);
+        time.DeliverDueTimers();
+        child.Advance(timeout - tick);
+        Assert.False(waiting.IsCompleted);
+        Assert.False(pending.IsCompleted);
+
+        time.Advance(tick);
+        child.Advance(tick);
+        await local.DisposeAsync();
+        var reply = await waiting.WaitAsync(Bound);
+        Assert.Equal(new LockReply(LockReplyKindEnum.Busy, request.Id), reply);
+        child.Client.Receive(reply);
+        if (tryOnly)
+        {
+            Assert.Null(await pending.WaitAsync(Bound));
+        }
+        else
+        {
+            await ErrorAsync(pending, LatticeErrorEnum.LockAcquisitionTimeout);
+        }
+
+        time.DeliverDueTimers();
+        Assert.False(child.Client.TryDequeue(out _));
+        await using var next = await master.Locks.AcquireExclusiveAsync("team", TimeSpan.Zero);
+        connection.End();
+    }
+
     [Fact(Skip = Planned)]
     public async Task A_handoff_before_the_master_deadline_can_arrive_after_the_contention_allowance()
     {

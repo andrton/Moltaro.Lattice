@@ -95,6 +95,102 @@ public sealed class ChildLockConnectionTests
     }
 
     [Fact(Skip = Planned)]
+    public async Task Another_name_can_be_delivered_and_released_while_a_grant_waits_for_local_application()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var connection = Connect(master);
+        var peer = new LockPeer(master.Position.History);
+        var clock = master.Parts!.Clock;
+        clock.Publish(104);
+        peer.Apply(104);
+        var first = peer.Request("other");
+        var earlier = await connection.AcceptAsync(await peer.NextAsync());
+        Assert.Equal(new LockReply(LockReplyKindEnum.Granted, 1, clock.At(104)), earlier);
+
+        clock.Publish(105);
+        var waiting = peer.Request();
+        var later = await connection.AcceptAsync(await peer.NextAsync());
+        Assert.Equal(new LockReply(LockReplyKindEnum.Granted, 2, clock.At(105)), later);
+        var arms = peer.Time.ArmCount;
+        peer.Client.Receive(later);
+        await Eventually.HoldsAsync(() => peer.Time.ArmCount > arms, "The child never began catching up.");
+
+        peer.Client.Receive(earlier);
+        var independent = await first.WaitAsync(Bound);
+        Assert.NotNull(independent);
+        var release = independent.DisposeAsync().AsTask();
+        peer.Client.Receive(await connection.AcceptAsync(await peer.NextAsync()));
+        await release.WaitAsync(Bound);
+        await using var other = await master.Locks.AcquireExclusiveAsync("other", TimeSpan.Zero);
+        Assert.False(waiting.IsCompleted);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+
+        peer.Apply(105);
+        var ready = await waiting.WaitAsync(Bound);
+        Assert.NotNull(ready);
+        var final = ready.DisposeAsync().AsTask();
+        peer.Client.Receive(await connection.AcceptAsync(await peer.NextAsync()));
+        await final.WaitAsync(Bound);
+        connection.End();
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task Another_name_can_be_acquired_and_released_before_a_cancel_is_confirmed()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var connection = Connect(master);
+        var peer = new LockPeer(master.Position.History);
+        using var cancel = new CancellationTokenSource();
+        var waiting = peer.Request(cancellationToken: cancel.Token);
+        var first = await connection.AcceptAsync(await peer.NextAsync());
+        Assert.Equal(LockReplyKindEnum.Granted, first.Kind);
+        await cancel.CancelAsync();
+        var cleanup = await peer.NextAsync();
+        Assert.Equal(Cancel(1), cleanup);
+        var confirmation = await connection.AcceptAsync(cleanup);
+
+        var another = peer.Request("other");
+        var request = await peer.NextAsync();
+        Assert.Equal(Acquire(2, "other"), request);
+        peer.Client.Receive(await connection.AcceptAsync(request));
+        var held = await another.WaitAsync(Bound);
+        Assert.NotNull(held);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("other"));
+        var release = held.DisposeAsync().AsTask();
+        peer.Client.Receive(await connection.AcceptAsync(await peer.NextAsync()));
+        await release.WaitAsync(Bound);
+        await using var local = await master.Locks.AcquireExclusiveAsync("other", TimeSpan.Zero);
+
+        peer.Client.Receive(confirmation);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
+        peer.Client.Receive(first);
+        Assert.Equal(0, peer.Retirements);
+        Assert.False(peer.Client.TryDequeue(out _));
+        connection.End();
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task An_applied_sequence_from_another_history_cannot_deliver_the_grant()
+    {
+        var peer = new LockPeer(history: 12);
+        peer.Apply(105);
+        var other = await peer.HoldAsync("other");
+        var lost = other.LockLostToken;
+        var waiting = peer.Request(tryOnly: true);
+        Assert.Equal(Acquire(2), await peer.NextAsync());
+        peer.Client.Receive(new LockReply(LockReplyKindEnum.Granted, 2, new LatticePosition(13, 105)));
+        Assert.Equal(Cancel(2), await peer.NextAsync());
+        peer.Client.Receive(Retired(2));
+        await ErrorAsync(waiting, LatticeErrorEnum.HistoryMismatch);
+        Assert.False(lost.IsCancellationRequested);
+        Assert.Equal(0, peer.Retirements);
+        var release = other.DisposeAsync().AsTask();
+        Assert.Equal(Release(1), await peer.NextAsync());
+        peer.Client.Receive(Retired(1));
+        await release.WaitAsync(Bound);
+    }
+
+    [Fact(Skip = Planned)]
     public async Task Cancellation_observed_before_the_callback_runs_prevents_delivery()
     {
         var peer = new LockPeer();

@@ -146,6 +146,68 @@ public sealed class ForwardedLockSettlementTests
     }
 
     [Fact(Skip = Planned)]
+    public async Task Refusing_a_later_attempt_cannot_stand_in_for_an_earlier_outstanding_write()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var owner = await OwnerAsync(master);
+        var earlier = new ForwardedDelete(master);
+        Assert.True(owner.TryRegister(earlier.Origin));
+        var release = owner.AcceptAsync(Release(1)).AsTask();
+        var rival = Connect(master);
+        var waiting = rival.AcceptAsync(Acquire(1, timeout: Bound)).AsTask();
+        Assert.False(release.IsCompleted);
+        Assert.False(waiting.IsCompleted);
+
+        var later = new ForwardedDelete(master, key: 2);
+        Assert.True(owner.TryRegister(later.Origin));
+        later.Origin.Refuse(new ObjectDisposedException("later"));
+        Assert.Equal(LatticeErrorEnum.Unavailable, (await later.ReplyAsync()).Refusal!.Error);
+        Assert.False(release.IsCompleted);
+        Assert.False(waiting.IsCompleted);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+
+        earlier.Forward();
+        var published = await earlier.ReplyAsync();
+        Assert.Null(published.Refusal);
+        Assert.Equal(Retired(1), await release.WaitAsync(Bound));
+        Assert.Equal(new LockReply(LockReplyKindEnum.Granted, 1, published.Result.Position),
+            await waiting.WaitAsync(Bound));
+        rival.End();
+        owner.End();
+    }
+
+    [Theory(Skip = Planned)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replaying_a_completed_write_releases_its_input_without_delaying_the_next_grant(bool durable)
+    {
+        var time = new ControlledTime();
+        await using var master = durable
+            ? await DurableMaster.OpenAsync(new ControlledProvider(), time)
+            : await OpenAsync(time);
+        var owner = await OwnerAsync(master);
+        var original = new ForwardedDelete(master);
+        Assert.True(owner.TryRegister(original.Origin));
+        original.Forward();
+        var published = await original.ReplyAsync();
+        Assert.Null(published.Refusal);
+        Assert.False(published.Replay);
+
+        var retry = new ForwardedDelete(master, id: original.Origin.Operation.Id);
+        Assert.True(owner.TryRegister(retry.Origin));
+        retry.Forward();
+        var replay = await retry.ReplyAsync();
+        Assert.Null(replay.Refusal);
+        Assert.True(replay.Replay);
+        Assert.Equal(published.Result, replay.Result);
+        Assert.Equal(Retired(1), await owner.AcceptAsync(Release(1)).AsTask().WaitAsync(Bound));
+
+        await using var granted = await master.Locks.AcquireExclusiveAsync("team", TimeSpan.Zero);
+        Assert.Equal(published.Result.Position, master.Position);
+        owner.End();
+    }
+
+    [Fact(Skip = Planned)]
     public async Task A_request_waiting_for_a_real_admission_slot_is_still_covered_after_disconnect()
     {
         var provider = new ControlledProvider();
