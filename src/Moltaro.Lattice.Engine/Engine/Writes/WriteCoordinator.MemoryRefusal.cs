@@ -73,6 +73,7 @@ internal sealed partial class WriteCoordinator
             }
 
             coordinator.AddWaiter(write);
+            write.ArmDeadline(coordinator._operationTime);
             if (write.Older is not null)
             {
                 write.State = PendingWriteStateEnum.WaitingForEarlier;
@@ -107,6 +108,7 @@ internal sealed partial class WriteCoordinator
 
             write.State = PendingWriteStateEnum.Deferred;
             _deferred.Append(write);
+            write.ArmDeadline(coordinator._operationTime);
             return true;
         }
 
@@ -152,10 +154,11 @@ internal sealed partial class WriteCoordinator
             }
         }
 
+        // A forwarded write is never resolved on the thread that submitted it, the receiver of its connection.
         private void BeginWaitForReads(PendingWrite write, ref Hold hold)
         {
             write.State = PendingWriteStateEnum.WaitingForReads;
-            if (ReferenceEquals(write, hold.Own) && retired.ReadsToWaitFor() == 0)
+            if (ReferenceEquals(write, hold.Own) && write.Forwarded is null && retired.ReadsToWaitFor() == 0)
             {
                 hold.ResolveHere = true;
             }

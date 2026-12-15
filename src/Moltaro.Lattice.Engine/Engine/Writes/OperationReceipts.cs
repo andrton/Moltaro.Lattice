@@ -129,8 +129,9 @@ internal sealed class OperationReceipts
     }
 
     // Before capturing a fresh delete, or attempting a delete with an existing
-    // ID. A repeat with a receipt never needs another slot.
-    public ValueTask<bool> ReserveDeleteAsync(LatticeOperationId id, long started, CancellationToken token)
+    // ID. A repeat with a receipt never needs another slot. A forwarded delete
+    // waits until its deadline at most (ForwardedDeadline).
+    public ValueTask<bool> ReserveDeleteAsync(LatticeOperationId id, long started, ForwardedDeadline? deadline, CancellationToken token)
     {
         LinkedListNode<TaskCompletionSource> waiting;
         lock (_writes)
@@ -150,13 +151,13 @@ internal sealed class OperationReceipts
             waiting = _waiting.AddLast(NewSignal());
         }
 
-        return WaitForRoomAsync(waiting, id, started, token);
+        return WaitForRoomAsync(waiting, id, started, deadline, token);
     }
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private async ValueTask<bool> WaitForRoomAsync(LinkedListNode<TaskCompletionSource> waiting,
-        LatticeOperationId id, long started, CancellationToken token)
+        LatticeOperationId id, long started, ForwardedDeadline? deadline, CancellationToken token)
     {
         var acquired = false;
         try
@@ -174,6 +175,12 @@ internal sealed class OperationReceipts
                     {
                         throw new LatticeException(LatticeErrorEnum.Unavailable,
                             "The admission deadline elapsed before this delete could start.");
+                    }
+
+                    if (deadline is { } forwarded)
+                    {
+                        var left = forwarded.Left(_time);
+                        remaining = left > TimeSpan.Zero ? TimeSpan.FromTicks(Math.Min(remaining.Ticks, left.Ticks)) : throw ForwardedOrigin.DeadlinePassed();
                     }
 
                     AdvanceTime();
@@ -465,28 +472,31 @@ internal sealed class OperationReceipts
         }
     }
 
+    // The record of the outcomes of the commands of an update comes later, at its first try (TryMakeUpdates).
     private UpdateBitmap EnsureRoom(bool delete, int commands)
     {
         Retire();
-        var bits = commands == 0 ? null : _budget.Allocate<byte>(UpdateOutcome.BitmapLength(commands));
-        try
+        if (_pageCount * PageSize - _count <= _reserved + (delete ? 0 : 1))
         {
-            if (_pageCount * PageSize - _count <= _reserved + (delete ? 0 : 1))
-            {
-                AddPage();
-            }
-        }
-        catch
-        {
-            if (bits is not null)
-            {
-                _budget.Release(bits);
-            }
-
-            throw;
+            AddPage();
         }
 
-        return new UpdateBitmap(commands, bits);
+        return new UpdateBitmap(commands, null);
+    }
+
+    // Under Writes, at the first try of an update, after its admission: the record of the outcomes of its
+    // commands, which the write and its receipt share; false when the budget cannot hold it.
+    public bool TryMakeUpdates(PendingWrite write)
+    {
+        var length = UpdateOutcome.BitmapLength(write.Updates.Count);
+        if (!_budget.TryReserve(MemoryBudget.ArrayBytes<byte>(length)))
+        {
+            return false;
+        }
+
+        write.Updates = write.Updates with { Bits = new byte[length] };
+        Entry(Find(write.OperationId)).Updates = write.Updates;
+        return true;
     }
 
     private void Retire()

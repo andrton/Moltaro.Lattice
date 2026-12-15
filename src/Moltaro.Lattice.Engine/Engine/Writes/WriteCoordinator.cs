@@ -554,7 +554,7 @@ internal sealed partial class WriteCoordinator
             }
             else if (submission.IsDelete)
             {
-                var room = _receipts!.ReserveDeleteAsync(id, started, cancellationToken);
+                var room = _receipts!.ReserveDeleteAsync(id, started, submission.Forwarded?.Deadline, cancellationToken);
                 if (!room.IsCompletedSuccessfully)
                 {
                     return AdmitAfterRoomAsync(room, submission, id, started, session, scope, cancellationToken);
@@ -777,10 +777,18 @@ internal sealed partial class WriteCoordinator
                 failure = write.Failure;
                 large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
-                // No task or registration escaped. The call still owns the barrier scope,
-                // so the next caller can reuse this record as soon as the lock is free.
-                write.ResetAfterItsCall();
-                _spare = write;
+                // No task or registration escaped, so the next caller can reuse this record as soon as the lock is
+                // free; the call still owns the barrier scope. A forwarded write whose deadline was armed is let go
+                // instead: its withdrawal may already be queued.
+                if (forwarded is { Waited: true })
+                {
+                    write.Registration.Unregister();
+                }
+                else
+                {
+                    write.ResetAfterItsCall();
+                    _spare = write;
+                }
             }
         }
 
@@ -813,7 +821,8 @@ internal sealed partial class WriteCoordinator
             return own;
         }
 
-        if (write.Token.CanBeCanceled)
+        // A forwarded write registered its deadline when it began to wait (PendingWrite.ArmDeadline).
+        if (write.Forwarded is null && write.Token.CanBeCanceled)
         {
             Register(write);
         }
@@ -852,7 +861,7 @@ internal sealed partial class WriteCoordinator
     // write, which unregisters it, finds it, or the write has ended before and it is unregistered here.
     private void Register(PendingWrite write)
     {
-        var registration = write.Token.UnsafeRegister(static state => ThreadPool.UnsafeQueueUserWorkItem((PendingWrite)state!, preferLocal: false), write);
+        var registration = write.RegisterWithdrawal();
         bool ended;
 
         lock (_writes)
@@ -1037,7 +1046,7 @@ internal sealed partial class WriteCoordinator
         if (write.Estimate == 0 && !TryReserveEstimate(write))
         {
             prepared = null;
-            refusal = RootWriter.RefusalForMemory(write.Table.Layout);
+            refusal = write.Members is null ? RootWriter.RefusalForMemory(write.Table.Layout) : WriteRejection.Of(LatticeLimitEnum.Memory);
             return PreparationEnum.RefusedForMemory;
         }
 
@@ -1053,20 +1062,35 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock: reserves the ordinary estimate, the retained composite key and, for
-    // a partial update, the encoded length of its commands (docs/design/storage-and-maintenance.md,
-    // "The memory budget"). The members of a batch are charged by its builder and a forwarded write by its
-    // request (ForwardedOrigin), so they reserve nothing here. False when the budget cannot hold it.
+    // Under the lock: reserves the estimate of a write at its first try (docs/design/storage-and-maintenance.md,
+    // "The memory budget"): for a single write made here the ordinary estimate, the retained composite key and,
+    // for a partial update, the encoded length of its commands; for a forwarded write the estimate its request
+    // gave (ForwardedOrigin.Estimate). The members of a batch made here are charged by its builder, so it reserves
+    // nothing. The record of the outcomes of the commands of an update is made here, after its admission
+    // (OperationReceipts.TryMakeUpdates). False when the budget cannot hold them.
     private bool TryReserveEstimate(PendingWrite write)
     {
-        if (write.Members is not null || write.Forwarded is not null)
+        if (write.Updates is { Count: not 0, Bits: null } && !_receipts!.TryMakeUpdates(write))
+        {
+            return false;
+        }
+
+        long estimate;
+        if (write.Forwarded is { } forwarded)
+        {
+            estimate = forwarded.Estimate;
+        }
+        else if (write.Members is not null)
         {
             return true;
         }
+        else
+        {
+            var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
+            var key = write.Key.LocalBytes(write.Kind, write.Table.EntityType);
+            estimate = BatchInputCharge.WriteBytes(checked(commands + key));
+        }
 
-        var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
-        var key = write.Key.LocalBytes(write.Kind, write.Table.EntityType);
-        var estimate = BatchInputCharge.WriteBytes(checked(commands + key));
         if (!_budget.TryReserve(estimate))
         {
             return false;

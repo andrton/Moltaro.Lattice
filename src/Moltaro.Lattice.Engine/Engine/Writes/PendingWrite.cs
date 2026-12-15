@@ -61,7 +61,9 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     public LatticeOperationId OperationId { get; private set; }
 
-    public UpdateBitmap Updates { get; private set; }
+    // The record of the outcomes of the commands of an update, shared with its receipt; its bits are made at the
+    // first try of the write (WriteCoordinator.TryReserveEstimate).
+    public UpdateBitmap Updates { get; set; }
 
     // Where a write a child forwarded came from and the root it brings (ForwardedOrigin); null for a write
     // made on this instance.
@@ -76,6 +78,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // The session the write moves to its position when it succeeds; null for none.
     public LatticeSession? Session { get; private set; }
 
+    // The token of the call; for a forwarded write, none until its deadline is armed (ArmDeadline).
     public CancellationToken Token { get; private set; }
 
     // The number of its admission: the writes are admitted one at a time, in this order, under the lock
@@ -175,6 +178,25 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
             Update = update;
         }
     }
+
+    // Under the lock of the writes, when a forwarded write begins to wait for memory, once: its deadline becomes
+    // its token, which withdraws it as the token of a call withdraws a write made here (WriteCoordinator.Withdraw).
+    // Nothing for a write made here.
+    public void ArmDeadline(TimeProvider time)
+    {
+        if (Forwarded is not { Waited: false } forwarded)
+        {
+            return;
+        }
+
+        Token = forwarded.ArmDeadline(time);
+        Registration = RegisterWithdrawal();
+    }
+
+    // The cancellation of the token hands the withdrawal of the write to the thread pool; at once when the token
+    // is cancelled already.
+    public CancellationTokenRegistration RegisterWithdrawal() =>
+        Token.UnsafeRegister(static state => ThreadPool.UnsafeQueueUserWorkItem((PendingWrite)state!, preferLocal: false), this);
 
     // Whether the other write changes an entity this one changes: for two single writes, whether they are
     // of the same entity, of the same entity type and with a key that the schema compares equal, so that

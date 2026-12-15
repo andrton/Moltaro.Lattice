@@ -974,24 +974,31 @@ request is dropped.
 
 One thread at a time uses a receiver: the task that receives on the connection. The submit
 holds the lock of the writes for as long as one write takes in memory, and waits for
-nothing else, except on one path: a forwarded write the arena refused twice with nothing
-admitted before it to wait for is resolved on the thread of its call, the receiving task
-([write path](write-path.md#the-refusal), step 3), which waits there without a token for
-the reads that hold retired memory; a read leaves within one step (exception X6). Until
-then the Applied and the later requests of that child wait as well. So they wait while a
-batch is checked, every root of it on the receiving task, and prepared and published in
-one hold of the lock of the writes.
+nothing else: a forwarded write is never resolved on the receiving task ([write
+path](write-path.md#the-refusal), step 3), so its wait for memory runs off it, and the
+Applied and the later requests of that child go on meanwhile. They wait while a batch is
+checked, every root of it on the receiving task, and prepared and published in one hold of
+the lock of the writes.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
-Replication.Load.BlockImport). A whole request reserves its estimate when its handling
-starts, before its roots are checked: PerUnitBytes, the base of a write unit,
-PerMemberBytes for each member and the encoded length of the commands of each update. A
-request the budget cannot hold, its estimate or anything its check takes, is refused with
-WriteRejected and Memory as its reply, or as the write path would refuse it when the master
-is Closed or Faulted (RequestReceiver.Refuse), and the connection goes on. The charge of its
-pieces and its estimate pass to its record (Writes.ForwardedOrigin), which releases them
-when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
+Replication.Load.BlockImport). The receiver computes the estimate of a whole request and
+reserves nothing: PerUnitBytes, the base of a write unit, PerMemberBytes for each member
+and the encoded length of the commands of each update. The write path reserves it at the
+first try of the write, as for a write made on the master, and a refusal goes through the
+same resolution and, for a single delete, the reserve for one delete ([write
+path](write-path.md#the-refusal)); its end releases it. A write refused for memory has
+WriteRejected and Memory as its reply, and the connection goes on. The charge of the pieces
+passes to the record of the write (Writes.ForwardedOrigin), which releases it when the write
+ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
+
+**The time left.** A forwarded write that waits on the master for memory — in the
+resolution of a refusal, or deferred behind one — or for a place to record the result of a
+delete waits until half of the time its call had left when the child took it, counted from
+the arrival of the first frame of its request on the operation clock
+(Writes.ForwardedDeadline). The deadline is armed only when such a wait begins. When it
+passes, the write is withdrawn, not executed, and its reply is Unavailable; the child keeps
+its master. A write already dispatched is not withdrawn.
 
 ### The tail of the children
 

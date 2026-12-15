@@ -320,11 +320,14 @@ instance has one; a structure made alone in a test has an unlimited one.
     reuses the normalized keys charged to the builder. For scalar
     String keys that remain until reply, add their text here, since
     the builder has no separate charge for them.
-  - an ordinary write, at its first preparation inside the coordinator, until it ends;
+  - an ordinary write, at its first preparation inside the coordinator, until it ends; the
+    record of the outcomes of the commands of an update, which its receipt keeps, is made
+    then too, after its admission;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
-  - a forwarded request on the master, when its handling starts, before its roots are
-    checked, until the write ends;
+  - a forwarded request on the master, as an ordinary write: its receiver computes the
+    estimate and reserves nothing, and the coordinator reserves it at the first
+    preparation, until the write ends;
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
     a write able to claim a unique value also keeps one attempted

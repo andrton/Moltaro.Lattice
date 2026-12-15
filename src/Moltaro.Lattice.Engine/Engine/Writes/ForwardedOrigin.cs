@@ -14,10 +14,11 @@ namespace Moltaro.Lattice.Engine.Writes;
 // it when it prepares the write, with the sequence it publishes at as its last mutation. The root is the
 // request's own memory and lives as long as this record.
 //
-// Memory. The record owns what the request charged to the budget of the master: the pieces its body was
-// received in and the estimate of the request (docs/design/storage-and-maintenance.md, "The memory budget"),
-// one figure, released once when the write ends (ReleaseInput): by the publication of a write that
-// succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused.
+// Memory. The record owns the pieces the body of the request was received in, charged to the budget of the
+// master, and releases them once when the write ends (ReleaseInput): by the publication of a write that
+// succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused. The
+// estimate of the request is the write's, which the coordinator reserves at its first try
+// (docs/design/storage-and-maintenance.md, "The memory budget").
 //
 // WriteCoordinator.Violation gives this record the index id before the
 // write drops its inputs. The caller side of the connection resolves the
@@ -29,14 +30,18 @@ internal sealed class ForwardedOrigin
 
     private long _charged;
 
+    // The timer of the deadline, from the first wait of the write for memory until the write ends; null before.
+    private CancellationTokenSource? _deadline;
+
     public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root,
-        MemoryBudget budget, long charged, OperationIdentity operation, ForwardedDeadline deadline)
+        MemoryBudget budget, long charged, long estimate, OperationIdentity operation, ForwardedDeadline deadline)
     {
         Replies = replies;
         CorrelationId = correlationId;
         Root = root;
         _budget = budget;
         _charged = charged;
+        Estimate = estimate;
         Operation = operation;
         Deadline = deadline;
     }
@@ -45,7 +50,13 @@ internal sealed class ForwardedOrigin
 
     public OperationIdentity Operation { get; }
 
+    // The estimate of the request, which the coordinator reserves at the first try of the write.
+    public long Estimate { get; }
+
     public ForwardedDeadline Deadline { get; }
+
+    // Whether the write has begun to wait for memory, which armed its deadline (ArmDeadline).
+    public bool Waited => _deadline is not null;
 
     public RecordedReplies Replies { get; }
 
@@ -55,11 +66,23 @@ internal sealed class ForwardedOrigin
     // (Replication.Load.BlockImport); empty for a delete and for a batch.
     public ReadOnlySequence<byte> Root { get; private set; }
 
+    // Under the lock of the writes, once, when the write begins to wait for memory: the token its deadline
+    // cancels. The timer is rounded up to the whole milliseconds the system timer counts, so that it never ends
+    // a wait early.
+    public CancellationToken ArmDeadline(TimeProvider time)
+    {
+        var left = Deadline.Left(time);
+
+        _deadline = new CancellationTokenSource(left > TimeSpan.Zero ? TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)) : TimeSpan.Zero, time);
+        return _deadline.Token;
+    }
+
     // Outside the lock of the writes, before the write leaves the barrier of the close: records the
     // refusal of the write as its reply (docs/design/write-path.md, "Forwarded writes"). A LatticeException as it
     // is; the close of the master, which refused the write before it was executed, as Unavailable, not
-    // executed; and any other exception, thrown before the dispatch for a defect of the child's
-    // validation, as Unavailable with its message.
+    // executed; its deadline, the only token a forwarded write has, as Unavailable, not executed; and any other
+    // exception, thrown before the dispatch for a defect of the child's validation, as Unavailable with its
+    // message.
     public void Refuse(Exception exception)
     {
         var refusal = RefusalOf(exception);
@@ -74,13 +97,14 @@ internal sealed class ForwardedOrigin
         }
     }
 
-    // The write has ended: what the request charged is released, once.
+    // The write has ended: what the request charged is released, once, and its deadline runs no more.
     public void ReleaseInput()
     {
         Root = default;
         var charged = _charged;
         _charged = 0;
         _budget.Release(charged);
+        _deadline?.Dispose();
     }
 
     // The reply that refuses a forwarded write for the exception that refused it (see Refuse).
@@ -88,6 +112,11 @@ internal sealed class ForwardedOrigin
     {
         LatticeException refusal => refusal,
         ObjectDisposedException => new LatticeException(LatticeErrorEnum.Unavailable, "The master was closing and did not execute the write."),
+        OperationCanceledException => DeadlinePassed(),
         _ => new LatticeException(LatticeErrorEnum.Unavailable, exception.Message),
     };
+
+    // The refusal of a write the master waited for until half of the time its call had left.
+    public static LatticeException DeadlinePassed() => new(LatticeErrorEnum.Unavailable,
+        "The master could not start the write within half of the time its call had left, and did not execute it.");
 }

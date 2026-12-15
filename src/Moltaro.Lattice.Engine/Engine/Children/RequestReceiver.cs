@@ -21,20 +21,19 @@ namespace Moltaro.Lattice.Engine.Children;
 // how a request is answered and what it charges.
 //
 // One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
-// of the writes for as long as one write takes in memory and waits for nothing else, except a forwarded write
-// the arena refused twice with nothing admitted before it, whose wait for the reads that hold retired memory
-// runs on this task without a token (docs/design/write-path.md, "The refusal", step 3; exception X6); the
-// later frames of that child wait meanwhile.
+// of the writes for as long as one write takes in memory and waits for nothing else: a forwarded write that
+// waits for memory does so off this task (docs/design/write-path.md, "Forwarded writes").
 //
 // What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
 // a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
 // root are not validated again (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one
 // database"). The bytes taken for a request grow with the bytes received, never with the length announced. A
-// request received whole is a submitted write: it runs although the connection ends. Its pieces and its
-// estimate are charged as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge
-// passes to its record (Writes.ForwardedOrigin), which releases it when the write ends; a request the budget
-// cannot hold is refused with WriteRejected and Memory as its reply, or as the write path would refuse it
-// when the master is Closed or Faulted (Refuse), and the connection goes on.
+// request received whole is a submitted write: it runs although the connection ends. Its pieces are charged
+// as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge passes to its record
+// (Writes.ForwardedOrigin), which releases it when the write ends; its estimate is computed here and reserved
+// by the write path at its first try. A body longer than the budget can hold is refused with WriteRejected
+// and Memory as its reply, or as the write path would refuse it when the master is Closed or Faulted
+// (Refuse), and the connection goes on.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -161,16 +160,11 @@ internal sealed class RequestReceiver : IDisposable
         var update = UpdateOf(table, request.Kind, ref reader);
 
         var estimate = BatchInputCharge.WriteBytes(InputBytes(table, key, update));
-        if (!TryReserve(correlationId, estimate, ref charged))
-        {
-            return;
-        }
-
         var root = update is null ? RootOf(table, request, key, ref reader) : default;
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, operation, deadline);
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, estimate, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
     }
@@ -180,20 +174,6 @@ internal sealed class RequestReceiver : IDisposable
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
         return checked(commands + key.CompositeBytes());
-    }
-
-    // Reserves the estimate of a whole request beside the charge of its pieces, or refuses the request with
-    // WriteRejected and Memory as its reply.
-    private bool TryReserve(ulong correlationId, long estimate, ref long charged)
-    {
-        if (!_writes.Budget.TryReserve(estimate))
-        {
-            Refuse(correlationId, WriteRejection.Of(LatticeLimitEnum.Memory));
-            return false;
-        }
-
-        charged += estimate;
-        return true;
     }
 
     // The reply of a request the budget of the master cannot hold. That refusal is the lowest condition of
@@ -215,13 +195,8 @@ internal sealed class RequestReceiver : IDisposable
     {
         var count = ForwardEncoding.ReadBatchHead(ref reader);
 
-        // Reserve the fixed estimate before reading the members. Add the composite keys
-        // and encoded commands as each member is read, before checking its root.
-        if (!TryReserve(correlationId, BatchInputCharge.UnitBytes(count), ref charged))
-        {
-            return;
-        }
-
+        // The estimate of a batch of that many members, and the composite keys and encoded commands of each.
+        var estimate = BatchInputCharge.UnitBytes(count);
         var members = new BatchMember[count];
         var keys = new BatchEntities(count);
         var commands = 0L;
@@ -232,11 +207,7 @@ internal sealed class RequestReceiver : IDisposable
             var table = TableOf(member.TypeId);
             var key = RequestEncoding.ReadKey(table, member.Kind, ref reader);
             var update = UpdateOf(table, member.Kind, ref reader);
-            var extra = InputBytes(table, key, update);
-            if (extra != 0 && !TryReserve(correlationId, extra, ref charged))
-            {
-                return;
-            }
+            estimate = checked(estimate + InputBytes(table, key, update));
 
             var root = update is null ? RootOf(table, member, key, ref reader) : default;
 
@@ -256,7 +227,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, operation, deadline);
+        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, estimate, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
     }
