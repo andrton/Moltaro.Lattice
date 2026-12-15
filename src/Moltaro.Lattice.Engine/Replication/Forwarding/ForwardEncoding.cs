@@ -33,6 +33,11 @@ internal static class ForwardEncoding
 
     public const int IdLength = 32;
 
+    // The time a call has left when the sender of the child takes it, a duration in ticks of a TimeSpan
+    // (Int64), lies in the head of every request right after its operation ID, so that the sender writes it
+    // in place in the first frame. Not written or read yet: the head is still the ID and the dependency.
+    public const int TimeLeftLength = sizeof(long);
+
     public static void WriteRequestHead(IBufferWriter<byte> output, LatticeOperationId id, LatticePosition? minimumPosition)
     {
         WriteId(output, id);

@@ -404,6 +404,25 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
     }
 
+    // As BeginRetry, for a waiter that needs the bytes given, a load or a piece of a forwarded request on a
+    // master: a release counts a free for it only when they then fit under the limit, and a slot made
+    // reusable without bytes counts none. BeginRetry() keeps any free, for the wait of a child to apply.
+    public long BeginRetry(long wanted) => throw new NotSupportedException("A wait for the bytes a waiter needs is not built yet.");
+
+    // For the tests of the engine: the frees counted for the waiter so far, and whether a waiter is marked.
+    internal long Frees
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _frees;
+            }
+        }
+    }
+
+    internal bool HasWaiter => Volatile.Read(ref _waiting) != 0;
+
     // Clears the thread of the attempt; called in a finally after the attempt.
     public void EndRetry() => Interlocked.Exchange(ref _attemptThread, 0);
 

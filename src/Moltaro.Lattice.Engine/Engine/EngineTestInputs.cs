@@ -41,7 +41,8 @@ internal sealed class EngineTestInputs
     // exercise exhaustion of stored root IDs without synthesizing the journal.
     public long? InitialStoredRootId { get; init; }
 
-    // The master's UTC admission clock and monotonic timeout clock. Null uses system time.
+    // The master's UTC admission clock and monotonic timeout clock, also of the time a forwarded write has
+    // left: its arrival and the timer of its deadline. Null uses system time.
     public TimeProvider? OperationTime { get; init; }
 
     // The clock of the leadership check of a Durable master, of its wait for the store and of the pauses
@@ -216,6 +217,11 @@ internal sealed class EngineTestInputs
     // comes, even behind an older load that waits for memory, and before each later attempt to reserve them.
     // A test counts the attempts.
     public Action<long>? BeforeChildLoadReservation { get; init; }
+
+    // Outside locks, on the task of a master's connection, with the bytes of a piece of a forwarded request
+    // that the connection could not hold: once when the piece joins the line of memory, and before each later
+    // attempt to reserve it. A test counts the attempts.
+    public Action<long>? BeforeForwardedPieceReservation { get; init; }
 
     // The most roots one save of a checkpoint holds, so that a test reaches the boundary of a batch
     // with a few roots. Null: the bound of Persistence.Checkpoint.
