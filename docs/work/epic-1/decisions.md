@@ -12,6 +12,16 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S29 failed checkpoints in the local status
+
+On 15 December 2026 the owner approved `CheckpointFailures`, a public
+member of the local status. It counts the background saves of the base
+that failed in a row on a durable master and returns to zero when one
+succeeds. Writes go on while saves fail; the count lets an application
+see the problem before a reopen replays a longer journal. The same day
+the owner approved the listener of exception X1 in the
+[exceptions register](../exceptions.md).
+
 ## S25W detection of a silent master
 
 On 13 December 2026 the owner approved a configurable deadline of
