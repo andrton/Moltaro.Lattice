@@ -417,6 +417,7 @@ schema and the options (`Engine/Headroom`):
 | A child | 19,456 |
 | A master that listens for children | 3,584 |
 | The reserve for one delete, on a master | computed from the schema (below) |
+| The reserve for one delete, on a child | 69,244 |
 
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
@@ -435,7 +436,7 @@ state each figure. A child retains more for each type and index than a master, a
 parts of a type and of an index follow the child. For the schema of the reference fixture,
 four entity types and six secondary indexes, the headroom with 128 slots is 73,816 bytes
 on a master, of which 32,704 are the reserve for one delete, 77,400 on a master that
-listens and 60,568 on a child.
+listens and 129,812 on a child, of which 69,244 are its reserve for one delete.
 
 **The reserve for one delete.** A single delete, one entity in one call, is not refused for
 memory, so that an application can free memory by deleting
@@ -453,9 +454,9 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   levels an index can have, 66: an inner node is never merged and splits only after c + 1
   separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
   into one index. The reserve is 32,704 bytes for the reference fixture, whose User has
-  three secondary indexes, and 3,928 bytes for a schema without a secondary index. A child,
-  which admits no write, holds none. The budget lends these bytes beyond its limit only to
-  the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
+  three secondary indexes, and 3,928 bytes for a schema without a secondary index. The
+  budget lends these bytes beyond its limit only to the publishing thread, only while that
+  try runs (`MemoryBudget.OpenReserve`), so the
   charge and its peak may read above the limit by the reserve at most, while what the
   structures hold stays within the limit. The bytes count no segment, so the budget lends
   nothing to one or to the growth of the table of segments
@@ -499,6 +500,14 @@ blocks; a later delete that needs it waits for both in its own resolution. A rin
 queue of what is retired that grew while the reserve was open goes back to the length it had
 before once a drain empties the queue, so the bytes the reserve lent to it are free again
 (`RetiredQueue.ReturnLentGrowth`).
+
+A child keeps a reserve of its own for the single delete it forwards
+(`Headroom.ChildDeleteReserveBytes`): the estimate of one write and the payload of one
+frame of request, 69,244 bytes, which hold what a delete sent in one frame reserves on the
+child. The budget lends them beyond its limit to that delete's reservations alone, in the
+same way, and one delete holds them at a time until its request is released
+(`Child.Forwarding.DeleteReserve`; [a write through a
+child](milestone-1-engine-contract.md#a-write-through-a-child)).
 
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch holding a reservation — the charge equals the native grants with their metadata, the arrays the

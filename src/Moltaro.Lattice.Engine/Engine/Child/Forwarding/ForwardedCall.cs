@@ -73,15 +73,34 @@ internal sealed class ForwardedCall
     public long QueuedAt { get; set; }
     public bool MayHaveArrived { get; set; }
 
-    // A status request has no write estimate held by its caller. The
+    // A single delete that holds the reserve for one delete of its child, which it gives back with its request.
+    public DeleteReserve? Reserve { get; set; }
+
+    public long RequestCharge => Request.BodyLength + HeldEstimate;
+
+    // A status request has no write estimate held by its caller, nor has a delete that holds the reserve. The
     // pending call itself keeps that charge through cancellation after take.
-    public long RequestCharge => Request.BodyLength + (IsStatus ? BatchInputCharge.PerUnitBytes : 0);
+    private long HeldEstimate
+    {
+        get
+        {
+            if (IsStatus)
+            {
+                return BatchInputCharge.PerUnitBytes;
+            }
+
+            return Reserve is null ? 0 : BatchInputCharge.WriteBytes(0);
+        }
+    }
 
     public void ReleaseRequest(MemoryBudget budget)
     {
         var length = RequestCharge;
+        var reserve = Reserve;
         Request = null!;
+        Reserve = null;
         budget.Release(length);
+        reserve?.Return();
     }
 
     // Reply validation needs only these two values. An UpdateReplies would

@@ -1070,8 +1070,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
         // The small fixed bookkeeping of the parts, reserved once, before anything is made for them, with the
-        // bytes of the reserve for one delete on a master; a child, which admits no write, holds none.
-        var deleteReserve = child ? 0 : Headroom.DeleteReserveBytes(schema);
+        // bytes of the reserve for one delete: of a master, or of a child for the single delete it forwards.
+        var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
         _budget.ReserveHeadroom(Headroom.For(schema, _options), deleteReserve);
         var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, writes,
             _testInputs?.MaintenanceTimeProvider, _budget);
@@ -1114,7 +1114,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _options,
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 Fault);
-            var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget, _testInputs) : null;
+            var forwarder = child
+                ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
+                : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
             var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();

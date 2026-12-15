@@ -1144,7 +1144,16 @@ A call, in its order:
    without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). At
    take the sender adds the time the call has left under `SlowPeerTimeout`, a duration;
    a master that has to wait for memory or for a slot to record the outcome ends that
-   wait at half of it with `Unavailable`, not executed.
+   wait at half of it with `Unavailable`, not executed. The child reserves the estimate
+   of the write before it encodes the request, and the request once it is encoded. A
+   single delete is never refused for the memory of the child: when the budget refuses
+   either, a delete whose request is one frame takes the reserve for one delete that the
+   child keeps in its headroom, the estimate of one write and the payload of one frame
+   (Child.Forwarding.DeleteReserve). One delete holds it, from those reservations until
+   its request is released; another waits for it until `SlowPeerTimeout` has passed since
+   its call, on the clock of delivery, then ends `Unavailable`, not executed, or ends by
+   its token. The reserve does not cover the application of the delete: the call waits
+   for it as for any write (step 4).
 3. Admission to the sender's queue (ChildSender). The child looks up the sender before
    encoding the request. After reserving the request, it registers for cancellation
    outside the queue lock. A callback that runs before admission finds no queued call.

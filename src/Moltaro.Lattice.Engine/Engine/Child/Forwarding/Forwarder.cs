@@ -32,7 +32,8 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // write reserves the estimate of a write unit before its request is encoded and the encoded length of
 // the request before it is queued. The estimate and batch input return at the reply.
 // PendingRequests keeps the encoded body charged while the sender still owns it.
-// A refusal before admission returns all reservations here or in the batch builder.
+// A refusal before admission returns all reservations here or in the batch builder. A single delete
+// that the memory of the child cannot hold takes the reserve for one delete instead (DeleteReserve).
 //
 // The child's SlowPeerTimeout spans queuing, sending and the master's answer.
 // The separate wait for application uses the synchronization timeout of the
@@ -49,18 +50,25 @@ internal sealed class Forwarder
     // Tests can hold a write before admission or at a refusal of memory.
     private readonly EngineTestInputs? _testInputs;
 
+    // The clock a wait for the reserve for one delete is bounded on, the child's clock of delivery.
+    private readonly TimeProvider _deliveryTime;
+
+    private readonly DeleteReserve _deleteReserve;
+
     // The sender of the connection while the child follows its master; null before and once it has lost
     // it (Following.Follower).
     private volatile ChildSender? _sender;
 
-    public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, MemoryBudget budget,
-        EngineTestInputs? testInputs)
+    public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, TimeSpan slowPeerTimeout,
+        MemoryBudget budget, EngineTestInputs? testInputs)
     {
         _clock = clock;
         _lifecycle = lifecycle;
         _synchronizationTimeout = synchronizationTimeout;
         _budget = budget;
         _testInputs = testInputs;
+        _deliveryTime = testInputs?.DeliveryTime ?? TimeProvider.System;
+        _deleteReserve = new DeleteReserve(budget, slowPeerTimeout, _deliveryTime);
     }
 
     // The follower publishes the master's current generation between
@@ -108,22 +116,41 @@ internal sealed class Forwarder
         {
             var sender = Begin(session, cancellationToken);
             var mayClaim = kind != WriteKindEnum.Delete && table.HasUniqueIndex;
-            estimate = Reserve(table, update, mayClaim ? key.AttemptBytes : 0, session, cancellationToken);
+            var writeEstimate = EstimateOf(table, update, mayClaim ? key.AttemptBytes : 0);
+            var reserved = _budget.TryReserve(writeEstimate);
+            if (reserved)
+            {
+                estimate = writeEstimate;
+            }
+            else if (kind != WriteKindEnum.Delete)
+            {
+                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
+            }
+
             var minimum = session?.MinPosition;
             var request = new OutgoingMessage();
             ForwardEncoding.WriteRequestHead(request, id, minimum);
             RequestEncoding.Write(request, table, kind, key, values, update, expectedRevision, keyWidths);
             request.Complete();
-            if (!_budget.TryReserve(request.BodyLength))
+
+            var type = kind == WriteKindEnum.Delete ? null : table.EntityType;
+            var updates = UpdateReplies.Of(update);
+            var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates) { OperationId = id };
+            if (reserved && _budget.TryReserve(request.BodyLength))
+            {
+                estimate += request.BodyLength;
+                return QueueAsync(call, updates, session, minimum, estimate, charge: null, cancellationToken);
+            }
+
+            // The reserve holds the request of a delete sent in one frame (Headroom.ChildDeleteReserveBytes).
+            if (kind != WriteKindEnum.Delete || request.FrameCount != 1)
             {
                 throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
             }
 
-            estimate += request.BodyLength;
-            var type = kind == WriteKindEnum.Delete ? null : table.EntityType;
-            var updates = UpdateReplies.Of(update);
-            var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates) { OperationId = id };
-            return QueueAsync(call, updates, session, minimum, estimate, charge: null, cancellationToken);
+            Release(estimate);
+            estimate = 0;
+            return DeleteWithReserveAsync(table, call, session, minimum, _deliveryTime.GetTimestamp(), cancellationToken);
         }
         catch (Exception exception)
         {
@@ -201,20 +228,75 @@ internal sealed class Forwarder
         return bytes;
     }
 
-    // Reserves the estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write
-    // through a child") and returns it; with nothing reserved when the budget cannot hold it, refused as
-    // RefusalForMemory decides.
-    private long Reserve(EntityTable table, UpdateInput? update, long attempt, LatticeSession? session, CancellationToken cancellationToken)
+    // The estimate of a write of the child (docs/design/milestone-1-engine-contract.md, "A write through a
+    // child"), beside its request.
+    private static long EstimateOf(EntityTable table, UpdateInput? update, long attempt)
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
-        var estimate = BatchInputCharge.WriteBytes(checked(commands + attempt));
 
-        if (!_budget.TryReserve(estimate))
+        return BatchInputCharge.WriteBytes(checked(commands + attempt));
+    }
+
+    // A single delete the memory of the child cannot hold, whose request is one frame: it takes the reserve for
+    // one delete, waiting while another delete holds it (DeleteReserve.TakeAsync), and is decided at the call
+    // again once it holds it, since it may have waited.
+    private async ValueTask<LatticeWriteResult> DeleteWithReserveAsync(EntityTable table, ForwardedCall call, LatticeSession? session,
+        LatticePosition? minimum, long started, CancellationToken cancellationToken)
+    {
+        ValueTask<LatticeWriteResult> reply;
+
+        try
         {
-            throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
+            await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false);
+            reply = QueueWithReserve(table, call, session, minimum, cancellationToken);
+        }
+        catch (LatticeException refusal)
+        {
+            refusal.OperationId = call.OperationId;
+            throw;
         }
 
-        return estimate;
+        return await reply.ConfigureAwait(false);
+    }
+
+    // For the delete that holds the reserve: its estimate and its request are lent from the reserve, and its
+    // call keeps both and gives the reserve back with its request (ForwardedCall.ReleaseRequest). A refusal before
+    // admission gives them back here.
+    private ValueTask<LatticeWriteResult> QueueWithReserve(EntityTable table, ForwardedCall call, LatticeSession? session,
+        LatticePosition? minimum, CancellationToken cancellationToken)
+    {
+        var bytes = BatchInputCharge.WriteBytes(0) + call.Request.BodyLength;
+        var reserved = false;
+
+        try
+        {
+            if (RefusalAtCall(call.Sender, session, cancellationToken) is { } refusal)
+            {
+                throw refusal;
+            }
+
+            if (!_deleteReserve.TryReserve(bytes))
+            {
+                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
+            }
+
+            reserved = true;
+            call.Reserve = _deleteReserve;
+
+            // What QueueAsync leaves to the reply beside the request is nothing: the call keeps the estimate.
+            return QueueAsync(call, updates: null, session, minimum, call.Request.BodyLength, charge: null, cancellationToken);
+        }
+        catch
+        {
+            call.Reserve = null;
+            if (reserved)
+            {
+                _budget.Release(bytes);
+            }
+
+            _deleteReserve.Return();
+            throw;
+        }
     }
 
     // The refusal of a write the memory of the child cannot hold, which is the lowest condition at the call
