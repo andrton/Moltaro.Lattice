@@ -1088,11 +1088,11 @@ internal sealed partial class WriteCoordinator
     // "The memory budget"): for a single write made here the ordinary estimate, the retained composite key and,
     // for a partial update, the encoded length of its commands; for a forwarded write the estimate its request
     // gave (ForwardedOrigin.Estimate). The members of a batch made here are charged by its builder, so it reserves
-    // nothing. The record of the outcomes of the commands of an update is made here, after its admission
-    // (OperationReceipts.TryMakeUpdates). False when the budget cannot hold them.
+    // nothing. The record of the outcomes of the commands of an update is made here, after its admission, on
+    // either kind of master (TryMakeUpdates). False when the budget cannot hold them.
     private bool TryReserveEstimate(PendingWrite write)
     {
-        if (write.Updates is { Count: not 0, Bits: null } && !_receipts!.TryMakeUpdates(write))
+        if (write.Updates is { Count: not 0, Bits: null } && !TryMakeUpdates(write))
         {
             return false;
         }
@@ -1119,6 +1119,22 @@ internal sealed partial class WriteCoordinator
         }
 
         write.Estimate = estimate;
+        return true;
+    }
+
+    // Under the lock, at the first try of an update: the record of the outcomes of its commands, which the write
+    // shares with its receipt on a MemoryOnly master and with its attempt on a durable one (DurableAdmissions);
+    // false when the budget cannot hold it.
+    private bool TryMakeUpdates(PendingWrite write)
+    {
+        var length = UpdateOutcome.BitmapLength(write.Updates.Count);
+        if (!_budget.TryReserve(MemoryBudget.ArrayBytes<byte>(length)))
+        {
+            return false;
+        }
+
+        write.Updates = write.Updates with { Bits = new byte[length] };
+        _receipts?.ShareUpdates(write);
         return true;
     }
 

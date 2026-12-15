@@ -130,14 +130,13 @@ internal sealed partial class WriteCoordinator
     private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeSession? session,
         CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
     {
-        var count = submission.CommandCount();
-        var updates = count == 0 ? default : new UpdateBitmap(count,
-            _budget.Allocate<byte>(UpdateOutcome.BitmapLength(count)));
+        // The record of the outcomes of the commands of an update is made with the estimate, once the write is
+        // admitted, as on a MemoryOnly master (TryReserveEstimate).
         var write = new PendingWrite(this);
-        write.Begin(submission, operation.Id, updates, session, cancellationToken, ++_admitted);
+        write.Begin(submission, operation.Id, new UpdateBitmap(submission.CommandCount(), null), session, cancellationToken, ++_admitted);
         if (!reserved && !TryReserveEstimate(write))
         {
-            if (updates.Bits is { } bits)
+            if (write.Updates.Bits is { } bits)
             {
                 _budget.Release(bits);
             }

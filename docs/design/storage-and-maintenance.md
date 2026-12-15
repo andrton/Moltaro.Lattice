@@ -326,8 +326,8 @@ instance has one; a structure made alone in a test has an unlimited one.
     String keys that remain until reply, add their text here, since
     the builder has no separate charge for them.
   - an ordinary write, at its first preparation inside the coordinator, until it ends; the
-    record of the outcomes of the commands of an update, which its receipt keeps, is made
-    then too, after its admission;
+    record of the outcomes of the commands of an update, which its receipt or, on a
+    durable master, its attempt keeps, is made then too, after its admission;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
   - a forwarded request on the master, as an ordinary write: its receiver computes the

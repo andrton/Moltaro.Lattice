@@ -472,7 +472,8 @@ internal sealed class OperationReceipts
         }
     }
 
-    // The record of the outcomes of the commands of an update comes later, at its first try (TryMakeUpdates).
+    // The record of the outcomes of the commands of an update comes later, at its first try
+    // (WriteCoordinator.TryMakeUpdates).
     private UpdateBitmap EnsureRoom(bool delete, int commands)
     {
         Retire();
@@ -484,20 +485,8 @@ internal sealed class OperationReceipts
         return new UpdateBitmap(commands, null);
     }
 
-    // Under Writes, at the first try of an update, after its admission: the record of the outcomes of its
-    // commands, which the write and its receipt share; false when the budget cannot hold it.
-    public bool TryMakeUpdates(PendingWrite write)
-    {
-        var length = UpdateOutcome.BitmapLength(write.Updates.Count);
-        if (!_budget.TryReserve(MemoryBudget.ArrayBytes<byte>(length)))
-        {
-            return false;
-        }
-
-        write.Updates = write.Updates with { Bits = new byte[length] };
-        Entry(Find(write.OperationId)).Updates = write.Updates;
-        return true;
-    }
+    // Under Writes, once the write has made the record of the outcomes of its commands: its receipt shares it.
+    public void ShareUpdates(PendingWrite write) => Entry(Find(write.OperationId)).Updates = write.Updates;
 
     private void Retire()
     {
