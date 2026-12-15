@@ -1,6 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
-using Moltaro.Lattice.Engine.Tests.Replication;
-using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,12 +10,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 //   SynchronizationTimeout with the position the master committed it at: the write is committed, and the
 //   child has not confirmed it as applied (docs/decisions/replication-and-hosting.md, "Completion of a
 //   write forwarded through a child"). The child holds back its application
-//   (EngineDatabase.SuspendApplying) and forwards an entity of 32 MiB; once a relay (FrameRelay) has
-//   passed the last frame of its transaction, the child has read nearly all of it, far more than the
-//   buffers of a connection hold, and with it the reply, which comes before the transaction
-//   (ReplyBeforeTransactionTests). The child waits for the application of a write beyond the bound
-//   (ReplicationNodes.ChildWaitingBeyondTheBound), so that the write cannot end by its time while the
-//   relay passes the transaction, however long that takes.
+//   (EngineDatabase.SuspendApplying) and closes once the write has its reply and waits for its application
+//   (EngineTestInputs.BeforeChildApplicationWait). The child waits for the application of a write beyond
+//   the bound (ReplicationNodes.ChildWaitingBeyondTheBound), so that the write cannot end by its time.
 // - A write sent whole whose reply has not arrived ends in IndeterminateOutcome. The persistence step of the
 //   master holds it (HeldPersistence), so the master has received it whole and does not answer; the
 //   close of the child completes meanwhile.
@@ -32,16 +27,19 @@ public sealed class ChildCloseTests
     [Fact]
     public async Task Write_whose_reply_has_arrived_ends_in_SynchronizationTimeout_with_its_committed_position_when_the_child_closes_before_applying_it()
     {
+        var replied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(relay.Address), new EngineTestInputs());
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(master.ListenUri!), new EngineTestInputs
+        {
+            BeforeChildApplicationWait = () => replied.TrySetResult(),
+        });
         using var suspension = child.SuspendApplying();
 
         // Named before the write, from what the child has applied: a write is visible to a read on its
         // master before the master's position moves, so a position read after the write may not be its own.
         var sequence = PositionSequence.Of(child.Position) + 1;
-        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8, data: ThirtyTwoMebibytes)).AsTask();
-        await Eventually.HoldsAsync(() => PassedTheWholeTransaction(relay, sequence), "The relay did not pass the transaction of the write.");
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+        await replied.Task.WaitAsync(Bound);
 
         Assert.False(writing.IsCompleted, "The write completed while its child held back its application.");
 
@@ -103,32 +101,5 @@ public sealed class ChildCloseTests
         await NothingRegistered.ExpectAsync(master, 100);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
-    }
-
-    // Whether the relay has read the last frame of the transaction at the sequence: it has passed every
-    // frame before it to the child, so the child has read all of that transaction but what the buffers of
-    // one connection hold.
-    private static bool PassedTheWholeTransaction(FrameRelay relay, ulong sequence)
-    {
-        var frames = relay.FromMaster.Where(frame => frame.Kind == FrameKindEnum.Transaction).ToList();
-        var first = -1;
-        var inTransaction = false;
-
-        for (var at = 0; at < frames.Count; at++)
-        {
-            if (!inTransaction && TransactionPayload.SequenceOf(frames[at]) == sequence)
-            {
-                first = at;
-            }
-
-            inTransaction = !frames[at].EndsABody;
-
-            if (first >= 0 && frames[at].EndsABody)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

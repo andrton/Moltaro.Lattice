@@ -43,9 +43,12 @@ internal sealed class LoadedPeer : IDisposable
     }
 
     // A connect that fails closes the peer it opened before the exception leaves.
-    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master)
+    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master) =>
+        await ConnectAsync(master, await Handshake.RecordAsync(master));
+
+    // With the Hello of a handshake the test recorded before.
+    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master, Handshake handshake)
     {
-        var handshake = await Handshake.RecordAsync(master);
         var peer = await Peer.ConnectAsync(master.ListenUri!);
 
         try

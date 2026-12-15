@@ -212,5 +212,14 @@ internal sealed class Peer : IDisposable
         return WireFrame.TakeAll([.. received]);
     }
 
+    // Ends the connection with a reset, as the network does when the process of a peer is gone. Dispose
+    // ends it in order.
+    public void Reset()
+    {
+        // A linger of zero makes the close a reset.
+        _socket.LingerState = new LingerOption(true, 0);
+        _socket.Dispose();
+    }
+
     public void Dispose() => _socket.Dispose();
 }
