@@ -192,7 +192,7 @@ public sealed class PartialCatchUpTests
         if (clearing)
         {
             var frame = ApplyMissingAndDrop(received, start + 1, sparse);
-            Assert.Throws<LatticeException>(received.ValidateUniqueIndexes);
+            Assert.Throws<LatticeException>(received.BuildIndexes);
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -211,11 +211,11 @@ public sealed class PartialCatchUpTests
         Assert.Equal(attemptedSequence, clock.Sequence);
         if (clearing)
         {
-            Assert.Throws<LatticeException>(received.ValidateUniqueIndexes);
+            Assert.Throws<LatticeException>(received.BuildIndexes);
             received.Apply(attemptedSequence + 1, new ReadOnlySequence<byte>(delete), 1, CancellationToken.None);
         }
 
-        received.ValidateUniqueIndexes();
+        received.BuildIndexes();
         Assert.Equal(0, roots.Count);
     }
 
@@ -314,7 +314,7 @@ public sealed class PartialCatchUpTests
         Assert.Equal(0, roots.Count);
 
         received.Apply(3, new ReadOnlySequence<byte>(deletes.WrittenMemory), OldCount, CancellationToken.None);
-        received.ValidateUniqueIndexes();
+        received.BuildIndexes();
         Assert.Equal(3UL, clock.Sequence);
         Assert.Equal(0, roots.Count);
     }

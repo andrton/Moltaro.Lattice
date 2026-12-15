@@ -226,10 +226,11 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
     {
         AssertWrites();
         var hash = HashOf(ref pieces);
-        var found = Find(_active, hash, length, ref pieces);
+        var shortText = length <= TextSlot.ShortBytes ? ShortText.Of(ref pieces) : default;
+        var found = Find(_active, hash, length, shortText, ref pieces);
         if (found == 0 && _old is { } old)
         {
-            found = Find(old, hash, length, ref pieces);
+            found = Find(old, hash, length, shortText, ref pieces);
         }
 
         if (found != 0)
@@ -241,15 +242,15 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
             return true;
         }
 
-        return TryAdd(ref pieces, hash, length, out descriptor, out newBytes);
+        return TryAdd(ref pieces, hash, length, shortText, out descriptor, out newBytes);
     }
 
-    private uint Find(TextBucketSet table, uint hash, int length, ref TextPieces pieces)
+    private uint Find(TextBucketSet table, uint hash, int length, ShortText shortText, ref TextPieces pieces)
     {
         for (var reference = table.Head(table.Bucket(hash)); reference != 0; reference = _slots.At(reference).Next & LinkMask)
         {
             ref var slot = ref _slots.At(reference);
-            if (slot.Hash == hash && slot.Length == (uint)length && HoldsBytes(slot, ref pieces))
+            if (slot.Hash == hash && slot.Length == (uint)length && (length <= TextSlot.ShortBytes ? slot.Short == shortText : HoldsBytes(slot, ref pieces)))
             {
                 return reference;
             }
@@ -258,7 +259,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
         return 0;
     }
 
-    private bool TryAdd(ref TextPieces pieces, uint hash, int length, out ValueDescriptor descriptor, out long newBytes)
+    private bool TryAdd(ref TextPieces pieces, uint hash, int length, ShortText shortText, out ValueDescriptor descriptor, out long newBytes)
     {
         descriptor = default;
         newBytes = 0;
@@ -289,7 +290,7 @@ internal sealed class TextTable(Arena arena, ulong seed, Lock? writes)
                 return false;
             }
 
-            var reference = _slots.Add(new TextSlot { Id = id, Hash = hash, Length = (uint)length, References = 1 });
+            var reference = _slots.Add(new TextSlot { Id = id, Hash = hash, Length = (uint)length, References = 1, Short = shortText });
             _locator.SetOrdinal(id, (int)reference - 1);
             _locator.SetAddress(id, ValueBlocks.AddressOf(physical));
             Link(_active, bucket, reference);

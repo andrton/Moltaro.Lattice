@@ -26,11 +26,14 @@
   <ItemGroup>
     <!-- The tests of engine mechanisms reach inside the engine; see exception X3 in docs/work/exceptions.md. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Engine.Tests" />
+    <!-- The tests of the PostgreSQL provider arm fault points inside the engine, under the same exception X3. -->
+    <InternalsVisibleTo Include="Moltaro.Lattice.PostgreSql.Tests" />
     <!-- So does the measurement program, which is never shipped: it uses internal types of the
          engine and reads its counters, under the same exception X3. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Measurements" />
     <!-- The scenario tests of the contract hold back the application of a child to check the
-         consistency guarantees (EngineDatabase.SuspendApplying); nothing else of the engine. -->
+         consistency guarantees (EngineDatabase.SuspendApplying), and open a master that takes the
+         port a test holds (EngineTestInputs.Listener); nothing else of the engine. See X1. -->
     <InternalsVisibleTo Include="Moltaro.Lattice.Tests" />
   </ItemGroup>
 </Project>

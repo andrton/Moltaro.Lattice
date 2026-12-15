@@ -6,7 +6,10 @@ public enum LatticeOperationStateEnum
     /// <summary>No definitive answer is available. The write may still commit or have committed.</summary>
     Unknown = 0,
 
-    /// <summary>The master admitted the write. It may still be running or need an explicit repeat.</summary>
+    /// <summary>
+    /// A MemoryOnly master admitted the write. It may still be running or need an explicit repeat.
+    /// A Durable master reports <see cref="Unknown"/> until the write commits.
+    /// </summary>
     Pending = 1,
 
     /// <summary>The master committed the write, including a write that changed nothing.</summary>

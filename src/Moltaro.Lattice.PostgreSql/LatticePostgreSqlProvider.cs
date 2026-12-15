@@ -10,8 +10,10 @@ namespace Moltaro.Lattice.PostgreSql;
 /// <remarks>
 /// The first open creates the schema. Leave it absent until then. An existing schema
 /// must contain a complete store, even when the application supplies a Lattice schema.
-/// Leadership requires a direct PostgreSQL session for the lifetime of the master.
-/// A proxy that pools connections per transaction cannot provide this guarantee.
+/// Leadership is held by a direct PostgreSQL session; if it ends, the master takes the
+/// leadership again on a new session unless another master took the store. A proxy that
+/// pools connections per transaction cannot provide this guarantee. The server must be
+/// PostgreSQL 14 or later, built with lz4.
 /// <para>
 /// If opening is cancelled during connection negotiation, Npgsql may retain the socket
 /// until the server replies or the finite driver connection timeout expires. The provider
@@ -62,6 +64,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             CancellationTimeout = -1,
             ClientEncoding = "UTF8",
             Encoding = "UTF8",
+            IncludeFailedBatchedCommand = true,
         };
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.Host, nameof(connectionString));
         if (settings.Timeout == 0)
@@ -97,6 +100,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             var session = await AcquireAsync(connection, initialCatalog, cancellationToken).ConfigureAwait(false);
             await using var commit = new NpgsqlCommand("COMMIT", connection);
             await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return session;
         }
@@ -125,7 +129,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
     }
 
-    private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
+    internal static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
     {
         await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await connection.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -136,9 +140,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     {
         // The first key identifies Lattice ("LATT"). The namespace OID identifies a
         // live schema within this database only. It never becomes a stored identity.
-        const int lockNamespace = 0x4C415454;
         await using var acquire = new NpgsqlCommand($"""
-            SELECT pg_try_advisory_lock({lockNamespace}, oid::integer)
+            SELECT pg_try_advisory_lock({PostgreSqlSession.LockNamespace}, oid::integer)
             FROM pg_namespace WHERE nspname::text COLLATE "C" = $1
             """, connection);
         acquire.Parameters.AddWithValue(_schemaName);
@@ -189,92 +192,153 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 admitted_at bigint NOT NULL,
                 expires_at bigint NOT NULL,
                 sequence numeric(20,0),
-                outcome bytea,
-                CHECK (sequence IS NULL OR (sequence > 0 AND outcome IS NOT NULL)));
+                outcome bytea NOT NULL,
+                CHECK (sequence IS NULL OR sequence > 0));
             CREATE TABLE {_quotedSchema}.journal (
                 sequence numeric(20,0) NOT NULL,
                 ordinal bigint NOT NULL,
                 operation_id text COLLATE "C" NOT NULL,
                 length bigint NOT NULL,
                 effects bytea NOT NULL,
-                PRIMARY KEY (sequence, ordinal));
+                PRIMARY KEY (sequence, ordinal)) PARTITION BY RANGE (sequence);
+            CREATE TABLE {_quotedSchema}.journal_0 PARTITION OF {_quotedSchema}.journal
+                FOR VALUES FROM (0) TO ({PostgreSqlSession.PartitionSpan});
+            CREATE TABLE {_quotedSchema}.base (
+                type_id integer NOT NULL,
+                key bytea NOT NULL,
+                root_id bigint NOT NULL,
+                data bytea COMPRESSION lz4 NOT NULL,
+                PRIMARY KEY (type_id, key)) WITH ({PostgreSqlSession.BaseStorage});
+            CREATE INDEX ON {_quotedSchema}.base (root_id);
+            CREATE TABLE {_quotedSchema}.base_position (
+                sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
+                state bytea NOT NULL,
+                generation bigint NOT NULL);
             INSERT INTO {_quotedSchema}.leadership VALUES (1);
-            INSERT INTO {_quotedSchema}.control VALUES (0, 0, '')
+            INSERT INTO {_quotedSchema}.control VALUES (0, 0, '');
+            INSERT INTO {_quotedSchema}.base_position VALUES (0, '', 0)
             """, connection);
         await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-        return new PostgreSqlSession(connection, _quotedSchema, catalog, 1, default);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, 1, default, [0]);
     }
 
     private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         // An existing namespace must have the complete persistent layout. In particular,
         // never read a view or trust a table whose contents can disappear after a crash.
+        // Only the journal has children: its partitions, each named for its lower bound
+        // and bound to its range. A table of that name that is no partition is a partition
+        // whose detach ended before its drop; it holds nothing after the base and is dropped
+        // by the next move of the base.
         await using var layout = new NpgsqlCommand("""
-            WITH tables AS (
-                SELECT c.oid, c.relname, c.relkind, c.relpersistence,
+            WITH relations AS (
+                SELECT c.oid, c.relname::text AS name, c.relkind, c.relpersistence,
+                    pg_get_expr(c.relpartbound, c.oid) AS bound,
+                    substring(c.relname::text FROM '^journal_(0|[1-9][0-9]*)$')::numeric AS lower,
+                    (SELECT inhparent FROM pg_inherits WHERE inhrelid = c.oid) AS parent,
                     bool_and(a.attname <> 'operation_id' OR a.attcollation = '"C"'::regcollation) AS exact_ids,
                     string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) ||
                         CASE WHEN a.attnotnull THEN '' ELSE '?' END, ',' ORDER BY a.attnum) AS columns
                 FROM pg_namespace n
                 JOIN pg_class c ON c.relnamespace = n.oid
                 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
-                WHERE n.nspname::text COLLATE "C" = $1 AND c.relkind <> 'i'
-                GROUP BY c.oid)
-            SELECT count(*) = 5 AND bool_and(
-                relkind = 'r' AND relpersistence = 'p' AND exact_ids AND
-                NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = tables.oid OR inhrelid = tables.oid) AND
-                (relname NOT IN ('receipts', 'journal') OR EXISTS (
-                    SELECT FROM pg_index WHERE indrelid = tables.oid AND indisprimary AND indisvalid
-                    AND indkey::text = CASE WHEN relname = 'receipts' THEN '1' ELSE '1 2' END)) AND
-                (relname, columns) IN (
-                    ('catalog', 'data bytea'),
-                    ('leadership', 'number bigint'),
-                    ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea'),
-                    ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea?'),
-                    ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea')))
-            FROM tables
+                WHERE n.nspname::text COLLATE "C" = $1 AND c.relkind NOT IN ('i', 'I')
+                GROUP BY c.oid),
+            fixed AS (
+                SELECT * FROM relations
+                WHERE name IN ('base', 'base_position', 'catalog', 'control', 'journal', 'leadership', 'receipts')),
+            journal AS (SELECT oid, columns FROM fixed WHERE name = 'journal' AND relkind = 'p')
+            SELECT (SELECT count(*) FROM fixed) = 7 AND (SELECT bool_and(
+                    relkind = CASE name WHEN 'journal' THEN 'p' ELSE 'r' END AND
+                    relpersistence = 'p' AND exact_ids AND parent IS NULL AND
+                    (name = 'journal' OR NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = fixed.oid)) AND
+                    (name NOT IN ('receipts', 'journal', 'base') OR EXISTS (
+                        SELECT FROM pg_index WHERE indrelid = fixed.oid AND indisprimary AND indisvalid
+                        AND indkey::text = CASE WHEN name = 'receipts' THEN '1' ELSE '1 2' END)) AND
+                    (name, columns) IN (
+                        ('catalog', 'data bytea'),
+                        ('leadership', 'number bigint'),
+                        ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea'),
+                        ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
+                        ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea'),
+                        ('base', 'type_id integer,key bytea,root_id bigint,data bytea'),
+                        ('base_position', 'sequence numeric(20,0),state bytea,generation bigint')))
+                FROM fixed)
+            AND (SELECT coalesce(bool_and(lower IS NOT NULL AND relkind = 'r' AND (parent IS NULL OR (
+                    parent = (SELECT oid FROM journal) AND relpersistence = 'p' AND exact_ids AND
+                    lower % $2 = 0 AND columns = (SELECT columns FROM journal) AND
+                    bound = format('FOR VALUES FROM (%L) TO (%L)', lower, lower + $2) AND
+                    EXISTS (SELECT FROM pg_index WHERE indrelid = relations.oid AND indisprimary AND indisvalid
+                        AND indkey::text = '1 2')))), true)
+                FROM relations WHERE oid NOT IN (SELECT oid FROM fixed))
+            AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = (SELECT oid FROM journal)
+                AND inhrelid NOT IN (SELECT oid FROM relations WHERE lower IS NOT NULL))
             """, connection);
         layout.Parameters.AddWithValue(_schemaName);
+        layout.Parameters.AddWithValue((decimal)PostgreSqlSession.PartitionSpan);
         if (await layout.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
         {
             throw Incomplete();
         }
 
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
-        // ONLY confines both operations to this store even if inheritance changes after validation.
-        // Any failure rolls back the advance, including bigint overflow.
-        await using var read = new NpgsqlCommand($"""
+        // ONLY confines the single-row tables to this store even if inheritance changes
+        // after validation; the journal is read with its partitions. Any failure rolls
+        // back the advance, including bigint overflow: the open is one transaction.
+        // The advance waits for every transaction of an earlier master that still holds
+        // the leadership, a move of the base among them. The head is read by the next
+        // statement, whose snapshot holds what that transaction committed; a snapshot
+        // taken before the wait would hold an older base position, behind partitions that
+        // the earlier master may drop after its move.
+        await using var advance = new NpgsqlCommand($"""
             WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
-            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog), (SELECT number FROM advanced),
+            SELECT (SELECT number FROM advanced)
+            """, connection);
+        if (await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number <= 1)
+        {
+            throw Incomplete();
+        }
+
+        await using var read = new NpgsqlCommand($"""
+            SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog),
                 sequence, last_root_id, admission_state,
                 EXISTS (SELECT FROM ONLY {_quotedSchema}.receipts),
-                EXISTS (SELECT FROM ONLY {_quotedSchema}.journal WHERE sequence > control.sequence)
+                EXISTS (SELECT FROM {_quotedSchema}.journal WHERE sequence > control.sequence),
+                (SELECT sequence FROM ONLY {_quotedSchema}.base_position),
+                (SELECT state FROM ONLY {_quotedSchema}.base_position),
+                ARRAY(SELECT substring(c.relname::text FROM '^journal_([0-9]+)$')::numeric
+                    FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                    WHERE i.inhparent = (SELECT j.oid FROM pg_class j JOIN pg_namespace n ON n.oid = j.relnamespace
+                        WHERE n.nspname::text COLLATE "C" = $1 AND j.relname = 'journal')
+                        AND NOT i.inhdetachpending)
             FROM ONLY {_quotedSchema}.control
             """, connection);
+        read.Parameters.AddWithValue(_schemaName);
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
-            reader.IsDBNull(0) || reader.IsDBNull(1) || reader.GetInt64(1) <= 1)
+            reader.IsDBNull(0) || reader.IsDBNull(6) || reader.IsDBNull(7))
         {
             throw Incomplete();
         }
 
         var catalog = reader.GetFieldValue<byte[]>(0);
-        var number = reader.GetInt64(1);
         var head = new LatticePersistenceHead(
-            checked((ulong)reader.GetDecimal(2)), reader.GetInt64(3), reader.GetFieldValue<byte[]>(4));
-        // A store with only pending or rejected operations still depends on the
+            checked((ulong)reader.GetDecimal(1)), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3),
+            checked((ulong)reader.GetDecimal(6)), reader.GetFieldValue<byte[]>(7));
+        var partitions = reader.GetFieldValue<decimal[]>(8).Select(lower => checked((ulong)lower)).ToHashSet();
+        // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
-        if (head.LastRootId < 0 || reader.GetBoolean(6) ||
-            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(5))) ||
+        if (head.LastRootId < 0 || reader.GetBoolean(5) || head.BaseSequence > head.Sequence ||
+            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(4))) ||
             await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             throw Incomplete();
         }
 
-        return new PostgreSqlSession(connection, _quotedSchema, catalog, number, head);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, partitions);
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,

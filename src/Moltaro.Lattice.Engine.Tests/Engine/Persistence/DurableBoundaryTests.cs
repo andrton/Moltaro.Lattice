@@ -6,33 +6,41 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 public sealed class DurableBoundaryTests
 {
     [Fact]
-    public async Task A_failed_clock_advance_cannot_report_expiry_for_an_admission_that_can_resume_after_reopen()
+    public async Task A_failed_clock_advance_cannot_report_expiry_for_a_write_that_can_execute_after_reopen()
     {
         var time = new ControlledTime();
         var provider = new ControlledProvider();
-        var retention = TimeSpan.FromTicks(1);
-        await using var master = await OpenAsync(provider, time, retention: retention);
-        provider.Admitted = () =>
-        {
-            time.Advance(retention);
-            provider.Admitting = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "Clock advance rolled back.");
-        };
-
+        var ids = new List<LatticeOperationId>();
+        var closed = TimeSpan.FromMinutes(2);
+        await using var master = await OpenAsync(provider, time, ids.Add);
+        using var held = new HeldEngineCallback();
+        provider.Committing = _ => held.HoldAsync();
+        var pieces = master.Set<PieceSchema.Piece>();
+        var blocker = pieces.DeleteAsync(9L).AsTask();
+        await held.ReachedAsync(blocker);
         var piece = PieceSchema.Of(1, 4);
-        var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-            master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound));
-        var id = Assert.IsType<LatticeOperationId>(failure.OperationId);
-        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
-        Assert.Empty(provider.Journal);
+        var write = pieces.InsertAsync(piece).AsTask();
+        var id = ids[^1];
+        provider.Committing = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "Clock advance rolled back.");
+        time.Advance(closed);
+        held.Release();
+
+        await blocker.WaitAsync(Bound);
+        var failure = await FailureAsync(write, LatticeErrorEnum.Unavailable, id);
+
+        // The store rolled the advance back with certainty: the master goes on.
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Single(provider.Journal);
+        Assert.False(provider.Receipts.ContainsKey(id));
         await master.CloseAsync();
 
-        provider.Admitted = null;
-        provider.Admitting = null;
-        time.AdjustUtc(-retention);
-        await using var reopened = await OpenAsync(provider, time, retention: retention);
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await reopened.GetOperationStatusAsync(id)).State);
+        provider.Committing = null;
+        time.AdjustUtc(-closed);
+        await using var reopened = await OpenAsync(provider, time);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id)).State);
         var retry = await reopened.Set<PieceSchema.Piece>().InsertAsync(piece, LatticeSession.ForRetry(id));
         Assert.Equal(id, retry.OperationId);
+        Assert.Equal(2, provider.Journal.Count);
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
     }
 

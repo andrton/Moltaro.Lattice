@@ -144,6 +144,7 @@ internal sealed class ReceivedChanges
         _beforePreparationMember = beforePreparationMember;
         _import = new BlockImport(arena);
         _keys = new TransactionKeys(0, arena.Budget);
+        publisher.DeferIndexes();
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: the list of
@@ -198,11 +199,12 @@ internal sealed class ReceivedChanges
     }
 
     // At the position the child becomes ready at, before it is ready, once every transaction up to it is
-    // applied: each unique index is walked once in order under the lock of the writes, and a value held twice,
-    // a key with no null part, is a protocol failure, ValidationFailed, which fails the open with Unavailable;
-    // nothing is repaired. From then on every change received is checked
+    // applied: builds the secondary indexes, which the load and the catch-up did not keep, from the roots the
+    // child holds, under the lock of the writes (Entities.ChangePublisher.BuildIndexes). A value of a unique
+    // index held twice is a protocol failure, ValidationFailed, which fails the open with Unavailable; nothing
+    // is repaired. From then on every change received keeps the indexes and is checked
     // (docs/design/milestone-1-engine-contract.md, "Applying what a child receives", "Unique indexes").
-    public void ValidateUniqueIndexes()
+    public void BuildIndexes()
     {
         using (_barrier.Enter())
         {
@@ -214,18 +216,7 @@ internal sealed class ReceivedChanges
                 }
 
                 _missingUpdates = null;
-
-                foreach (var table in _tables.InSchemaOrder)
-                {
-                    foreach (var index in table.Indexes)
-                    {
-                        if (index.IsUnique && index.HoldsAValueTwice())
-                        {
-                            throw Protocol.Invalid($"The database of the master reached this child with one value of the unique index {index.Definition.Name} of {table.EntityType.Name} held by two entities at the position it becomes ready at.");
-                        }
-                    }
-                }
-
+                _publisher.BuildIndexes();
                 _checksUnique = true;
             }
         }
@@ -856,26 +847,7 @@ internal sealed class ReceivedChanges
     }
 
     // The key of a checked root, read where the root holds it and hashed under the seed of this instance.
-    private EntityKey KeyOf(EntityTable table, in ReceivedRoot received)
-    {
-        switch (table.Keys.KeyKind)
-        {
-            case KeyKindEnum.Text:
-                return table.Keys.KeyOfText(_import.TextKey(received, table.Keys.Field));
-            case KeyKindEnum.Composite:
-                var fields = table.EntityType.PrimaryKey;
-                var parts = new LatticeKeyPart[fields.Count];
-                for (var index = 0; index < fields.Count; index++)
-                {
-                    parts[index] = _import.KeyPart(received, fields[index]);
-                }
-
-                var value = PrimaryKey.FromOwned(parts);
-                return EntityKey.OfComposite(value, table.Keys.HashOf(value));
-            default:
-                return table.Keys.ReadFixedKey(_import.FixedKeyBytes(received));
-        }
-    }
+    private EntityKey KeyOf(EntityTable table, in ReceivedRoot received) => ReceivedKey.Of(table, _import, received);
 
     // The effect names its key (docs/design/milestone-1-engine-contract.md, "Applying what a child receives",
     // "Each key once"), whether the rule then prepares or skips its state, so a key named again after a skipped

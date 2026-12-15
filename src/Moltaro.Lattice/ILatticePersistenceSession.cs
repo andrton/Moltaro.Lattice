@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Moltaro.Lattice;
 
 /// <summary>
@@ -5,11 +7,40 @@ namespace Moltaro.Lattice;
 /// The engine closes the session once, including when startup fails after acquisition.
 /// </summary>
 /// <remarks>
-/// The engine serializes calls, including enumeration, and supplies IDs from this
-/// store's history. Compare IDs exactly. Borrow inputs only until the call completes.
-/// The engine alone interprets admission state, outcomes and effects. Each mutation
-/// checks the session's leadership number under a shared lock held through commit.
+/// <para>
+/// The engine serializes calls, including enumeration, with one exception: it saves the
+/// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>, one call at a time)
+/// while another call may be in progress. It supplies IDs from this store's history.
+/// Compare IDs exactly. Borrow inputs only until the call completes.
+/// The engine alone interprets admission state, outcomes, effects and saved roots. Each
+/// commit checks the session's leadership number under a shared lock held through commit,
+/// and so does every transaction that saves the base.
 /// Access database control, generation state and receipts in that order.
+/// </para>
+/// <para>
+/// A call that changes the store reports its failure as one of three kinds, and the engine
+/// alone decides what each means for a write:
+/// </para>
+/// <list type="bullet">
+/// <item><description>A definite rejection, <see cref="LatticeException"/> with
+/// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="OperationCanceledException"/>:
+/// nothing of the call took effect and the session still leads the store. Report it only when
+/// the store itself said that the transaction rolled back, or when nothing was sent.</description></item>
+/// <item><description>An unknown outcome, <see cref="LatticeErrorEnum.IndeterminateOutcome"/>:
+/// the transaction may have committed, for example when the connection ended or the deadline
+/// passed after it was sent. The engine settles it by its operation ID once
+/// <see cref="ConfirmLeadershipAsync"/> has succeeded.</description></item>
+/// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
+/// nothing of the call took effect, and the session no longer leads the store, because its
+/// connection ended, another master advanced the leadership number, or the store no longer
+/// holds what this session committed. The engine then calls
+/// <see cref="ConfirmLeadershipAsync"/>.</description></item>
+/// </list>
+/// <para>
+/// The engine treats any other exception from such a call as an unknown outcome. A receipt
+/// lookup reports <see cref="LatticeErrorEnum.LeadershipLost"/> in the same way when the
+/// connection that holds the leadership has ended.
+/// </para>
 /// </remarks>
 public interface ILatticePersistenceSession
 {
@@ -26,46 +57,40 @@ public interface ILatticePersistenceSession
     LatticePersistenceHead HeadAtOpen { get; }
 
     /// <summary>
-    /// Atomically replaces the complete admission state and inserts the supplied
-    /// pending receipts before any effects can be dispatched. An empty group updates
-    /// only the state. Preserve each fingerprint and both UTC times to the tick.
+    /// Commits one group in one transaction: checks leadership and the expected sequence,
+    /// replaces the admission state, inserts a receipt for every decision, appends the
+    /// journal entry of every success and advances both counters. Assign consecutive
+    /// positions in input order to successes only, starting immediately after the expected
+    /// sequence. Preserve each fingerprint and both UTC times to the tick. An empty group
+    /// replaces only the admission state.
     /// </summary>
-    /// <returns>
-    /// True after commit. A duplicate ID gives false after rolling back the whole
-    /// group, including the state change. Never replace an existing receipt.
-    /// </returns>
-    /// <exception cref="ArgumentException">A fingerprint does not contain exactly 32 bytes.</exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> on definite storage failure or
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if commit is uncertain,
-    /// even when cancelled.
-    /// </exception>
-    /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
-    ValueTask<bool> AdmitAsync(
-        ReadOnlyMemory<byte> admissionState,
-        ReadOnlyMemory<LatticePersistenceAdmission> admissions,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Verifies the current sequence and all pending receipts, then commits the
-    /// journal entries, terminal receipts and both counters in one transaction.
-    /// Assign consecutive positions in input order to successes only, starting
-    /// immediately after the expected sequence. Refusals alone advance neither counter.
-    /// </summary>
+    /// <remarks>
+    /// Either everything commits or nothing does. Send the transaction with its commit in
+    /// one round trip, so that a check that fails rolls the whole group back. Never replace
+    /// an existing receipt: an operation that already has one fails the group.
+    /// </remarks>
     /// <param name="expectedSequence">Last committed sequence before this group.</param>
-    /// <param name="lastRootId">Last allocated root ID after this group.</param>
-    /// <param name="decisions">A nonempty group of distinct pending operations.</param>
+    /// <param name="lastRootId">Last allocated root ID after this group. Unchanged without a success.</param>
+    /// <param name="admissionState">Opaque engine metadata that replaces the stored state.</param>
+    /// <param name="decisions">Distinct operations, each committed or rejected, in position order.</param>
     /// <param name="cancellationToken">Bounds this attempt independently of write callers.</param>
     /// <returns>The final committed sequence.</returns>
-    /// <exception cref="ArgumentException">The group is empty or contains the same ID twice.</exception>
+    /// <exception cref="ArgumentException">
+    /// The group contains the same ID twice or a fingerprint does not contain exactly 32 bytes.
+    /// </exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> on definite failure, including a failed
-    /// check, counter rewind or overflow. <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
-    /// if commit is uncertain, even when cancelled.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed and the session still
+    /// leads, including an existing receipt, a failed check, a counter rewind or an overflow.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
+    /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed and
+    /// the session no longer leads, including when the counters failed their check because the
+    /// store no longer holds what this session committed, as after a failover to a standby that
+    /// had not received a commit.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(
         ulong expectedSequence, long lastRootId,
+        ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
         CancellationToken cancellationToken);
 
@@ -73,7 +98,11 @@ public interface ILatticePersistenceSession
     /// Returns an owned snapshot of the stored receipt or null for a confirmed absence.
     /// The engine checks expiry and compares the fingerprint on a repeat.
     /// </summary>
-    /// <exception cref="LatticeException"><see cref="LatticeErrorEnum.Unavailable"/> if lookup failed.</exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if the store refused the lookup.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> if the connection that holds the leadership
+    /// has ended, before or during the lookup.
+    /// </exception>
     /// <exception cref="OperationCanceledException">Lookup was cancelled.</exception>
     ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
         LatticeOperationId operationId, CancellationToken cancellationToken);
@@ -89,6 +118,96 @@ public interface ILatticePersistenceSession
     /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
     IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Streams the image of every root of the saved base once, in any order: every root
+    /// saved and not removed, including roots a checkpoint saved without moving the base
+    /// position. Consume each image before advancing or disposing the enumerator. The
+    /// engine reads the base at open, before the journal.
+    /// </summary>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if the base cannot be read in full.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
+    IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves part of a checkpoint in one transaction that checks leadership: removes the
+    /// row of every root ID given, then stores each root as the row of its entity type and
+    /// key, replacing the row of an equal key whichever lifetime wrote it. Within one call
+    /// a later root of a key replaces an earlier one. The base position does not move.
+    /// </summary>
+    /// <remarks>
+    /// A removal names a lifetime, not a key: it never removes the row of a later lifetime
+    /// of the same key. The engine never passes a root whose ID is among the removals of the
+    /// same call, so the order in which a store applies the two within one call does not
+    /// matter. Saves and moves take effect in the order the engine makes them: once a call
+    /// that follows one reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> has
+    /// begun, that earlier transaction can no longer commit, even when the network delivers
+    /// it to the store later, so a removal never misses a row an earlier save commits
+    /// afterwards. Waiting for a transaction still open in the store is not enough: the store
+    /// has to refuse one it receives later, for example by a fencing token that each new
+    /// connection for the base advances and that every save and move checks.
+    /// </remarks>
+    /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
+    /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction may have committed.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing changed because the session
+    /// no longer leads.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing changed.</exception>
+    ValueTask SaveBaseAsync(
+        ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the base position once every root of a checkpoint is saved, in one transaction
+    /// that checks leadership, and stores the state with it. The position never moves back
+    /// and never passes the committed sequence. Afterwards the provider may discard journal
+    /// entries at or below the position; receipts keep their own retention.
+    /// </summary>
+    /// <param name="sequence">The new base position.</param>
+    /// <param name="state">Opaque engine metadata that replaces the stored base state.</param>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the position did not move, including
+    /// a position below the stored one or past the committed sequence.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the move may have committed.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> when the position did not move because
+    /// the session no longer leads.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Cancelled with certainty that the position did not move.</exception>
+    ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Confirms that this session leads the store. When its connection to the store has ended,
+    /// connects again and takes the leadership back, but only while the store's leadership
+    /// number is still the one this session took.
+    /// </summary>
+    /// <remarks>
+    /// The engine calls it at <see cref="LatticeDatabaseOptions.LeadershipCheckInterval"/> and
+    /// after a failure of another call, and tries again within
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>. Return true only when no
+    /// transaction sent on an earlier connection of this session can still commit, so that the
+    /// engine can settle an unknown outcome by reading the store, and only when the store holds
+    /// what this session committed: the counters of its last confirmed commit, or of the commit
+    /// whose outcome is unknown.
+    /// </remarks>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <returns>
+    /// True when the session leads the store. False when another master has advanced the
+    /// leadership number, or when the store lost a commit this session saw confirmed, as after a
+    /// failover to a standby that had not received it: the session can never lead again.
+    /// </returns>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another
+    /// connection still holds the leadership, so that a later attempt may succeed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The attempt was cancelled.</exception>
+    ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Releases leadership and all session resources before completing. On cancellation,

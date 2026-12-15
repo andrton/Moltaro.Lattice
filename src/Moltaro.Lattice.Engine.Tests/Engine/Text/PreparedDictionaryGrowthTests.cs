@@ -325,7 +325,7 @@ public sealed class PreparedDictionaryGrowthTests
     [Fact]
     public async Task A_surviving_prepared_owner_keeps_its_text_id_when_the_first_owner_withdraws()
     {
-        Assert.Equal(32, Unsafe.SizeOf<TextSlot>());
+        Assert.Equal(48, Unsafe.SizeOf<TextSlot>());
         await PreparedSurvivorAsync(withdraw: false);
         await PreparedSurvivorAsync(withdraw: true);
     }

@@ -39,14 +39,14 @@ Works today:
   unique indexes; an ID for every write to look up its outcome or repeat it safely.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
-- A durable master in PostgreSQL that survives a restart, and local status and a memory
-  budget on every instance.
+- A durable master in PostgreSQL that survives a restart, saves its base in the background
+  and removes the journal the base covers, and local status and a memory budget on every
+  instance.
 
 Not yet:
 
-- A restart replays the whole journal. A compact saved base is planned.
-- The journal and the kept write outcomes grow with use; physical cleanup is planned.
-- A storage failure faults the master; you close and reopen it.
+- Kept write outcomes grow with use; their physical cleanup is planned.
+- A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
 - There is no schema migration.
 - The ASP.NET Core Identity stores are a contract only.

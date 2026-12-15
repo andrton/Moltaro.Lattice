@@ -10,6 +10,7 @@
   <ItemGroup>
     <!-- The engine, and through it the contract. -->
     <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
+    <ProjectReference Include="..\Moltaro.Lattice.PostgreSql\Moltaro.Lattice.PostgreSql.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- What the program shares with the tests of the engine: the size of an array and of an object

@@ -63,7 +63,7 @@ public sealed class JournalValueTests
         var equivalent = PrimaryKey.Create(parts);
         parts[^2] = "case\0é";
         var distinct = PrimaryKey.Create(parts);
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(schema))
         {
             var items = master.Set("Item");
             await items.InsertAsync(record);
@@ -73,6 +73,7 @@ public sealed class JournalValueTests
         }
 
         await using var reopened = await LatticeDatabase.OpenAsync(provider.Options());
+        Assert.True(provider.JournalEntriesRead > 0);
         var recovered = reopened.Set("Item");
         var found = recovered.Get(equivalent)!;
         Assert.Null(recovered.Get(distinct));
@@ -102,7 +103,7 @@ public sealed class JournalValueTests
                 }
                 """);
             var provider = new ControlledProvider();
-            await using (var master = await LatticeDatabase.OpenAsync(provider.Options(schema)))
+            await using (var master = await provider.OpenJournalOnlyAsync(schema))
             {
                 var items = master.Set("Item");
                 foreach (var row in TextKeyTests.KeyLengths)
@@ -113,6 +114,7 @@ public sealed class JournalValueTests
             }
 
             await using var reopened = await LatticeDatabase.OpenAsync(provider.Options());
+            Assert.True(provider.JournalEntriesRead > 0);
             var recovered = reopened.Set("Item");
             foreach (var row in TextKeyTests.KeyLengths)
             {
@@ -133,7 +135,7 @@ public sealed class JournalValueTests
         var samples = ScalarContextSamples.Of(family, type, encoding);
         var schema = ScalarContextTransferTests.Compile(samples, encoding);
         var provider = new ControlledProvider();
-        await using (var master = (EngineDatabase)await LatticeDatabase.OpenAsync(provider.Options(schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(schema))
         {
             using var batch = master.CreateWriteBatch();
             for (var index = 0; index < samples.Values.Length; index++)
@@ -147,6 +149,7 @@ public sealed class JournalValueTests
         }
 
         await using var reopened = await LatticeDatabase.OpenAsync(provider.Options());
+        Assert.True(provider.JournalEntriesRead > 0);
         var items = reopened.Set("Item");
         for (var index = 0; index < samples.Values.Length; index++)
         {
@@ -162,7 +165,7 @@ public sealed class JournalValueTests
     {
         var plan = RelocatedCollectionMatrixTests.BuildPlan(key, encoding);
         var provider = new ControlledProvider();
-        await using (var master = (EngineDatabase)await LatticeDatabase.OpenAsync(provider.Options(plan.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(plan.Schema))
         {
             var first = plan.Rows[0];
             var items = master.Set(first.Entity);
@@ -179,6 +182,7 @@ public sealed class JournalValueTests
         }
 
         await using var reopened = (EngineDatabase)await LatticeDatabase.OpenAsync(provider.Options());
+        Assert.True(provider.JournalEntriesRead > 0);
         var locations = RelocatedCollectionMatrixTests.Locate(reopened);
         foreach (var row in plan.Rows)
         {

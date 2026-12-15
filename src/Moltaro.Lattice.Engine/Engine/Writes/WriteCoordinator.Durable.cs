@@ -124,8 +124,9 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under Writes. A single delete can still proceed when the ordinary
-    // input reservation fails, once it obtains the separate delete reserve.
+    // Under Writes. A single delete can still proceed when the ordinary input reservation
+    // fails, once it obtains the separate delete reserve. A fresh ID has no receipt to read,
+    // so its write starts now; the commit of its group is its durable admission.
     private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeSession? session,
         CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
     {
@@ -151,10 +152,22 @@ internal sealed partial class WriteCoordinator
 
         var lookup = submission.Forwarded is not null || session?.RetryOperationId is not null;
         write.HoldScope(ref scope);
-        write.State = PendingWriteStateEnum.AwaitingAdmission;
         store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
         _queued++;
-        ScheduleDurable(ref hold);
+        if (lookup)
+        {
+            write.State = PendingWriteStateEnum.AwaitingAdmission;
+            ScheduleDurable(ref hold);
+            return write;
+        }
+
+        Start(write, ref hold);
+        if (write.State != PendingWriteStateEnum.Completed)
+        {
+            AddWaiter(write);
+        }
+
+        StartReadyAndCommit(ref hold);
         return write;
     }
 
@@ -247,6 +260,7 @@ internal sealed partial class WriteCoordinator
     private async Task RunDurableAsync()
     {
         var store = _store!;
+        var committed = false;
         while (true)
         {
             lock (_writes)
@@ -261,7 +275,7 @@ internal sealed partial class WriteCoordinator
             var hold = default(Hold);
             try
             {
-                using (var deadline = store.Deadline())
+                using (var deadline = store.TurnDeadline())
                 {
                     await store.EnterAsync(deadline.Token).ConfigureAwait(false);
                 }
@@ -279,12 +293,15 @@ internal sealed partial class WriteCoordinator
                             return;
                         }
 
-                        commit = !_prepared.IsEmpty;
+                        // Fresh writes keep the prepared queue full under load; alternate so
+                        // that a waiting lookup still gets a turn.
+                        commit = !_prepared.IsEmpty && !(committed && store.Admissions.HasWaiting);
+                        committed = commit;
                     }
 
                     hold = commit
                         ? await CommitDurableAsync(store).ConfigureAwait(false)
-                        : await AdmitGroupAsync(store).ConfigureAwait(false);
+                        : await ResolveLookupsAsync(store).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -313,6 +330,42 @@ internal sealed partial class WriteCoordinator
             }
 
             CarryOutDecisions(ref hold);
+        }
+    }
+
+    // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
+    // that a master whose session ended notices it even when nobody writes: it takes the store back while it
+    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the close or the fault.
+    public async Task WatchLeadershipAsync()
+    {
+        var store = _store!;
+        while (await store.WaitForCheckAsync().ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
+        {
+            try
+            {
+                await store.CheckLeadershipAsync().ConfigureAwait(false);
+            }
+            catch (Exception) when (store.Ended)
+            {
+                // A close that ended the wait leaves nothing to fault.
+                if (_lifecycle.Read().IsClosed)
+                {
+                    return;
+                }
+
+                var hold = default(Hold);
+                lock (_writes)
+                {
+                    FaultStore(ref hold);
+                }
+
+                CarryOutDecisions(ref hold);
+                return;
+            }
+            catch (Exception)
+            {
+                // The close, or a turn not had within its deadline: the next check tries again.
+            }
         }
     }
 

@@ -35,6 +35,10 @@ remain open; see [question register](../design/questions.md#current-discussion).
 
 ### Independent persisted base and arena reconstruction
 
+**Replaced on 14 December 2026** by [one root image and a checkpoint from the arena](checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena):
+the base and the journal carry the image a child loads, not a representation of their
+own. The text below is kept as the history of the earlier choice.
+
 **Accepted on 13 November 2026:** the PostgreSQL base uses an independent versioned
 binary representation of records and owned payloads. Provider-local addresses locate
 saved data; native segment/offset locations describe live allocation. The two address

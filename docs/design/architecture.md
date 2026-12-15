@@ -5,7 +5,7 @@ master-coordinated writes and local read replicas, with PostgreSQL durability.
 
 > **First production milestone · accepted design.** The public facade exists and opens
 > the native engine. MemoryOnly supports writes and replication. A Durable master
-> commits writes to PostgreSQL and replays its journal on reopen.
+> commits writes to PostgreSQL and on reopen loads its saved base, then the journal after it.
 > The [repository README](../../README.md) says what works today.
 
 <a id="purpose-and-boundaries"></a>
@@ -48,13 +48,14 @@ which binds a database ID and history to the saved schema and checks
 their integrity. A supplied definition must match the full saved
 representation, including names and version. The provider holds the
 catalog bytes and leadership until the engine closes the session.
-The master records admission before dispatch. Direct and forwarded
-writes use the same path. A transaction checks leadership and persists
-the decisions, journal entries and counters together. After confirmation
+Direct and forwarded writes use the same path. One transaction per
+group, sent with its commit in one round trip, checks leadership and
+persists the admission state, receipts, journal entries and counters
+together: the receipt is the durable admission. After confirmation
 the engine publishes the successful writes in position order. A semantic
 refusal gets a receipt without advancing the position. Reopening restores
-the original history and requires a complete journal through the stored
-position and root counter before a child can connect.
+the original history from the saved base and the journal after the base
+position, through the stored position and root counter, before a child can connect.
 
 <a id="document-and-schema-model"></a>
 
@@ -189,11 +190,18 @@ or address a usable root slot. The exception reports `WriteRejected` with `Memor
 in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.
 
 After open the master limits each provider attempt to
-`PersistenceAttemptTimeout` (five seconds by default). A failed storage
-transition faults the master. A confirmed rollback gives `Unavailable`.
-If a commit is uncertain, affected writes report `IndeterminateOutcome`.
-Reopen the same store and look up each operation ID. A journal size
-limit and live recovery are planned.
+`PersistenceAttemptTimeout` (five seconds by default). A confirmed rollback
+gives `Unavailable` and leaves the master Ready. After a lost connection or an
+uncertain commit the master takes its leadership back and settles the group by
+its operation IDs, while the writes wait and reads go on, within
+`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure.
+When that wait passes, or another master has taken the store, writes that may
+have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
+master faults. The receipt lookup of a retry waits for the store in the same way.
+A store that lost a commit the master acknowledged, as after a failover to an
+asynchronous standby, faults the master at its next write or leadership check.
+Reopen the same store and look up each operation ID. A journal size limit is
+planned.
 
 <!-- DIAGRAM:write -->
 
@@ -224,16 +232,20 @@ independent writes to PostgreSQL in one transaction. Each keeps its
 own outcome and each success takes its own position. Only an explicit
 batch gives the caller atomicity across multiple changes.
 
-### Journal replay and the planned saved base
+### The saved base and journal replay
 
-Each successful write currently appends one logical journal entry,
-including a no-op or a whole batch. Recovery reads the journal from
-the beginning. The journal and receipts have no physical retirement yet.
-
-A planned worker inside the master will coalesce a bounded committed
-prefix into an independent saved base and advance its cursor atomically.
-Recovery will load the base and replay the suffix. Native compaction
-does not relocate persisted units.
+Each successful write appends one logical journal entry, including a
+no-op or a whole batch. A background checkpoint inside the master
+copies the images of the roots changed since its last position from
+the arena into the saved base, in bounded transactions, and then moves
+the position. It starts on journal bytes or on age, and a graceful close
+saves what the base is still missing. Recovery reads the base on a task of
+its own while it places it in runs, replays the journal after its
+position, skipping what the base already holds, and builds the indexes
+once. Journal partitions wholly
+behind the position are dropped; stored receipts are not yet removed.
+The base holds images, never arena addresses, so compaction of the
+arena does not touch it ([checkpoint and loading](checkpoint-and-load.md)).
 
 If committed publication fails, the instance stops serving data until reopen/recovery.
 
@@ -321,8 +333,10 @@ Multiple stores in the same physical database have independent catalogs
 and leadership. Initialization creates the schema, catalog, leadership record,
 control row, receipt table and journal atomically. A direct session holds an advisory lock
 for that store. While held, another master is refused. Each acquisition
-advances a store-local leadership number. Each transaction that changes the store checks this number. Losing
-the session requires closing and reopening the master. MemoryOnly
+advances a store-local leadership number. Each transaction that changes the store checks this number. The
+master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
+session ended takes the store back while the number is still its own; otherwise it faults and has to be
+reopened. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
@@ -337,7 +351,8 @@ hosting decision.
 - **Backup and restore:** infrastructure uses PostgreSQL mechanisms. Restore into a
   separate target, verify it, then activate a new history; children reload fully.
 - **Automatic maintenance:** MemoryOnly master and child run bounded compaction,
-  epoch reclamation and collection shrink. Saved-base application is planned.
+  epoch reclamation and collection shrink. A Durable master also saves its base in the
+  background and drops the journal partitions the base covers.
 - **Deferred:** OQL, joins, external transactions, cross-call graph snapshots, lazy
   schema conversion, manual maintenance commands and a management UI.
 - **Not part of the design:** a partition layer, and election or promotion of a master.

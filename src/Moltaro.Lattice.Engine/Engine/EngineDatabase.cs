@@ -490,9 +490,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //    placement, which the barrier refuses.
     // 5. Close the child's barrier only now, so application of the master's changes can continue
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
-    // 6. Join a listener already aborted by a storage fault, or stop it after step 5. The open of a
-    //    master is an operation while it starts its listener, and an orderly finish first sends
-    //    the child every reply of its admitted writes.
+    // 6. On a Durable master the checkpoint in progress ends, and a last one saves what the base is missing
+    //    (Persistence.Checkpoint.SaveAtCloseAsync). Join a listener already aborted by a storage fault, or
+    //    stop it after step 5. The open of a master is an operation while it starts its listener, and an
+    //    orderly finish first sends the child every reply of its admitted writes.
     // 7. The open of a child ends, then its following, then its connection to the master closes; the
     //    master is not waited for.
     // 8. The reads that entered before the mark leave: after the network, whose copies of roots read
@@ -633,12 +634,18 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? loaded;
         Task? following;
         Task? maintaining;
+        Task? checkpointing;
+        Persistence.Checkpoint? checkpoint;
+        Task? watching;
 
         lock (_stateLock)
         {
             listener = _listener;
             loaded = _loaded?.Task;
             maintaining = _maintaining;
+            checkpointing = _checkpointing;
+            checkpoint = _checkpoint;
+            watching = _watching;
         }
 
         try
@@ -651,6 +658,28 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         catch (Exception exception)
         {
             failure = exception;
+        }
+
+        // The checkpoint reads the arena and calls the session: it ends before either is let go. The
+        // worker finishes the checkpoint in progress; then, with no write left, the close saves what the
+        // base is still missing (Persistence.Checkpoint.SaveAtCloseAsync).
+        try
+        {
+            if (checkpointing is not null)
+            {
+                await checkpointing.ConfigureAwait(false);
+                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            failure ??= exception;
+        }
+
+        // So does the check of the leadership, which calls the session under its turn.
+        if (watching is not null)
+        {
+            await watching.ConfigureAwait(false);
         }
 
         try
@@ -778,6 +807,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _follower = null;
             _following = null;
             _maintaining = null;
+            _checkpointing = null;
+            _checkpoint = null;
+            _watching = null;
         }
 
         _budget.Close();

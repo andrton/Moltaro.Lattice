@@ -9,15 +9,16 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     [PostgreSqlTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_skipped_receipt_or_unrelated_unique_violation_fails_admission_and_preserves_the_prior_state(
+    public async Task A_skipped_receipt_or_unrelated_unique_violation_fails_the_group_and_preserves_the_prior_state(
         bool skipReceipt)
     {
         var name = skipReceipt ? "skipped_receipt" : "unique_time";
         var provider = database.Provider(name);
         var admissions = new[] { ProviderWrites.Admission(1), ProviderWrites.Admission(2) };
+        var group = admissions.Select(ProviderWrites.Success).ToArray();
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, default, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
             if (skipReceipt)
             {
                 await ExecuteAsync($"""
@@ -36,41 +37,46 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             }
 
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.AdmitAsync(new byte[] { 2 }, admissions, token).AsTask());
+                session.CommitAsync(0, 2, new byte[] { 2 }, group, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
+            Assert.Equal(0ul, session.HeadAtOpen.Sequence);
+            Assert.Equal(0L, session.HeadAtOpen.LastRootId);
             Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
             foreach (var admission in admissions)
             {
                 Assert.Null(await session.FindReceiptAsync(admission.OperationId, token));
             }
+
+            Assert.Equal(0L, await CountAsync($"SELECT count(*) FROM {name}.journal", token));
         });
     }
 
     [PostgreSqlFact]
-    public async Task Repeating_the_first_id_after_a_full_group_preserves_the_prior_state_and_all_pending_receipts()
+    public async Task Repeating_the_first_id_after_a_full_group_is_refused_before_the_store_changes()
     {
         var provider = database.Provider("late_duplicate");
         var admissions = Enumerable.Range(1, 32).Select(value => ProviderWrites.Admission((byte)value)).ToArray();
+        var group = admissions.Select(ProviderWrites.Success).ToArray();
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, default, token));
-            var duplicate = admissions.Append(admissions[0]).ToArray();
-            Assert.False(await session.AdmitAsync(new byte[] { 2 }, duplicate, token));
-        }, create: true);
-
-        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-        {
-            Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
-            Assert.True(await session.AdmitAsync(new byte[] { 3 }, admissions, token));
-            var group = admissions.Select(ProviderWrites.Success).ToArray();
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+                session.CommitAsync(0, 33, new byte[] { 2 }, group.Append(group[0]).ToArray(), token).AsTask());
             var refusal = group[0] with { Effects = null };
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                session.CommitAsync(0, 32, group.Append(refusal).ToArray(), token).AsTask());
-            Assert.Equal(32ul, await session.CommitAsync(0, 32, group, token));
+                session.CommitAsync(0, 32, new byte[] { 2 }, group.Append(refusal).ToArray(), token).AsTask());
+            Assert.Equal(32ul, await session.CommitAsync(0, 32, new byte[] { 3 }, group, token));
+        }, create: true);
+
+        await ProviderWrites.InSessionAsync(provider, (session, _) =>
+        {
+            Assert.Equal(32ul, session.HeadAtOpen.Sequence);
+            Assert.Equal(new byte[] { 3 }, session.HeadAtOpen.AdmissionState.ToArray());
+            return Task.CompletedTask;
         });
     }
 
@@ -78,7 +84,6 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     public async Task A_full_group_assigns_the_last_positions_in_decision_order_across_refusals_and_split_entries()
     {
         var provider = database.Provider("last_group");
-        var admissions = new LatticePersistenceAdmission[32];
         var group = new LatticePersistenceDecision[32];
         var payload = new byte[2 * 1024 * 1024 + 1];
         new Random(1).NextBytes(payload);
@@ -89,7 +94,6 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             // Neither ascending nor descending ID order can stand in for the decision order.
             var suffix = (byte)((index + 16) % group.Length + 1);
             var admission = ProviderWrites.Admission(suffix) with { AdmittedAt = time, ExpiresAt = time.AddTicks(value) };
-            admissions[index] = admission;
             ReadOnlySequence<byte>? effects = index switch
             {
                 0 or 15 or 31 => null,
@@ -98,18 +102,18 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                 3 => JournalSegment.Pair([], [3, 4]),
                 _ => new ReadOnlySequence<byte>(new byte[] { value }),
             };
-            group[index] = new LatticePersistenceDecision(admission.OperationId, new byte[] { value, 0 }, effects);
+            group[index] = new LatticePersistenceDecision(admission, new byte[] { value, 0 }, effects);
         }
 
         const ulong start = ulong.MaxValue - 29;
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, Enumerable.Reverse(admissions).ToArray(), token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
             await ExecuteAsync($"UPDATE last_group.control SET sequence = {start}", token);
             var overflow = group.ToArray();
             overflow[0] = overflow[0] with { Effects = ReadOnlySequence<byte>.Empty };
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.CommitAsync(start, 1, overflow, token).AsTask());
+                session.CommitAsync(start, 1, new byte[] { 2 }, overflow, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         }, create: true);
 
@@ -117,7 +121,8 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             Assert.Equal(start, session.HeadAtOpen.Sequence);
             Assert.Equal(0L, session.HeadAtOpen.LastRootId);
-            Assert.Equal(ulong.MaxValue, await session.CommitAsync(start, 1, group, token));
+            Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
+            Assert.Equal(ulong.MaxValue, await session.CommitAsync(start, 1, new byte[] { 3 }, group, token));
         });
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
@@ -125,11 +130,10 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             Assert.Equal(ulong.MaxValue, session.HeadAtOpen.Sequence);
             Assert.Equal(1L, session.HeadAtOpen.LastRootId);
             var sequence = start;
-            for (var index = 0; index < group.Length; index++)
+            foreach (var decision in group)
             {
-                var admission = admissions[index];
-                var decision = group[index];
-                var saved = await session.FindReceiptAsync(decision.OperationId, token);
+                var admission = decision.Admission;
+                var saved = await session.FindReceiptAsync(admission.OperationId, token);
                 Assert.True(saved.HasValue);
                 var receipt = saved.Value;
                 Assert.Equal(admission.AdmittedAt, receipt.Admission.AdmittedAt);
@@ -156,7 +160,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                 {
                     Assert.True(await entries.MoveNextAsync());
                     Assert.Equal(++sequence, entries.Current.Sequence);
-                    Assert.Equal(decision.OperationId, entries.Current.OperationId);
+                    Assert.Equal(decision.Admission.OperationId, entries.Current.OperationId);
                     Assert.Equal(effects.ToArray(), entries.Current.Effects.ToArray());
                 }
             }
@@ -176,8 +180,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         group[2] = group[2] with { Effects = null, Outcome = outcome };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
-            Assert.Equal(4ul, await session.CommitAsync(0, 4, group, token));
+            Assert.Equal(4ul, await session.CommitAsync(0, 4, new byte[] { 1 }, group, token));
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
@@ -186,7 +189,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             for (var index = 0; index < group.Length; index++)
             {
                 var decision = group[index];
-                var receipt = await session.FindReceiptAsync(decision.OperationId, token);
+                var receipt = await session.FindReceiptAsync(decision.Admission.OperationId, token);
                 Assert.True(receipt.HasValue);
                 Assert.Equal(positions[index], receipt.Value.Sequence);
                 Assert.Equal(decision.Outcome.ToArray(), receipt.Value.Outcome.ToArray());
@@ -197,30 +200,29 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     [PostgreSqlTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_missing_refusal_or_skipped_journal_row_rolls_back_all_other_members(bool missingRefusal)
+    public async Task A_skipped_refusal_receipt_or_journal_row_rolls_back_all_other_members(bool refusal)
     {
-        var name = missingRefusal ? "missing_refusal" : "short_insert";
+        var name = refusal ? "skipped_refusal" : "short_insert";
         var provider = database.Provider(name);
         var admissions = Enumerable.Range(1, 33).Select(value => ProviderWrites.Admission((byte)value)).ToArray();
         var group = admissions.Select(ProviderWrites.Success).ToArray();
-        var refusal = missingRefusal ? ProviderWrites.Admission(34) : admissions[^1];
-        group[^1] = new LatticePersistenceDecision(refusal.OperationId, new byte[] { 4 }, null);
+        group[^1] = group[^1] with { Effects = null, Outcome = new byte[] { 4 } };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
-            if (!missingRefusal)
-            {
-                await ExecuteAsync($"""
-                    CREATE FUNCTION {name}.skip() RETURNS trigger LANGUAGE plpgsql AS $$
-                    BEGIN
-                        RETURN NULL;
-                    END $$;
-                    CREATE TRIGGER skip_entry BEFORE INSERT ON {name}.journal
-                        FOR EACH ROW WHEN (NEW.sequence = 17) EXECUTE FUNCTION {name}.skip()
-                    """, token);
-            }
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
+            var skipped = refusal
+                ? $"BEFORE INSERT ON {name}.receipts FOR EACH ROW WHEN (NEW.operation_id = '{admissions[^1].OperationId}')"
+                : $"BEFORE INSERT ON {name}.journal FOR EACH ROW WHEN (NEW.sequence = 17)";
+            await ExecuteAsync($"""
+                CREATE FUNCTION {name}.skip() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RETURN NULL;
+                END $$;
+                CREATE TRIGGER skip_row {skipped} EXECUTE FUNCTION {name}.skip()
+                """, token);
 
-            var failure = await Assert.ThrowsAsync<LatticeException>(() => session.CommitAsync(0, 32, group, token).AsTask());
+            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+                session.CommitAsync(0, 32, new byte[] { 2 }, group, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         }, create: true);
 
@@ -228,37 +230,25 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             Assert.Equal(0ul, session.HeadAtOpen.Sequence);
             Assert.Equal(0L, session.HeadAtOpen.LastRootId);
+            Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
             foreach (var admission in admissions)
             {
-                var receipt = await session.FindReceiptAsync(admission.OperationId, token);
-                Assert.Equal(LatticeOperationStateEnum.Pending, receipt?.State);
+                Assert.Null(await session.FindReceiptAsync(admission.OperationId, token));
             }
 
-            if (missingRefusal)
-            {
-                Assert.Null(await session.FindReceiptAsync(refusal.OperationId, token));
-            }
+            Assert.Equal(0L, await CountAsync($"SELECT count(*) FROM {name}.journal", token));
         });
     }
 
-    [PostgreSqlTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Missing_admission_state_cannot_reset_a_store_with_receipts_but_no_journal(bool pending)
+    [PostgreSqlFact]
+    public async Task Missing_admission_state_cannot_reset_a_store_with_only_rejected_receipts()
     {
-        var name = pending ? "lost_pending" : "lost_rejection";
-        var provider = database.Provider(name);
-        var admission = ProviderWrites.Admission(1);
+        var provider = database.Provider("lost_rejection");
+        var refusal = new LatticePersistenceDecision(ProviderWrites.Admission(1), new byte[] { 2 }, null);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { admission }, token));
-            if (!pending)
-            {
-                var refusal = new LatticePersistenceDecision(admission.OperationId, new byte[] { 2 }, null);
-                Assert.Equal(0ul, await session.CommitAsync(0, 0, new[] { refusal }, token));
-            }
-
-            await ExecuteAsync($"UPDATE {name}.control SET admission_state = ''", token);
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, new[] { refusal }, token));
+            await ExecuteAsync("UPDATE lost_rejection.control SET admission_state = ''", token);
         }, create: true);
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, default).AsTask());
@@ -266,23 +256,15 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     }
 
     [PostgreSqlTheory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    public async Task Leadership_is_locked_through_commit_and_a_lost_reply_takes_precedence_over_cancellation(
-        bool admitting, bool interrupt)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leadership_is_locked_through_commit_and_a_lost_reply_takes_precedence_over_cancellation(bool interrupt)
     {
-        var name = $"held_{admitting}_{interrupt}".ToLowerInvariant();
+        var name = $"held_{interrupt}".ToLowerInvariant();
         var provider = database.Provider(name);
         var admission = ProviderWrites.Admission(1);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            if (!admitting)
-            {
-                Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { admission }, token));
-            }
-
             // The deferred trigger can run only after COMMIT arrives at PostgreSQL.
             await using var observer = new NpgsqlConnection(database.ConnectionString);
             await observer.OpenAsync(token);
@@ -298,7 +280,8 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                 """, observer);
             await hold.ExecuteNonQueryAsync(token);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-            var mutation = MutateAsync();
+            var commit = session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(admission) }, attempt.Token)
+                .AsTask();
             try
             {
                 await using var waiting = new NpgsqlCommand("""
@@ -307,7 +290,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                     """, observer);
                 while (await waiting.ExecuteScalarAsync(token) is not true)
                 {
-                    Assert.False(mutation.IsCompleted);
+                    Assert.False(commit.IsCompleted);
                 }
 
                 await using var replace = new NpgsqlCommand($"SELECT number FROM {name}.leadership FOR UPDATE NOWAIT", observer);
@@ -316,7 +299,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                 if (interrupt)
                 {
                     attempt.Cancel();
-                    var lost = await Assert.ThrowsAsync<LatticeException>(() => mutation.WaitAsync(token));
+                    var lost = await Assert.ThrowsAsync<LatticeException>(() => commit.WaitAsync(token));
                     Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, lost.Error);
                 }
             }
@@ -328,19 +311,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
 
             if (!interrupt)
             {
-                await mutation;
-            }
-
-            async Task MutateAsync()
-            {
-                if (admitting)
-                {
-                    Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { admission }, attempt.Token));
-                }
-                else
-                {
-                    Assert.Equal(1ul, await session.CommitAsync(0, 1, new[] { ProviderWrites.Success(admission) }, attempt.Token));
-                }
+                Assert.Equal(1ul, await commit);
             }
         }, create: true);
     }
@@ -348,28 +319,19 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     [PostgreSqlTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Each_mutation_refuses_a_superseded_leader_before_changing_the_store(bool admitting)
+    public async Task Each_commit_refuses_a_superseded_leader_before_changing_the_store(bool empty)
     {
-        var name = admitting ? "admission_fence" : "commit_fence";
+        var name = empty ? "state_fence" : "commit_fence";
         var provider = database.Provider(name);
         var first = ProviderWrites.Admission(1);
-        var other = ProviderWrites.Admission(2);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { first }, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
             await ExecuteAsync($"UPDATE {name}.leadership SET number = number + 1", token);
-            var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
-            {
-                if (admitting)
-                {
-                    await session.AdmitAsync(new byte[] { 2 }, new[] { other }, token);
-                }
-                else
-                {
-                    await session.CommitAsync(0, 1, new[] { ProviderWrites.Success(first) }, token);
-                }
-            });
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+            LatticePersistenceDecision[] group = empty ? [] : [ProviderWrites.Success(first)];
+            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+                session.CommitAsync(0, group.Length, new byte[] { 2 }, group, token).AsTask());
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, failure.Error);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
@@ -377,14 +339,12 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             Assert.Equal(0ul, session.HeadAtOpen.Sequence);
             Assert.Equal(0L, session.HeadAtOpen.LastRootId);
             Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
-            var retained = await session.FindReceiptAsync(first.OperationId, token);
-            Assert.Equal(LatticeOperationStateEnum.Pending, retained?.State);
-            Assert.Null(await session.FindReceiptAsync(other.OperationId, token));
+            Assert.Null(await session.FindReceiptAsync(first.OperationId, token));
         });
     }
 
     [PostgreSqlFact]
-    public async Task A_storage_failure_in_a_group_leaves_no_entries_or_terminal_receipts_and_advances_neither_counter()
+    public async Task A_storage_failure_in_a_group_leaves_no_receipt_entry_or_state_and_advances_neither_counter()
     {
         var provider = database.Provider("interrupted");
         var first = ProviderWrites.Admission(1);
@@ -392,9 +352,10 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         var group = new[] { ProviderWrites.Success(first), ProviderWrites.Success(second) };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { first, second }, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
             await ExecuteAsync("ALTER TABLE interrupted.journal ADD CONSTRAINT stop CHECK (sequence <> 2)", token);
-            var failure = await Assert.ThrowsAsync<LatticeException>(() => session.CommitAsync(0, 2, group, token).AsTask());
+            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+                session.CommitAsync(0, 2, new byte[] { 2 }, group, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
             await ExecuteAsync("ALTER TABLE interrupted.journal DROP CONSTRAINT stop", token);
         }, create: true);
@@ -403,17 +364,14 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             Assert.Equal(0ul, session.HeadAtOpen.Sequence);
             Assert.Equal(0L, session.HeadAtOpen.LastRootId);
+            Assert.Equal(new byte[] { 1 }, session.HeadAtOpen.AdmissionState.ToArray());
             foreach (var decision in group)
             {
-                var retained = await session.FindReceiptAsync(decision.OperationId, token);
-                Assert.Equal(LatticeOperationStateEnum.Pending, retained?.State);
+                Assert.Null(await session.FindReceiptAsync(decision.Admission.OperationId, token));
             }
 
-            await using var connection = new NpgsqlConnection(database.ConnectionString);
-            await connection.OpenAsync(token);
-            await using var count = new NpgsqlCommand("SELECT count(*) FROM interrupted.journal", connection);
-            Assert.Equal(0L, await count.ExecuteScalarAsync(token));
-            Assert.Equal(2ul, await session.CommitAsync(0, 2, group, token));
+            Assert.Equal(0L, await CountAsync("SELECT count(*) FROM interrupted.journal", token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 2, new byte[] { 3 }, group, token));
         });
     }
 
@@ -425,7 +383,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         var second = ProviderWrites.Admission(2);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { first, second }, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, default, token));
             // Advance the control row directly to reach the final two positions without a full history.
             await ExecuteAsync("UPDATE sequence_limit.control SET sequence = 18446744073709551614", token);
         }, create: true);
@@ -434,9 +392,9 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             Assert.Equal(ulong.MaxValue - 1, session.HeadAtOpen.Sequence);
             var last = new[] { ProviderWrites.Success(first) };
-            Assert.Equal(ulong.MaxValue, await session.CommitAsync(ulong.MaxValue - 1, long.MaxValue, last, token));
-            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.CommitAsync(ulong.MaxValue, long.MaxValue, new[] { ProviderWrites.Success(second) }, token).AsTask());
+            Assert.Equal(ulong.MaxValue, await session.CommitAsync(ulong.MaxValue - 1, long.MaxValue, new byte[] { 2 }, last, token));
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => session.CommitAsync(
+                ulong.MaxValue, long.MaxValue, new byte[] { 3 }, new[] { ProviderWrites.Success(second) }, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         });
 
@@ -444,10 +402,10 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             Assert.Equal(ulong.MaxValue, session.HeadAtOpen.Sequence);
             Assert.Equal(long.MaxValue, session.HeadAtOpen.LastRootId);
+            Assert.Equal(new byte[] { 2 }, session.HeadAtOpen.AdmissionState.ToArray());
             var saved = await session.FindReceiptAsync(first.OperationId, token);
             Assert.Equal(ulong.MaxValue, saved?.Sequence);
-            var pending = await session.FindReceiptAsync(second.OperationId, token);
-            Assert.Equal(LatticeOperationStateEnum.Pending, pending?.State);
+            Assert.Null(await session.FindReceiptAsync(second.OperationId, token));
             await using var entries = session.ReadJournalAsync(ulong.MaxValue - 1, ulong.MaxValue, token).GetAsyncEnumerator();
             Assert.True(await entries.MoveNextAsync());
             Assert.Equal(ulong.MaxValue, entries.Current.Sequence);
@@ -461,23 +419,20 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         var provider = database.Provider("borrowed_entries");
         const int boundary = 64 * 1024;
         int[] lengths = [boundary - 1, boundary, 3, 0, boundary + 1, 1];
-        var admissions = new LatticePersistenceAdmission[lengths.Length];
         var decisions = new LatticePersistenceDecision[lengths.Length];
         var random = new Random(11);
         for (var index = 0; index < lengths.Length; index++)
         {
             var bytes = new byte[lengths[index]];
             random.NextBytes(bytes);
-            admissions[index] = ProviderWrites.Admission((byte)(index + 1));
-            decisions[index] = new LatticePersistenceDecision(admissions[index].OperationId,
+            decisions[index] = new LatticePersistenceDecision(ProviderWrites.Admission((byte)(index + 1)),
                 new byte[] { 1 }, new ReadOnlySequence<byte>(bytes));
         }
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
             var end = (ulong)decisions.Length;
-            Assert.Equal(end, await session.CommitAsync(0, 1, decisions, token));
+            Assert.Equal(end, await session.CommitAsync(0, 1, new byte[] { 1 }, decisions, token));
             await using (var entries = session.ReadJournalAsync(0, end, token).GetAsyncEnumerator())
             {
                 foreach (var decision in decisions)
@@ -485,7 +440,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
                     Assert.True(await entries.MoveNextAsync());
                     var entry = entries.Current;
                     await Task.Yield();
-                    Assert.Equal(decision.OperationId, entry.OperationId);
+                    Assert.Equal(decision.Admission.OperationId, entry.OperationId);
                     Assert.Equal(decision.Effects!.Value.ToArray(), entry.Effects.ToArray());
                 }
 
@@ -506,13 +461,12 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     public async Task A_short_or_overlong_field_cannot_replay_as_a_complete_entry(string name, string damage)
     {
         var provider = database.Provider(name);
-        var admissions = new[] { ProviderWrites.Admission(1), ProviderWrites.Admission(2) };
-        var decisions = admissions.Select(ProviderWrites.Success).ToArray();
+        var decisions = new[] { ProviderWrites.Admission(1), ProviderWrites.Admission(2) }
+            .Select(ProviderWrites.Success).ToArray();
         decisions[1] = decisions[1] with { Effects = new ReadOnlySequence<byte>(new byte[64 * 1024]) };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, admissions, token));
-            Assert.Equal(2ul, await session.CommitAsync(0, 1, decisions, token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 1, new byte[] { 1 }, decisions, token));
             await ExecuteAsync($"UPDATE {name}.journal SET effects = {damage} WHERE sequence = 2", token);
             await using var entries = session.ReadJournalAsync(0, 2, token).GetAsyncEnumerator();
             Assert.True(await entries.MoveNextAsync());
@@ -529,13 +483,10 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     public async Task Missing_or_truncated_entries_fail_the_requested_interval(string name, string damage)
     {
         var provider = database.Provider(name);
-        var first = ProviderWrites.Admission(1);
-        var second = ProviderWrites.Admission(2);
+        var group = new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.True(await session.AdmitAsync(new byte[] { 1 }, new[] { first, second }, token));
-            var group = new[] { ProviderWrites.Success(first), ProviderWrites.Success(second) };
-            Assert.Equal(2ul, await session.CommitAsync(0, 2, group, token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 2, new byte[] { 1 }, group, token));
             await ExecuteAsync(damage, token);
             var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
             {
@@ -555,5 +506,13 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         await connection.OpenAsync(token);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(token);
+    }
+
+    private async Task<long> CountAsync(string sql, CancellationToken token)
+    {
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync(token);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (long)(await command.ExecuteScalarAsync(token))!;
     }
 }

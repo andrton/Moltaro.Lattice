@@ -44,6 +44,10 @@ internal sealed class EngineTestInputs
     // The master's UTC admission clock and monotonic timeout clock. Null uses system time.
     public TimeProvider? OperationTime { get; init; }
 
+    // The clock of the leadership check of a Durable master, of its wait for the store and of the pauses
+    // between its attempts, so that a test can step through them. Null uses system time.
+    public TimeProvider? LeadershipTime { get; init; }
+
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test
     // decides how much time a step spends inside the engine, and when, without the clock of the machine and
     // without waiting (Entities.ReadSettings). It is called on the thread of the read, inside the step, and
@@ -75,6 +79,11 @@ internal sealed class EngineTestInputs
     // In place of asynchronous DNS resolution, so a test can hold a listener lookup
     // until the opening deadline expires or the caller cancels.
     public Func<string, CancellationToken, Task<IPAddress[]>>? ResolveListenHostAsync { get; init; }
+
+    // A socket the test has bound at the port of ListenUri, which the master takes and listens on in
+    // place of binding one, so that no other socket can take the port between the test and the master.
+    // Null: the master binds the address of ListenUri.
+    public Socket? Listener { get; init; }
 
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
@@ -135,7 +144,10 @@ internal sealed class EngineTestInputs
     // changes. A test can fail this allocation and inspect the resources the rollback must return.
     public Action<int, uint, Arena, RootTable>? BeforeReceivedRootListGrowth { get; init; }
 
-    // Lets a test drive the ordinary bounded turn without the background cadence.
+    // Lets a test drive the ordinary bounded turn without the background cadence, and start each
+    // checkpoint of a Durable master itself (EngineDatabase.CheckpointAsync) without the worker that
+    // starts them on their triggers. A close then saves nothing to the base either: what the journal holds
+    // stays there for the next open to replay.
     public bool DisableBackgroundMaintenance { get; init; }
 
     // Invoked after Ready, outside the writes lock and close barrier, before the cadence waits.
@@ -199,4 +211,20 @@ internal sealed class EngineTestInputs
     // On the master sender, once per nonempty reply drain, outside the storage and
     // queue locks and before the first recorded reply can be taken.
     public Func<CancellationToken, ValueTask>? BeforeMasterReplyDrain { get; init; }
+
+    // The most roots one save of a checkpoint holds, so that a test reaches the boundary of a batch
+    // with a few roots. Null: the bound of Persistence.Checkpoint.
+    public int? CheckpointBatchRoots { get; init; }
+
+    // After a checkpoint has taken its position and the roots deleted before it, before it copies the
+    // first root: a test writes there to change what the copy finds.
+    public Func<CancellationToken, Task>? BeforeCheckpointCopy { get; init; }
+
+    // After a checkpoint has copied the roots of the slots it found at its position, before it takes the
+    // IDs of the roots deleted since: a test deletes there a root the copy has already taken.
+    public Func<CancellationToken, Task>? BeforeCheckpointRemovals { get; init; }
+
+    // The clock of the age that starts a checkpoint, and of the pause after a failed one. Null uses
+    // system time.
+    public TimeProvider? CheckpointTime { get; init; }
 }

@@ -84,7 +84,7 @@ changes, without reopening the already accepted behavior.
   background coalescing, atomic base/cursor commits and bounded retention. Saved units
   are not the arena allocation size and are not a limit on entity size.
 - Durable first admission, retained operation outcomes and bounded safe retry, with a
-  15-minute default window. Include the admission transaction's cost in write measurements.
+  15-minute default window. Include the cost of the receipts in write measurements.
   A revision, an applied position and an operation identity are different things.
 - Initial child load from master memory, locally rebuilt indexes, complete-transaction
   catch-up and readiness at a fixed position. Subsequent changes are pushed in order.

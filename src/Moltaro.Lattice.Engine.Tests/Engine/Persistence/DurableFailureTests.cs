@@ -6,16 +6,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 public sealed class DurableFailureTests
 {
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    public async Task A_failed_transition_faults_the_master_and_reopen_distinguishes_rollback_from_lost_confirmation(
-        bool admission, bool lostReply)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_commit_on_a_store_another_master_took_ends_the_write_and_a_retry_after_reopen_executes_or_replays_it_exactly_once(
+        bool lostReply)
     {
         var provider = new ControlledProvider();
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, capture: value => id = value);
+
+        // Another master has taken the store, so the master cannot settle a lost reply itself.
+        provider.Confirming = _ => Task.FromResult(false);
         using var caller = new CancellationTokenSource();
         var code = lostReply ? LatticeErrorEnum.IndeterminateOutcome : LatticeErrorEnum.Unavailable;
         void Fail()
@@ -24,18 +25,7 @@ public sealed class DurableFailureTests
             throw new LatticeException(code, "Persistence transition failed.");
         }
 
-        if (admission)
-        {
-            if (lostReply)
-            {
-                provider.Admitted = Fail;
-            }
-            else
-            {
-                provider.Admitting = _ => Task.Run(Fail);
-            }
-        }
-        else if (lostReply)
+        if (lostReply)
         {
             provider.Committed = Fail;
         }
@@ -48,43 +38,33 @@ public sealed class DurableFailureTests
         var piece = PieceSchema.Of(1, 4);
         var write = master.Set<PieceSchema.Piece>().InsertAsync(piece, caller.Token).AsTask();
         await FailureAsync(write, code, id);
-        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
+
+        // A definite rollback leaves the master Ready; a lost reply it cannot settle faults it.
+        Assert.Equal(lostReply ? LatticeDatabaseStateEnum.Faulted : LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Equal(0UL, clock.Sequence);
-        Assert.Equal(admission ? 0 : 1, provider.Commits.Count);
-        Assert.Equal(!admission && lostReply ? 1 : 0, provider.Journal.Count);
+        Assert.Single(provider.Commits);
+        Assert.Equal(lostReply ? 1 : 0, provider.Journal.Count);
+        Assert.Equal(lostReply, provider.Receipts.ContainsKey(id));
         await master.CloseAsync();
 
-        provider.Admitting = null;
         provider.Committing = null;
-        provider.Admitted = null;
         provider.Committed = null;
         await using var reopened = await OpenAsync(provider);
         var status = await reopened.GetOperationStatusAsync(id);
-        if (admission && !lostReply)
-        {
-            Assert.Equal(LatticeOperationStateEnum.Unknown, status.State);
-        }
-        else if (!admission && lostReply)
-        {
-            Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
-        }
-        else
-        {
-            Assert.Equal(LatticeOperationStateEnum.Pending, status.State);
-        }
-
+        Assert.Equal(lostReply ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Unknown, status.State);
         var pieces = reopened.Set<PieceSchema.Piece>();
-        Assert.Equal(!admission && lostReply, pieces.Get(1L) is not null);
+        Assert.Equal(lostReply, pieces.Get(1L) is not null);
         var result = await pieces.InsertAsync(piece, LatticeSession.ForRetry(id));
         Assert.Equal(id, result.OperationId);
         Assert.Equal(1UL, result.Position.Sequence);
+        Assert.True(result.Changed);
+        Assert.Equal(result, await pieces.InsertAsync(piece, LatticeSession.ForRetry(id)));
         Assert.Single(provider.Journal);
+        Assert.Equal(lostReply ? 1 : 2, provider.Commits.Count);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_definitely_uncommitted_attempt_timeout_is_unavailable_and_faults_the_master(bool admission)
+    [Fact]
+    public async Task A_definitely_uncommitted_attempt_timeout_is_unavailable_and_leaves_the_master_ready()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
@@ -92,20 +72,11 @@ public sealed class DurableFailureTests
         var timeout = TimeSpan.FromSeconds(3);
         await using var master = await OpenAsync(provider, time, value => id = value, attempt: timeout);
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task StallAsync(CancellationToken token)
+        provider.Committing = token =>
         {
             entered.SetResult(token);
             return Task.Delay(Bound, token);
-        }
-
-        if (admission)
-        {
-            provider.Admitting = StallAsync;
-        }
-        else
-        {
-            provider.Committing = StallAsync;
-        }
+        };
 
         var write = master.Set("Piece").DeleteAsync(1L).AsTask();
         var deadline = await entered.Task.WaitAsync(Bound);
@@ -116,9 +87,9 @@ public sealed class DurableFailureTests
         time.DeliverDueTimers();
         Assert.True(deadline.IsCancellationRequested);
         await FailureAsync(write, LatticeErrorEnum.Unavailable, id);
-        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Empty(provider.Journal);
-        Assert.Equal(!admission, provider.Receipts.ContainsKey(id));
+        Assert.False(provider.Receipts.ContainsKey(id));
     }
 
     [Fact]

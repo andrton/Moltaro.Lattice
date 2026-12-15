@@ -73,8 +73,8 @@
     <a href="milestone-1-engine-contract.md#write-coordinator-and-revision-semantics">milestone contract</a>.
     How reads are protected meanwhile: <a href="epoch-protection.html">epochs</a>.</p>
   <p class="status">The animation compares MemoryOnly with the held persistence step used in
-    tests. A PostgreSQL master first queues incoming writes for durable admission. It
-    prepares them after admission succeeds, then commits the effects.
+    tests. A PostgreSQL master prepares a fresh write at once and commits each group,
+    with the receipts of its operations, in one transaction and one round trip.
     See <a href="write-path.md#postgresql-admission-and-commit">PostgreSQL admission and commit</a>.</p>
 
   <h2>The idea</h2>
@@ -160,7 +160,7 @@
       read that begins once its node has reached that position sees all of it. A search or an enumeration
       that runs while the batch is published may return some members as they were before it and others as
       after, as separate reads may.</td></tr>
-    <tr><td>Cancellation is honest</td><td>Before a write is handed to the persistence step, cancelling it withdraws the changes. A durable admission can leave a pending receipt. After that, the call returns what really happened.</td></tr>
+    <tr><td>Cancellation is honest</td><td>Before a write is handed to the persistence step, cancelling it withdraws the changes. A durable write cancelled before then leaves nothing stored. After that, the call returns what really happened.</td></tr>
     <tr><td>Nothing is refused for being busy</td><td>Writes that arrive faster than they complete wait their turn. A write is refused only when it does not fit into the memory of the database beside the stored data.</td></tr>
     <tr><td>Reads are not held up</td><td>A read takes no lock and goes on while writes run.</td></tr>
   </table>

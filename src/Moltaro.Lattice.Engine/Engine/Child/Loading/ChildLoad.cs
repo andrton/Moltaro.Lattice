@@ -60,10 +60,11 @@ internal static class ChildLoad
         _ => exception,
     };
 
-    // Sizes the primary index of each entity type for the roots its master announced, so that the load does
-    // not grow it root by root. Each root needs at least a block for its fixed part. If the count
+    // Sizes the primary index of each entity type for the roots a master announced to its child, or that a
+    // saved base recorded for the master that recovers it (Engine.Persistence.DurableRecovery), so that the
+    // load does not grow it root by root. Each root needs at least a block for its fixed part. If the count
     // needs more than the memory limit, the open ends with Unavailable.
-    private static void PresizeIndexes(IReadOnlyList<EntityTable> tables, RootTable roots, Lock writes,
+    public static void PresizeIndexes(IReadOnlyList<EntityTable> tables, RootTable roots, Lock writes,
         long[] counts, MemoryBudget budget)
     {
         var leastRoots = 0L;
@@ -106,7 +107,7 @@ internal static class ChildLoad
         if (leastRoots > budget.Limit - indexCapacity)
         {
             throw new LatticeException(LatticeErrorEnum.Unavailable,
-                "The announced indexes and roots exceed the memory limit of this child.");
+                "The announced indexes and roots exceed the memory limit of this instance.");
         }
 
         lock (writes)

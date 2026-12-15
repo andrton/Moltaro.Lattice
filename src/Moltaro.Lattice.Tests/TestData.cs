@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Positions;
 
 namespace Moltaro.Lattice.Tests;
@@ -59,15 +60,23 @@ internal static class TestData
 
     // A master whose socket the system refuses fails its open with the state of the system in the
     // message (ListenFailure).
-    public static async ValueTask<ILatticeDatabase> OpenMasterAsync(Uri? listenUri = null, LatticeSchema? schema = null)
-    {
-        var master = LatticeDatabase.Create(new LatticeDatabaseOptions
-        {
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            Schema = schema ?? Schema,
-            ListenUri = listenUri,
-        });
+    public static ValueTask<ILatticeDatabase> OpenMasterAsync(Uri? listenUri = null, LatticeSchema? schema = null) =>
+        OpenAsync(LatticeDatabase.Create(MasterOptions(listenUri, schema)));
 
+    // A master at a port the test holds takes the socket of the port as its listener, so that no other
+    // socket can take the port in between (exception X1).
+    public static ValueTask<ILatticeDatabase> OpenMasterAsync(ListeningPort port) =>
+        OpenAsync(EngineDatabase.Create(MasterOptions(port.Address, null), new EngineTestInputs { Listener = port.Socket }));
+
+    private static LatticeDatabaseOptions MasterOptions(Uri? listenUri, LatticeSchema? schema) => new()
+    {
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        Schema = schema ?? Schema,
+        ListenUri = listenUri,
+    };
+
+    private static async ValueTask<ILatticeDatabase> OpenAsync(ILatticeDatabase master)
+    {
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask());
         return master;
     }

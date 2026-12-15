@@ -33,9 +33,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
-    /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until
-    /// first admission is confirmed and <see cref="LatticeOperationStateEnum.Pending"/>
-    /// while an admitted attempt is unsettled. For an inactive ID the master consults
+    /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until the
+    /// group of the write commits; it never reports
+    /// <see cref="LatticeOperationStateEnum.Pending"/>. For an inactive ID the master consults
     /// the provider. The wait, including queue time, is bounded by
     /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>.
     /// A lookup that times out after the sender took it disconnects the child and returns
@@ -163,9 +163,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// exclusive leadership and creates a new store with the configured schema or reopens
     /// the saved catalog. On reopen omit the schema or supply an exact match, including
     /// names and version. An exact match keeps the supplied schema's record and field
-    /// handles valid. A new master starts at position zero. A reopened master replays
-    /// the committed journal and rebuilds indexes before accepting children or serving
-    /// reads. Recovery shares the original <see cref="LatticeDatabaseOptions.OpenTimeout"/>.
+    /// handles valid. A new master starts at position zero. A reopened master loads
+    /// its saved base, replays the committed journal after it and rebuilds indexes before
+    /// accepting children or serving reads. Recovery shares the original <see cref="LatticeDatabaseOptions.OpenTimeout"/>.
     /// </para>
     /// <para>
     /// With
@@ -404,6 +404,20 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// A master also stops accepting children and ends every connection to them, and its close
     /// completes only once no work of the instance runs any more and its port is free: another
     /// instance can listen at the address as soon as the close has completed.
+    /// </para>
+    /// <para>
+    /// A Durable master saves, once its writes have ended, the entities that changed since its
+    /// last checkpoint into the saved base, so that the next open replays no journal. This
+    /// costs the close the time of writing those entities to the store, at full speed and
+    /// without the pauses of the background checkpoint: the rest of a checkpoint the close finds
+    /// running, then what changed after it. After ordinary writes that is what
+    /// <see cref="LatticeDatabaseOptions.CheckpointJournalBytes"/> of journal or
+    /// <see cref="LatticeDatabaseOptions.CheckpointAge"/> of writes changed; after writes that
+    /// outran the background checkpoint, more: the close, and a dispose, has no bound of its own and
+    /// takes as long as saving that backlog takes. Each transaction is bounded by
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>. A failure of that save
+    /// is not reported by the close and loses nothing: the journal behind it stays, and the
+    /// next open replays it. A process that ends before the save finished loses nothing either.
     /// </para>
     /// <para>
     /// A close or dispose shares the instance's close. Successful completion means the

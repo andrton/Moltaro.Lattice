@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Positions;
@@ -15,9 +16,10 @@ namespace Moltaro.Lattice.Engine.Entities;
 // (PublishBeforePosition), then the position and the stores after it (PublishPositionAndAfter), which
 // the caller makes one after the other under one hold of the lock of the writes
 // (docs/design/write-path.md, "How a publication is made"). It keeps the secondary indexes for every
-// change, so that a master, a forwarded write, a root of a load and a transaction of a child keep them
-// alike. What a change does to each index is decided once, by the reservation, from the two roots, which
-// stay as they are until the change is published or given back, and recorded with the change
+// change, so that a master, a forwarded write and a transaction of a child keep them alike; while a node
+// loads they wait, and it builds them once before the node is ready (DeferIndexes, BuildIndexes). What a
+// change does to each index is decided once, by the reservation, from the two roots, which stay as they
+// are until the change is published or given back, and recorded with the change
 // (PreparedChange.IndexChanges). The callers keep the standing reserve of each index (TopUp,
 // GiveBackReserves). docs/design/ordered-index.md, "The entries of one write", "The reservation" and "The
 // standing reserve", says how and why.
@@ -86,6 +88,9 @@ internal sealed class ChangePublisher
 
     private PublicationPointEnum _switchPoint;
 
+    // Whether the secondary indexes wait for their build: from DeferIndexes to BuildIndexes.
+    private bool _indexesDeferred;
+
     public ChangePublisher(Arena arena, RootTable roots, RetiredMemory retired, PositionClock clock, EntityTables tables)
     {
         _arena = arena;
@@ -106,7 +111,8 @@ internal sealed class ChangePublisher
     // arena cannot hold the nodes of an index; KeyTaken with what FindTaken found. Then, and when an exception
     // passes, nothing is reserved, and what the changes hold is the caller's to give back. The indexes come
     // first, so that changes they refuse grow no primary index. A master checks every write it prepares; a
-    // child from the position it becomes ready at (Child.Loading.ReceivedChanges). One change of an entity
+    // child from the position it becomes ready at (Child.Loading.ReceivedChanges). While the indexes wait for
+    // their build (DeferIndexes), a change decides, checks and reserves nothing for them. One change of an entity
     // type without an index takes the path it took before there were indexes. Inlined into the preparation
     // of a write, as the reservation was before there were indexes, so that the preparation of a type
     // without an index makes no call it did not make then (JIT listing at full optimization).
@@ -132,14 +138,18 @@ internal sealed class ChangePublisher
     // reservation of each index, once, and of each entity.
     private ReservationEnum TryReserveWithIndexes(Span<PreparedChange> changes, bool checksUnique, out TakenValue taken, UniqueClaims? claims)
     {
-        foreach (ref var change in changes)
+        // While the indexes wait for their build, a change decides nothing for them, so nothing below touches them.
+        if (!_indexesDeferred)
         {
-            Decide(ref change);
-        }
+            foreach (ref var change in changes)
+            {
+                Decide(ref change);
+            }
 
-        if (checksUnique && FindTaken(changes, out taken, claims))
-        {
-            return ReservationEnum.KeyTaken;
+            if (checksUnique && FindTaken(changes, out taken, claims))
+            {
+                return ReservationEnum.KeyTaken;
+            }
         }
 
         taken = default;
@@ -586,6 +596,40 @@ internal sealed class ChangePublisher
         }
     }
 
+    // Before a node places the first root of its load or replays the first entry of its journal: no change keeps
+    // the secondary indexes until BuildIndexes (docs/design/ordered-index.md, "The build after a load").
+    public void DeferIndexes() => _indexesDeferred = true;
+
+    // Under the lock of the writes, once a node has loaded and before it is ready: builds every secondary index
+    // from the live roots (Indexes.SecondaryIndex.Build), after what is retired is freed, and keeps them for every
+    // change from then on. Then a value of a unique index held by two entities is ValidationFailed.
+    // BudgetRefusedException when the memory of the instance cannot hold an index.
+    public void BuildIndexes()
+    {
+        _retired.Drain();
+
+        foreach (var table in _tables.InSchemaOrder)
+        {
+            foreach (var index in table.Indexes)
+            {
+                index.Build(_roots, (uint)table.EntityType.Id, table.Count);
+            }
+        }
+
+        _indexesDeferred = false;
+
+        foreach (var table in _tables.InSchemaOrder)
+        {
+            foreach (var index in table.Indexes)
+            {
+                if (index.IsUnique && index.HoldsAValueTwice())
+                {
+                    throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"One value of the unique index {index.Definition.Name} of {table.EntityType.Name} is held by two entities.");
+                }
+            }
+        }
+    }
+
     // Under the lock of the writes, before a write or a received change is refused for memory: every index
     // of the database gives back what its pool holds above the lesser bound of the changes prepared and not
     // published (Indexes.SecondaryIndex.GiveBackReserve).
@@ -736,6 +780,30 @@ internal sealed class ChangePublisher
         }
 
         OfferPublicationSwitch(PublicationPointEnum.BeforePosition);
+    }
+
+    // Under the lock of the writes, while the indexes wait for their build, for changes reserved: the
+    // publication of a run of roots a node loads, all inserts, each stored as PublishBeforePosition stores an
+    // insert but with a stamp of its own, the last mutation of its root, so that a run keeps the revision of
+    // every root. No position is published: the end of the load publishes it, and an insert after
+    // PublishPositionAndAfter has nothing to remove.
+    public void PublishLoaded(ReadOnlySpan<PreparedChange> changes, ReadOnlySpan<ulong> stamps)
+    {
+        Debug.Assert(_indexesDeferred && changes.Length == stamps.Length);
+
+        for (var place = 0; place < changes.Length; place++)
+        {
+            ref readonly var change = ref changes[place];
+
+            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0);
+            Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamps[place]);
+        }
+
+        // As PublishPositionAndAfter lets go of a scratch grown past KeptRoom.
+        if (_claims.Length > KeptRoom || _freed.Length > KeptRoom)
+        {
+            LetGoOfScratch();
+        }
     }
 
     // Under the lock of the writes, after PublishBeforePosition of the same changes with the same stamp:

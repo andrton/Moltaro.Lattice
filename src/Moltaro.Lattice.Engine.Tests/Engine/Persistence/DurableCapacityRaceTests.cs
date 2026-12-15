@@ -13,11 +13,11 @@ public sealed class DurableCapacityRaceTests
         var provider = new ControlledProvider();
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, new ControlledTime(), value => id = value);
-        using var admission = new HeldEngineCallback();
-        provider.Admitting = _ => admission.HoldAsync();
+        using var commit = new HeldEngineCallback();
+        provider.Committing = _ => commit.HoldAsync();
         var pieces = master.Set<PieceSchema.Piece>();
         var writes = new List<Task<LatticeWriteResult>> { pieces.DeleteAsync(1L).AsTask() };
-        await admission.ReachedAsync(writes[0]);
+        await commit.ReachedAsync(writes[0]);
         for (long key = 2; key < CommitGroup.MaxOperations; key++)
         {
             writes.Add(pieces.DeleteAsync(key).AsTask());
@@ -56,14 +56,14 @@ public sealed class DurableCapacityRaceTests
         var retry = pieces.DeleteAsync(lastKey, LatticeSession.ForRetry(retryId)).AsTask();
         var duplicate = pieces.DeleteAsync(lastKey, LatticeSession.ForRetry(retryId)).AsTask();
         Assert.Equal(CommitGroup.MaxOperations, master.Counters.QueuedWrites);
-        Assert.False(admission.HasContinued);
-        admission.Release();
+        Assert.False(commit.HasContinued);
+        commit.Release();
 
         await Task.WhenAll(writes).WaitAsync(Bound);
         var result = await retry.WaitAsync(Bound);
         Assert.Equal(retryId, result.OperationId);
         Assert.Equal(result, await duplicate.WaitAsync(Bound));
-        Assert.DoesNotContain(waitingId, provider.Admissions.SelectMany(group => group));
+        Assert.False(provider.Receipts.ContainsKey(waitingId));
         Assert.Single(provider.Journal, entry => entry.OperationId == retryId);
         Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
     }

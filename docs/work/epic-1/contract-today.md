@@ -137,17 +137,21 @@ its result without advancing the position. Resolve uncertain outcomes
 with the same operation ID under the [retry rules](../../design/operation-retry-protocol.md).
 A faulted instance requires reopening.
 
-The master loads its catalog and replays the full journal before
-listening. Consume each borrowed `ReadJournalAsync` entry before
+The master loads its catalog and its saved base, then replays the
+journal after the position of the base before listening. Consume each
+borrowed `ReadJournalAsync` entry and `ReadBaseAsync` image before
 advancing the enumerator. Reopen rebuilds data and indexes, verifies
-the recovered position and root counter, and preserves history.
-Journal rows and receipts still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
+the recovered position and root counter, and preserves history. A
+background checkpoint saves changed roots into the base after
+`CheckpointJournalBytes` of journal or `CheckpointAge`, and the
+PostgreSQL provider drops the journal partitions behind it. Receipts
+still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 
 **Planned work**
 
 | Feature | Sprint |
 | --- | --- |
-| Saved base, tail replay, cleanup, receipt retirement and storage failure recovery | [S29](sprints/s29.md) |
+| Receipt retirement and storage failure recovery | [S29](sprints/s29.md) |
 | Bounded delivery and child reconnect | S33–S34 |
 | Activation of a restored database | S36 |
 | Schema migration | S37–S38 |

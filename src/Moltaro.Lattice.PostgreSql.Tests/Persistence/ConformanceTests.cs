@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Persistence;
 public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
-    public Task Admission_preserves_ticks_and_a_duplicate_rolls_back_the_entire_group_including_state() =>
-        ProviderWrites.AdmissionAsync(database.Provider("admission"));
+    public Task An_empty_group_replaces_only_the_state_and_an_existing_receipt_rolls_back_the_entire_group() =>
+        ProviderWrites.StateAsync(database.Provider("admission"));
 
     [PostgreSqlTheory]
     [InlineData(31)]
@@ -20,12 +20,16 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderWrites.CommitAsync(database.Provider("mixed"));
 
     [PostgreSqlFact]
-    public Task Wrong_counters_or_a_nonpending_member_roll_back_the_whole_transaction() =>
+    public Task Wrong_counters_a_duplicate_or_an_existing_receipt_roll_back_the_whole_transaction() =>
         ProviderWrites.RollbackAsync(database.Provider("rollback"));
 
     [PostgreSqlFact]
     public Task Already_cancelled_provider_calls_leave_the_store_untouched() =>
         ProviderWrites.CancelledAsync(database.Provider("cancel_attempt"));
+
+    [PostgreSqlFact]
+    public Task A_session_reports_a_definite_rejection_an_unknown_outcome_and_the_loss_of_leadership_and_takes_back_only_its_own_number() =>
+        ProviderFailures.KindsAsync(database.Provider("failure_kinds"), () => database.EndLeadershipAsync("failure_kinds"));
 
     [PostgreSqlFact]
     public Task A_session_owns_its_bytes_and_the_original_catalog_survives_reopen() =>
@@ -58,4 +62,24 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening).WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+    [PostgreSqlFact]
+    public Task A_saved_base_keeps_one_row_per_type_and_key_and_its_position_reopens_with_its_state() =>
+        ProviderBase.SaveReadAndMoveAsync(database.Provider("saved_base"));
+
+    [PostgreSqlFact]
+    public Task A_base_position_never_moves_back_nor_past_the_committed_sequence() =>
+        ProviderBase.RefusedMovesAsync(database.Provider("base_moves"));
+
+    [PostgreSqlFact]
+    public Task Keys_at_and_beyond_the_indexed_length_stay_distinct_and_equal_keys_share_a_row() =>
+        ProviderBase.KeysOfAnyLengthAsync(database.Provider("base_keys"));
+
+    [PostgreSqlFact]
+    public Task An_image_larger_than_a_fragment_given_in_segments_reads_back_whole() =>
+        ProviderBase.LargeImagesAsync(database.Provider("base_images"));
+
+    [PostgreSqlFact]
+    public Task Images_small_and_larger_than_a_read_buffer_read_back_whole_side_by_side() =>
+        ProviderBase.ImagesOfMixedSizesAsync(database.Provider("base_mixed_images"));
 }

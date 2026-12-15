@@ -103,7 +103,7 @@ never advances a session and does not prove that a child has applied the write.
 | --- | --- |
 | `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, advance your session to the result's position. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when they apply. A repeat will not check the condition again. |
-| `Pending` | The master admitted the write. It may still be running or need an explicit repeat to finish. |
+| `Pending` | A MemoryOnly master admitted the write. It may still be running or need an explicit repeat to finish. A durable master answers `Unknown` until the write commits. |
 | `Unknown` | No answer is available, for example on a disconnected child or after a lost status reply. The write may have committed. Ask again on a connected node. |
 | `Expired` | The ID can no longer resolve the outcome. Check your application's state before a new write. |
 
@@ -137,7 +137,9 @@ before submission. The ID is enough for a lookup; to repeat, save the original i
 ### How long outcomes are kept
 
 - `OperationRetention`, 15 minutes from first admission by default, is how long the master
-  can answer for an ID. A repeat does not extend it. A MemoryOnly master keeps outcomes
+  can answer for an ID. On a durable master it counts from the commit of the write; a write
+  that never committed can be repeated with its ID for the retention, counted from up to two
+  minutes before the ID was issued. A repeat does not extend it. A MemoryOnly master keeps outcomes
   within `MemoryLimit` and loses them when it closes; its replacement starts a new history.
   A durable master keeps them in PostgreSQL, and a reopen keeps the original expiry.
 - `OperationAdmissionTimeout`, 20 minutes by default, bounds the wait for room to start a

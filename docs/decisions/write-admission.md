@@ -136,7 +136,8 @@ for overload or expired storage waiting, and preserve the distinction between no
 started, definitively rolled back and possibly committed work. A generic storage
 unavailable exception must not imply that an in-flight transaction was rolled back.
 
-This policy is accepted, not implemented or fault-tested. The storage prototype has
+This policy is accepted and implemented for a Durable master on PostgreSQL, and fault-tested
+with an unreachable server and an ended leadership session. The storage prototype has
 a bounded queue and a pre-execution expiration check in its paused-capture workload,
 but no timer-driven completion at the waiting deadline or PostgreSQL outage-recovery
 and cancellation contract. Those experiments do not validate this policy. Their

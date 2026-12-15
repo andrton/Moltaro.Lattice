@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -11,6 +12,16 @@ internal sealed partial class EngineDatabase
     // Startup owns the session inside the close barrier until it publishes Ready under
     // the state lock. Only then does the shared close take responsibility for release.
     private ILatticePersistenceSession? _persistenceSession;
+
+    // On a Durable master that is Ready: its checkpoint, and the worker that starts it, which the close waits
+    // for before it frees the arena and closes the session. Set under the state lock with the session.
+    private Checkpoint? _checkpoint;
+
+    private Task? _checkpointing;
+
+    // On a Durable master that is Ready: the check of its leadership, which the close waits for before it
+    // closes the session. Set under the state lock with the session.
+    private Task? _watching;
 
     private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
@@ -62,12 +73,18 @@ internal sealed partial class EngineDatabase
             CheckDeadline();
             var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
             CheckDeadline();
-            await JournalReplay.ReplayAsync(session, parts, token).ConfigureAwait(false);
+            var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
+            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, token).ConfigureAwait(false);
             CheckDeadline();
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
-                _options.PersistenceAttemptTimeout, _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId);
+                _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
+                _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token,
+                _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved);
             await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
+            var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,
+                _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
+                _testInputs?.BeforeCheckpointRemovals);
             CheckDeadline();
             var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
             CheckDeadline();
@@ -77,6 +94,15 @@ internal sealed partial class EngineDatabase
                 CheckDeadline();
                 BecomeReady();
                 _persistenceSession = session;
+                _checkpoint = checkpoint;
+                if (_testInputs?.DisableBackgroundMaintenance != true)
+                {
+                    _checkpointing = InstanceWorker.Start(() => checkpoint.RunWorkerAsync(_closing.Token));
+                }
+
+                // The check of the leadership is no maintenance: it keeps a master from serving after it lost its store.
+                _watching = InstanceWorker.Start(parts.Coordinator.WatchLeadershipAsync);
+
                 session = null;
             }
         }

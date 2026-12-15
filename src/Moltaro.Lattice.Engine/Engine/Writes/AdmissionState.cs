@@ -3,11 +3,10 @@ using System.Security.Cryptography;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The last confirmed UTC floor and generations that can still admit or have
-// outstanding promises. Each candidate is private to one provider call. Only a
-// successful admission installs it, including a state-only clock advance.
-// A missing generation can never be issued again. Receipt rows remain in the
-// provider until retirement (docs/design/operation-retry-protocol.md).
+// The last confirmed UTC floor and the generations that can still admit, are inside their window or
+// have outstanding promises. Each candidate is private to one provider call; only a commit installs it.
+// A missing generation can never be issued again. Receipt rows remain in the provider until
+// retirement (docs/design/operation-retry-protocol.md).
 internal sealed class AdmissionState
 {
     private readonly record struct Window(long Number, long Start, long Retention, long PromisedUntil);
@@ -32,7 +31,32 @@ internal sealed class AdmissionState
     public long Generation => _windows[^1].Number;
     public long Retention => _windows[^1].Retention;
     public bool Due(long now) => now - _windows[^1].Start >= Period;
-    public bool Accepts(long generation) => generation >= _firstOpen && generation <= Generation;
+
+    // A receipt of a generation expires no earlier than the start of the generation plus its window.
+    // Until then an absent receipt proves that the ID never committed, so it may still be admitted.
+    public bool Accepts(long generation)
+    {
+        if (generation >= _firstOpen && generation <= Generation)
+        {
+            return true;
+        }
+
+        var index = IndexOf(generation);
+        return index >= 0 && Floor < _windows[index].Start + _windows[index].Retention;
+    }
+
+    private int IndexOf(long generation)
+    {
+        for (var index = 0; index < _windows.Length; index++)
+        {
+            if (_windows[index].Number == generation)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
 
     public static AdmissionState Open(LatticePersistenceHead head, long now, long retention)
     {
@@ -66,7 +90,7 @@ internal sealed class AdmissionState
         var windows = new List<Window>();
         foreach (var window in _windows)
         {
-            if (window.Number >= firstOpen || window.PromisedUntil > floor)
+            if (window.Number >= firstOpen || window.PromisedUntil > floor || window.Start + window.Retention > floor)
             {
                 windows.Add(window);
             }
@@ -81,11 +105,10 @@ internal sealed class AdmissionState
         return new AdmissionState(floor, firstOpen, windows.ToArray());
     }
 
-    // Only the current generation or its immediate predecessor is open.
+    // Only for a generation that Accepts. Kept windows need not have consecutive numbers.
     public LatticePersistenceAdmission Admit(OperationIdentity operation)
     {
-        var index = _windows.Length - 1 - (int)(Generation - operation.Id.Generation);
-        ref var window = ref _windows[index];
+        ref var window = ref _windows[IndexOf(operation.Id.Generation)];
         var admitted = new DateTimeOffset(Floor, TimeSpan.Zero);
         var expires = admitted.AddTicks(window.Retention);
         window = window with { PromisedUntil = Math.Max(window.PromisedUntil, expires.UtcTicks) };

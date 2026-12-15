@@ -60,6 +60,9 @@ public enum LatticeErrorEnum
     /// request use <see cref="LatticeSession.ForRetry"/>.
     /// </summary>
     /// <remarks>
+    /// A Durable master that loses the answer to a commit waits for its store and settles the
+    /// commit by its operation ID; it reports this error only when it could not do so within
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>, and then faults.
     /// A write is reported so as well when the instance became
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/> during its publication, or during the
     /// publication of a write taken for storage together with it and before it: storage took the
@@ -81,6 +84,13 @@ public enum LatticeErrorEnum
     /// A wait for a position interrupted by close also reports this error.
     /// A write the master has started reaches its outcome. A pending
     /// <see cref="ILatticeDatabase.OpenAsync"/> is cancelled.
+    /// </para>
+    /// <para>
+    /// On a Durable master a write reports this error, and the master stays Ready, when storage
+    /// rolled back its commit with certainty: nothing of it was written, it stored no operation
+    /// receipt, and the same request may be submitted again. A master that could not take the
+    /// leadership of its store back within <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>
+    /// faults and reports this error to the writes that waited for it.
     /// </para>
     /// <para>
     /// For a write through a child this means the master could not have executed it.
@@ -155,4 +165,20 @@ public enum LatticeErrorEnum
     /// attempt may have committed. Reconcile before deciding whether to make a new write.
     /// </summary>
     OperationExpired = 17,
+
+    /// <summary>
+    /// A persistence provider reports that its session no longer leads the store: the connection
+    /// that held the leadership has ended, another master advanced the store's leadership
+    /// number, or the store no longer holds what the session committed. Nothing the call would
+    /// have changed took effect.
+    /// </summary>
+    /// <remarks>
+    /// Only an <see cref="ILatticePersistenceSession"/> reports this error, to the engine. An
+    /// application never receives it: the master takes the leadership back with
+    /// <see cref="ILatticePersistenceSession.ConfirmLeadershipAsync"/>, or becomes
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/> and reports
+    /// <see cref="Unavailable"/> to the writes it could not complete. It is public because a
+    /// persistence provider is an assembly of its own that reports it.
+    /// </remarks>
+    LeadershipLost = 18,
 }

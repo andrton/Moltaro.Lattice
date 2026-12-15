@@ -5,9 +5,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal sealed partial class WriteCoordinator
 {
     // One session turn. ID ownership starts before the lookup and lasts until
-    // publication or a definite refusal. Review every absence again after a
-    // duplicate rolls back the entire candidate (operation-retry-protocol.md).
-    private async ValueTask<Hold> AdmitGroupAsync(DurableStore store)
+    // publication or a definite refusal (operation-retry-protocol.md).
+    private async ValueTask<Hold> ResolveLookupsAsync(DurableStore store)
     {
         var hold = default(Hold);
         List<DurableAttempt> attempts;
@@ -18,18 +17,26 @@ internal sealed partial class WriteCoordinator
 
         try
         {
-            await store.AdmitGroupAsync(attempts).ConfigureAwait(false);
+            await store.ResolveAsync(attempts).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             lock (_writes)
             {
+                // Only a clock advance can fail here. No effect of these writes was dispatched.
                 foreach (var attempt in attempts)
                 {
-                    DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: true), ref hold);
+                    DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: false), ref hold);
                 }
 
-                FaultStore(ref hold);
+                if (store.Ended)
+                {
+                    FaultStore(ref hold);
+                }
+                else
+                {
+                    StartReadyAndCommit(ref hold);
+                }
             }
 
             return hold;
@@ -37,6 +44,13 @@ internal sealed partial class WriteCoordinator
 
         lock (_writes)
         {
+            // A lookup that could not take the store back within the recovery wait ended it: nothing is
+            // prepared for a store that has ended.
+            if (store.Ended)
+            {
+                FaultStore(ref hold);
+            }
+
             foreach (var attempt in attempts)
             {
                 FinishAdmission(attempt, ref hold);
@@ -48,7 +62,7 @@ internal sealed partial class WriteCoordinator
         return hold;
     }
 
-    // Under Writes. Prepare every fresh or resumed write in admission order
+    // Under Writes. Prepare every write without a receipt in lookup order
     // before forming a group. A retained terminal decision skips preparation.
     private void FinishAdmission(DurableAttempt attempt, ref Hold hold)
     {
@@ -69,11 +83,8 @@ internal sealed partial class WriteCoordinator
             if (attempt.Receipt is { } receipt)
             {
                 attempt.CheckFingerprint(receipt.Admission.Fingerprint.Span);
-                if (receipt.State != LatticeOperationStateEnum.Pending)
-                {
-                    Replay(write, DurableOutcome.Decode(receipt), ref hold);
-                    return;
-                }
+                Replay(write, DurableOutcome.Decode(receipt), ref hold);
+                return;
             }
         }
         catch (Exception error)

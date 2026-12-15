@@ -45,8 +45,8 @@ with recovery within 60 seconds at ordinary load. These remain unproven product 
 | Arena | Native segments, owned blocks, string storage, root entries and lifetime protection; depends on compiled schema |
 | Index owner | The primary hash table and the copy-on-write B+trees of the secondary indexes, both the engine's own, comparison, capacity and node reservations; depends on the arena and its text entries |
 | Mutation coordinator | Admission, per-root ordering, preparation, ordered commit/publication and results; owns reservations, never application callbacks inside publication |
-| Durable storage | The engine's part of durability: the encoded format, the journal and its receipts, the coalescing of the journal into the base, the comparison of saved units, the order of recovery, the policy of cleanup and retirement. It reaches a store only through the public provider contract |
-| Storage provider | The storage operations of the public provider contract, each with the guarantee the contract states, among them the leadership of a store, journal transactions with their receipts and positions, saved units with the base cursor, the streamed base, cleanup. It stores versioned encoded effects and units, never native pointers, and passes the conformance tests of the contract. Only PostgreSQL is due in this milestone. SQL Server follows later ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)) |
+| Durable storage | The engine's part of durability: the encoded format, the journal and its receipts, the checkpoint of the arena into the base, the order of recovery, the policy of cleanup and retirement. It reaches a store only through the public provider contract |
+| Storage provider | The storage operations of the public provider contract, each with the guarantee the contract states, among them the leadership of a store, journal transactions with their receipts and positions, the saved base with its position, the streamed base, cleanup. It stores versioned encoded effects and root images, never native pointers, and passes the conformance tests of the contract. Only PostgreSQL is due in this milestone. SQL Server follows later ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)) |
 | Replication session | Binary framing, initial capture and ordered application; consumes the same prepared-effect application path; no SQL dependency on children |
 | Facade/bindings | Typed copies, generated/protected views, dynamic schema access, explicit indexes and session context; delegates all mutations to coordinator |
 | Diagnostics | Read engine counters/state; host mounts DI/HTTP services; child may forward master status over the internal connection |
@@ -504,7 +504,7 @@ the task it returns. It assigns positions transactionally and, in Durable, await
 PostgreSQL. Independent operations in one commit retain their own tokens and positions;
 they do not become an application transaction. Publish each operation in order, with a
 whole WriteBatch at one position. A committed-publication failure stops the instance,
-including background application, until close/reopen recovers every committed operation.
+including the checkpoint, until close/reopen recovers every committed operation.
 The host process need not exit.
 
 Each logical root change receives the operation position as its new revision component.
@@ -522,43 +522,42 @@ automatic diff or automatic retry are added.
 
 ## Independent base, journal and recovery
 
-The engine does the work this section describes: encoding, background application,
-coalescing, the comparison of units, recovery and cleanup. It reaches the store through
+The engine does the work this section describes: encoding, the checkpoint, recovery and
+cleanup. It reaches the store through
 the public provider contract
 ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider),
 the owner, 27 November 2026). The tables and transactions named here are the content
 the PostgreSQL provider keeps for those operations. Another provider keeps the same
 content in a form of its own.
 
-The PostgreSQL provider has tables for database/catalog metadata, root directory, saved units,
-journal transactions/fragments, base-applied position and operation receipts. A root
-directory row maps `(type ID, canonical primary key)` to a provider-local Int64 stored
-root ID, layout/schema version, root revision, encoded byte length and unit count.
+The PostgreSQL provider has tables for the catalog, the leadership, the control row
+(position, last stored root ID, admission state), the journal partitioned by sequence,
+the saved base with its position, and operation receipts. A base row is keyed by
+`(type ID, canonical primary key)`, a key longer than 2,048 bytes by its SHA-256, and
+holds a provider-local Int64 stored root ID and the root image with its last mutation
+sequence; the layout version and the schema fingerprint are saved once, with the position.
 Stored root IDs are not public keys or native handles. The master reserves IDs for
 insertions from a transactional counter and records them in journal effects;
-reinsertions allocate a new ID. Background application addresses the stored ID, not
-SQL text collation. Primary-key uniqueness/equality is enforced by the engine's
+reinsertions allocate a new ID. A checkpoint removes the row of a deleted root by its
+stored ID, not by SQL text collation. Primary-key uniqueness/equality is enforced by the engine's
 schema comparer; preserve the stored spelling on updates through equivalent keys.
 
-Saved units use `(stored root ID, unit ordinal)` and exactly 256 payload bytes; the
-root length removes final padding. Each encoded root contains a versioned header,
-null bitmap, schema-ordered fixed values and relative offsets/lengths for variable
-values. Owned trees have no external native pointers. Persist actual string bytes;
-rebuild the database dictionary and all indexes on load. On-disk text duplication is
-allowed; it does not force duplicate in-memory text. References encode target type/key.
-
-Durable logical values use explicit little-endian numeric encoding, .NET
-Decimal's four UInt32 components, Guid's documented RFC byte order, UTC ticks for
-DateTimeOffset, day number for DateOnly and ticks for TimeOnly/TimeSpan. The replication
-stream carries stored bytes in the layout and byte order the Hello has checked (decided
-after the studies of S10 and S11). The layout is one version for the node, carried in
-every block header and root envelope and in the low 16 bits of the Hello's layout format,
-and raised when the same schema would compile to bytes an earlier build reads otherwise:
-2 since a field that is part of an index stores a value longer than 64 bytes as a text
-entry, so builds of the two forms refuse each other at the handshake. Validate declared ranges and Unicode. The format header carries magic, format version, schema
-version, payload length and checksum. No CLR object image, package node or native
-segment address is a durable format. Fixed layout offsets derive deterministically
-from the compiled schema; unit/chunk placement is internal.
+A journal effect that inserts or replaces a root carries the root image a child loads
+([one root image](../decisions/checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena),
+the owner, 14 December 2026): the layout version, the payload and the values out of
+line, in the stored byte order, as [Transfer order and checks](arena-protocol.md#transfer-order-and-checks)
+describes. Dictionary text travels as bytes for each reference and is shared again on
+load. Replay checks each image against the layout and checks its key, as a child does;
+the SHA-256 of the entry protects the rest. An update carries its commands, a delete its
+key. A change of layout version makes the journal of the earlier version unreadable
+until a conversion exists; none is built yet. The stream of replication carries stored
+bytes in the layout and byte order the Hello has checked (decided after the studies of
+S10 and S11). The layout is one version for the node, carried in every block header and
+root envelope and in the low 16 bits of the Hello's layout format, and raised when the
+same schema would compile to bytes an earlier build reads otherwise: 2 since a field
+that is part of an index stores a value longer than 64 bytes as a text entry, so builds
+of the two forms refuse each other at the handshake. No CLR object image or native
+address is a durable format.
 
 Use SHA-256 for persisted-root and complete journal payload integrity. A frame of the
 replication transport carries a CRC32C over its header and body (decided after the
@@ -567,37 +566,35 @@ the digest over header identity/version/length plus payload, excluding the diges
 field itself. This avoids machine-dependent checksums or checksum-algorithm negotiation
 in format 1; its CPU cost belongs in readiness/write measurements.
 
-A foreground journal transaction contains complete binary logical effects, token,
+A foreground journal transaction contains complete effects, token,
 position and transaction boundaries. Large payloads are fragmented with length and
 digest; header/fragments/receipt/cursor commit atomically. Schema-invalid or incomplete
 transactions are never replayed partially. Positions come from provider control inside
 the commit transaction, not a nontransactional SQL sequence.
 
-The in-process base applier reads bounded complete journal transactions after its
-cursor, up to the master's published boundary. Coalesce each touched root to its final
-state, fetching prior saved roots in bounded SQL batches when needed. Apply commands
-in order; do not reduce non-idempotent collection edits to an unsafe last assignment.
-Encode changed roots, compare/store changed 256-byte units, remove obsolete units,
-update directories and advance the base cursor in **one transaction**. This unit
-comparison is background storage work, not an automatic Save diff at the API.
+What exists, by the same decision: a background checkpoint writes the images of the
+roots changed since the last checkpoint, read from the live arena under the protection
+of reads, one row per root, in bounded transactions that check the leadership, and moves
+its position only after the last of them committed. It starts after
+`CheckpointJournalBytes` of journal since its position or `CheckpointAge` after the first
+change, both options of the instance; a graceful close finishes the checkpoint in progress
+without its pauses and then saves what the base is still missing, and a failure of that
+save loses nothing, since the journal behind it stays. Images written while writes go on may be newer
+than the position. A master reopens into a new arena, keeping no secondary index
+meanwhile: it loads the images of the base in runs, checking each as a child does and
+publishing a run of up to 1,024 roots at once, each with its own last mutation, replays the
+journal after the position and skips an entry whose root image is already at or past its
+sequence, the same rule a child uses on load. It then builds each index once from the
+live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.
+A damaged image, a base that does not match the catalog or the layout, and a value of a
+unique index held twice after the replay are a damaged store. A save never stores a root
+whose row it removes, and the saves and moves of the base take effect in the order the
+checkpoint makes them, even after one whose outcome was lost. The journal is partitioned
+by sequence; partitions are created ahead of the commits that need them, so a commit
+never waits for one, and a partition wholly behind the checkpoint position is dropped.
+Receipts keep their own retention. [Checkpoint and loading](checkpoint-and-load.md) has the design and
+says which of its loading steps are built.
 
-Keep a bounded working set; materialize/encode large touched roots one at a time
-within the same SQL transaction, flushing bounded unit batches without advancing
-the cursor early. Reduce the coalescing window when needed. The workspace must hold
-the largest accepted root, transaction effects and driver buffers, not simultaneous
-decoded copies of every root in a WriteBatch. Cleanup removes only transactions covered
-by the committed base cursor. Receipts have independent retention. Failures retry with
-bounded pauses; healthy foreground appends continue until the journal hard limit.
-
-The base-applied cursor has its own provider row. The applier does not hold the
-foreground admission/commit control row while writing units. Advance its own cursor
-in the unit transaction; cleanup consults that committed cursor. This keeps a long
-background unit batch from serializing ordinary receipt/journal commits behind it.
-
-Ordinary master reopen is offline: stop applier/cleanup, read catalog + base cursor +
-base + committed tail consistently, validate checksums/lengths/schema and rebuild the
-arena, dictionary and indexes, then replay complete transactions and become Ready.
-No rereading SQL on a resident read and no concurrent applier during this recovery.
 Use one arena; on failure dispose it after readers drain and report recovery failure.
 
 ## Replication transport and initial loading
@@ -1315,9 +1312,10 @@ prepared first — the root placed in prepared blocks for the lifetime it goes t
 what the publication of all of them needs is reserved together
 (Entities.ChangePublisher.TryReserve): the nodes of the secondary indexes they change,
 each index once, room in the primary index for each insert and a place in the retired list
-for each replace or delete; the publisher keeps the secondary indexes, which a child
-builds while it loads and keeps while it follows, as a master does. Nothing is published
-until every change of the transaction is prepared and reserved (Publish); a change that is
+for each replace or delete. The publisher keeps none of the secondary indexes during the
+load and the catch-up; the child builds them once before it is Ready ([ordered
+index](ordered-index.md#the-build-after-a-load)), and from then on the publisher keeps them,
+as on a master. Nothing is published until every change of the transaction is prepared and reserved (Publish); a change that is
 not valid, a reservation that is refused, and an arena that refuses a root give back every
 change prepared since (GiveBack), so a transaction is applied whole or not at all. Then
 everything prepared is published at once by the publisher of the write path
@@ -1355,12 +1353,12 @@ will never come, as on a master; once it has left the lock it runs the rest of t
 the wake of the waits for a position (the action given to the constructor; EngineDatabase,
 the order of the locks, and [the lifecycle of an instance](#the-lifecycle-of-an-instance)).
 
-**Unique indexes.** During the load and the catch-up nothing is checked: copied roots may
-reflect different published positions ([replication and
+**Unique indexes.** During the load and the catch-up no index is kept and nothing is
+checked: copied roots may reflect different published positions ([replication and
 hosting](../decisions/replication-and-hosting.md)), so two of them may hold one value of a
-unique index for a while, and the tree, ordered by key and identity, holds both. At the
-position the child becomes ready at, before it is ready, each unique index is walked once,
-and a value held twice is a protocol failure that fails the open (ValidateUniqueIndexes).
+unique index for a while. At the position the child becomes ready at, before it is ready,
+the indexes are built, each unique index is walked once, and a value held twice is a
+protocol failure that fails the open (BuildIndexes).
 From then on a transaction received is checked on the state it leaves, as the master
 checks the changes of one write (Entities.ChangePublisher.TryReserve): its changes may
 exchange values or take one another of them frees, and one that would give a value a
@@ -1619,15 +1617,15 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s / 5 s per attempt, explicit Unknown around uncertain commit |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
 | Session synchronization / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for read waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
-| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable |
+| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`) |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Base application | Up to 256 transactions / 8 MiB effects per batch, 32 MiB working set; <=100 ms idle cadence, immediate continuation when behind |
-| Journal trigger / hard limit | 64 MiB or 5 s oldest unapplied; no hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused. Without one the time of a recovery grows with the unapplied tail |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
+| Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
@@ -1739,6 +1737,84 @@ again within the storage recovery wait. It goes on only when it holds the lock a
 the leadership number is still its own; otherwise it becomes Faulted and a new instance
 has to be opened. No transaction of a master is committed after another master took the
 store. The activation of a restored store takes the leadership as an open does.
+The check runs every `LeadershipCheckInterval`, 5 seconds by default, under the same turn
+of the session as a commit; the wait is `PersistenceRecoveryTimeout`, 30 seconds by
+default.
+
+**How a failure of the store ends.** A provider reports each failed change of the store
+as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an unknown
+outcome, or the loss of the leadership. The engine alone decides what each means for a
+write.
+
+- A definite rejection: the store rolled the transaction back and the session still
+  leads. The writes of the group end with `Unavailable`. Nothing of the group is
+  published, every reservation and claim it held is given back, no receipt is stored,
+  and the master stays Ready, so the next write runs as usual.
+- An unknown outcome, or the loss of the leadership: the master takes the leadership
+  back as above and then settles the group by its identity. When the store holds the
+  receipt of its first operation, the group committed and is published; when it does
+  not, the same group is sent again. A loss of the leadership sent nothing, so the group
+  is sent again without a lookup.
+- Meanwhile the writes of the group wait, and so do the writes queued behind it. Reads
+  go on from what is published, and nothing is published while an outcome is unknown. A
+  write cancelled or expired before its group was handed to the store is withdrawn and
+  never runs later; once its group is with the store, a write waits for the outcome of
+  the group even when its caller cancels it.
+- The receipt lookup of a retry or of a write forwarded by a child waits the same way when
+  the connection that holds the leadership has ended: the master takes the leadership
+  back within the same deadline and reads again. A lookup the store refused ends the
+  write with `Unavailable`, and the master stays Ready.
+- One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
+  covers every attempt; each attempt keeps its own `PersistenceAttemptTimeout`. When the
+  deadline passes, or another master has taken the store, the writes of a group that may
+  have committed end with `IndeterminateOutcome`, every other waiting write with
+  `Unavailable`, and the master becomes Faulted. The application settles an
+  `IndeterminateOutcome` by its operation ID after a reopen.
+- The master leads only a store that holds what it committed. A confirmation of the
+  leadership also compares the counters of the store with those of the last commit the
+  master saw confirmed, or of the one whose outcome is unknown. Other counters mean that
+  the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
+  asynchronous standby that had not received it: the master becomes Faulted at its next
+  write or its next check, and commits nothing on that store.
+
+The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
+for a statement, of severity ERROR, is a definite rejection: the provider ends the
+aborted transaction and keeps its connection; when even the ROLLBACK fails, the connection
+is discarded and the leadership is lost. A commit checks the leadership number inside the
+update of its control row, and a failure of that statement is read again after the
+ROLLBACK: when the number is no longer its own, or the counters are not those it last
+committed, the session no longer leads, and only otherwise did the check refuse the
+request itself. A transaction for the base checks the leadership in a statement of its
+own, which the driver names in the error. A connection known to have ended sends nothing
+and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
+administrator ending the session, a cancellation after sending — is an unknown outcome,
+and the connection is discarded. The provider takes the leadership back on a new
+connection only when it acquires the advisory lock, which proves that the backend of
+every earlier connection has ended, and then reads the leadership number in a statement
+of its own, whose snapshot follows the lock.
+
+A failed checkpoint never faults the master. It is started again after a pause that
+doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local
+status as `CheckpointFailures`. A publication that fails after PostgreSQL confirmed the
+commit faults the master
+([Q09.2](../decisions/checkpoint-and-journal.md#q09.2-postgresql-base-and-compact-journal)):
+it stops serving, its checkpoint saves nothing more, and a reopen replays the journal
+and shows the effect exactly once.
+
+Sources. The kinds follow the PostgreSQL error codes (Appendix A of its documentation):
+an error reported for a statement aborts its transaction, while class 08 marks a broken
+connection and 57P01 an administrator ending the session, after which a COMMIT that was
+sent may or may not have arrived. The PostgreSQL client documentation states the same
+rule for a connection lost during COMMIT: the outcome is unknown and has to be read from
+the database. The leadership number is a fencing token (Kleppmann, "How to do
+distributed locking", 2016, and *Designing Data-Intensive Applications*, chapter 8):
+the store checks it in every change, so a master that lost its lock cannot commit after
+another took the store. Taking the leadership back only with the same number follows a
+session of a coordination service that survives a lost connection within its timeout
+(Burrows, "The Chubby lock service", OSDI 2006: sequencers, jeopardy and the grace
+period; Hunt et al., "ZooKeeper", USENIX ATC 2010; the leases of etcd). The check at an
+interval follows a leader that steps down when it cannot confirm its lease (Ongaro and
+Ousterhout, Raft, 2014, and the check-quorum rule of its implementations).
 
 This is exclusion, not election. The engine appoints no master, promotes no child and
 moves no leadership; starting the master, and starting it again elsewhere, stays with

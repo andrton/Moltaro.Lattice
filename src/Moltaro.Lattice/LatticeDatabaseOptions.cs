@@ -75,7 +75,7 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including journal replay and cleanup after failure. Expiry
+    /// A Durable master has this long to open, including loading its saved base, journal replay and cleanup after failure. Expiry
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted
@@ -109,14 +109,101 @@ public sealed class LatticeDatabaseOptions
     /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
     /// </summary>
     /// <remarks>
-    /// A write that times out reports <see cref="LatticeErrorEnum.Unavailable"/> if
-    /// noncommit is certain or <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if
-    /// the provider may have committed. The master sets this deadline independently of
-    /// caller cancellation. For status lookup it includes queue time and expiry of the
-    /// deadline gives <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// A commit that times out ends as the provider reports it. When the provider is certain that
+    /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
+    /// stays Ready. When the commit may have committed, or the master lost its connection to the
+    /// store, the master waits for the store within <see cref="PersistenceRecoveryTimeout"/> before
+    /// it reports the outcome. The master sets this deadline independently of caller cancellation.
+    /// For status lookup it includes queue time and expiry of the deadline gives
+    /// <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// <see cref="Validate"/> requires a positive value of at most one day.
     /// </remarks>
     public TimeSpan PersistenceAttemptTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a Durable master waits for its store to come back after it lost the connection
+    /// to it, or after a commit whose outcome it does not know. The default is 30 seconds.
+    /// MemoryOnly has no store to wait for.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// While the master waits, it stays Ready: reads go on and new writes wait in its queue. It
+    /// tries to take the leadership of the store back, and goes on only if no other master has
+    /// taken the store in the meantime. A commit whose outcome it did not know is then settled by
+    /// its operation ID: a commit that reached the store is published, one that did not is sent
+    /// again. When the store comes back in time, the waiting writes complete as usual, only later.
+    /// </para>
+    /// <para>
+    /// One deadline covers every attempt of one wait, and a failed attempt does not extend it.
+    /// When it passes, or when another master has taken the store, the master becomes
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. A write whose commit may have reached the
+    /// store reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>; check it with
+    /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> after you reopen the database. Every
+    /// other waiting write reports <see cref="LatticeErrorEnum.Unavailable"/> and never runs later.
+    /// A waiting write whose group was not handed to the store yet ends at once when its caller
+    /// cancels it, and never runs later. Once its group is with the store, the write waits for
+    /// the outcome of the group even when its caller cancels it.
+    /// </para>
+    /// <para>
+    /// Raise it to ride out longer interruptions of the store, such as a failover of PostgreSQL,
+    /// at the cost of callers that wait that long for an answer and of the memory the waiting
+    /// writes hold. Lower it to fail sooner. <see cref="Validate"/> requires a positive value of
+    /// at most one day.
+    /// </para>
+    /// </remarks>
+    public TimeSpan PersistenceRecoveryTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How often a Durable master confirms that it still leads its store when nothing else
+    /// tells it. The default is five seconds. MemoryOnly leads no store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every commit already proves the leadership of the master, so the check matters for a master
+    /// that nobody writes to. If the session that holds the leadership has ended, for example
+    /// because an administrator ended it or the network dropped it, the master notices within this
+    /// interval and then waits for its store as <see cref="PersistenceRecoveryTimeout"/> says. A
+    /// master that another master replaced becomes <see cref="LatticeDatabaseStateEnum.Faulted"/>
+    /// and stops answering, even while nobody writes to it. No master ever commits a write after
+    /// another master took its store, whatever this interval.
+    /// </para>
+    /// <para>
+    /// Lower it to notice sooner, at the cost of one small query to the store per interval.
+    /// <see cref="Validate"/> requires a positive value of at most one day.
+    /// </para>
+    /// </remarks>
+    public TimeSpan LeadershipCheckInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How many bytes of journal a Durable master lets accumulate after its saved base
+    /// before it starts a checkpoint. The default is 64 MiB. MemoryOnly saves no base.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A checkpoint runs in the background and saves the entities changed since the last
+    /// one, so that a reopen loads the saved base and replays only the journal after it.
+    /// Writes go on while it runs. A checkpoint starts when either this size or
+    /// <see cref="CheckpointAge"/> is reached, whichever comes first. It spreads its saves over
+    /// nine tenths of the interval these two settings give the next one, pausing between saves
+    /// only while it is ahead of that schedule; behind it, it saves at full speed.
+    /// </para>
+    /// <para>
+    /// Lower it to shorten the replay at reopen after bursts of writes, at the cost of more
+    /// frequent checkpoints. <see cref="Validate"/> requires a positive value.
+    /// </para>
+    /// </remarks>
+    public long CheckpointJournalBytes { get; init; } = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// How old the oldest change missing from the saved base of a Durable master may become
+    /// before a checkpoint starts. The default is five seconds.
+    /// </summary>
+    /// <remarks>
+    /// Lower it to keep the base closer to the journal, raise it to save a frequently
+    /// changed entity less often. A reopen counts the journal it replays as due at once.
+    /// <see cref="Validate"/> requires a positive value of at most one day.
+    /// </remarks>
+    public TimeSpan CheckpointAge { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How many bytes of changes a listening master keeps for a child in addition to
@@ -446,6 +533,26 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(PersistenceAttemptTimeout))
         {
             throw Invalid($"{nameof(PersistenceAttemptTimeout)} must be positive and at most one day.");
+        }
+
+        if (!IsFiniteTimeout(PersistenceRecoveryTimeout))
+        {
+            throw Invalid($"{nameof(PersistenceRecoveryTimeout)} must be positive and at most one day.");
+        }
+
+        if (!IsFiniteTimeout(LeadershipCheckInterval))
+        {
+            throw Invalid($"{nameof(LeadershipCheckInterval)} must be positive and at most one day.");
+        }
+
+        if (CheckpointJournalBytes <= 0)
+        {
+            throw Invalid($"{nameof(CheckpointJournalBytes)} must be positive.");
+        }
+
+        if (!IsFiniteTimeout(CheckpointAge))
+        {
+            throw Invalid($"{nameof(CheckpointAge)} must be positive and at most one day.");
         }
 
         if (PendingDeliveryByteLimit is <= 0)

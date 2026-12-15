@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
@@ -18,13 +19,13 @@ public sealed class JournalFailureTests
     [InlineData("extra bytes")]
     [InlineData("bad digest")]
     [InlineData("bad header")]
-    [InlineData("bad text")]
+    [InlineData("bad image")]
     [InlineData("root counter too low")]
     [InlineData("root counter too high")]
     public async Task Reopen_rejects_a_broken_prefix_and_releases_the_store_without_exposing_a_partial_batch(string damage)
     {
         var provider = new ControlledProvider();
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(PieceSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(PieceSchema.Schema))
         {
             await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
             using var batch = master.CreateWriteBatch();
@@ -77,10 +78,9 @@ public sealed class JournalFailureTests
                 bytes[0] ^= 1;
                 Reseal();
                 break;
-            case "bad text":
-                var offset = bytes.AsSpan().IndexOf("nnnnnnnnnn"u8);
-                Assert.True(offset >= 0);
-                bytes[offset] = 0xff;
+            case "bad image":
+                // The layout version that opens the image of the first root of the batch.
+                bytes[Journal.HeaderSize + Journal.EffectSize + sizeof(long)] ^= 0x10;
                 Reseal();
                 break;
             case "root counter too low":
