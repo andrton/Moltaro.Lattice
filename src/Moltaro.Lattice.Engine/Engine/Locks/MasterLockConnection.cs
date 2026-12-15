@@ -108,7 +108,12 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         {
             // Only the engine's queue waiter receives this cancellation.
             claim.Cancellation.Cancel();
-            claim.Retirement = FinishAsync(id, claim, _ended ?? Task.WhenAll(_attempts));
+            // A cancelled waiter need not subscribe to every outstanding write.
+            // If a grant can still win, snapshot here before later registrations.
+            var outcome = claim.Outcome;
+            var noGrant = outcome.IsCompleted && (!outcome.IsCompletedSuccessfully || outcome.Result is null);
+            var earlier = noGrant ? Task.CompletedTask : _ended ?? Task.WhenAll(_attempts);
+            claim.Retirement = FinishAsync(id, claim, earlier);
         }
 
         return claim.Retirement;
