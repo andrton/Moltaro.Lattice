@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -11,7 +10,7 @@ public sealed class LockQueueTests
 {
     private const string Team = "team";
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_writer_precedes_later_readers_and_the_whole_group_precedes_the_next_writer()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -48,7 +47,7 @@ public sealed class LockQueueTests
         Assert.Null(await locks.TryAcquireSharedAsync(Team));
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Removing_the_middle_and_front_writers_admits_all_readers_beside_an_existing_reader(bool cancelMiddle)
@@ -100,7 +99,7 @@ public sealed class LockQueueTests
         Assert.False(first.LockLostToken.IsCancellationRequested);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Early_return_and_concurrent_disposal_release_only_their_own_acquisition()
     {
         await using var master = await OpenAsync(new ControlledTime());
@@ -141,7 +140,7 @@ public sealed class LockQueueTests
         Assert.Null(await locks.TryAcquireSharedAsync(Team));
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Shutdown_signals_each_holder_refuses_waiters_and_allows_callbacks_to_reenter(bool fault)
@@ -186,7 +185,7 @@ public sealed class LockQueueTests
         await other.DisposeAsync();
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Requests_on_other_names_progress_while_a_writer_waits_and_churn_leaves_no_timers()
     {
         var time = new ControlledTime();
@@ -216,7 +215,7 @@ public sealed class LockQueueTests
         Assert.Equal(baseline, time.LiveTimers);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_blocked_loss_callback_cannot_block_a_fresh_call_on_the_closing_master()
     {
         await using var master = await OpenAsync(new ControlledTime());

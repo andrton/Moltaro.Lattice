@@ -2,7 +2,7 @@ namespace Moltaro.Lattice;
 
 /// <summary>
 /// Cooperative shared and exclusive locks within one database.
-/// Valid requests currently throw <see cref="NotSupportedException"/> after argument validation.
+/// A child currently throws <see cref="NotSupportedException"/> after argument validation.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LockLifetimeTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Completed_requests_release_names_even_when_their_caller_token_lives_on(bool expire)

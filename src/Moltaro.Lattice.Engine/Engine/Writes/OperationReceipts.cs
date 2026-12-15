@@ -337,27 +337,39 @@ internal sealed class OperationReceipts
         TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
 
     public static async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
-        LatticeOperationId id, long started, TimeProvider time, TimeSpan timeout, CancellationToken token)
+        LatticeOperationId id, long started, TimeProvider time, TimeSpan timeout, CancellationToken token,
+        Action<Task>? uncertainJoin)
     {
         if (!duplicate.IsCompletedSuccessfully)
         {
             var joined = duplicate.AsTask();
-            while (!joined.IsCompleted)
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var remaining = timeout - time.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero)
+                while (!joined.IsCompleted)
                 {
-                    break;
-                }
+                    token.ThrowIfCancellationRequested();
+                    var remaining = timeout - time.GetElapsedTime(started);
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        break;
+                    }
 
-                try
-                {
-                    await joined.WaitAsync(TimerDelay(remaining), time, token).ConfigureAwait(false);
+                    try
+                    {
+                        await joined.WaitAsync(TimerDelay(remaining), time, token).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // A notification can arrive before the deadline or after publication.
+                    }
                 }
-                catch (TimeoutException)
+            }
+            finally
+            {
+                // Hand off responsibility before the duplicate's caller can release a lock.
+                if (!joined.IsCompleted)
                 {
-                    // A notification can arrive before the deadline or after publication.
+                    uncertainJoin?.Invoke(joined);
                 }
             }
 

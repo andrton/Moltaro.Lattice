@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -12,7 +11,7 @@ public sealed class LockSettlementTests
     private const string Name = "balance";
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Cancelling_a_durable_join_cannot_transfer_exclusive_ownership_before_publication()
     {
         var provider = new ControlledProvider();
@@ -50,7 +49,7 @@ public sealed class LockSettlementTests
         Assert.Single(provider.Journal);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Publication_of_an_unrelated_earlier_write_cannot_release_an_uncertain_insert()
     {
         var time = new ControlledTime();
@@ -94,7 +93,7 @@ public sealed class LockSettlementTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task An_uncertain_repeat_after_disposal_begins_cannot_extend_the_original_release()
     {
         var time = new ControlledTime();
@@ -154,7 +153,7 @@ public sealed class LockSettlementTests
         Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id)).State);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Releasing_after_an_uncertain_repeat_waits_only_for_the_earlier_attempt(bool cancel)
@@ -205,7 +204,7 @@ public sealed class LockSettlementTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_bounded_disposal_can_finish_before_settlement_without_exposing_a_conflicting_grant(bool close)
@@ -265,7 +264,7 @@ public sealed class LockSettlementTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_settled_repeat_does_not_make_an_unrelated_live_write_block_release()
     {
         var time = new ControlledTime();

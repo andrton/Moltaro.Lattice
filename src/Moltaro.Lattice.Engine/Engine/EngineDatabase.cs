@@ -103,6 +103,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Closed is set, under the lock of the state; Faulted is set under the lock of the writes, and Lost by
     // the forwarder of a child. Read without a lock.
     private readonly InstanceLifecycle _lifecycle;
+    private readonly AdvisoryLocks _locks;
 
     // The close, once a call has begun it: completes when the arena has been freed. Set under the lock
     // of the state by the call that sets Closed, and never changed afterwards.
@@ -161,6 +162,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _budget = new MemoryBudget { BeforeArrayRetirement = testInputs?.BeforeArrayRetirement };
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
+        _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
         _epochs = new ReadEpochs(_lifecycle);
         _maintenance = new AutomaticMaintenance(
             testInputs?.BeforeTextMigrationPageAllocation, testInputs?.BeforeRootReclamationAllocation);
@@ -176,7 +178,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     public LatticeDatabaseStateEnum State => _lifecycle.Read().State;
 
-    public ILatticeLocks Locks { get; } = new AdvisoryLocks();
+    public ILatticeLocks Locks => _locks;
 
     public LatticeSchema Schema
     {
@@ -532,6 +534,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         if (readMark is { } mark)
         {
             _testInputs?.AfterCloseStatePublication?.Invoke();
+            _locks.Stop();
 
             // Steps 3 to 5 (see above).
             _parts?.Clock.WakeAll();
@@ -1113,6 +1116,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 schema.Fingerprint,
                 _options,
                 _testInputs?.OperationTime ?? TimeProvider.System,
+                _locks.ObserveUncertain,
                 Fault);
             var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget, _testInputs) : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
@@ -1177,6 +1181,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private void Fault()
     {
         _testInputs?.BeforeFaultNotification?.Invoke();
+        _locks.Stop();
 
         var parts = Part(_parts);
 

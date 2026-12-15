@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -12,7 +11,7 @@ public sealed class LockDeadlineTests
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(4);
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Each_call_has_its_own_contention_budget_and_the_holder_has_no_lease(bool shared)
@@ -63,7 +62,7 @@ public sealed class LockDeadlineTests
         Assert.Null(await locks.TryAcquireSharedAsync(Name));
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
@@ -97,7 +96,7 @@ public sealed class LockDeadlineTests
         Assert.NotNull(next);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task An_expired_one_tick_try_cannot_take_a_released_name_ahead_of_a_live_request()
     {
         var time = new ControlledTime();
@@ -116,7 +115,7 @@ public sealed class LockDeadlineTests
         Assert.Equal(LatticeLockModeEnum.Exclusive, grant.Mode);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_cancelled_writer_cannot_take_a_released_name_while_its_callback_is_held()
     {
         await using var master = await OpenAsync(new ControlledTime());
