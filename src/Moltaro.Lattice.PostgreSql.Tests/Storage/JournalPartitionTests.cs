@@ -109,6 +109,74 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         Assert.DoesNotContain(partitions, partition => partition.Upper > 18446744073709551616m);
     }
 
+    [PostgreSqlFact]
+    public async Task A_partition_left_pending_detach_and_a_removable_one_are_both_removed_by_a_later_move()
+    {
+        var provider = database.Provider("pending_partition");
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+        var span = Assert.Single(await PartitionsAsync("pending_partition")).Upper;
+        await ExecuteAsync($"""
+            UPDATE pending_partition.control SET sequence = {2 * span};
+            CREATE TABLE pending_partition.journal_{span} PARTITION OF pending_partition.journal FOR VALUES FROM ({span}) TO ({2 * span})
+            """);
+
+        // A detach that ends after its first step, as when its connection is lost, leaves the partition
+        // pending; PostgreSQL then refuses to detach any other partition of the journal concurrently.
+        await using (var reader = await ConnectAsync())
+        {
+            await using var read = new NpgsqlCommand("BEGIN; LOCK TABLE pending_partition.journal IN ACCESS SHARE MODE", reader);
+            await read.ExecuteNonQueryAsync();
+            await using var detacher = await ConnectAsync();
+            await using var timeout = new NpgsqlCommand("SET statement_timeout = '300ms'", detacher);
+            await timeout.ExecuteNonQueryAsync();
+            await using var detach = new NpgsqlCommand(
+                $"ALTER TABLE pending_partition.journal DETACH PARTITION pending_partition.journal_{span} CONCURRENTLY", detacher);
+            var stopped = await Assert.ThrowsAsync<PostgresException>(() => detach.ExecuteNonQueryAsync());
+            Assert.Equal(PostgresErrorCodes.QueryCanceled, stopped.SqlState);
+        }
+
+        Assert.Equal([span], await PendingAsync("pending_partition"));
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.MoveBaseAsync((ulong)(2 * span), new byte[] { 1 }, token));
+
+        Assert.Empty(await PendingAsync("pending_partition"));
+        Assert.DoesNotContain(await PartitionsAsync("pending_partition"), partition => partition.Upper <= 2 * span);
+        Assert.Equal(0L, await CountAsync($"""
+            SELECT count(*) FROM pg_class WHERE relnamespace = 'pending_partition'::regnamespace
+                AND relname IN ('journal_0', 'journal_{span}')
+            """));
+    }
+
+    [PostgreSqlFact]
+    public async Task A_commit_that_crosses_into_the_next_partition_commits_while_another_connection_holds_the_lock_that_attaching_takes()
+    {
+        var provider = database.Provider("locked_partition");
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+        var span = Assert.Single(await PartitionsAsync("locked_partition")).Upper;
+        await ExecuteAsync($"UPDATE locked_partition.control SET sequence = {span - 2}");
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            // Ordinary commits do not conflict with this lock; attaching a partition does.
+            await using var holder = await ConnectAsync();
+            await using var hold = new NpgsqlCommand("BEGIN; LOCK TABLE locked_partition.journal IN SHARE UPDATE EXCLUSIVE MODE", holder);
+            await hold.ExecuteNonQueryAsync(token);
+
+            var crossing = Successes([ProviderWrites.Admission(1), ProviderWrites.Admission(2), ProviderWrites.Admission(3)]);
+            Assert.Equal((ulong)span + 1, await session.CommitAsync((ulong)span - 2, 3, new byte[] { 2 }, crossing, token));
+            Assert.Equal((ulong)span + 2, await session.CommitAsync(
+                (ulong)span + 1, 4, new byte[] { 3 }, Successes([ProviderWrites.Admission(4)]), token));
+        });
+
+        await ProviderWrites.InSessionAsync(provider, (session, _) =>
+        {
+            Assert.Equal((ulong)span + 2, session.HeadAtOpen.Sequence);
+            return Task.CompletedTask;
+        });
+    }
+
     private static LatticePersistenceDecision[] Successes(LatticePersistenceAdmission[] admissions) =>
         [.. admissions.Select(ProviderWrites.Success)];
 
@@ -141,6 +209,33 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         }
 
         return [.. partitions.Order()];
+    }
+
+    // The lower bounds of the partitions whose detach has not ended.
+    private async Task<List<decimal>> PendingAsync(string schema)
+    {
+        await using var connection = await ConnectAsync();
+        await using var command = new NpgsqlCommand($"""
+            SELECT substring(c.relname::text FROM '^journal_([0-9]+)$')::numeric
+            FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+            WHERE i.inhparent = '{schema}.journal'::regclass AND i.inhdetachpending
+            ORDER BY 1
+            """, connection);
+        var pending = new List<decimal>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            pending.Add(reader.GetDecimal(0));
+        }
+
+        return pending;
+    }
+
+    private async Task<long> CountAsync(string sql)
+    {
+        await using var connection = await ConnectAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task ExecuteAsync(string sql)
