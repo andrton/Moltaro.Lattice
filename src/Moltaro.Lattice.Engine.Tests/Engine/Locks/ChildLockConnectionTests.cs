@@ -338,6 +338,58 @@ public sealed class ChildLockConnectionTests
     }
 
     [Fact]
+    public async Task A_failing_retirement_callback_cannot_replace_the_cancellation_that_required_cleanup()
+    {
+        var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var peer = new LockPeer(retire: () =>
+        {
+            notified.TrySetResult();
+            throw new IOException("The transport is already closed.");
+        });
+        using var cancel = new CancellationTokenSource();
+        var pending = peer.Request(cancellationToken: cancel.Token);
+        Assert.Equal(Acquire(1), await peer.NextAsync());
+        await cancel.CancelAsync();
+        Assert.Equal(Cancel(1), await peer.NextAsync());
+        peer.Advance(peer.Options.SlowPeerTimeout);
+        await notified.Task.WaitAsync(Bound);
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(Bound));
+        Assert.Equal(cancel.Token, cancelled.CancellationToken);
+        peer.Client.End();
+        Assert.Equal(1, peer.Retirements);
+    }
+
+    [Fact]
+    public async Task Returning_from_a_concurrent_end_means_every_old_handle_has_lost_ownership()
+    {
+        var peer = new LockPeer();
+        var held = new List<ILatticeLockHandle>();
+        for (var index = 0; index < 64; index++)
+        {
+            held.Add(await peer.HoldAsync($"owner:{index}"));
+        }
+
+        var tokens = held.Select(handle => handle.LockLostToken).ToArray();
+        var reentered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = tokens[0].Register(() =>
+        {
+            peer.Client.End();
+            reentered.TrySetResult(tokens.All(token => token.IsCancellationRequested));
+        });
+
+        await Task.Run(peer.Client.End).WaitAsync(Bound);
+        Assert.True(await reentered.Task.WaitAsync(Bound));
+        foreach (var handle in held)
+        {
+            await handle.DisposeAsync().AsTask().WaitAsync(Bound);
+        }
+
+        Assert.False(peer.Client.TryDequeue(out _));
+        Assert.Equal(0, peer.Retirements);
+    }
+
+    [Fact]
     public async Task A_notification_failure_cannot_leave_an_invisible_request()
     {
         var peer = new LockPeer(notify: () => throw new IOException("Sender failed."));
