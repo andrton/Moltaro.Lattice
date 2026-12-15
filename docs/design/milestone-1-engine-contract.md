@@ -1561,28 +1561,19 @@ database identity separately and bind it in connection/open context. History is
 generated on create/explicit restore and preserved on ordinary reopen. Revision,
 position, schema version and operation token remain different types.
 
-Migration is explicit and eager. Pause all writes, also those to unaffected types, let the
-publishing thread drain the writes to a fixed base position and make affected types
-unavailable; on the master, reads of unaffected types may continue. The owner confirmed
-this scope on 14 November 2026: it fills what Q03 left open, and a migration is planned as
-a stop of writes for the whole database. Migration exists for a Durable master only, by
-the same decision: a MemoryOnly master has no saved roots to convert and loses its data
-whenever it closes, so its schema is changed by opening it with the new one, and a
-migration call on it is refused.
-Persist a migration manifest with source/target catalog, affected types and progress.
-Convert affected saved roots in bounded batches into a shadow **disk** generation;
-do not maintain a second native arena. Source data is untouched until activation.
-Atomically activate the target catalog and saved-root generation after validation.
-Before activation a crash can resume or discard the shadow; after activation reopen
-loads the new generation. No row-by-row mixed-layout reads or lazy conversion.
-
-Reload/rebuild affected local data/indexes before restoring readiness. Children see
-a schema-change control boundary and perform a full one-arena reload; during it every
-read on that child waits within the reload readiness bound. Old schema-bound
-inputs fail validation; already admitted unexecuted operations are rejected with a
-stable schema-change result before activation. Same-history committed receipts remain
-resolvable. Migration converter execution is application C# code outside memory gates,
-never a user callback inside publication or an automatically generated SQL workflow.
+Migration is explicit, eager and offline, by the owner's decision of 15 December 2026
+([Q03](../decisions/schema-and-types.md#q03-how-should-the-schema-change)). A separate tool
+runs while the master is stopped: it reads the source store with the old schema, converts
+the saved roots of the changed entity types in bounded batches with the application's C#
+converters, validates the result under the new catalog (unique indexes included) and
+writes it to a new target store. No running master migrates, and no second native arena
+exists for the conversion. The source store is never modified: a converter that throws, a
+failed validation or a crash leaves it as it was, and the target is discarded or written
+again. The master is then opened on the target with the new schema; children reload it
+completely. Old schema-bound inputs fail validation against the new schema. Migration
+exists for a Durable store only: a MemoryOnly master has no saved roots to convert, so its
+schema is changed by opening it with the new one. No mixed-layout reads or lazy
+conversion.
 
 Facade integration must expose/retain operation tokens before dispatch, authoritative
 status and expiry, expected revisions, complete WriteBatch boundaries, explicit partial

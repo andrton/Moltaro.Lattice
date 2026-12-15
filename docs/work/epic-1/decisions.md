@@ -35,6 +35,20 @@ connection then cannot make a write fail. The uncharged bytes are bounded in tim
 the master's Hello wait and `OpenTimeout`, and in number only by the trusted network the
 [replication guide](../../guide/replication.md#security-of-the-replication-port) requires.
 
+## S37 schema migration by an offline tool
+
+On 15 December 2026 the owner decided that a schema migration is a
+separate tool run while the master is stopped, not a migration inside
+a running master. The tool reads the stopped store, converts the
+changed entity types with the application's converters and writes a
+new store; the source is never modified, and the master then opens on
+the new store while every child reloads. The database is unavailable
+while the tool runs; the owner accepts that downtime to avoid the
+complexity, the time and the risk of a migration at run time. S37 is
+rewritten to it and S38 is removed; its unique-index and child checks
+move into S37. [Q03](../../decisions/schema-and-types.md#q03-how-should-the-schema-change)
+records the narrowing.
+
 ## S29 failed checkpoints in the local status
 
 On 15 December 2026 the owner approved `CheckpointFailures`, a public

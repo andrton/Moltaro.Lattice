@@ -143,8 +143,8 @@ keys and Set elements are simple values, not structures or collections.</li>
 <li><strong>Bindings:</strong> typed .NET access and runtime access by schema share the same engine.
 A generated domain class is optional.</li>
 <li><strong>Evolution:</strong> stable type/field identities and versioned layouts are required.
-Explicit migration pauses all writes, makes the affected entity types unavailable and
-has every child reload; lazy mixed-format conversion is deferred.</li>
+A separate tool migrates a stopped store into a new one with the application's converters,
+and every child reloads; lazy mixed-format conversion is deferred.</li>
 </ul>
 <h2 id="memory-and-strings">Memory and strings</h2>
 <p>Fixed fields stay together in the root, including fields flattened from its owned values.

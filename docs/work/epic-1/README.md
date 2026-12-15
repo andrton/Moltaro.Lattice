@@ -53,7 +53,7 @@ storage with bounded allocation, compaction and explicit memory-pressure outcome
 and declared secondary indexes, unique indexes, index search. Complete writes, explicit
 partial updates, expected revisions, the atomic write batch. Operation identities and safe
 retry. Journal, saved base, recovery, restore into a new history. Session consistency.
-Explicit eager schema migration. Diagnostics. Every release check of the
+Schema migration by an offline tool while the master is stopped. Diagnostics. Every release check of the
 [verification table](../../design/milestone-1-engine-contract.md#verification-handoff-and-closure).
 
 **Outside this milestone.** The [SQL Server provider](sprints/s31s.md) is
@@ -174,7 +174,7 @@ S01 ground
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery
                                                          └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
-                                                             └─ S36 restore ── S37 ── S38
+                                                             └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
 
@@ -286,8 +286,7 @@ Why this order:
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Not started |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
-| [S37](sprints/s37.md) | Schema migration on the master | Full | Not started |
-| [S38](sprints/s38.md) | Migration across the database | Full | Not started |
+| [S37](sprints/s37.md) | Schema migration by an offline tool | Full | Not started. S38 folded in by the owner's decision of 15 December 2026 |
 | [S39](sprints/s39.md) | Diagnostics | Full | Not started |
 | [S40](sprints/s40.md) | Ordinary-load gates | Full | Not started |
 | [S41](sprints/s41.md) | Burst and recovery profile | Full | Not started |

@@ -64,7 +64,7 @@ linked topic owner.
 | Q02 | [Flat records or schema-bound owned documents](../decisions/document-model.md#q02-flat-records-or-owned-documents) | Accepted: schema-bound hierarchical documents with exclusive mutable-child ownership |
 | Q02.1 | [Non-owning references and imperative .NET graph traversal](../decisions/document-model.md#q02.1-can-typed-references-support-imperative-graph-algorithms) | Accepted: one primary key, references by key without referential integrity, generated value views |
 | Q02.2 | [Array ordering](../decisions/document-model.md#q02.2-must-arrays-preserve-their-supplied-order) | Accepted: preserve supplied sequence and duplicates; physical contiguity not promised |
-| Q03 | [Schema evolution policy](../decisions/schema-and-types.md#q03-how-should-the-schema-change) | Accepted: explicit migration with temporary unavailability of affected data in the first version. Scope confirmed 14 November 2026: on the master all writes pause and reads of unaffected types continue; every child reloads fully; migration is for a Durable master only |
+| Q03 | [Schema evolution policy](../decisions/schema-and-types.md#q03-how-should-the-schema-change) | Accepted: explicit migration with temporary unavailability in the first version. Narrowed 15 December 2026: a separate tool migrates while the master is stopped, into a new store; every child reloads fully; migration is for a Durable store only |
 | Q03.1 | [Initial numeric types and fractional precision](../decisions/schema-and-types.md#q03.1-how-should-numeric-fields-be-typed) | Accepted: per-field types, including one-byte and two-byte integers |
 | Q03.2 | [Nullability and absent field values](../decisions/schema-and-types.md#q03.2-when-may-a-field-have-no-value) | Accepted: Nullable=false by default; null only for explicitly nullable fields |
 | Q03.3 | [List, Map and Set collection abstractions](../decisions/schema-and-types.md#q03.3-should-the-schema-support-list-map-and-set) | Accepted for v1: arena views; List preserves order/duplicates; Map/Set enforce uniqueness without ordering guarantees |
@@ -121,7 +121,7 @@ another list of approval questions. The implementation contract fixes their base
 | E02 | String storage | Implement Plain/Dictionary, immutable stable text handles, stored/prepared/index reference accounting and safe reuse |
 | E03 | Lifetime and publication | Verify epoch-protected readers, local writes ordering, bounded retirement and atomic publication and fault transitions |
 | E04 | Index integration | Wrap selected Arc structures, reserve growth/nodes/scratch, implement shared comparison and budgeted live traversal |
-| E05 | Schema/bindings | Compile stable IDs/layouts, typed/generated/dynamic bindings, versioned formats and explicit eager migration |
+| E05 | Schema/bindings | Compile stable IDs/layouts, typed/generated/dynamic bindings, versioned formats and explicit migration by an offline tool |
 | E06 | Durable storage and its providers | Implement in the engine the independent base/256-byte units, journal/applier/recovery, durable admission/results and bounded retirement; the PostgreSQL provider stores them through the public provider contract. SQL Server follows after the first release |
 | E07 | Transport/lifecycle | Implement framed TCP, capture/remapping, live application/ACK, resume/reload, forwarded writes/status and readiness |
 | E08 | Public facade and diagnostics | Complete existing facade against contracts, including tokens/status, revisions, WriteBatch, dynamic/protected views, explicit indexes and resource errors |
