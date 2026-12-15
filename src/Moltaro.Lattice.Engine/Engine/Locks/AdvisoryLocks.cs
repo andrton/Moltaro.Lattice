@@ -130,20 +130,23 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
     private bool Ended(LockWaiter waiter)
     {
+        // A cancellation observed only after the deadline cannot win merely
+        // because its callback ran before the timer.
+        var cancelled = waiter.Token.IsCancellationRequested;
         if (lifecycle.Read().RefusesReads)
         {
             waiter.Remove();
             waiter.Outcome.SetException(Unavailable());
         }
-        else if (waiter.Token.IsCancellationRequested)
-        {
-            waiter.Remove();
-            waiter.Outcome.SetCanceled(waiter.Token);
-        }
         else if (waiter.Remaining <= TimeSpan.Zero)
         {
             waiter.Remove();
             waiter.Outcome.SetResult(null);
+        }
+        else if (cancelled)
+        {
+            waiter.Remove();
+            waiter.Outcome.SetCanceled(waiter.Token);
         }
         else
         {
