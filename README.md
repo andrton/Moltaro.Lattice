@@ -177,7 +177,9 @@ the same store once the server is back. Use the operation ID of an
 `IndeterminateOutcome` to [check the outcome](#write-outcomes) after
 reopening. Submitting a new write could apply the change twice. A longer
 wait rides out longer outages, and callers wait longer before they learn
-of one.
+of one. A write repeated with `LatticeSession.ForRetry`, or forwarded by
+a child, waits for the server in the same way before it checks its
+operation ID.
 
 Every `LeadershipCheckInterval`, five seconds by default, the master
 checks that it still holds its store, even when nobody writes. If its
@@ -185,7 +187,10 @@ PostgreSQL session was ended, for example by an administrator, it takes
 the store back, unless another master has taken it in the meantime. In
 that case it becomes Faulted and stops answering, and it writes nothing
 more. A shorter interval notices sooner, at the cost of one small query
-each time.
+each time. The same check finds a store that lost a commit the master
+already acknowledged, as after a failover of PostgreSQL to an
+asynchronous standby that had not received it: the master becomes
+Faulted at its next write or check and writes nothing more to that store.
 
 A failed background save of the base does not affect writes. It is
 tried again after a pause that doubles from 100 ms up to `CheckpointAge`.

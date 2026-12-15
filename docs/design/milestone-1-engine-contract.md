@@ -1754,19 +1754,36 @@ write.
   is sent again without a lookup.
 - Meanwhile the writes of the group wait, and so do the writes queued behind it. Reads
   go on from what is published, and nothing is published while an outcome is unknown. A
-  write cancelled or expired before its group was sent is withdrawn and never runs later.
+  write cancelled or expired before its group was handed to the store is withdrawn and
+  never runs later; once its group is with the store, a write waits for the outcome of
+  the group even when its caller cancels it.
+- The receipt lookup of a retry or of a write forwarded by a child waits the same way when
+  the connection that holds the leadership has ended: the master takes the leadership
+  back within the same deadline and reads again. A lookup the store refused ends the
+  write with `Unavailable`, and the master stays Ready.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
   covers every attempt; each attempt keeps its own `PersistenceAttemptTimeout`. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted. The application settles an
   `IndeterminateOutcome` by its operation ID after a reopen.
+- The master leads only a store that holds what it committed. A confirmation of the
+  leadership also compares the counters of the store with those of the last commit the
+  master saw confirmed, or of the one whose outcome is unknown. Other counters mean that
+  the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
+  asynchronous standby that had not received it: the master becomes Faulted at its next
+  write or its next check, and commits nothing on that store.
 
 The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
 for a statement, of severity ERROR, is a definite rejection: the provider ends the
-aborted transaction and keeps its connection. The failed check of the leadership number
-is a loss of the leadership, and so is a connection known to have ended, which sends
-nothing. Every other failure — a lost connection, a FATAL error such as an
+aborted transaction and keeps its connection; when even the ROLLBACK fails, the connection
+is discarded and the leadership is lost. A commit checks the leadership number inside the
+update of its control row, and a failure of that statement is read again after the
+ROLLBACK: when the number is no longer its own, or the counters are not those it last
+committed, the session no longer leads, and only otherwise did the check refuse the
+request itself. A transaction for the base checks the leadership in a statement of its
+own, which the driver names in the error. A connection known to have ended sends nothing
+and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
 administrator ending the session, a cancellation after sending — is an unknown outcome,
 and the connection is discarded. The provider takes the leadership back on a new
 connection only when it acquires the advisory lock, which proves that the backend of

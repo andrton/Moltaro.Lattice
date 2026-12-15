@@ -37,9 +37,11 @@ a set of changed roots writes only what changed, which suits hot data changed no
    is started again after a pause that doubles from 100 ms up to the age trigger.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
-   Saves and moves take effect in the order the checkpoint makes them: a save whose reply
-   was lost may still be open on the server, and the next one waits until it ended, so a
-   removal never misses a row that save commits afterwards.
+   Saves and moves take effect in the order the checkpoint makes them: once a save or a
+   move follows one whose reply was lost, that earlier transaction can no longer commit,
+   even when the network delivers it to the store later, so a removal never misses a row
+   that save would commit afterwards. A store that only waits for a transaction still open
+   does not keep this rule; it has to refuse one that arrives late.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
    the base is missing; both are options of the instance, validated when it opens. After
@@ -77,8 +79,19 @@ first image is placed.
   rows changed.
 - Saves and moves of the position run on a second connection of the provider, so that
   they neither wait for a journal commit on the connection of the leader nor delay one.
-  Each locks the row of the position after its check of the leadership, which orders it
-  after any earlier save or move still open on the server.
+  That connection holds no advisory lock, so nothing ends a transaction sent on it before
+  the server receives it. Its order rests on a fencing token instead **[E]** (the fencing
+  token of Kleppmann, 2016, and of Chubby's sequencers): the row of the position holds a
+  generation, each new connection for the base first advances it in a transaction that
+  checks the leadership, and every save and move checks, after its check of the
+  leadership, that the generation is still the one its connection took, locking the row
+  until its COMMIT. A save whose connection was given up after a lost reply, and whose
+  request the network delivers later, carries an old generation and rolls back; one still
+  open on the server holds the row, and the advance of the next connection waits for it,
+  at most the lock timeout of that connection. A session advisory lock for the base
+  connection was the alternative; it was not taken, because it ends only once the server
+  notices that the session of the old connection ended, while the token refuses the late
+  transaction whenever it arrives.
 - A master that takes the store advances the leadership number and reads the head in the
   next statement. The advance waits for a move of the previous master still open; a
   statement started before that wait would read the old position, behind partitions the
