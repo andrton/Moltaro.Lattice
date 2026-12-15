@@ -258,8 +258,13 @@ Writing code:
 - Write for a reader. Descriptive names, one statement per line, blank lines between
   steps; no nested ternaries or dense chains.
 - Keep a method focused, without splitting a simple operation across needless helpers.
-- Comments are in English and explain why: an invariant, an ordering requirement, who
-  owns mutable data, what a lock protects. They do not repeat the code.
+- A comment is in English and short: one to three lines, rarely more. Write one only where
+  the code cannot say it: an invariant, an ordering requirement, what a lock protects, who
+  owns memory, a non-obvious reason. Do not restate a contract that a test, an XML doc or
+  a decision record already states; name that place instead. A measured figure that
+  justifies a constant stays beside the constant, as the number and what it measured.
+- No comment on a member whose name already says what it does. No legal-style
+  enumerations of every case.
 - A comment has to be readable by someone who was not here when the code was written. It
   states the rule and its reason in its own words. It refers only to what lasts: a
   decision record or a design document by its file, an entry of the exceptions register
@@ -268,11 +273,11 @@ Writing code:
   "review round 1", "the planner's point 4": that history belongs to the commit message,
   and the working documents of an epic are removed when it is finished.
 - What is not built yet is said once, where it is refused, without a sprint number.
-- The head of a type says what the type is for, what it guarantees and what protects its
-  state, in about twenty lines, and points to the design document for the narrative.
-  Reasoning that exists nowhere else moves into that document in the same change; a
-  measured figure that justifies a constant stays beside the constant, as the number and
-  what it measured.
+- The head of a type is at most five lines: what it is for and what protects its state,
+  with a pointer to the design document. Narrative belongs in the design document, not in
+  the code; reasoning that exists nowhere else moves there in the same change.
+- Existing long comments are not rewritten for their own sake; a change that touches the
+  code shortens the comment it touches.
 - A prefix that states the context of a method is welcome and kept: "Under the lock:",
   "After the lock:", "For a child:".
 - Distinguish "not loaded", "confirmed empty" and "failed". Never return an invented empty
@@ -336,6 +341,8 @@ dotnet run --project Moltaro.Lattice.Samples
   technical term only when the reader needs it and explain it on first use.
   Keep optional tuning out of the first run. In the reference, state when to
   change a setting, what it costs and what happens if it is omitted.
+- Documents are written plainly and briefly. A sprint record fits about one screen.
+  Detail and raw output stay outside Git.
 - Everything in the repository is written in English: documentation, code comments, XML
   documentation, test names and commit messages. This holds whatever language the task
   was given in.
