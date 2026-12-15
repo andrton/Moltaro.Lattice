@@ -391,6 +391,12 @@ public sealed class LoadReservationOwnershipProbes
         await using var child = TurnChild.Start(master, openTimeout: ReplicationNodes.BeyondTheBound);
         await Assert.ThrowsAsync<LatticeException>(() => child.Opening.WaitAsync(Bound));
 
+        // The load ended in its middle, not at its turn, whose wait for memory the same OpenTimeout also ends:
+        // its turn reserved once and was answered, and no LoadEnd came.
+        Assert.Equal(2, reservations.Count);
+        Assert.True(child.Replied, "The load ended before its turn had reserved its memory.");
+        Assert.DoesNotContain(child.FromMaster, frame => frame.Kind == FrameKindEnum.LoadEnd);
+
         await ConnectionProbe.NoneAsync(master);
         await Eventually.HoldsAsync(() => master.Counters.ActiveCaptures == 0 && master.LoadTurns!.Held == 0,
             "The master holds a capture or a turn after the load failed.");
