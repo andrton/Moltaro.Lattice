@@ -20,8 +20,10 @@ namespace Moltaro.Lattice;
 /// Argument errors are synchronous.
 /// </para>
 /// <para>
-/// All calls, even an immediate try, contact the master from a child. The timeout
-/// bounds only contention at the master. Zero checks eligibility once. A successful
+/// The timeout bounds contention at the master. Zero checks eligibility once.
+/// A child needs a reply even for an immediate try. Its reply deadline from
+/// submission is the contention allowance plus <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
+/// Local catch-up uses <see cref="LatticeDatabaseOptions.SynchronizationTimeout"/>. A successful
 /// call waits for this instance to apply the master's position at grant, including
 /// the previous holder's completed writes. Reads on other instances have no such
 /// guarantee. The lock neither creates a snapshot nor prevents uncoordinated writes.

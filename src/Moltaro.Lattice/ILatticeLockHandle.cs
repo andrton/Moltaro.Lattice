@@ -2,12 +2,21 @@ namespace Moltaro.Lattice;
 
 /// <summary>One grant of a named advisory lock. Dispose it with <c>await using</c>.</summary>
 /// <remarks>
+/// <para>
 /// Await all protected writes before disposal. The grant survives awaits and has no
-/// time limit. Repeated or concurrent disposal releases it only once. Disposal normally
-/// waits for confirmation from the master. If confirmation is lost, the child ends
-/// the connection and signals loss for its handles. Disposal then returns even if
-/// the master has yet to detect the loss. An earlier write with an uncertain outcome
-/// can still delay the next holder until the write settles.
+/// time limit. Repeated or concurrent disposal releases it only once.
+/// </para>
+/// <para>
+/// On the master, an earlier write with an uncertain outcome can delay release.
+/// If the wait reaches <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>,
+/// <see cref="LockLostToken"/> signals loss and disposal completes. Conflicting
+/// requests still wait until the write publishes or can no longer publish.
+/// </para>
+/// <para>
+/// A child waits up to the same limit for release confirmation. If confirmation
+/// is lost, it ends the original connection and signals loss for its handles.
+/// Disposal then returns even if the master has yet to detect the loss.
+/// </para>
 /// </remarks>
 public interface ILatticeLockHandle : IAsyncDisposable
 {

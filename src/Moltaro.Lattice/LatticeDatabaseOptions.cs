@@ -255,6 +255,10 @@ public sealed class LatticeDatabaseOptions
     /// need it. A longer interval also delays detecting a stalled write.
     /// </para>
     /// <para>
+    /// Advisory lock disposal also uses this limit. See <see cref="ILatticeLockHandle"/>
+    /// for the distinction between ending the caller's wait and allowing the next grant.
+    /// </para>
+    /// <para>
     /// The master disconnects a child that leaves a change unconfirmed or a send
     /// stalled for this long. The first interval starts at publication of the oldest
     /// unconfirmed change. The second runs while a send makes no progress.
