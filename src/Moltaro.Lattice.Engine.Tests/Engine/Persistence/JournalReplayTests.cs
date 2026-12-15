@@ -144,7 +144,7 @@ public sealed class JournalReplayTests
     {
         var provider = new ControlledProvider();
         LatticePosition position;
-        await using (var original = await LatticeDatabase.OpenAsync(provider.Options(PieceSchema.Schema)))
+        await using (var original = await provider.OpenJournalOnlyAsync(PieceSchema.Schema))
         {
             var items = original.Set<PieceSchema.Piece>();
             await items.InsertAsync(PieceSchema.Of(1, 1));

@@ -25,7 +25,7 @@ public sealed class JournalFailureTests
     public async Task Reopen_rejects_a_broken_prefix_and_releases_the_store_without_exposing_a_partial_batch(string damage)
     {
         var provider = new ControlledProvider();
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(PieceSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(PieceSchema.Schema))
         {
             await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
             using var batch = master.CreateWriteBatch();

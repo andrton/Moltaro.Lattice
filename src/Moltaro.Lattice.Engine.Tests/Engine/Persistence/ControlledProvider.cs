@@ -88,6 +88,15 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         OpenTimeout = timeout ?? TestWait.Bound,
     };
 
+    // A master of this store whose close leaves its changes in the journal: no checkpoint runs, not even
+    // at its close, so that a reopen replays every entry.
+    public async Task<EngineDatabase> OpenJournalOnlyAsync(LatticeSchema? schema)
+    {
+        var master = EngineDatabase.Create(Options(schema), new EngineTestInputs { DisableBackgroundMaintenance = true });
+        await master.OpenAsync().AsTask().WaitAsync(TestWait.Bound);
+        return master;
+    }
+
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
         ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
     {

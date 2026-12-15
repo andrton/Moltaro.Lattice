@@ -23,7 +23,9 @@ namespace Moltaro.Lattice.Engine.Persistence;
 //
 // One checkpoint runs at a time (_running). The worker (RunWorkerAsync) starts one when the journal after
 // the base reaches its size or the oldest change missing from it its age, and again after a failure; it
-// ends at the close, which waits for it before it frees the arena and closes the session.
+// ends at the close, which waits for it before it frees the arena and closes the session. A checkpoint the
+// close finds running goes on without its pauses, and then the close saves what the base is still missing,
+// as the shutdown checkpoint of PostgreSQL does (SaveAtCloseAsync).
 internal sealed class Checkpoint
 {
     // The most roots of one save (CheckpointBatch says why it is bounded).
@@ -55,6 +57,12 @@ internal sealed class Checkpoint
 
     private readonly SemaphoreSlim _running = new(1, 1);
 
+    // Cancelled once the checkpoint running is to make no more pauses: at the close. Set under _running.
+    private CancellationToken _hurry;
+
+    // Whether a checkpoint failed after the close began; the close then saves nothing more.
+    private bool _failedAtClose;
+
     // The position of the base. Changed only by a checkpoint, under the lock of the writes.
     private ulong _position;
 
@@ -82,7 +90,8 @@ internal sealed class Checkpoint
     }
 
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
-    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause.
+    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause. A
+    // checkpoint the close finds running goes on to its end without its pauses (SaveAtCloseAsync).
     public async Task RunWorkerAsync(CancellationToken closing)
     {
         var unsaved = _store.Unsaved;
@@ -106,29 +115,57 @@ internal sealed class Checkpoint
                     await WaitAsync(unsaved, due, closing).ConfigureAwait(false);
                     continue;
                 }
-
-                await RunAsync(closing).ConfigureAwait(false);
-                retry = TimeSpan.Zero;
             }
-            catch (Exception) when (closing.IsCancellationRequested)
+            catch (OperationCanceledException) when (closing.IsCancellationRequested)
             {
                 return;
+            }
+
+            try
+            {
+                await RunAsync(CancellationToken.None, closing).ConfigureAwait(false);
+                retry = TimeSpan.Zero;
             }
             catch (Exception)
             {
                 // The checkpoint gave back what it took; the base is as it was, and saved again later.
+                _failedAtClose = closing.IsCancellationRequested;
                 var doubled = retry == TimeSpan.Zero ? FirstRetry : retry * 2;
                 retry = doubled < _age ? doubled : _age;
             }
         }
     }
 
-    // For the tests of the engine and the worker: one checkpoint (see the class).
-    public async Task<CheckpointResult> RunAsync(CancellationToken cancellationToken)
+    // The shutdown checkpoint of PostgreSQL: at a graceful close, once the worker has ended and no write and no
+    // maintenance runs any more, saves what the base is still missing, without pauses, so that the next open
+    // replays no journal. Not after a checkpoint that failed during the close, so that a store that fails costs
+    // the close one attempt. A failure loses nothing: the journal after the old position stays, and the close
+    // does not fail for it.
+    public async Task SaveAtCloseAsync()
+    {
+        if (_failedAtClose)
+        {
+            return;
+        }
+
+        try
+        {
+            await RunAsync(CancellationToken.None, new CancellationToken(canceled: true)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // As a failed checkpoint of the worker: the base stays where it was.
+        }
+    }
+
+    // For the tests of the engine and the worker: one checkpoint (see the class). Once hurry is cancelled the
+    // checkpoint makes no more pauses between its saves.
+    public async Task<CheckpointResult> RunAsync(CancellationToken cancellationToken, CancellationToken hurry = default)
     {
         await _running.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            _hurry = hurry;
             return await CheckpointAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -297,7 +334,7 @@ internal sealed class Checkpoint
         }
     }
 
-    // One save of the provider, then a pause as long as it took.
+    // One save of the provider, then a pause as long as it took, unless the close hurries the checkpoint.
     private async Task SaveBatchAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CancellationToken cancellationToken)
     {
         var time = _store.Unsaved.Time;
@@ -309,9 +346,19 @@ internal sealed class Checkpoint
 
         batch.Saved();
         var took = time.GetElapsedTime(started);
-        if (took > TimeSpan.Zero)
+        if (took <= TimeSpan.Zero || _hurry.IsCancellationRequested)
         {
-            await Task.Delay(took, time, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        using var pause = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _hurry);
+        try
+        {
+            await Task.Delay(took, time, pause.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The close ended the pause.
         }
     }
 
@@ -329,7 +376,7 @@ internal sealed class Checkpoint
             return false;
         }
 
-        var protection = _epochs.Enter(cancellationToken);
+        var protection = _epochs.EnterForCheckpoint(cancellationToken);
         try
         {
             if (!EntityTable.TryTakeLive(ref entry, _epochs, _parts.Clock, cancellationToken, out var root, out var lastMutation, out var member) ||

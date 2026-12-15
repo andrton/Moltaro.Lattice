@@ -87,7 +87,7 @@ public sealed class ReopenBuildTests
         // store, its identity and its history, that declares it unique.
         var written = new ControlledProvider();
 
-        await using (var master = await LatticeDatabase.OpenAsync(written.Options(Badges(unique: false))))
+        await using (var master = await written.OpenJournalOnlyAsync(Badges(unique: false)))
         {
             var badges = master.Set("Badge");
 
