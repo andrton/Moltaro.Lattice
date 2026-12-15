@@ -381,10 +381,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             }
 
             var id = attempt.Identity.Id;
-            var open = attempt.Receipt is { } receipt
-                ? candidate.Floor < receipt.Admission.ExpiresAt.UtcTicks
-                : candidate.Accepts(id.Generation);
-            if (!open)
+            if (candidate.Expired(id, attempt.Receipt))
             {
                 expired = true;
                 attempt.Failure = OperationReceipts.Expired(id);
