@@ -3,13 +3,31 @@ using Moltaro.Lattice.Engine.Lifecycle;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
-// The master arbitrates all names under one private gate. The lifecycle is read
-// without taking any other engine lock. No completion runs user code under the gate.
+// Each name has one segment. Disposal may take its segment and then the
+// uncertainty gate. No path holds two segments or takes them in reverse order.
 internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLifecycle lifecycle, TimeProvider time) : ILatticeLocks
 {
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, LockQueue> _names = new(StringComparer.Ordinal);
+    // On ARM64, 32 segments gave four independent names 4.99x the throughput of one gate
+    // (median paired ratio) at 360 B per uncontended cycle. Collisions still compare full names ordinally.
+    private const int SegmentCount = 32;
+    private readonly LockSegment[] _segments = options.Role == LatticeRoleEnum.Child ? [] : CreateSegments();
+    private readonly Lock _uncertainGate = new();
+    private volatile bool _hasUncertain;
     private readonly HashSet<Task> _uncertain = [];
+
+    private static LockSegment[] CreateSegments()
+    {
+        var segments = new LockSegment[SegmentCount];
+        for (var index = 0; index < segments.Length; index++)
+        {
+            segments[index] = new LockSegment();
+        }
+
+        return segments;
+    }
+
+    private LockSegment Segment(string name) =>
+        _segments[StringComparer.Ordinal.GetHashCode(name) & (SegmentCount - 1)];
 
     public ValueTask<ILatticeLockHandle> AcquireSharedAsync(
         string name, CancellationToken cancellationToken = default) =>
@@ -65,7 +83,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
             throw new NotSupportedException("Advisory locks on a child are not implemented yet.");
         }
 
-        lock (_gate)
+        var segment = Segment(name);
+        lock (segment.Gate)
         {
             if (token.IsCancellationRequested)
             {
@@ -77,10 +96,10 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 return ValueTask.FromException<ILatticeLockHandle?>(refusal);
             }
 
-            if (!_names.TryGetValue(name, out var queue))
+            if (!segment.Names.TryGetValue(name, out var queue))
             {
                 queue = new LockQueue();
-                _names.Add(name, queue);
+                segment.Names.Add(name, queue);
             }
             else
             {
@@ -107,7 +126,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     // Notification can lag behind release, or arrive early on a coarse timer.
     public void Wake(LockWaiter waiter)
     {
-        lock (_gate)
+        var segment = Segment(waiter.Name);
+        lock (segment.Gate)
         {
             if (waiter.Node.List is null)
             {
@@ -116,7 +136,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
             if (Ended(waiter))
             {
-                Advance(_names[waiter.Name]);
+                Advance(segment.Names[waiter.Name]);
             }
             else
             {
@@ -177,12 +197,14 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     // refusal. Only these exceptional joins need tracking, once per original.
     public void ObserveUncertain(Task original)
     {
-        lock (_gate)
+        lock (_uncertainGate)
         {
             if (original.IsCompleted || lifecycle.Read().RefusesReads || !_uncertain.Add(original))
             {
                 return;
             }
+
+            _hasUncertain = true;
         }
 
         _ = ForgetAsync(original);
@@ -191,41 +213,57 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     private async Task ForgetAsync(Task original)
     {
         await original.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        lock (_gate)
+        lock (_uncertainGate)
         {
             _uncertain.Remove(original);
+            _hasUncertain = _uncertain.Count != 0;
+        }
+    }
+
+    private Task? EarlierWrites()
+    {
+        if (!_hasUncertain)
+        {
+            return null;
+        }
+
+        lock (_uncertainGate)
+        {
+            return Task.WhenAll(_uncertain);
         }
     }
 
     public ValueTask Release(LockHandle handle)
     {
-        lock (_gate)
+        var segment = Segment(handle.Name);
+        lock (segment.Gate)
         {
             if (handle.Releasing is { } releasing)
             {
                 return new ValueTask(releasing.Task);
             }
 
-            if (!_names.TryGetValue(handle.Name, out var queue) || !queue.Holders.Contains(handle))
+            if (!segment.Names.TryGetValue(handle.Name, out var queue) || !queue.Holders.Contains(handle))
             {
                 return default;
             }
 
-            if (_uncertain.Count == 0 || lifecycle.Read().RefusesReads)
+            var earlier = EarlierWrites();
+            if (earlier is null || earlier.IsCompleted || lifecycle.Read().RefusesReads)
             {
-                Remove(queue, handle);
+                Remove(segment, queue, handle);
                 return default;
             }
 
             // Snapshot the earlier attempts. Traffic arriving later cannot
             // prolong this disposal, even if another caller also loses a reply.
             handle.Releasing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _ = ReleaseAfterSettlementAsync(queue, handle, Task.WhenAll(_uncertain));
+            _ = ReleaseAfterSettlementAsync(segment, queue, handle, earlier);
             return new ValueTask(handle.Releasing.Task);
         }
     }
 
-    private async Task ReleaseAfterSettlementAsync(LockQueue queue, LockHandle handle, Task settlement)
+    private async Task ReleaseAfterSettlementAsync(LockSegment segment, LockQueue queue, LockHandle handle, Task settlement)
     {
         var started = time.GetTimestamp();
         while (true)
@@ -248,18 +286,18 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         }
 
         await settlement.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        lock (_gate)
+        lock (segment.Gate)
         {
             if (queue.Holders.Contains(handle))
             {
-                Remove(queue, handle);
+                Remove(segment, queue, handle);
             }
 
             handle.Releasing!.TrySetResult();
         }
     }
 
-    private void Remove(LockQueue queue, LockHandle handle)
+    private void Remove(LockSegment segment, LockQueue queue, LockHandle handle)
     {
         // Shutdown marks the lifecycle before the database notifies its holders.
         if (lifecycle.Read().RefusesReads)
@@ -271,15 +309,29 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         Advance(queue);
         if (queue.Holders.Count == 0)
         {
-            _names.Remove(handle.Name);
+            segment.Names.Remove(handle.Name);
         }
     }
 
     public void Stop()
     {
-        lock (_gate)
+        foreach (var segment in _segments)
         {
-            foreach (var queue in _names.Values)
+            Stop(segment);
+        }
+
+        lock (_uncertainGate)
+        {
+            _uncertain.Clear();
+            _hasUncertain = false;
+        }
+    }
+
+    private static void Stop(LockSegment segment)
+    {
+        lock (segment.Gate)
+        {
+            foreach (var queue in segment.Names.Values)
             {
                 while (queue.Waiting.First is { Value: var waiter })
                 {
@@ -296,8 +348,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 queue.Holders.Clear();
             }
 
-            _names.Clear();
-            _uncertain.Clear();
+            segment.Names.Clear();
         }
     }
 
