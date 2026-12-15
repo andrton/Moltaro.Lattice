@@ -83,6 +83,58 @@ public sealed class CopyBufferWaitProbes
         }
     }
 
+    // A newer load leads the line of memory at its turn when a running load comes to a piece and goes ahead of
+    // it. The passed load is not lost: once memory is released for both, the running load and then the passed
+    // one load.
+    [Fact]
+    public async Task A_load_passed_at_its_turn_by_a_running_load_still_loads_once_memory_is_released()
+    {
+        var reservations = new ConcurrentQueue<long>();
+        await using var master = await TurnMaster.OpenAsync(limit: 2, new EngineTestInputs
+        {
+            DisableBackgroundMaintenance = true,
+            BeforeChildLoadReservation = reservations.Enqueue,
+        }, memoryLimit: Limit);
+        await Pieces.InsertBeyondALinkAsync(master);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Larger, name: 8, data: LargerData));
+        await MeasureLoadAsync(master, reservations);
+        var filler = 0L;
+        IDisposable? full = null;
+
+        try
+        {
+            await using var running = TurnChild.Start(master);
+            await running.LoadingAsync();
+
+            full = HeldInventory.LeaveAbout(master, 0, out var left);
+            Assert.True(master.Budget.TryReserveWithinLimit(left));
+            filler = left;
+
+            await using var passed = TurnChild.Start(master);
+            await Eventually.HoldsAsync(() => reservations.Count == 3 && master.LoadTurns!.Held == 2 && MemoryLine(master) == 1,
+                "The newer load did not come to its wait for the memory of its load.");
+
+            var runningReady = running.ReleaseAsync();
+            await Eventually.HoldsAsync(() => MemoryLine(master) == 2 && LeaderRuns(master),
+                "The running load did not go ahead of the newer load in the line of memory.");
+
+            master.Budget.Release(filler);
+            filler = 0;
+            full.Dispose();
+            full = null;
+
+            await runningReady;
+            await passed.ReleaseAsync();
+            Pieces.ExpectSameAt(master, running.Child);
+            Pieces.ExpectSameAt(master, passed.Child);
+        }
+        finally
+        {
+            master.Budget.Release(filler);
+            full?.Dispose();
+        }
+    }
+
     // The child leaves while its load waits for a piece. As a holder that leaves while it waits for the memory
     // of its load at its turn, it gives up its turn, its capture and its connection then, not at the master's
     // OpenTimeout, which lies beyond the bound.
@@ -318,11 +370,24 @@ public sealed class CopyBufferWaitProbes
     private static int MemoryLine(EngineDatabase master)
     {
         var turns = master.LoadTurns!;
-        var line = (LinkedList<LoadTurn>)typeof(LoadTurns).GetField("_memoryLine", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(turns)!;
 
         lock (turns.Gate)
         {
-            return line.Count;
+            return Line(turns).Count;
         }
     }
+
+    // Whether the head of the line of memory is a running load that waits for a piece.
+    private static bool LeaderRuns(EngineDatabase master)
+    {
+        var turns = master.LoadTurns!;
+
+        lock (turns.Gate)
+        {
+            return Line(turns).First?.Value.Running == true;
+        }
+    }
+
+    private static LinkedList<LoadTurn> Line(LoadTurns turns) =>
+        (LinkedList<LoadTurn>)typeof(LoadTurns).GetField("_memoryLine", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(turns)!;
 }
