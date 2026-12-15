@@ -164,18 +164,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         }
     }
 
-    // A wait for memory or for a slot ends with Unavailable at its deadline (EndsAtTheDeadlineAsync).
-    public async Task<LatticeException> ExpectEndedAtTheDeadlineAsync(Task write)
-    {
-        var failure = await EndsAtTheDeadlineAsync(write);
-
-        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
-        return failure;
-    }
-
-    // Moves the operation clock to one tick before the deadline and then to it: the write still waits one
-    // tick before, and at the deadline it fails with no committed position; the failure is returned.
-    public async Task<LatticeException> EndsAtTheDeadlineAsync(Task write)
+    // A wait for memory, for a slot or for a piece ends Unavailable at its deadline, not executed: moves the
+    // operation clock to one tick before the deadline, where the write still waits, and then to it.
+    public async Task ExpectEndedAtTheDeadlineAsync(Task write)
     {
         Time.Advance(Deadline - Tick);
         Time.DeliverDueTimers();
@@ -189,8 +180,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         }, "The write did not end at half of its time left.");
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => write);
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         Assert.Null(failure.CommittedPosition);
-        return failure;
     }
 
     // Waits until a piece of a forwarded request has made the attempts given, its first when it joined the line
