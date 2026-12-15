@@ -4,26 +4,20 @@ using NpgsqlTypes;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One dedicated connection owns the store's advisory lock. The number binds the session to
-// this acquisition (docs/design/operation-retry-protocol.md). The engine serializes use and
-// closes once. A group is one transaction sent with its COMMIT in one round trip: every check
-// raises an error inside it, and PostgreSQL skips the COMMIT after an error in the pipeline.
-//
-// A failure is sorted into the three kinds of ILatticePersistenceSession. An error PostgreSQL
-// reports for a statement (severity ERROR) rolled the transaction back: the session ends it and
-// keeps its connection, and with it the leadership, unless the check of the control row failed
-// because another master advanced the number or the store no longer holds what this session
-// committed. A connection known to be ended sends nothing and has lost the leadership. Every other
-// failure leaves the outcome unknown: the connection is discarded, which rolls back a transaction
-// that did not reach its COMMIT. ConfirmLeadershipAsync connects again and takes the advisory lock
-// back while the number is still the session's own, and leads only a store that holds what the
-// session committed (docs/design/milestone-1-engine-contract.md, "One store has one master").
+// One dedicated connection owns the store's advisory lock, and the leadership number binds the session to
+// this acquisition. The engine serializes use and closes once. A group is one transaction sent with its
+// COMMIT in one round trip (docs/design/operation-retry-protocol.md#one-durable-transition), and a failure
+// is sorted into the kinds of ILatticePersistenceSession as docs/design/milestone-1-engine-contract.md, "How
+// a failure of the store ends", says.
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head, HashSet<ulong> partitions) : ILatticePersistenceSession
 {
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
     internal const int LockNamespace = 0x4C415454;
+
+    // What every statement on a connection of a session assumes.
+    internal const string Settings = "SET search_path = pg_catalog; SET synchronous_commit = on";
 
     // The engine groups up to 32 operations. One statement handles that ordinary
     // group and at most 2 MiB of journal payload, well below PostgreSQL's array
@@ -363,8 +357,7 @@ internal sealed partial class PostgreSqlSession(
         NpgsqlConnection fresh;
         try
         {
-            fresh = await ConnectAsync("SET search_path = pg_catalog; SET synchronous_commit = on", cancellationToken)
-                .ConfigureAwait(false);
+            fresh = await ConnectAsync(connectionString, Settings, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -443,10 +436,11 @@ internal sealed partial class PostgreSqlSession(
         return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2));
     }
 
-    // A connection of this session with the settings every statement of it assumes. Npgsql can wait for an
+    // A connection whose first command, setup, holds Settings, in one round trip. Npgsql can wait for an
     // encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
-    // connection whose negotiation is cut short is disposed once the negotiation ends.
-    private async ValueTask<NpgsqlConnection> ConnectAsync(string settings, CancellationToken cancellationToken)
+    // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
+    internal static async ValueTask<NpgsqlConnection> ConnectAsync(string connectionString, string setup,
+        CancellationToken cancellationToken)
     {
         var opened = new NpgsqlConnection(connectionString);
         Task? negotiation = null;
@@ -455,8 +449,8 @@ internal sealed partial class PostgreSqlSession(
             negotiation = opened.OpenAsync(cancellationToken);
             await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
             negotiation = null;
-            await using var setup = new NpgsqlCommand(settings, opened);
-            await setup.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand(setup, opened);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return opened;
         }
         catch
@@ -467,11 +461,17 @@ internal sealed partial class PostgreSqlSession(
             }
             else
             {
-                _ = LatticePostgreSqlProvider.DisposeAfterNegotiationAsync(negotiation, opened);
+                _ = DisposeAfterNegotiationAsync(negotiation, opened);
             }
 
             throw;
         }
+    }
+
+    private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
+    {
+        await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await connection.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)

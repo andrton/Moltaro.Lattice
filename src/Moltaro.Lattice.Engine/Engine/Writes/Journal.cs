@@ -9,24 +9,21 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// One versioned logical transaction, independent of arena layout and provider
-// fragmentation (milestone-1-engine-contract.md, "Independent base, journal
-// and recovery"). SHA-256 covers the header and every effect. The provider
-// assigns the sequence from the expected prefix, and replay checks that it
-// agrees with the position sealed here. Zero effects is a successful no-op.
-//
-// Under the write lock the group reserves IDs for unpublished insertions.
-// Until commit, no published root or committed counter changes. Release the
-// encoded bytes on every path after the provider's borrow ends.
+// The journal format, written and read here: one versioned logical transaction, independent of arena layout
+// and provider fragmentation (milestone-1-engine-contract.md, "Independent base, journal and recovery").
+// SHA-256 covers the header and every effect; zero effects is a successful no-op. An update, the fourth
+// code on the wire, is read as a Replace with IsUpdate (JournalEffect).
 internal static class Journal
 {
     public const int HeaderSize = 64;
     public const int EffectSize = 25;
-    public const byte Update = 4;
+    private const byte Update = 4;
 
     // 2: an inserted or replaced root is its image (BlockExport), not its field values.
     public const int Version = 2;
 
+    // Under the write lock: reserves stored root IDs for the unpublished insertions. Until commit, no published
+    // root or committed counter changes.
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
         int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
@@ -65,10 +62,82 @@ internal static class Journal
         }
     }
 
+    // On every path, after the provider's borrow of the encoded bytes ends.
     public static void Release(ReadOnlySequence<byte> effects) =>
         ((JournalBuffer)effects.Start.GetObject()!).Release();
 
-    public static void WriteHeader(Span<byte> header, int schemaVersion, ulong sequence, LatticeOperationId id,
+    // False when the header does not match the entry or the schema, or the digest does not match the bytes.
+    // The provider assigns the sequence from the expected prefix; the header checks that it agrees with the
+    // position sealed at encoding.
+    public static bool TryOpen(in LatticeJournalEntry entry, int schemaVersion, out ReadOnlySequence<byte> effects,
+        out int count)
+    {
+        var bytes = entry.Effects;
+        const int DigestSize = SHA256.HashSizeInBytes;
+        var length = bytes.Length - HeaderSize - DigestSize;
+        effects = default;
+        count = 0;
+        if (length < 0)
+        {
+            return false;
+        }
+
+        Span<byte> actual = stackalloc byte[HeaderSize];
+        Span<byte> expected = stackalloc byte[HeaderSize];
+        bytes.Slice(0, HeaderSize).CopyTo(actual);
+        count = BinaryPrimitives.ReadInt32LittleEndian(actual[^sizeof(int)..]);
+        WriteHeader(expected, schemaVersion, entry.Sequence, entry.OperationId, length, count);
+        if (!actual.SequenceEqual(expected) || count < 0 || count > length / EffectSize)
+        {
+            return false;
+        }
+
+        bytes.Slice(bytes.Length - DigestSize).CopyTo(actual);
+        Digest(bytes.Slice(0, bytes.Length - DigestSize), expected);
+        if (!actual[..DigestSize].SequenceEqual(expected[..DigestSize]))
+        {
+            return false;
+        }
+
+        effects = bytes.Slice(HeaderSize, length);
+        return true;
+    }
+
+    // Reads the envelope of one effect and its body; false when either is malformed.
+    public static bool TryReadEffect(ref SequenceReader<byte> input, out JournalEffect effect)
+    {
+        effect = default;
+        if (!input.TryRead(out var code) || !input.TryReadLittleEndian(out int typeId) ||
+            !input.TryReadLittleEndian(out int member) || member < 0 ||
+            !input.TryReadLittleEndian(out long rootId) || !input.TryReadLittleEndian(out long lastMutation))
+        {
+            return false;
+        }
+
+        var image = code is (byte)ChangeKindEnum.Insert or (byte)ChangeKindEnum.Replace;
+        if (!image && code != Update && code != (byte)ChangeKindEnum.Delete)
+        {
+            return false;
+        }
+
+        var body = default(ReadOnlySequence<byte>);
+        if (image || code == Update)
+        {
+            if (!input.TryReadLittleEndian(out long length) || length < 0 || length > input.Remaining)
+            {
+                return false;
+            }
+
+            body = input.UnreadSequence.Slice(0, length);
+            input.Advance(length);
+        }
+
+        var kind = code == Update ? ChangeKindEnum.Replace : (ChangeKindEnum)code;
+        effect = new JournalEffect(kind, code == Update, (uint)typeId, (uint)member, rootId, lastMutation, body);
+        return true;
+    }
+
+    private static void WriteHeader(Span<byte> header, int schemaVersion, ulong sequence, LatticeOperationId id,
         long payloadLength, int count)
     {
         "LATJ"u8.CopyTo(header);

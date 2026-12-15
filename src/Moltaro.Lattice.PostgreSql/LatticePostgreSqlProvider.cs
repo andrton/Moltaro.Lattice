@@ -80,23 +80,13 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var connection = new NpgsqlConnection(_connectionString);
-        Task? negotiation = null;
+        NpgsqlConnection? connection = null;
         try
         {
-            negotiation = connection.OpenAsync(cancellationToken);
-            await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
-            negotiation = null;
-
             // On failure dropping this unpooled connection rolls back the transaction
             // and releases the session lock without another round trip after the deadline.
-            await using var begin = new NpgsqlCommand("""
-                BEGIN;
-                SET search_path = pg_catalog;
-                SET synchronous_commit = on
-                """, connection);
-            await begin.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
+            connection = await PostgreSqlSession.ConnectAsync(
+                _connectionString, $"BEGIN; {PostgreSqlSession.Settings}", cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, cancellationToken).ConfigureAwait(false);
             await using var commit = new NpgsqlCommand("COMMIT", connection);
             await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -106,16 +96,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
         catch (Exception error)
         {
-            if (negotiation is null)
+            if (connection is not null)
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
-            }
-            else
-            {
-                // Npgsql can wait for an encryption negotiation reply until its own
-                // connection timeout and refuses Close while connecting. Only disposal
-                // can follow a late reply. This path has never run SQL or taken a lock.
-                _ = DisposeAfterNegotiationAsync(negotiation, connection);
             }
 
             if (error is LatticeException or OperationCanceledException)
@@ -127,12 +110,6 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw new LatticeException(LatticeErrorEnum.Unavailable,
                 $"Could not open the PostgreSQL store '{_schemaName}'.", error);
         }
-    }
-
-    internal static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
-    {
-        await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        await connection.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     private async Task<PostgreSqlSession> AcquireAsync(

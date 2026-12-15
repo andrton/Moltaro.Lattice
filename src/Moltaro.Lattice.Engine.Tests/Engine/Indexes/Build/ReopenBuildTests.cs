@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;

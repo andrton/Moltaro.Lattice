@@ -87,7 +87,9 @@ median 0.93 of those beside it, and one without the pass at 596 to 808.
 Recovery loads the base, then replays the journal after the position. An entry whose
 root already holds an image at or past its sequence is skipped; a write batch that
 straddles the position is applied whole, with the members already in the base skipped.
-A damaged image fails recovery; it is never skipped. The position is saved with a state
+A damaged image fails recovery; it is never skipped. Recovery ends before the master is
+Ready, so no caller and no child sees a part of it, and a failed recovery discards the
+whole arena. The position is saved with a state
 that names the layout version, the fingerprint of the catalog, the last stored root ID
 and the root count of each entity type at P: a base saved for another catalog or by
 another layout fails recovery too, and the counts size the primary tables before the

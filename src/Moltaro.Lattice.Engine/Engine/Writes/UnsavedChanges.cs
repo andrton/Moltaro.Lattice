@@ -2,20 +2,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// What the saved base of a Durable master is missing (docs/design/checkpoint-and-load.md, "Checkpoint"):
-// the stored root IDs of the roots deleted since the base was saved, whose rows the next checkpoint
-// removes, and the journal bytes and the time of the oldest change since then, which start it. A write
-// that deletes, and a journal replayed at open, record here; the checkpoint (Engine.Persistence.Checkpoint)
-// takes the bytes and the time when it begins, gives them back when it fails, and forgets the IDs it removed
-// once its position moved, so a failed checkpoint loses none.
-//
-// The IDs lie in pages of PageIds, charged to the budget, from the oldest at the head of the first page. A
-// group reserves room for its deletes when it is encoded (Reserve), so that recording a published delete
-// never allocates and never fails. Reserve also keeps a free page ahead when the budget allows it: a write
-// is refused for this room only when the pages hold no room for it and the budget none for another page,
-// which takes PageIds deletes in a row with the budget full. Everything is under the lock of the writes,
-// but Wake, which runs after it, the IDs a checkpoint reads, which no write changes once recorded, and
-// the bytes the schedule of a checkpoint reads (BytesSinceTake).
+// What the saved base of a Durable master is missing: the stored root IDs of the roots deleted since it was
+// saved, and the journal bytes and the time of the oldest change since then, which start a checkpoint
+// (docs/design/checkpoint-and-load.md, "Checkpoint", steps 1, 3 and 5). Under the lock of the writes, but
+// Wake, which runs after it, the IDs a checkpoint reads, which no write changes once recorded, and the bytes
+// the schedule of a checkpoint reads (BytesSinceTake).
 internal sealed class UnsavedChanges
 {
     public const int PageIds = 1024;
@@ -28,6 +19,7 @@ internal sealed class UnsavedChanges
 
     private readonly long _journalBytes;
 
+    // Pages of PageIds IDs, charged to the budget, the oldest ID at the head of the first page.
     private readonly List<long[]> _pages = [];
 
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -73,8 +65,10 @@ internal sealed class UnsavedChanges
     // Released after the lock when a change made a checkpoint due or gave a waiting one its first deadline.
     public SemaphoreSlim Signal => _wake;
 
-    // Under the lock: room for the deletes of the group encoded so far, this write's included.
-    // BudgetRefusedException, Memory, when there is none.
+    // Under the lock, when a group is encoded: room for its deletes so far, this write's included, so that
+    // recording a published delete never allocates and never fails. BudgetRefusedException, Memory, when there
+    // is none. It also keeps a free page ahead when the budget allows, so that only PageIds deletes in a row
+    // with the budget full find neither room in the pages nor in the budget for another page.
     public void Reserve(int deletes)
     {
         var room = (long)_pages.Count * PageIds - _head - _count;

@@ -5,27 +5,11 @@ using Moltaro.Lattice.Engine.Writes;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The checkpoint of a Durable master: it saves every root changed since the position of the base and moves
-// the position (docs/design/checkpoint-and-load.md, "Checkpoint"). The fuzzy checkpoint of ARIES: a root is a
-// page, the sequence of its last mutation the page LSN.
-//
-// 1. Under the lock of the writes it takes the published sequence P, the state of the base at P (BaseState),
-//    the slot fence and what the base is missing (Writes.UnsavedChanges).
-// 2. Outside the lock it copies, under the protection of reads, the root of each slot below the fence whose
-//    last mutation is past the position of the base, and saves them in bounded saves. An image newer than P
-//    is allowed. Between two saves it pauses only while it is ahead of its schedule (CheckpointSchedule).
-// 3. Under the lock again it takes the stored root IDs of the roots deleted since the base, and the new slot
-//    fence; it copies the slots between the two fences, which writes since P filled, and removes the rows of
-//    those IDs. Rows are removed by root ID, so that a slot reused for another key leaves no row behind.
-// 4. It moves the position to P only after the last save, and only then forgets the IDs it removed. A
-//    checkpoint that ends before leaves rows newer than the old position, which recovery replays over by its
-//    rule (DurableRecovery), and loses nothing it has to save: what it took is missing again.
-//
-// One checkpoint runs at a time (_running). The worker (RunWorkerAsync) starts one when the journal after
-// the base reaches its size or the oldest change missing from it its age, and again after a failure; it
-// ends at the close, which waits for it before it frees the arena and closes the session. A checkpoint the
-// close finds running goes on without its pauses, and then the close saves what the base is still missing,
-// as the shutdown checkpoint of PostgreSQL does (SaveAtCloseAsync).
+// The checkpoint of a Durable master: it saves every root changed since the position of the base in bounded
+// saves and then moves the position, in the steps of docs/design/checkpoint-and-load.md, "Checkpoint". What
+// it takes from the writes, and the position, it takes and changes under the lock of the writes; it copies
+// roots under the protection of reads. One checkpoint runs at a time (_running), started by the worker
+// (RunWorkerAsync), the close (SaveAtCloseAsync) or a test.
 internal sealed class Checkpoint
 {
     // The most removed IDs of one save: 128 KiB of parameter.
@@ -93,7 +77,8 @@ internal sealed class Checkpoint
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
     // instance faults. A failed checkpoint never faults the instance: it is started again after a pause, and the
     // failures in a row show in the local status (Failures). A checkpoint the close finds running goes on to its
-    // end without its pauses (SaveAtCloseAsync).
+    // end without its pauses (SaveAtCloseAsync). The close waits for the worker before it frees the arena and
+    // closes the session.
     public async Task RunWorkerAsync(CancellationToken closing)
     {
         var unsaved = _store.Unsaved;
@@ -125,7 +110,7 @@ internal sealed class Checkpoint
 
             try
             {
-                await RunAsync(CancellationToken.None, closing).ConfigureAwait(false);
+                await RunAsync(closing, CancellationToken.None).ConfigureAwait(false);
                 retry = TimeSpan.Zero;
                 _failures = 0;
             }
@@ -154,7 +139,7 @@ internal sealed class Checkpoint
 
         try
         {
-            await RunAsync(CancellationToken.None, new CancellationToken(canceled: true)).ConfigureAwait(false);
+            await RunAsync(new CancellationToken(canceled: true), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -165,7 +150,7 @@ internal sealed class Checkpoint
     // For the tests of the engine and the worker: one checkpoint (see the class), on its schedule until hurry is
     // cancelled and without pauses from then on; a checkpoint of a test passes it cancelled, as the CHECKPOINT
     // command of PostgreSQL runs at once.
-    public async Task<CheckpointResult> RunAsync(CancellationToken cancellationToken, CancellationToken hurry)
+    public async Task<CheckpointResult> RunAsync(CancellationToken hurry, CancellationToken cancellationToken)
     {
         await _running.WaitAsync(cancellationToken).ConfigureAwait(false);
         try

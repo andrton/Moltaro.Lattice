@@ -505,7 +505,7 @@ internal sealed partial class EngineDatabase
             var checkpoint = _checkpoint ?? throw new InvalidOperationException("Only a Durable master that is Ready saves a base.");
             using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
             // At once, without the pauses of its schedule, as the CHECKPOINT command of PostgreSQL.
-            return await checkpoint.RunAsync(either.Token, new CancellationToken(canceled: true)).ConfigureAwait(false);
+            return await checkpoint.RunAsync(new CancellationToken(canceled: true), either.Token).ConfigureAwait(false);
         }
     }
 

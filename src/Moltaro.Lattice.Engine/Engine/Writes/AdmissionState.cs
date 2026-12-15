@@ -45,6 +45,11 @@ internal sealed class AdmissionState
         return index >= 0 && Floor < _windows[index].Start + _windows[index].Retention;
     }
 
+    // An ID with a receipt expires when the floor reaches the expiry of its receipt; one without when its
+    // generation no longer accepts.
+    public bool Expired(LatticeOperationId id, LatticePersistenceReceipt? receipt) =>
+        receipt is { } found ? Floor >= found.Admission.ExpiresAt.UtcTicks : !Accepts(id.Generation);
+
     private int IndexOf(long generation)
     {
         for (var index = 0; index < _windows.Length; index++)

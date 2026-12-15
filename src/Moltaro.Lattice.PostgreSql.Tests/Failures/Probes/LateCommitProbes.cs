@@ -6,9 +6,9 @@ using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // Probes of a commit whose outcome the master cannot know, against docs/decisions/write-acknowledgment.md and
-// the failure and leadership checks of the sprint: a write is never lost, never applied twice and never
-// acknowledged before it committed, also when the server commits it after the master gave up on it, and an
-// error PostgreSQL raises at COMMIT is a definite rollback.
+// docs/design/milestone-1-engine-contract.md, "How a failure of the store ends": a write is never lost, never
+// applied twice and never acknowledged before it committed, also when the server commits it after the master
+// gave up on it, and an error PostgreSQL raises at COMMIT is a definite rollback.
 public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     // The advisory lock a deferred trigger on the receipts waits for, held by the probe.
