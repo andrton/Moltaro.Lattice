@@ -1,0 +1,100 @@
+using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
+using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Replication.Locks;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
+
+// Each test moves individual messages. Only the test decides when either
+// endpoint learns of a lost connection, a grant or an applied position.
+internal sealed class LockPeer
+{
+    private int _retirements;
+
+    public LockPeer(ulong history = 1, TimeSpan? slow = null, Action? notify = null, Action? retire = null)
+    {
+        var lifecycle = new InstanceLifecycle(this);
+        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
+        Clock = new PositionClock(history, lifecycle, Time);
+        Options = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            SlowPeerTimeout = slow ?? TimeSpan.FromSeconds(4),
+            SynchronizationTimeout = TimeSpan.FromSeconds(7),
+        };
+
+        Client = new ChildLockConnection(Options, Clock, Time, notify ?? (() => { }), () =>
+        {
+            Interlocked.Increment(ref _retirements);
+            retire?.Invoke();
+        });
+    }
+
+    public ControlledTime Time { get; } = new();
+
+    public LatticeDatabaseOptions Options { get; }
+
+    public PositionClock Clock { get; }
+
+    public ChildLockConnection Client { get; }
+
+    public int Retirements => Volatile.Read(ref _retirements);
+
+    public static MasterLockConnection Connect(EngineDatabase master) =>
+        new((Moltaro.Lattice.Engine.Locks.AdvisoryLocks)master.Locks, master.Parts!.Clock);
+
+    public static LockRequest Acquire(ulong id, string name = "team",
+        LatticeLockModeEnum mode = LatticeLockModeEnum.Exclusive, TimeSpan timeout = default) =>
+        new(LockRequestKindEnum.Acquire, id, name, mode, timeout);
+
+    public static LockRequest Release(ulong id) => new(LockRequestKindEnum.Release, id);
+
+    public static LockRequest Cancel(ulong id) => new(LockRequestKindEnum.Cancel, id);
+
+    public static LockReply Retired(ulong id) => new(LockReplyKindEnum.Retired, id);
+
+    public static async Task ErrorAsync(Task pending, LatticeErrorEnum code)
+    {
+        var error = await Assert.ThrowsAsync<LatticeException>(() => pending.WaitAsync(Bound));
+        Assert.Equal(code, error.Error);
+    }
+
+    public Task<ILatticeLockHandle?> Request(string name = "team", LatticeLockModeEnum mode = LatticeLockModeEnum.Exclusive,
+        TimeSpan timeout = default, bool tryOnly = false, CancellationToken cancellationToken = default) =>
+        Client.AcquireAsync(name, mode, timeout, tryOnly, cancellationToken).AsTask();
+
+    public async Task<LockRequest> NextAsync()
+    {
+        LockRequest request = default;
+        await Eventually.HoldsAsync(() => Client.TryDequeue(out request), "The child did not send its lock request.");
+        return request;
+    }
+
+    public void Grant(ulong id, ulong sequence = 0) =>
+        Client.Receive(new LockReply(LockReplyKindEnum.Granted, id, Clock.At(sequence)));
+
+    public async Task<ILatticeLockHandle> HoldAsync(string name = "team")
+    {
+        var waiting = Request(name);
+        var request = await NextAsync();
+        Assert.Equal(Acquire(request.Id, name), request);
+        Grant(request.Id);
+        var held = await waiting.WaitAsync(Bound);
+        Assert.NotNull(held);
+        return held;
+    }
+
+    public void Apply(ulong sequence)
+    {
+        Clock.Publish(sequence);
+        Clock.Wake();
+    }
+
+    public void Advance(TimeSpan by)
+    {
+        Time.Advance(by);
+        Time.DeliverDueTimers();
+    }
+}

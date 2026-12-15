@@ -1,0 +1,285 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Replication.Locks;
+using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
+using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
+
+public sealed class ChildLockConnectionTests
+{
+    [Theory(Skip = Planned)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancellation_before_submission_sends_nothing_and_after_delivery_cannot_revoke_a_handle(bool shared)
+    {
+        var peer = new LockPeer();
+        using var cancel = new CancellationTokenSource();
+        var mode = shared ? LatticeLockModeEnum.Shared : LatticeLockModeEnum.Exclusive;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            peer.Request(mode: mode, cancellationToken: new CancellationToken(true)).WaitAsync(Bound));
+        Assert.False(peer.Client.TryDequeue(out _));
+
+        var pending = peer.Request(mode: mode, cancellationToken: cancel.Token);
+        var request = await peer.NextAsync();
+        Assert.Equal(Acquire(request.Id, mode: mode), request);
+        peer.Grant(request.Id);
+        var held = await pending.WaitAsync(Bound);
+        Assert.NotNull(held);
+        Assert.Equal(mode, held.Mode);
+        var lost = held.LockLostToken;
+        await cancel.CancelAsync();
+        Assert.False(lost.IsCancellationRequested);
+        Assert.False(peer.Client.TryDequeue(out _));
+
+        var releases = Enumerable.Range(0, 8).Select(_ => Task.Run(async () => await held.DisposeAsync())).ToArray();
+        Assert.Equal(Release(request.Id), await peer.NextAsync());
+        Assert.All(releases, release => Assert.False(release.IsCompleted));
+        peer.Client.Receive(Retired(request.Id));
+        await Task.WhenAll(releases).WaitAsync(Bound);
+        await held.DisposeAsync();
+        peer.Client.End();
+        Assert.False(lost.IsCancellationRequested);
+        Assert.False(peer.Client.TryDequeue(out _));
+    }
+
+    [Theory(Skip = Planned)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cancel_crossing_a_grant_retires_it_even_before_the_reply_is_seen(bool duringCatchup)
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var connection = Connect(master);
+        var peer = new LockPeer(master.Position.History);
+        using var cancel = new CancellationTokenSource();
+        master.Parts!.Clock.Publish(105);
+        var pending = peer.Request(cancellationToken: cancel.Token);
+        var grant = await connection.AcceptAsync(await peer.NextAsync());
+        Assert.Equal(LockReplyKindEnum.Granted, grant.Kind);
+        if (duringCatchup)
+        {
+            var arms = peer.Time.ArmCount;
+            peer.Client.Receive(grant);
+            await Eventually.HoldsAsync(() => peer.Time.ArmCount > arms, "The child did not wait for the grant position.");
+        }
+
+        Assert.False(pending.IsCompleted);
+        await cancel.CancelAsync();
+        var cleanup = await peer.NextAsync();
+        Assert.Equal(Cancel(1), cleanup);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+        peer.Client.Receive(await connection.AcceptAsync(cleanup));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(Bound));
+        Assert.Equal(cancel.Token, error.CancellationToken);
+
+        var newer = peer.Request();
+        peer.Apply(105);
+        peer.Client.Receive(grant);
+        Assert.False(newer.IsCompleted);
+        var newGrant = await connection.AcceptAsync(await peer.NextAsync());
+        peer.Client.Receive(newGrant);
+        var held = await newer.WaitAsync(Bound);
+        Assert.NotNull(held);
+        peer.Client.Receive(await connection.AcceptAsync(cleanup));
+        peer.Client.Receive(await connection.AcceptAsync(Release(1)));
+        Assert.False(held.LockLostToken.IsCancellationRequested);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+        var release = held.DisposeAsync().AsTask();
+        Assert.Equal(Release(2), await peer.NextAsync());
+        peer.Client.Receive(await connection.AcceptAsync(Release(2)));
+        await release.WaitAsync(Bound);
+        Assert.Equal(0, peer.Retirements);
+        connection.End();
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task Cancellation_observed_before_the_callback_runs_prevents_delivery()
+    {
+        var peer = new LockPeer();
+        using var cancel = new CancellationTokenSource();
+        var pending = peer.Request(cancellationToken: cancel.Token);
+        Assert.Equal(Acquire(1), await peer.NextAsync());
+        using var callback = new HeldCancellation(cancel.Token);
+        var cancelling = cancel.CancelAsync();
+        await callback.ReachedAsync();
+        try
+        {
+            await Task.Run(() => peer.Grant(1)).WaitAsync(Bound);
+            Assert.Equal(Cancel(1), await peer.NextAsync());
+            peer.Client.Receive(Retired(1));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(Bound));
+        }
+        finally
+        {
+            callback.Release();
+            await cancelling.WaitAsync(Bound);
+        }
+
+        Assert.False(peer.Client.TryDequeue(out _));
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task Loss_ends_all_waits_even_when_the_child_has_applied_the_position_but_not_notified_the_waiter()
+    {
+        var peer = new LockPeer();
+        var held = await peer.HoldAsync();
+        var lost = held.LockLostToken;
+        var releasing = await peer.HoldAsync("second");
+        var releasingLost = releasing.LockLostToken;
+        var release = releasing.DisposeAsync().AsTask();
+        Assert.Equal(Release(2), await peer.NextAsync());
+        var pending = peer.Request("third");
+        Assert.Equal(Acquire(3, "third"), await peer.NextAsync());
+        var applying = peer.Request("fourth");
+        Assert.Equal(Acquire(4, "fourth"), await peer.NextAsync());
+        var arms = peer.Time.ArmCount;
+        peer.Grant(4, 105);
+        await Eventually.HoldsAsync(() => peer.Time.ArmCount > arms, "The application wait never began.");
+        peer.Clock.Publish(105);
+
+        using var callback = new HeldEngineCallback();
+        using var registration = lost.Register(callback.Hold);
+        var ending = Task.Run(peer.Client.End);
+        try
+        {
+            await callback.ReachedAsync();
+            await ending.WaitAsync(Bound);
+            peer.Clock.Wake();
+            await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
+            await ErrorAsync(applying, LatticeErrorEnum.Unavailable);
+            await release.WaitAsync(Bound);
+            await held.DisposeAsync();
+            Assert.True(releasingLost.IsCancellationRequested);
+            Assert.False(callback.HasContinued);
+        }
+        finally
+        {
+            callback.Release();
+        }
+
+        Assert.Equal(0, peer.Retirements);
+        await Eventually.HoldsAsync(() => peer.Time.LiveTimers == 0, "A waiter survived connection loss.");
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task Lost_release_confirmation_on_the_old_link_cannot_retire_a_replacement_using_the_same_id()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var first = Connect(master);
+        var old = new LockPeer(master.Position.History);
+        var waiting = old.Request();
+        old.Client.Receive(await first.AcceptAsync(await old.NextAsync()));
+        var handle = await waiting.WaitAsync(Bound);
+        Assert.NotNull(handle);
+        var lost = handle.LockLostToken;
+        var release = handle.DisposeAsync().AsTask();
+        var message = await old.NextAsync();
+        var reply = await first.AcceptAsync(message);
+
+        var second = Connect(master);
+        var next = new LockPeer(master.Position.History);
+        var again = next.Request();
+        var request = await next.NextAsync();
+        Assert.Equal(message.Id, request.Id);
+        next.Client.Receive(await second.AcceptAsync(request));
+        var fresh = await again.WaitAsync(Bound);
+        Assert.NotNull(fresh);
+
+        old.Advance(old.Options.SlowPeerTimeout);
+        await release.WaitAsync(Bound);
+        Assert.True(lost.IsCancellationRequested);
+        first.End();
+        old.Client.Receive(reply);
+        old.Client.Receive(await first.AcceptAsync(message));
+        old.Grant(1);
+        Assert.False(fresh.LockLostToken.IsCancellationRequested);
+        Assert.Equal(0, next.Retirements);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+        var final = fresh.DisposeAsync().AsTask();
+        next.Client.Receive(await second.AcceptAsync(await next.NextAsync()));
+        await final.WaitAsync(Bound);
+        second.End();
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task Concurrent_requests_leave_in_acquisition_order_before_their_cancellations()
+    {
+        using var cancel = new CancellationTokenSource();
+        var peer = new LockPeer();
+        var pending = new Task<ILatticeLockHandle?>[32];
+        Parallel.For(0, pending.Length, index =>
+            pending[index] = peer.Request($"name:{index}", cancellationToken: cancel.Token));
+        await cancel.CancelAsync();
+        var names = new HashSet<string>();
+        var ids = new HashSet<ulong>();
+        ulong previous = 0;
+        for (var index = 0; index < pending.Length; index++)
+        {
+            var sent = await peer.NextAsync();
+            Assert.Equal(LockRequestKindEnum.Acquire, sent.Kind);
+            Assert.True(sent.Id > previous);
+            Assert.True(names.Add(sent.Name!));
+            ids.Add(sent.Id);
+            previous = sent.Id;
+        }
+
+        for (var index = 0; index < pending.Length; index++)
+        {
+            var sent = await peer.NextAsync();
+            Assert.Equal(LockRequestKindEnum.Cancel, sent.Kind);
+            Assert.True(ids.Remove(sent.Id));
+            peer.Client.Receive(Retired(sent.Id));
+        }
+
+        foreach (var request in pending)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.WaitAsync(Bound));
+        }
+
+        Assert.False(peer.Client.TryDequeue(out _));
+        await Eventually.HoldsAsync(() => peer.Time.LiveTimers == 0, "A cancelled request kept its timer.");
+    }
+
+    [Fact(Skip = Planned)]
+    public async Task A_notification_failure_cannot_leave_an_invisible_request()
+    {
+        var peer = new LockPeer(notify: () => throw new IOException("Sender failed."));
+        await ErrorAsync(peer.Request(tryOnly: true), LatticeErrorEnum.Unavailable);
+        await Eventually.HoldsAsync(() => peer.Retirements == 1, "The failed sender remained usable.");
+        Assert.False(peer.Client.TryDequeue(out _));
+        await ErrorAsync(peer.Request(), LatticeErrorEnum.Unavailable);
+    }
+
+    [Theory(Skip = Planned)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_blocked_transport_callback_cannot_block_the_receiver(bool sending)
+    {
+        using var callback = new HeldEngineCallback();
+        var peer = new LockPeer(notify: sending ? callback.Hold : null, retire: sending ? null : callback.Hold);
+        var pending = Task.Run(() => peer.Request());
+        if (!sending)
+        {
+            Assert.Equal(Acquire(1), await peer.NextAsync());
+            peer.Advance(peer.Options.SlowPeerTimeout);
+            Assert.Equal(Cancel(1), await peer.NextAsync());
+        }
+
+        var retirement = sending ? Task.CompletedTask : Task.Run(() => peer.Advance(peer.Options.SlowPeerTimeout));
+        try
+        {
+            await callback.ReachedAsync();
+            await Task.Run(peer.Client.End).WaitAsync(Bound);
+            Assert.False(callback.HasContinued);
+        }
+        finally
+        {
+            callback.Release();
+        }
+
+        await retirement.WaitAsync(Bound);
+        await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
+    }
+}
