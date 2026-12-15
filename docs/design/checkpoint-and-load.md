@@ -171,9 +171,10 @@ and the overlap of reading and placing (1) are built for a reopen so far.
    after the other, a reopen was slower than one row at a time, which the store's
    streaming overlapped with placing. On the large-graph scenario
    (`durable-reopen-graphs`: 100,000 roots, 325 MiB of images), a reopen from the base
-   took 0.82 and 0.88 of a pure journal replay of the same roots against 1.06 and 1.01
-   before (medians of five, two interleaved pairs); the base read alone through the
-   provider took 0.53 and 0.67 of the reopen, and placing measured about as long as
+   took 0.82, 0.88 and 0.86 of a pure journal replay of the same roots against 1.06, 1.01
+   and 0.95 before (medians of five, three interleaved pairs), with 47 MiB of managed
+   allocation against 28.7, the room of the two runs; the base read alone through the
+   provider took 0.53, 0.67 and 0.69 of the reopen, and placing measured about as long as
    reading. So the planned workers for the pure work (structure check, key and text
    hashes, extraction of secondary keys) and several read streams would each shorten a
    reopen little alone: the reader and the placer are now the floor together. Planned:
