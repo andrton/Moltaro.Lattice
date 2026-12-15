@@ -112,7 +112,8 @@ enumeration workspace and the master's delivery history for children are outside
 
 A write that cannot fit fails with `WriteRejected` and `Limit` set to `Memory`. A master keeps
 a small reserve for a single delete of one entity, so that you can free memory by deleting; a
-batch never takes it. When every root slot is in use or worn out and no new one can be
+batch never takes it. A child keeps one too, for a single delete it forwards to its master.
+When every root slot is in use or worn out and no new one can be
 addressed, `Limit` is `RootSlots`.
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
