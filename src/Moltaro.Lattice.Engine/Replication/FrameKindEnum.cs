@@ -48,4 +48,9 @@ internal enum FrameKindEnum : ushort
 
     // A new admission generation for fresh writes, between complete messages.
     Generation = 14,
+
+    // From a master to a child that waits for a turn to load, only before HelloReply: a turn freed for
+    // another child (Engine.Children.LoadTurns). It counts as progress of the child's open. It has no
+    // payload and no flags, and its correlation id is 0.
+    Waiting = 15,
 }

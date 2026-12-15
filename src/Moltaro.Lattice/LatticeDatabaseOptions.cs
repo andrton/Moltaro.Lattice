@@ -84,7 +84,8 @@ public sealed class LatticeDatabaseOptions
     /// open call bounds the whole open. A part is a frame of at most 64 KiB and a header of 32
     /// bytes; it has to arrive whole within the timeout. 30 seconds by default; finite and positive. A master gives
     /// a node that connects to it the same time to introduce itself, and disconnects one that
-    /// does not.
+    /// does not. A child that waits for a turn to load starts this time again each time a turn
+    /// frees (<see cref="ConcurrentChildLoadLimit"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -274,6 +275,39 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// </remarks>
     public TimeSpan SlowPeerTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How many children a listening master loads at once. The default is 10. A child beyond
+    /// the limit waits for a turn before its load starts. Only a listening master uses this
+    /// setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Turns are given in the order the master accepted the children. A waiting child gets no
+    /// reply to its handshake until its turn. Meanwhile the master keeps no change history for it
+    /// and holds only a few hundred bytes for its connection, which <see cref="MemoryLimit"/> does
+    /// not count. Each time a turn frees, the master tells every child that still waits, and that
+    /// child's <see cref="OpenTimeout"/> starts again.
+    /// </para>
+    /// <para>
+    /// A child whose turn has come first reserves the memory of its load. When the master cannot
+    /// hold it yet, the child keeps its turn and waits until memory is released; the children
+    /// behind it keep waiting for a turn, and the loads already running go on.
+    /// </para>
+    /// <para>
+    /// A child beyond the limit waits for a turn; if no turn frees within its
+    /// <see cref="OpenTimeout"/>, its open fails with <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// Raise the child's <see cref="OpenTimeout"/>, or the limit at the cost of memory and read
+    /// latency on the master while the children load. The master ends a connection that waits for
+    /// a turn, or for the memory of its load, longer than the master's own
+    /// <see cref="OpenTimeout"/>.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> refuses zero and a negative value with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role. There is no upper bound.
+    /// </para>
+    /// </remarks>
+    public int ConcurrentChildLoadLimit { get; init; } = 10;
 
     /// <summary>
     /// How long a ready child waits for the next complete frame from its master.
@@ -563,6 +597,11 @@ public sealed class LatticeDatabaseOptions
         if (!IsFiniteTimeout(SlowPeerTimeout))
         {
             throw Invalid($"{nameof(SlowPeerTimeout)} must be positive and at most one day.");
+        }
+
+        if (ConcurrentChildLoadLimit <= 0)
+        {
+            throw Invalid($"{nameof(ConcurrentChildLoadLimit)} must be positive.");
         }
 
         if (MasterSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(MasterSilenceTimeout))

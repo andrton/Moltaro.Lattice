@@ -863,7 +863,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         try
         {
-            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
+                _testInputs);
         }
         catch (SocketException exception)
         {
