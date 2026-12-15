@@ -22,6 +22,12 @@ see the problem before a reopen replays a longer journal. The same day
 the owner approved the listener of exception X1 in the
 [exceptions register](../exceptions.md).
 
+He also accepted that a graceful close of a durable master has no
+overall bound. The close finishes the running checkpoint and saves
+the rest of the base, however long that takes, so the next open reads
+the base instead of replaying the journal. Nothing is lost either way;
+a caller that must leave sooner need not await the close.
+
 ## S25W detection of a silent master
 
 On 13 December 2026 the owner approved a configurable deadline of
