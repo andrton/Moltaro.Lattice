@@ -51,7 +51,7 @@ internal sealed partial class EngineDatabase
             if (state == end.State)
             {
                 return new LatticeDatabaseStatus(_options.Role, state, DateTimeOffset.UtcNow, position, connection,
-                    reason, end.MaintenanceFailure, limit, used, pending, queued);
+                    reason, end.MaintenanceFailure, limit, used, pending, queued, null);
             }
         }
     }

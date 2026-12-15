@@ -266,6 +266,9 @@ internal sealed partial class PostgreSqlSession(
     private static LatticeException Unavailable(string message, Exception? error = null) =>
         new(LatticeErrorEnum.Unavailable, message, error);
 
+    public ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Taking the leadership back is not implemented yet.");
+
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
         try

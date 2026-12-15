@@ -81,6 +81,11 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<CancellationToken, Task>? Moving { get; set; }
     public Action? Moved { get; set; }
 
+    // Decides each confirmation of the leadership: true leads, false lost the store for good, an
+    // exception is an attempt that failed. Without it the session leads. Every call is counted.
+    public Func<CancellationToken, Task<bool>>? Confirming { get; set; }
+    public int Confirmations { get; private set; }
+
     public LatticeDatabaseOptions Options(LatticeSchema? schema = null, TimeSpan? timeout = null) => new()
     {
         PersistenceProvider = this,
@@ -331,6 +336,20 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         finally
         {
             LeaveSaving();
+        }
+    }
+
+    public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
+    {
+        Enter();
+        try
+        {
+            Confirmations++;
+            return Confirming is null || await Confirming(cancellationToken);
+        }
+        finally
+        {
+            Leave();
         }
     }
 

@@ -29,6 +29,12 @@ internal static class Program
             return;
         }
 
+        if (args[0] == "load")
+        {
+            await LoadWriters.RunAsync(args[1]);
+            return;
+        }
+
         await RunMasterAsync(args[0], args[1]);
     }
 

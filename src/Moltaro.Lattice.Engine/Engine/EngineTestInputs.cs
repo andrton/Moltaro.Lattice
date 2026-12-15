@@ -44,6 +44,10 @@ internal sealed class EngineTestInputs
     // The master's UTC admission clock and monotonic timeout clock. Null uses system time.
     public TimeProvider? OperationTime { get; init; }
 
+    // The clock of the leadership check of a Durable master, of its wait for the store and of the pauses
+    // between its attempts, so that a test can step through them. Null uses system time.
+    public TimeProvider? LeadershipTime { get; init; }
+
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test
     // decides how much time a step spends inside the engine, and when, without the clock of the machine and
     // without waiting (Entities.ReadSettings). It is called on the thread of the read, inside the step, and

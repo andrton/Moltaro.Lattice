@@ -7,6 +7,7 @@ namespace Moltaro.Lattice;
 /// The engine closes the session once, including when startup fails after acquisition.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The engine serializes calls, including enumeration, with one exception: it saves the
 /// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>, one call at a time)
 /// while another call may be in progress. It supplies IDs from this store's history.
@@ -15,6 +16,28 @@ namespace Moltaro.Lattice;
 /// commit checks the session's leadership number under a shared lock held through commit,
 /// and so does every transaction that saves the base.
 /// Access database control, generation state and receipts in that order.
+/// </para>
+/// <para>
+/// A call that changes the store reports its failure as one of three kinds, and the engine
+/// alone decides what each means for a write:
+/// </para>
+/// <list type="bullet">
+/// <item><description>A definite rejection, <see cref="LatticeException"/> with
+/// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="OperationCanceledException"/>:
+/// nothing of the call took effect and the session still leads the store. Report it only when
+/// the store itself said that the transaction rolled back, or when nothing was sent.</description></item>
+/// <item><description>An unknown outcome, <see cref="LatticeErrorEnum.IndeterminateOutcome"/>:
+/// the transaction may have committed, for example when the connection ended or the deadline
+/// passed after it was sent. The engine settles it by its operation ID once
+/// <see cref="ConfirmLeadershipAsync"/> has succeeded.</description></item>
+/// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
+/// nothing of the call took effect, and the session no longer leads the store, because its
+/// connection ended before the call was sent or another master advanced the leadership
+/// number. The engine then calls <see cref="ConfirmLeadershipAsync"/>.</description></item>
+/// </list>
+/// <para>
+/// The engine treats any other exception from such a call as an unknown outcome.
+/// </para>
 /// </remarks>
 public interface ILatticePersistenceSession
 {
@@ -53,10 +76,11 @@ public interface ILatticePersistenceSession
     /// The group contains the same ID twice or a fingerprint does not contain exactly 32 bytes.
     /// </exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed, including an
-    /// existing receipt, a failed check, lost leadership, a counter rewind or an overflow.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed and the session still
+    /// leads, including an existing receipt, a failed check, a counter rewind or an overflow.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
-    /// when cancelled.
+    /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed and
+    /// the session no longer leads.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(
@@ -117,9 +141,10 @@ public interface ILatticePersistenceSession
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed, including lost
-    /// leadership. <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction
-    /// may have committed.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction may have committed.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing changed because the session
+    /// no longer leads.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing changed.</exception>
     ValueTask SaveBaseAsync(
@@ -137,11 +162,37 @@ public interface ILatticePersistenceSession
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the position did not move, including
-    /// lost leadership, a position below the stored one or past the committed sequence.
+    /// a position below the stored one or past the committed sequence.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the move may have committed.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> when the position did not move because
+    /// the session no longer leads.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that the position did not move.</exception>
     ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Confirms that this session leads the store. When its connection to the store has ended,
+    /// connects again and takes the leadership back, but only while the store's leadership
+    /// number is still the one this session took.
+    /// </summary>
+    /// <remarks>
+    /// The engine calls it at <see cref="LatticeDatabaseOptions.LeadershipCheckInterval"/> and
+    /// after a failure of another call, and tries again within
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>. Return true only when no
+    /// transaction sent on an earlier connection of this session can still commit, so that the
+    /// engine can settle an unknown outcome by reading the store.
+    /// </remarks>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <returns>
+    /// True when the session leads the store. False when another master has advanced the
+    /// leadership number: the session can never lead again.
+    /// </returns>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another
+    /// connection still holds the leadership, so that a later attempt may succeed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The attempt was cancelled.</exception>
+    ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Releases leadership and all session resources before completing. On cancellation,
