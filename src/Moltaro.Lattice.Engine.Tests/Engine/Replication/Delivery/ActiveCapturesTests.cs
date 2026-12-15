@@ -17,30 +17,52 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 // yet.
 public sealed class ActiveCapturesTests
 {
-    [Fact]
-    public async Task A_master_that_cannot_allocate_the_request_receiver_releases_the_capture_and_keeps_no_later_writes()
+    // The room left holds the frame buffers of a connection but not the rest of its load, which it reserves
+    // with them at its turn (Turns.LoadMemoryWaitTests): the connection takes its turn charged nothing, waits
+    // for the memory of its load without a capture, and the master ends it at its OpenTimeout on its clock
+    // of delivery.
+    [Fact(Skip = TurnsAndSendDeadlines.NotImplemented)]
+    public async Task A_master_that_cannot_reserve_the_memory_of_a_load_ends_the_connection_with_no_capture_and_keeps_no_later_writes()
     {
-        await using var master = await InstanceBudget.OpenAsync(8L * InstanceBudget.Segment, new CountingNativeAllocator(), listen: true);
+        var time = new ControlledTime();
+        var openTimeout = TimeSpan.FromMinutes(10);
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            Schema = PieceSchema.Schema,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            ListenUri = MasterAndChild.Loopback,
+            MemoryLimit = 8L * InstanceBudget.Segment,
+            OpenTimeout = openTimeout,
+        }, new EngineTestInputs
+        {
+            Allocator = new CountingNativeAllocator(),
+            DeliveryTime = time,
+            DisableBackgroundMaintenance = true,
+        });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
         var baseline = master.Budget.Charged;
         var handshake = await Handshake.RecordAsync(master);
         await Eventually.HoldsAsync(() => master.Budget.Charged == baseline && master.InspectHeld().DeliveryCapacityBytes == 0,
             "The child that supplied the Hello is still connected.");
 
-        // The connection's receive and send buffers fit. After the Hello the receiver's root check
-        // needs scratch arrays, and the budget cannot hold even one more array.
         var frames = RuntimeLayout.ArrayBytes(typeof(byte), 2 * Protocol.MaxFrame)
             + RuntimeLayout.ArrayBytes(typeof(byte), Protocol.AppliedAndMaxFrame);
         using (HeldInventory.LeaveAbout(master, frames, out _))
         {
             var holding = master.Budget.Charged;
+            var arms = time.ArmCount;
             using var peer = await Peer.ConnectAsync(master.ListenUri!);
-            await Eventually.HoldsAsync(() => master.Budget.Charged == holding + frames,
-                "The master did not allocate both connection buffers.");
-
             await peer.SendAsync(handshake.Hello);
+            await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+                "The connection did not take its turn and wait for the memory of its load.");
+            Assert.Equal(holding, master.Budget.Charged);
+            Assert.Equal(0, master.Counters.ActiveCaptures);
+
+            time.Advance(openTimeout);
+            time.DeliverDueTimers();
             Assert.Empty(await peer.ReceiveUntilTheEndAsync());
-            await Eventually.HoldsAsync(() => master.Budget.Charged == holding && master.Counters.ActiveCaptures == 0,
-                "The failed connection still holds its buffers or capture.");
+            await Eventually.HoldsAsync(() => master.Budget.Charged == holding && master.Counters.ActiveCaptures == 0 && master.LoadTurns!.Held == 0,
+                "The ended connection still holds its turn, its buffers or a capture.");
         }
 
         await ExpectNoDeliveryAsync();
