@@ -485,7 +485,9 @@ PostgreSQL or transport I/O. This does not select a single global execution thre
 
 The worker of the engine that coalesces the journal into the saved base is a separate
 persistence responsibility inside the master. It updates the saved units its provider
-stores, not a child's arena, and is not part of the child application path.
+stores, not a child's arena, and is not part of the child application path. Replaced on
+14 December 2026 by [a checkpoint from the arena](checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena);
+it stays a persistence responsibility of the master, outside the child application path.
 
 ### Explicit WriteBatch boundaries
 
@@ -993,7 +995,8 @@ Initialization retention is also bounded. Numerical limits remain to be measured
 ### Persistence journal and replication history are different obligations
 
 The PostgreSQL journal is used for master recovery and background saved-base
-application. Neither live delivery, reconnect catch-up nor initial replica loading
+application; since 14 December 2026 the base is saved from the arena, and recovery
+replays only the journal after it ([checkpoint from the arena](checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena)). Neither live delivery, reconnect catch-up nor initial replica loading
 reads it. Reusing that journal as a replica catch-up source is excluded from v1;
 there is no SQL fallback when a RAM delivery range is missing. A Durable master's
 own recovery from PostgreSQL before serving children remains required.

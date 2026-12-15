@@ -28,10 +28,16 @@ opens omit the Lattice schema or supply the same saved definition.
 If the connection failed while the store was being created, the server may already have
 committed it. Restore connectivity and open the same store with the original schema.
 
-**One master per store.** Leadership is a lock held by a PostgreSQL session for the life of
-the master. Stop the old master before starting its replacement. Use a direct connection: a
-proxy that pools connections per transaction cannot keep the lock. After a crash, the
-server's detection of dead connections decides how soon it releases leadership.
+**What the server needs.** PostgreSQL 14 or later, built with lz4, which the official
+packages and images are. A durable master holds two connections: one that commits writes and
+holds leadership, and one that saves the base in the background.
+
+**One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
+that session ends while the master lives, the master takes the lock again on a new session
+unless another master took the store meanwhile. Stop the old master before starting its
+replacement. Use a direct connection: a proxy that pools connections per transaction cannot
+keep the lock. After a crash, the server's detection of dead connections decides how soon it
+releases leadership.
 
 **Opening takes time.** Before it serves requests, the master loads its saved base, replays the
 journal written after it and builds the indexes. `OpenTimeout`, 30 seconds by default,
@@ -89,7 +95,7 @@ a store that lost a commit the master already acknowledged, as after a failover 
 to an asynchronous standby that had not received it: the master becomes Faulted at its next
 write or check and writes nothing more to that store.
 
-A failed background save of the base does not affect writes. It is tried again after a pause
+A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 [local status](replication.md#checking-local-status) counts the failures in a row.
 

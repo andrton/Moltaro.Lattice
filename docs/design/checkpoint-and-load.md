@@ -207,9 +207,9 @@ and the overlap of reading and placing (1) are built for a reopen so far.
    placement: sort, fill leaves left to right, build upper levels bottom-up, publish the
    root once. A unique index finds equal keys side by side while it builds. Built.
 5. **Parallel placement [O]** (regions of the arena or a text table per thread) changes
-   who owns the allocator and is a separate design step. Planned: 1–4 meet the target of
-   10 seconds on a workstation and miss it on the slower measurement machine, which the
-   owner accepted.
+   who owns the allocator and is a separate design step. Planned: with what is built of 1, 2
+   and 4, a real dataset of 440,646 roots reopens in 16 to 18 seconds on the measurement
+   machine, which the owner accepted for S29.
 
 ## What to test
 

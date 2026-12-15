@@ -10,8 +10,10 @@ namespace Moltaro.Lattice.PostgreSql;
 /// <remarks>
 /// The first open creates the schema. Leave it absent until then. An existing schema
 /// must contain a complete store, even when the application supplies a Lattice schema.
-/// Leadership requires a direct PostgreSQL session for the lifetime of the master.
-/// A proxy that pools connections per transaction cannot provide this guarantee.
+/// Leadership is held by a direct PostgreSQL session; if it ends, the master takes the
+/// leadership again on a new session unless another master took the store. A proxy that
+/// pools connections per transaction cannot provide this guarantee. The server must be
+/// PostgreSQL 14 or later, built with lz4.
 /// <para>
 /// If opening is cancelled during connection negotiation, Npgsql may retain the socket
 /// until the server replies or the finite driver connection timeout expires. The provider

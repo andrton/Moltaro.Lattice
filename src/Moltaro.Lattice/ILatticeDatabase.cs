@@ -33,9 +33,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
-    /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until
-    /// first admission is confirmed and <see cref="LatticeOperationStateEnum.Pending"/>
-    /// while an admitted attempt is unsettled. For an inactive ID the master consults
+    /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until the
+    /// group of the write commits; it never reports
+    /// <see cref="LatticeOperationStateEnum.Pending"/>. For an inactive ID the master consults
     /// the provider. The wait, including queue time, is bounded by
     /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>.
     /// A lookup that times out after the sender took it disconnects the child and returns

@@ -15,9 +15,9 @@ settled inside a sprint.
 ## S29 failed checkpoints in the local status
 
 On 15 December 2026 the owner approved `CheckpointFailures`, a public
-member of the local status. It counts the background saves of the base
+member of the local status. It counts the background checkpoints
 that failed in a row on a durable master and returns to zero when one
-succeeds. Writes go on while saves fail; the count lets an application
+succeeds. Writes go on while checkpoints fail; the count lets an application
 see the problem before a reopen replays a longer journal. The same day
 the owner approved the listener of exception X1 in the
 [exceptions register](../exceptions.md).
@@ -28,10 +28,11 @@ the rest of the base, however long that takes, so the next open reads
 the base instead of replaying the journal. Nothing is lost either way;
 a caller that must leave sooner need not await the close.
 
-He closed S29 with its goal of Ready in 10 seconds met on the
-workstation and missed on the measurement machine, whose cores are
-about half as fast ([measurements](sprints/s29.md#measured-on-arm64)).
-Parallel placement stays planned and is not part of S29.
+He closed S29 with Ready in 10 seconds missed on the measurement
+machine for a real dataset of 440,646 roots, which reopened in 16 to
+18 seconds there; the reference data reopens in under a second
+([measurements](sprints/s29.md#measured-on-arm64)). Parallel placement
+stays planned and is not part of S29.
 
 ## S25W detection of a silent master
 

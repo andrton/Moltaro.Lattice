@@ -121,7 +121,7 @@ new object: check on demand or on a timer, not in a busy loop.
   still waiting for the sender. A batch counts once.
 - `MaintenanceFailure`: with `StoppedBeforeMutation` service continues but space may run
   short; with `IntegrityUncertain` the instance faults.
-- On a Ready durable master, `CheckpointFailures` counts the background saves of the base that
+- On a Ready durable master, `CheckpointFailures` counts the background checkpoints that
   failed in a row; it returns to zero when one succeeds. Writes go on meanwhile, but a reopen
   replays more journal. A count that keeps growing points to a problem with PostgreSQL.
 

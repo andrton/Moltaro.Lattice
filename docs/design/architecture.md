@@ -5,7 +5,7 @@ master-coordinated writes and local read replicas, with PostgreSQL durability.
 
 > **First production milestone · accepted design.** The public facade exists and opens
 > the native engine. MemoryOnly supports writes and replication. A Durable master
-> commits writes to PostgreSQL and replays its journal on reopen.
+> commits writes to PostgreSQL and on reopen loads its saved base, then the journal after it.
 > The [repository README](../../README.md) says what works today.
 
 <a id="purpose-and-boundaries"></a>
@@ -54,8 +54,8 @@ persists the admission state, receipts, journal entries and counters
 together: the receipt is the durable admission. After confirmation
 the engine publishes the successful writes in position order. A semantic
 refusal gets a receipt without advancing the position. Reopening restores
-the original history and requires a complete journal through the stored
-position and root counter before a child can connect.
+the original history from the saved base and the journal after the base
+position, through the stored position and root counter, before a child can connect.
 
 <a id="document-and-schema-model"></a>
 
@@ -351,7 +351,8 @@ hosting decision.
 - **Backup and restore:** infrastructure uses PostgreSQL mechanisms. Restore into a
   separate target, verify it, then activate a new history; children reload fully.
 - **Automatic maintenance:** MemoryOnly master and child run bounded compaction,
-  epoch reclamation and collection shrink. Saved-base application is planned.
+  epoch reclamation and collection shrink. A Durable master also saves its base in the
+  background and drops the journal partitions the base covers.
 - **Deferred:** OQL, joins, external transactions, cross-call graph snapshots, lazy
   schema conversion, manual maintenance commands and a management UI.
 - **Not part of the design:** a partition layer, and election or promotion of a master.
