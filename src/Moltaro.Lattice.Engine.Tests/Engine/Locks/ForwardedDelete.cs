@@ -19,7 +19,7 @@ internal sealed class ForwardedDelete
     public ForwardedDelete(EngineDatabase master, long key = 1, bool batch = false, LatticeOperationId id = default)
     {
         _parts = master.Parts!;
-        var table = Assert.Single(_parts.Tables.InSchemaOrder);
+        var table = Assert.Single(_parts.Tables.InSchemaOrder, table => table.EntityType.Name == "Piece");
         BatchMember Member(long value) =>
             new(WriteKindEnum.Delete, table, EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, value), null, default);
 
