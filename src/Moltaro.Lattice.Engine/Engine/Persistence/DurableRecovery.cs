@@ -12,26 +12,11 @@ using Moltaro.Lattice.Storage.Roots.Edits;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The recovery of a Durable master at its open, offline, into its only arena: the saved base, in runs of
-// roots placed and published together as roots of a load (BaseRun), each read on a task of its own while
-// the run before it is placed (BaseRuns), then the journal after the position of the base, one publication
-// per entry (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md, "Independent base, journal
-// and recovery"). No child or caller can see a prefix, and a failed open discards the whole arena. Every
-// row and every entry must pass its digest and the checks of the schema, and reserve what it publishes
-// before publication; the secondary indexes are built once, at the end, and a value of a unique index held
-// twice then is damage.
-//
-// The base may hold images newer than its position: a checkpoint copies each root as it is when it
-// reaches it, and one that ended between its saves leaves rows newer than the position it kept. So an
-// effect of the journal whose root already holds an image at or past its sequence is skipped, and a
-// write batch that straddles the position is applied with the members the base holds skipped. A root
-// the base lost because a checkpoint removed it after a delete, or kept only under a newer root of its
-// key, is missing: its effects are skipped, and its delete must follow in the journal. A damaged row is
-// never skipped.
-//
-// Only this class changes the reverse lookup from stored root ID to handle, which holds one handle per
-// live lifetime, so that a delete of a key of any length takes a fixed journal record. The counter of
-// stored root IDs, unlike the lookup, counts deleted lifetimes too.
+// The recovery of a Durable master at its open, into its only arena: the saved base in runs (BaseRuns), then
+// the journal after its position, one publication per entry, by the rule of docs/design/checkpoint-and-load.md,
+// "Checkpoint" (its paragraph on recovery), and milestone-1-engine-contract.md, "Independent base, journal and
+// recovery". Each placement and publication is under the lock of the writes, and everything placed is checked
+// and reserved first; the secondary indexes are built once, at the end.
 internal sealed class DurableRecovery
 {
     private static readonly IEqualityComparer<(long Id, RootHandle Handle)> ById =
@@ -43,6 +28,8 @@ internal sealed class DurableRecovery
 
     private readonly UnsavedChanges _unsaved;
 
+    // The reverse lookup from stored root ID to handle, one handle per live lifetime, so that a delete of a key
+    // of any length takes a fixed journal record. Only recovery holds it.
     private readonly ChargedSet<(long Id, RootHandle Handle)> _live;
 
     // The stored root IDs whose state the base lost and whose delete the journal still owes.
@@ -59,6 +46,7 @@ internal sealed class DurableRecovery
     private readonly TransactionKeys _runKeys;
 
     // The stored root IDs given out up to the position of the base, and since, as the journal gives them.
+    // Unlike the lookup, the counter counts deleted lifetimes too.
     private readonly long _baseLastRootId;
 
     private long _lastRootId;
@@ -325,7 +313,9 @@ internal sealed class DurableRecovery
         _parts.Publisher.TopUp(changes);
     }
 
-    // Reads one effect and prepares its change; false when the rule skips it (see the class).
+    // Reads one effect and prepares its change; false when the rule of recovery skips it. A root the base lost,
+    // because a checkpoint removed it after a delete or kept only a newer root of its key, is missing: its
+    // effects are skipped, and its delete must follow in the journal.
     private bool TryPrepare(ref SequenceReader<byte> input, ulong sequence, out PreparedChange change, out uint member)
     {
         if (!Journal.TryReadEffect(ref input, out var effect) || !_parts.Tables.TryGetStored(effect.TypeId, out var table))

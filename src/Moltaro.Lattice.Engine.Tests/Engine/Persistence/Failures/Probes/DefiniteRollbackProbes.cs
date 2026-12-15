@@ -3,9 +3,9 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.Probes;
 
-// Probes of a definite rollback against the failure and leadership checks of the sprint: the group publishes
-// nothing and gives back what it held, so a write of the same entity that waited behind it runs on the state
-// without it, in memory as in the store, and the master stays Ready.
+// Probes of a definite rollback against docs/design/milestone-1-engine-contract.md, "How a failure of the
+// store ends": the group publishes nothing and gives back what it held, so a write of the same entity that
+// waited behind it runs on the state without it, in memory as in the store, and the master stays Ready.
 public sealed class DefiniteRollbackProbes
 {
     [Theory]

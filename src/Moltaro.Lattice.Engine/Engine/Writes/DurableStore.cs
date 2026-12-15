@@ -3,39 +3,29 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// One provider session has one user at a time: a turn covers a provider transaction and its
-// local decision, so a receipt cannot be read between a commit and its publication. No caller
-// waits for a turn under the write lock. EngineDatabase releases the session after the close
-// barrier and the child senders. Each transaction installs its admission state once it commits
-// (docs/design/operation-retry-protocol.md#one-durable-transition).
-//
-// A failed transaction is one of the three kinds of ILatticePersistenceSession. A definite failure
-// goes to the caller as it is: nothing changed, the session still leads, and the master goes on.
-// After an unknown outcome or the loss of the leadership the call takes the leadership back
-// (RecoverAsync) and settles the outcome by the store: a group whose first receipt the store holds
-// has committed, one whose receipt is absent is sent again. The receipt lookup of a retry or a
-// forwarded write that lost the store recovers the same way. One deadline covers every attempt of
-// the call (StoreRecovery). When it passes, the close begins, or another master has taken the
-// store, the store has ended (Ended) and the master faults. The check of the leadership runs under
-// the turn as well (CheckLeadershipAsync) (docs/design/milestone-1-engine-contract.md, "One store
-// has one master").
-//
-// Two clocks, one clock outside tests. The clock of admission (time) bounds each call to the
-// session and a write's wait for the turn. The clock of the leadership times the recovery wait, its
-// pauses, the interval of the check and the check's wait for the turn. The check runs in the
-// background on every Durable master: on a clock of its own, a test that moves the clock of
-// admission to expire operations does not run it, and a test of a recovery steps through it without
-// expiring operations.
+// The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its
+// last commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction
+// ends as docs/design/milestone-1-engine-contract.md, "One store has one master", says, within one deadline
+// for every attempt of the call (StoreRecovery). EngineDatabase releases the session after the close barrier
+// and the child senders.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, long lastRootId, UnsavedChanges unsaved)
 {
+    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn;
+    // leadershipTime times the recovery wait, its pauses, the interval of the check of the leadership and
+    // its wait for the turn. So a test that moves time to expire operations does not run the check, and a
+    // test of a recovery steps through it without expiring operations.
+    //
+    // A turn covers a provider transaction and its local decision, so that a receipt cannot be read between
+    // a commit and its publication. No caller waits for a turn under the write lock.
     private readonly SemaphoreSlim _turn = new(1, 1);
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
 
-    // Set once the leadership could not be confirmed within the recovery wait or another master has
-    // taken the store: the master faults, and nothing is sent to the store any more.
+    // Set once the leadership could not be confirmed within the recovery wait, the close began during a
+    // recovery, or another master has taken the store: the master faults, and nothing is sent to the store
+    // any more.
     public bool Ended => _ended;
 
     // Under the coordinator's write lock. No retained receipt lives here.

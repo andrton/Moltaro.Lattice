@@ -4,20 +4,11 @@ using NpgsqlTypes;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One dedicated connection owns the store's advisory lock. The number binds the session to
-// this acquisition (docs/design/operation-retry-protocol.md). The engine serializes use and
-// closes once. A group is one transaction sent with its COMMIT in one round trip: every check
-// raises an error inside it, and PostgreSQL skips the COMMIT after an error in the pipeline.
-//
-// A failure is sorted into the three kinds of ILatticePersistenceSession. An error PostgreSQL
-// reports for a statement (severity ERROR) rolled the transaction back: the session ends it and
-// keeps its connection, and with it the leadership, unless the check of the control row failed
-// because another master advanced the number or the store no longer holds what this session
-// committed. A connection known to be ended sends nothing and has lost the leadership. Every other
-// failure leaves the outcome unknown: the connection is discarded, which rolls back a transaction
-// that did not reach its COMMIT. ConfirmLeadershipAsync connects again and takes the advisory lock
-// back while the number is still the session's own, and leads only a store that holds what the
-// session committed (docs/design/milestone-1-engine-contract.md, "One store has one master").
+// One dedicated connection owns the store's advisory lock, and the leadership number binds the session to
+// this acquisition. The engine serializes use and closes once. A group is one transaction sent with its
+// COMMIT in one round trip (docs/design/operation-retry-protocol.md#one-durable-transition), and a failure
+// is sorted into the kinds of ILatticePersistenceSession as docs/design/milestone-1-engine-contract.md, "How
+// a failure of the store ends", says.
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head, HashSet<ulong> partitions) : ILatticePersistenceSession
