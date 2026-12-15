@@ -22,7 +22,8 @@ public sealed class LatticeDatabaseStatus
         long? memoryLimitBytes,
         long? memoryUsedBytes,
         long? pendingDeliveryBytes,
-        int? queuedWrites)
+        int? queuedWrites,
+        int? checkpointFailures)
     {
         Role = role;
         State = state;
@@ -35,6 +36,7 @@ public sealed class LatticeDatabaseStatus
         MemoryUsedBytes = memoryUsedBytes;
         PendingDeliveryBytes = pendingDeliveryBytes;
         QueuedWrites = queuedWrites;
+        CheckpointFailures = checkpointFailures;
     }
 
     /// <summary>The configured role of this instance.</summary>
@@ -87,4 +89,17 @@ public sealed class LatticeDatabaseStatus
     /// Unavailable outside Ready.
     /// </summary>
     public int? QueuedWrites { get; }
+
+    /// <summary>
+    /// On a Ready Durable master, how many checkpoints in a row have failed since the last one
+    /// that succeeded: zero while the checkpoint works. Otherwise unavailable.
+    /// </summary>
+    /// <remarks>
+    /// A failed checkpoint harms no write: writes go on, and the journal after the saved base
+    /// keeps every change, so nothing is lost. The checkpoint is tried again after a pause that
+    /// doubles from 100 milliseconds up to <see cref="LatticeDatabaseOptions.CheckpointAge"/>.
+    /// While it fails, the journal grows and a reopen replays more of it, so a count that keeps
+    /// rising calls for a look at the store.
+    /// </remarks>
+    public int? CheckpointFailures { get; }
 }

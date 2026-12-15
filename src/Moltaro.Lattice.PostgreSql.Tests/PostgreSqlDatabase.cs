@@ -34,6 +34,23 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         }
     }
 
+    // Ends the session that holds the leadership of the store, as an administrator or a dropped network ends it
+    // while the master lives, and waits until it has ended. The lock is the one the provider takes: the key
+    // "LATT" and the OID of the schema. True when there was such a session.
+    public async Task<bool> EndLeadershipAsync(string schemaName)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var end = new NpgsqlCommand("""
+            SELECT coalesce(bool_and(pg_terminate_backend(l.pid, 10000)), false)
+            FROM pg_locks l JOIN pg_namespace n ON l.objid = n.oid
+            WHERE l.locktype = 'advisory' AND l.classid = 1279349844 AND l.objsubid = 2 AND l.granted
+                AND n.nspname = $1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            """, connection);
+        end.Parameters.AddWithValue(schemaName);
+        return (bool)(await end.ExecuteScalarAsync())!;
+    }
+
     // Creating or dropping a database waits for an immediate checkpoint, which on a busy machine can outlast
     // the 30 seconds a command of Npgsql gets by default.
     private static async Task ExecuteAsync(string sql)

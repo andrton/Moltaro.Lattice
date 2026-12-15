@@ -183,11 +183,16 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 | Expired receipt or retired generation | Expired/Unknown, no new effects; application reconciliation is required |
 | Different history | HistoryMismatch; never execute against the restored/replacement history |
 
-A commit whose reply is lost reports `IndeterminateOutcome` and faults the master.
-Nothing more can commit through that leadership: the provider ends the session, and a
-new master takes the store only after it ended. After reopen the receipt alone decides:
-present means committed or rejected with the stored outcome, absent means the group
-rolled back. A definite failure is known at once to have committed nothing.
+A commit whose reply is lost is settled by the master itself while it can: it takes its
+leadership back, and only once no transaction of an earlier connection can still commit
+does it read the receipt of the group's first operation. Present means the group
+committed and is published; absent means it rolled back, and the same group is sent
+again. When the leadership is not back within the storage recovery wait, or another
+master has taken the store, the commit reports `IndeterminateOutcome` and faults the
+master. Nothing more can commit through that leadership: the provider ends the session,
+and a new master takes the store only after it ended. After reopen the receipt alone
+decides, as above. A definite failure is known at once to have committed nothing, and
+the master stays Ready ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
 
 Status waits only within configured deadlines and returns explicit uncertainty on
 storage failure. It never reports absent/empty success for an unavailable store.

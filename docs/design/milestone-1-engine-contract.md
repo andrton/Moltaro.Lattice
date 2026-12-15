@@ -1617,14 +1617,14 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s / 5 s per attempt, explicit Unknown around uncertain commit |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
 | Session synchronization / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for read waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
-| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable |
+| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`) |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge` |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
@@ -1737,6 +1737,84 @@ again within the storage recovery wait. It goes on only when it holds the lock a
 the leadership number is still its own; otherwise it becomes Faulted and a new instance
 has to be opened. No transaction of a master is committed after another master took the
 store. The activation of a restored store takes the leadership as an open does.
+The check runs every `LeadershipCheckInterval`, 5 seconds by default, under the same turn
+of the session as a commit; the wait is `PersistenceRecoveryTimeout`, 30 seconds by
+default.
+
+**How a failure of the store ends.** A provider reports each failed change of the store
+as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an unknown
+outcome, or the loss of the leadership. The engine alone decides what each means for a
+write.
+
+- A definite rejection: the store rolled the transaction back and the session still
+  leads. The writes of the group end with `Unavailable`. Nothing of the group is
+  published, every reservation and claim it held is given back, no receipt is stored,
+  and the master stays Ready, so the next write runs as usual.
+- An unknown outcome, or the loss of the leadership: the master takes the leadership
+  back as above and then settles the group by its identity. When the store holds the
+  receipt of its first operation, the group committed and is published; when it does
+  not, the same group is sent again. A loss of the leadership sent nothing, so the group
+  is sent again without a lookup.
+- Meanwhile the writes of the group wait, and so do the writes queued behind it. Reads
+  go on from what is published, and nothing is published while an outcome is unknown. A
+  write cancelled or expired before its group was handed to the store is withdrawn and
+  never runs later; once its group is with the store, a write waits for the outcome of
+  the group even when its caller cancels it.
+- The receipt lookup of a retry or of a write forwarded by a child waits the same way when
+  the connection that holds the leadership has ended: the master takes the leadership
+  back within the same deadline and reads again. A lookup the store refused ends the
+  write with `Unavailable`, and the master stays Ready.
+- One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
+  covers every attempt; each attempt keeps its own `PersistenceAttemptTimeout`. When the
+  deadline passes, or another master has taken the store, the writes of a group that may
+  have committed end with `IndeterminateOutcome`, every other waiting write with
+  `Unavailable`, and the master becomes Faulted. The application settles an
+  `IndeterminateOutcome` by its operation ID after a reopen.
+- The master leads only a store that holds what it committed. A confirmation of the
+  leadership also compares the counters of the store with those of the last commit the
+  master saw confirmed, or of the one whose outcome is unknown. Other counters mean that
+  the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
+  asynchronous standby that had not received it: the master becomes Faulted at its next
+  write or its next check, and commits nothing on that store.
+
+The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
+for a statement, of severity ERROR, is a definite rejection: the provider ends the
+aborted transaction and keeps its connection; when even the ROLLBACK fails, the connection
+is discarded and the leadership is lost. A commit checks the leadership number inside the
+update of its control row, and a failure of that statement is read again after the
+ROLLBACK: when the number is no longer its own, or the counters are not those it last
+committed, the session no longer leads, and only otherwise did the check refuse the
+request itself. A transaction for the base checks the leadership in a statement of its
+own, which the driver names in the error. A connection known to have ended sends nothing
+and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
+administrator ending the session, a cancellation after sending — is an unknown outcome,
+and the connection is discarded. The provider takes the leadership back on a new
+connection only when it acquires the advisory lock, which proves that the backend of
+every earlier connection has ended, and then reads the leadership number in a statement
+of its own, whose snapshot follows the lock.
+
+A failed checkpoint never faults the master. It is started again after a pause that
+doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local
+status as `CheckpointFailures`. A publication that fails after PostgreSQL confirmed the
+commit faults the master
+([Q09.2](../decisions/checkpoint-and-journal.md#q09.2-postgresql-base-and-compact-journal)):
+it stops serving, its checkpoint saves nothing more, and a reopen replays the journal
+and shows the effect exactly once.
+
+Sources. The kinds follow the PostgreSQL error codes (Appendix A of its documentation):
+an error reported for a statement aborts its transaction, while class 08 marks a broken
+connection and 57P01 an administrator ending the session, after which a COMMIT that was
+sent may or may not have arrived. The PostgreSQL client documentation states the same
+rule for a connection lost during COMMIT: the outcome is unknown and has to be read from
+the database. The leadership number is a fencing token (Kleppmann, "How to do
+distributed locking", 2016, and *Designing Data-Intensive Applications*, chapter 8):
+the store checks it in every change, so a master that lost its lock cannot commit after
+another took the store. Taking the leadership back only with the same number follows a
+session of a coordination service that survives a lost connection within its timeout
+(Burrows, "The Chubby lock service", OSDI 2006: sequencers, jeopardy and the grace
+period; Hunt et al., "ZooKeeper", USENIX ATC 2010; the leases of etcd). The check at an
+interval follows a leader that steps down when it cannot confirm its lease (Ongaro and
+Ousterhout, Raft, 2014, and the check-quorum rule of its implementations).
 
 This is exclusion, not election. The engine appoints no master, promotes no child and
 moves no leadership; starting the master, and starting it again elsewhere, stays with

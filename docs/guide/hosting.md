@@ -60,11 +60,38 @@ runs store commands or takes leadership, but rapid retries can tie up several so
 
 **When storage fails.** A successful write has both a committed PostgreSQL transaction and a
 published result in memory. The master commits each group of writes, with the outcomes of
-their operation IDs, in one transaction sent in one round trip. If storage fails during a
-write, the master faults: close it and
-reopen the same store. An `IndeterminateOutcome` means PostgreSQL may have committed the
-write; look its operation ID up after reopening instead of submitting a new write, which could
+their operation IDs, in one transaction sent in one round trip.
+
+If PostgreSQL rejects a group, for example because one of its statements failed, nothing of
+the group is stored and its writes get `Unavailable`. The master stays Ready; send the write
+again once the cause is fixed.
+
+If the server cannot be reached, or the connection ends while a commit is under way, the
+writes wait and reads go on from what was already published. The master connects again,
+checks whether the commit arrived, and then completes each waiting write once. It waits at
+most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first failure. A
+longer wait rides out longer outages, and callers wait longer before they learn of one. A
+write repeated with `LatticeSession.ForRetry`, or forwarded by a child, waits for the server
+in the same way before it checks its operation ID.
+
+If the server is still unreachable when that wait ends, a write that may have committed gets
+`IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
+Faulted. Close it and reopen the same store once the server is back. Look the operation ID of
+an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+
+**Leadership is checked.** Every `LeadershipCheckInterval`, five seconds by default, the master
+checks that it still holds its store, even when nobody writes. If its PostgreSQL session was
+ended, for example by an administrator, it takes the store back, unless another master has
+taken it in the meantime; then it becomes Faulted, stops answering and writes nothing more. A
+shorter interval notices sooner, at the cost of one small query each time. The same check finds
+a store that lost a commit the master already acknowledged, as after a failover of PostgreSQL
+to an asynchronous standby that had not received it: the master becomes Faulted at its next
+write or check and writes nothing more to that store.
+
+A failed background save of the base does not affect writes. It is tried again after a pause
+that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
+[local status](replication.md#checking-local-status) counts the failures in a row.
 
 `PersistenceAttemptTimeout`, five seconds by default, bounds each provider attempt after
 opening; a lookup of an outcome and a commit each have their own deadline. Increase it for a slow store, at the

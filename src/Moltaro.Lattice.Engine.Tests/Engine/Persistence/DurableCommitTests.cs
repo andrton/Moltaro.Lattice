@@ -256,6 +256,9 @@ public sealed class DurableCommitTests
         await blocker.WaitAsync(Bound);
         await second.ReachedAsync(left);
         var later = pieces.DeleteAsync(4L).AsTask();
+
+        // Another master has taken the store, so the master cannot settle the outcome and faults.
+        provider.Confirming = _ => Task.FromResult(false);
         provider.Committed = () => throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "Lost commit reply.");
         second.Release();
 

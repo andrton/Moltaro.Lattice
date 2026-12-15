@@ -67,6 +67,8 @@ public sealed class DurableCapacityTests
         }
         else
         {
+            // Another master has taken the store, so the master cannot settle the outcome and faults.
+            provider.Confirming = _ => Task.FromResult(false);
             provider.Committed = () => throw new IOException("Lost confirmation.");
             held.Release();
             await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
@@ -137,6 +139,9 @@ public sealed class DurableCapacityTests
         time.OnNextTimer(timer.Hold);
         var later = Task.Run(() => pieces.DeleteAsync(100L, caller.Token).AsTask());
         await timer.ReachedAsync(later);
+
+        // Another master has taken the store, so the master cannot settle the outcome and faults.
+        provider.Confirming = _ => Task.FromResult(false);
         provider.Committed = () => throw new IOException("Lost confirmation.");
         held.Release();
         await FailureAsync(writes[0], LatticeErrorEnum.IndeterminateOutcome, ids[0]);
@@ -178,22 +183,5 @@ public sealed class DurableCapacityTests
         await Task.WhenAll(writes).WaitAsync(Bound);
         Assert.False(provider.Receipts.ContainsKey(ids[^1]));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-    }
-
-    private static async Task<Task<LatticeWriteResult>[]> FillAsync(
-        EngineDatabase master, ControlledProvider provider, HeldEngineCallback held)
-    {
-        var pieces = master.Set("Piece");
-        provider.Committing = _ => held.HoldAsync();
-        var writes = new Task<LatticeWriteResult>[CommitGroup.MaxOperations];
-        writes[0] = pieces.DeleteAsync(1L).AsTask();
-        await held.ReachedAsync(writes[0]);
-        provider.Committing = null;
-        for (var index = 1; index < writes.Length; index++)
-        {
-            writes[index] = pieces.DeleteAsync(index + 1L).AsTask();
-        }
-
-        return writes;
     }
 }

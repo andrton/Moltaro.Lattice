@@ -18,6 +18,7 @@ internal sealed partial class EngineDatabase
             var position = parts?.Clock.Position;
             var pending = child ? null : parts?.Delivery.PendingBytes;
             var queued = child ? follower?.QueuedWrites : parts?.Coordinator.QueuedWrites;
+            var checkpointFailures = ready ? Volatile.Read(ref _checkpoint)?.Failures : null;
             long? limit = hasBudget ? _budget.Limit : null;
             long? used = hasBudget ? _budget.Charged : null;
             // On disconnect the follower records loss before clearing a pause.
@@ -51,7 +52,7 @@ internal sealed partial class EngineDatabase
             if (state == end.State)
             {
                 return new LatticeDatabaseStatus(_options.Role, state, DateTimeOffset.UtcNow, position, connection,
-                    reason, end.MaintenanceFailure, limit, used, pending, queued);
+                    reason, end.MaintenanceFailure, limit, used, pending, queued, checkpointFailures);
             }
         }
     }

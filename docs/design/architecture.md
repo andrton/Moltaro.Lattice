@@ -190,11 +190,18 @@ or address a usable root slot. The exception reports `WriteRejected` with `Memor
 in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.
 
 After open the master limits each provider attempt to
-`PersistenceAttemptTimeout` (five seconds by default). A failed storage
-transition faults the master. A confirmed rollback gives `Unavailable`.
-If a commit is uncertain, affected writes report `IndeterminateOutcome`.
-Reopen the same store and look up each operation ID. A journal size
-limit and live recovery are planned.
+`PersistenceAttemptTimeout` (five seconds by default). A confirmed rollback
+gives `Unavailable` and leaves the master Ready. After a lost connection or an
+uncertain commit the master takes its leadership back and settles the group by
+its operation IDs, while the writes wait and reads go on, within
+`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure.
+When that wait passes, or another master has taken the store, writes that may
+have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
+master faults. The receipt lookup of a retry waits for the store in the same way.
+A store that lost a commit the master acknowledged, as after a failover to an
+asynchronous standby, faults the master at its next write or leadership check.
+Reopen the same store and look up each operation ID. A journal size limit is
+planned.
 
 <!-- DIAGRAM:write -->
 
@@ -326,8 +333,10 @@ Multiple stores in the same physical database have independent catalogs
 and leadership. Initialization creates the schema, catalog, leadership record,
 control row, receipt table and journal atomically. A direct session holds an advisory lock
 for that store. While held, another master is refused. Each acquisition
-advances a store-local leadership number. Each transaction that changes the store checks this number. Losing
-the session requires closing and reopening the master. MemoryOnly
+advances a store-local leadership number. Each transaction that changes the store checks this number. The
+master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
+session ended takes the store back while the number is still its own; otherwise it faults and has to be
+reopened. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the

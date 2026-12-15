@@ -15,7 +15,8 @@ internal sealed partial class WriteCoordinator
 
     private async ValueTask<long> ConfirmTimeAsync(DurableStore store, long observed, CancellationToken cancellationToken)
     {
-        using var deadline = store.Deadline();
+        // The turn may be held through a recovery of the store, which a write waits for.
+        using var deadline = store.TurnDeadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
         var hold = default(Hold);
         try
@@ -34,14 +35,17 @@ internal sealed partial class WriteCoordinator
                 throw InstanceLifecycle.FaultedRefusal();
             }
 
-            await store.AdvanceAsync(observed, deadline.Token).ConfigureAwait(false);
+            await store.AdvanceAsync(observed, cancellationToken).ConfigureAwait(false);
             return store.Generation;
         }
         catch (Exception exception)
         {
-            lock (_writes)
+            if (store.Ended)
             {
-                FaultStore(ref hold);
+                lock (_writes)
+                {
+                    FaultStore(ref hold);
+                }
             }
 
             throw DurableStore.StorageFailure(exception, dispatched: false);
@@ -129,7 +133,7 @@ internal sealed partial class WriteCoordinator
                         // transition needed to establish expiry.
                         await store.AdvanceAsync(state.Floor, deadline.Token).ConfigureAwait(false);
                     }
-                    catch
+                    catch when (store.Ended)
                     {
                         lock (_writes)
                         {

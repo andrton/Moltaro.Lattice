@@ -61,6 +61,38 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
         Assert.Equal(written.Quantity, reopened.Quantity);
     }
 
+    [PostgreSqlFact]
+    public async Task A_master_killed_under_load_reopens_with_every_acknowledged_write_once_and_nothing_it_did_not_try()
+    {
+        var acknowledged = new List<int>();
+        await using (var master = Start("load", "under_load"))
+        {
+            while (acknowledged.Count < 400)
+            {
+                acknowledged.Add(await master.ReadAsync<int>());
+            }
+
+            await KillAndWaitAsync(master);
+        }
+
+        await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = database.Provider("under_load"),
+        });
+        var stored = reopened.Set("Item").Enumerate()
+            .ToDictionary(item => item.Get<int>("Product"), item => item.Get<int>("Quantity"));
+        Assert.All(acknowledged, product => Assert.Equal(product, stored[product]));
+        Assert.All(stored, item => Assert.Equal(item.Key, item.Value));
+
+        // Each writer inserts its products in order and waits for each, so what it stored is a prefix of them
+        // with no gap.
+        for (var writer = 1; writer <= LoadWriters.Writers; writer++)
+        {
+            var own = stored.Keys.Where(product => (product - writer) % LoadWriters.Writers == 0).Order().ToList();
+            Assert.Equal(Enumerable.Range(0, own.Count).Select(index => writer + (index * LoadWriters.Writers)), own);
+        }
+    }
+
     private Node Start(string command, string store)
     {
         var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = "killed_master" };

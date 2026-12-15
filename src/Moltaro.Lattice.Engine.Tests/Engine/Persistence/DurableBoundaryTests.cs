@@ -27,7 +27,9 @@ public sealed class DurableBoundaryTests
 
         await blocker.WaitAsync(Bound);
         var failure = await FailureAsync(write, LatticeErrorEnum.Unavailable, id);
-        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
+
+        // The store rolled the advance back with certainty: the master goes on.
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Single(provider.Journal);
         Assert.False(provider.Receipts.ContainsKey(id));
         await master.CloseAsync();

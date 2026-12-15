@@ -28,6 +28,10 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderWrites.CancelledAsync(database.Provider("cancel_attempt"));
 
     [PostgreSqlFact]
+    public Task A_session_reports_a_definite_rejection_an_unknown_outcome_and_the_loss_of_leadership_and_takes_back_only_its_own_number() =>
+        ProviderFailures.KindsAsync(database.Provider("failure_kinds"), () => database.EndLeadershipAsync("failure_kinds"));
+
+    [PostgreSqlFact]
     public Task A_session_owns_its_bytes_and_the_original_catalog_survives_reopen() =>
         ProviderConformance.InitializeAndReadBackAsync(database.Provider("catalog"));
 

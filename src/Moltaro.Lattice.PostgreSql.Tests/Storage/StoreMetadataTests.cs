@@ -30,7 +30,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         // The journal is partitioned by sequence; its first partition is created with it.
         Assert.Equal([
             ("base", "r", "p", "type_id,key,root_id,data"),
-            ("base_position", "r", "p", "sequence,state"),
+            ("base_position", "r", "p", "sequence,state,generation"),
             ("catalog", "r", "p", "data"),
             ("control", "r", "p", "sequence,last_root_id,admission_state"),
             ("journal", "p", "p", "sequence,ordinal,operation_id,length,effects"),

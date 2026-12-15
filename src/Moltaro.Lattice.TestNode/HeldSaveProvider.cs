@@ -61,6 +61,9 @@ internal sealed class HeldSaveProvider(string connectionString, string store) : 
         public ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken) =>
             inner.MoveBaseAsync(sequence, state, cancellationToken);
 
+        public ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) =>
+            inner.ConfirmLeadershipAsync(cancellationToken);
+
         public ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
     }
 }

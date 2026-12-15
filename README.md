@@ -46,7 +46,7 @@ Not yet:
 
 - Kept write outcomes grow with use; their physical cleanup is planned. The journal is
   removed once the saved base covers it.
-- A storage failure faults the master; you close and reopen it.
+- A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
 - There is no schema migration.
 - The ASP.NET Core Identity stores are a contract only.

@@ -29,7 +29,14 @@ internal sealed partial class WriteCoordinator
                     DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: false), ref hold);
                 }
 
-                FaultStore(ref hold);
+                if (store.Ended)
+                {
+                    FaultStore(ref hold);
+                }
+                else
+                {
+                    StartReadyAndCommit(ref hold);
+                }
             }
 
             return hold;
@@ -37,6 +44,13 @@ internal sealed partial class WriteCoordinator
 
         lock (_writes)
         {
+            // A lookup that could not take the store back within the recovery wait ended it: nothing is
+            // prepared for a store that has ended.
+            if (store.Ended)
+            {
+                FaultStore(ref hold);
+            }
+
             foreach (var attempt in attempts)
             {
                 FinishAdmission(attempt, ref hold);

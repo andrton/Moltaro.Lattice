@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Data;
 using System.Runtime.CompilerServices;
 using Npgsql;
 
@@ -6,10 +7,18 @@ namespace Moltaro.Lattice.PostgreSql;
 
 internal sealed partial class PostgreSqlSession
 {
+    // A lookup on a connection that has ended reports the loss of the leadership, as a commit does, so that the
+    // engine takes the leadership back and reads again; an error the server reports for the statement leaves the
+    // connection, and the leadership, as they were.
     public async ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
         LatticeOperationId operationId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (connection.FullState != ConnectionState.Open)
+        {
+            throw LeadershipLost();
+        }
+
         await using var find = new NpgsqlCommand($"""
             SELECT fingerprint, admitted_at, expires_at, sequence, outcome
             FROM ONLY {schema}.receipts WHERE operation_id = $1
@@ -39,6 +48,11 @@ internal sealed partial class PostgreSqlSession
         catch (Exception error) when (error is not LatticeException)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (connection.FullState != ConnectionState.Open)
+            {
+                throw LeadershipLost(error);
+            }
+
             throw Unavailable("Could not read the PostgreSQL receipt.", error);
         }
     }

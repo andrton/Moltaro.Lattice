@@ -360,7 +360,9 @@ A is accepted for transient background failures because the journal already prot
 successful writes. The failure/admission policy is accepted, not a measured failure
 recovery guarantee. The existing prototype stops its experiment on a worker failure;
 rollback/reopen checks do not implement or validate continued admission and automatic
-retries. Production failure handling and numerical retry limits remain unimplemented.
+retries. Production failure handling is implemented: a failed checkpoint is retried after a pause
+that doubles up to `CheckpointAge` without faulting the master, and a failed publication after a
+confirmed commit faults it.
 
 ### PostgreSQL saved-unit baseline — 256 bytes accepted for v1
 

@@ -68,6 +68,12 @@ internal sealed class Checkpoint
     // For the measurement program: the position of the base, read without the lock.
     public ulong Position => Volatile.Read(ref _position);
 
+    // The checkpoints the worker started that failed in a row since the last that succeeded, for the local
+    // status. Written by the worker only.
+    public int Failures => _failures;
+
+    private volatile int _failures;
+
     public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
         TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? beforeCopy,
         Func<CancellationToken, Task>? beforeRemovals)
@@ -85,8 +91,9 @@ internal sealed class Checkpoint
     }
 
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
-    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause. A
-    // checkpoint the close finds running goes on to its end without its pauses (SaveAtCloseAsync).
+    // instance faults. A failed checkpoint never faults the instance: it is started again after a pause, and the
+    // failures in a row show in the local status (Failures). A checkpoint the close finds running goes on to its
+    // end without its pauses (SaveAtCloseAsync).
     public async Task RunWorkerAsync(CancellationToken closing)
     {
         var unsaved = _store.Unsaved;
@@ -120,11 +127,13 @@ internal sealed class Checkpoint
             {
                 await RunAsync(CancellationToken.None, closing).ConfigureAwait(false);
                 retry = TimeSpan.Zero;
+                _failures = 0;
             }
             catch (Exception)
             {
                 // The checkpoint gave back what it took; the base is as it was, and saved again later.
                 _failedAtClose = closing.IsCancellationRequested;
+                _failures++;
                 var doubled = retry == TimeSpan.Zero ? FirstRetry : retry * 2;
                 retry = doubled < _age ? doubled : _age;
             }
