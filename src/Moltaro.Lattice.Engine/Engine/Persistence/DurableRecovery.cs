@@ -15,7 +15,8 @@ using Moltaro.Lattice.Storage.Roots.Edits;
 namespace Moltaro.Lattice.Engine.Persistence;
 
 // The recovery of a Durable master at its open, offline, into its only arena: the saved base, in runs of
-// roots placed and published together as roots of a load (BaseRun), then the journal after the position of
+// roots placed and published together as roots of a load (BaseRun), each read on a task of its own while
+// the run before it is placed (BaseRuns), then the journal after the position of
 // the base, one publication per entry (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md,
 // "Independent base, journal and recovery"). No child or caller can see a prefix, and a failed open
 // discards the whole arena. Every row
@@ -52,10 +53,8 @@ internal sealed class DurableRecovery
 
     private readonly BlockImport _import;
 
-    // The rows of the base read and not placed yet, and the scratch of their placement: their changes, their
-    // stamps and their keys, which the primary index holds only once the run is published.
-    private readonly BaseRun _run;
-
+    // The scratch of the placement of a run of the base (BaseRuns): its changes, its stamps and its keys, which
+    // the primary index holds only once the run is published.
     private readonly PreparedChange[] _runChanges;
 
     private readonly ulong[] _runStamps;
@@ -82,7 +81,6 @@ internal sealed class DurableRecovery
         _live = new(ById, parts.Arena.Budget);
         _missing = new(EqualityComparer<long>.Default, parts.Arena.Budget);
         _import = new(parts.Arena);
-        _run = new(parts.Arena.Budget);
         _runChanges = parts.Arena.Budget.Allocate<PreparedChange>(BaseRun.MostRoots);
         _runStamps = parts.Arena.Budget.Allocate<ulong>(BaseRun.MostRoots);
         _runKeys = new(BaseRun.MostRoots, parts.Arena.Budget);
@@ -113,22 +111,17 @@ internal sealed class DurableRecovery
                 ChildLoad.PresizeIndexes(tables, parts.Roots, parts.Writes, state.Counts, parts.Arena.Budget);
             }
 
-            await foreach (var row in session.ReadBaseAsync(cancellationToken).ConfigureAwait(false))
+            await using (var runs = new BaseRuns(session, parts.Arena.Budget, cancellationToken))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                recovery._run.Add(row);
-                if (recovery._run.IsFull)
+                while (await runs.NextAsync(cancellationToken).ConfigureAwait(false) is { } run)
                 {
                     lock (parts.Writes)
                     {
-                        recovery.Load(recovery._run, head);
+                        recovery.Load(run, head);
                     }
-                }
-            }
 
-            lock (parts.Writes)
-            {
-                recovery.Load(recovery._run, head);
+                    runs.Placed(run);
+                }
             }
 
             if (head.BaseSequence > head.Sequence)
@@ -198,7 +191,6 @@ internal sealed class DurableRecovery
             recovery._live.Release();
             recovery._missing.Release();
             recovery._import.Dispose();
-            recovery._run.Dispose();
             parts.Arena.Budget.Release(recovery._runChanges);
             parts.Arena.Budget.Release(recovery._runStamps);
             recovery._runKeys.Release();
@@ -245,11 +237,6 @@ internal sealed class DurableRecovery
     // its last mutation, as roots of a load. The position is published once the whole base is placed.
     private void Load(BaseRun run, in LatticePersistenceHead head)
     {
-        if (run.Count == 0)
-        {
-            return;
-        }
-
         _runKeys.Clear();
         var changes = _runChanges.AsSpan(0, run.Count);
         var stamps = _runStamps.AsSpan(0, run.Count);
@@ -296,7 +283,6 @@ internal sealed class DurableRecovery
         _parts.Publisher.PublishLoaded(changes, stamps);
         _parts.Retired.AfterWrite();
         changes.Clear();
-        run.Clear();
     }
 
     // Under the write lock. All members resolve against the same predecessor; in particular a batch can
