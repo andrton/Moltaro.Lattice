@@ -27,7 +27,8 @@ expected-revision parameters from every public data operation. An
 application waits for a position once per request and then reads and
 writes as usual. Optimistic concurrency moves to the model: a version
 property marked with an attribute, filled on read and checked by a
-replace. A repeat after a lost reply keeps an explicit path with its
+replace. A partial update keeps its explicit expected revision, by
+the owner's word. A repeat after a lost reply keeps an explicit path with its
 operation ID. He placed it in S33F as part 5. Its contract and the
 amended decision records come to him before its tests. Since S34
 designs reconnect after this change, a wait that succeeded has to stay
