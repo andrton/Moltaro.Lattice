@@ -14,9 +14,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // A master and one child of the tests of a forwarded write that waits for memory on the master. The master is
 // MemoryOnly, listens on loopback, counts its native memory, the loads it serves and the attempts of a piece
-// that waits, and runs the action a test gives at the next forwarded frame it accepts. Its operation clock moves
-// only when a test moves it, and the child's clock of delivery never moves, so that every call arrives with
-// exactly the child's SlowPeerTimeout left (TimeLeft) and a wait of the master ends at half of it (Deadline).
+// that waits, and runs the action a test gives at the next forwarded frame it accepts. Its operation clock and
+// the child's clock of delivery move only when a test moves them, so that a call arrives with exactly the
+// child's SlowPeerTimeout left (TimeLeft) and a wait of the master ends at half of it (Deadline).
 internal sealed class ForwardingNodes : IAsyncDisposable
 {
     public const long Limit = 4L * InstanceBudget.Segment;
@@ -38,6 +38,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     private Action? _atRequestFrame;
 
+    private Action? _atChildAdmission;
+
     private FrameRelay? _relay;
 
     private ForwardingNodes()
@@ -53,19 +55,27 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     public CountingNativeAllocator Allocator { get; } = new();
 
-    // The loads the master served: one while the child keeps its first connection.
+    // The attempts of loads to reserve their memory at their turn: one while the child keeps its first
+    // connection and no other child loads.
     public int Loads => _loads.Count;
+
+    // The bytes of each of those attempts.
+    public IReadOnlyCollection<long> LoadReservations => _loads;
 
     // The bytes of each attempt of a piece the master's connection could not hold.
     public IReadOnlyCollection<long> PieceAttempts => _pieceAttempts;
+
+    // The child's clock of delivery, which moves only when a test moves it.
+    public ControlledTime ChildTime { get; } = new();
 
     // The operation ID the child gave its last write.
     public LatticeOperationId LastOperation => _operations.Last();
 
     // A relay between the child and the master, so that a test can reset their connection, when one is asked
-    // for; the persistence step of the master, and its admission timeout, when they are given.
+    // for; the persistence step of the master, its admission timeout and the memory limit of both, when they
+    // are given.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
-        TimeSpan? admissionTimeout = null, bool relay = false)
+        TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit)
     {
         var nodes = new ForwardingNodes();
         try
@@ -75,7 +85,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 Schema = schema ?? PieceSchema.Schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 ListenUri = MasterAndChild.Loopback,
-                MemoryLimit = Limit,
+                MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
             }, nodes.Inputs(persistence));
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
@@ -85,14 +95,15 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
-                MemoryLimit = Limit,
+                MemoryLimit = limit,
                 SlowPeerTimeout = TimeLeft,
                 SynchronizationTimeout = Bound,
                 OperationSubmitting = nodes._operations.Enqueue,
             }, new EngineTestInputs
             {
-                DeliveryTime = new ControlledTime(),
+                DeliveryTime = nodes.ChildTime,
                 DisableBackgroundMaintenance = true,
+                BeforeChildWriteAdmission = (_, _) => Interlocked.Exchange(ref nodes._atChildAdmission, null)?.Invoke(),
             });
             return nodes;
         }
@@ -106,12 +117,20 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // Runs the action once, at the next forwarded frame the master accepts.
     public void AtNextRequestFrame(Action action) => Volatile.Write(ref _atRequestFrame, action);
 
+    // Runs the action once, on the thread of the next write the child admits, once the child has charged its
+    // request and before the request is queued (EngineTestInputs.BeforeChildWriteAdmission).
+    public void AtNextChildAdmission(Action action) => Volatile.Write(ref _atChildAdmission, action);
+
     // Holds the memory of the master at the next forwarded frame it accepts, leaving the room given, until the
-    // returned hold is disposed.
-    public IDisposable LeaveAtNextRequestFrame(long room)
+    // returned hold is disposed; runs the step given first.
+    public IDisposable LeaveAtNextRequestFrame(long room, Action? first = null)
     {
         var hold = new FrameHold();
-        AtNextRequestFrame(() => hold.Hold(() => LeaveAbout(Master, room, out _)));
+        AtNextRequestFrame(() =>
+        {
+            first?.Invoke();
+            hold.Hold(() => LeaveAbout(Master, room, out _));
+        });
         return hold;
     }
 
@@ -164,12 +183,17 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         }
     }
 
-    // A wait for memory, for a slot or for a piece ends Unavailable at its deadline, not executed: moves the
-    // operation clock to one tick before the deadline, where the write still waits, and then to it.
-    public async Task ExpectEndedAtTheDeadlineAsync(Task write)
+    // A wait for memory, for a slot or for a piece ends Unavailable at its deadline, not executed. The deadline
+    // lies the time given after now, Deadline unless given. One tick before, no timer of the operation clock is
+    // due or disarmed and the master still holds the wait (holds, where the master shows it); then at it.
+    public async Task ExpectEndedAtTheDeadlineAsync(Task write, Func<bool>? holds = null, TimeSpan? left = null)
     {
-        Time.Advance(Deadline - Tick);
-        Time.DeliverDueTimers();
+        var armed = Time.ArmedTimers;
+
+        Time.Advance((left ?? Deadline) - Tick);
+        Assert.Equal(0, Time.DeliverDueTimers());
+        Assert.Equal(armed, Time.ArmedTimers);
+        Assert.True(holds?.Invoke() ?? true, "The master no longer held the wait one tick before its deadline.");
         Assert.False(write.IsCompleted, "The write ended before half of its time left had passed.");
 
         Time.Advance(Tick);
@@ -209,14 +233,16 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.Equal(key, Master.Set<PieceSchema.Piece>().Get(key)?.Id);
     }
 
-    // As above, with the write given.
+    // As above, with the write given. A write that does not wait arms no timer of the operation clock.
     public async Task ExpectTheChildKeptItsMasterAsync(Func<EngineDatabase, Task<LatticeWriteResult>> write)
     {
         Assert.Equal(LatticeConnectionStateEnum.Connected, Child.GetLocalStatus().Connection);
+        var arms = Time.ArmCount;
 
         var written = await write(Child).WaitAsync(Bound);
 
         Assert.True(written.Changed);
+        Assert.Equal(arms, Time.ArmCount);
         Assert.Equal(1, Loads);
     }
 

@@ -30,10 +30,13 @@ public sealed class PieceWaitTests
             await nodes.ExpectPieceAttemptsAsync(writing, 1);
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
             status = nodes.Child.GetOperationStatusAsync(nodes.LastOperation).AsTask();
+            var armed = nodes.Time.ArmedTimers;
 
             nodes.Time.Advance(ForwardingNodes.Deadline - ForwardingNodes.Tick);
-            nodes.Time.DeliverDueTimers();
 
+            Assert.Equal(0, nodes.Time.DeliverDueTimers());
+            Assert.Equal(armed, nodes.Time.ArmedTimers);
+            Assert.True(nodes.Master.Budget.HasWaiter, "The piece no longer waits in the line of memory.");
             Assert.Single(nodes.PieceAttempts);
             Assert.False(writing.IsCompleted);
             Assert.False(status.IsCompleted, "The master answered a request it received after a piece it could not hold.");

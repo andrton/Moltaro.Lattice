@@ -135,6 +135,9 @@ internal static class HeldInventory
         Assert.All(exercised, structure => Assert.Contains(structure, owners));
     }
 
+    // The starts of the descriptors of a root that the import of a connection uses when it checks the root.
+    public static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
+
     // The estimate of an addition of the entity to a batch: its encoded root and PerMemberBytes.
     public static long MemberEstimate<TEntity>(EngineDatabase node, TEntity entity)
         where TEntity : class

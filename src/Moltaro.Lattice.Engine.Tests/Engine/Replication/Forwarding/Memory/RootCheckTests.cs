@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -28,7 +27,4 @@ public sealed class RootCheckTests
         Assert.DoesNotContain(Added(checkedRoot.Arrays, ready.Arrays), array => array.Owner == "BlockImport");
         Assert.Equal(starts, Assert.Single(checkedRoot.Arrays, StartsOfTheImport));
     }
-
-    // The starts of the descriptors that the import of the connection uses when it checks a root.
-    private static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
 }

@@ -7,10 +7,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
 // A write a child forwards reserves its estimate on the master as a write made on the master does, and a
 // refusal goes through the same resolution (docs/decisions/write-admission.md, "Master writes under memory
-// pressure"): it is refused only when it does not fit beside the stored data, never for memory that is
-// retired and not freed yet. The memory of the master is held once a forwarded request has arrived, or before
-// a write on the master is made. Retired memory here is the tables the primary index of Piece replaced as it
-// grew: the publishing thread leaves them retired until a drain, since neither threshold of a look is reached.
+// pressure"): refused only when it does not fit beside the stored data, never for memory retired and not freed
+// yet. Retired memory here is the tables the primary index of Piece replaced as it grew, which the publishing
+// thread leaves retired until a drain, since neither threshold of a look is reached.
 public sealed class ForwardedEstimateTests
 {
     // Enough keys that the primary index grows five times and the next insert does not grow it again.
@@ -23,10 +22,19 @@ public sealed class ForwardedEstimateTests
         from forwarded in new[] { false, true }
         select new TheoryDataRow<string, bool>(kind, forwarded);
 
-    // A batch on the master reserves its estimate as its member is added (BatchInputCharge), so it is built
-    // before the memory is held; every other write reserves its estimate when it is prepared.
+    // A batch on the master is left out: its builder reserves the estimate of its member when the member is
+    // added (BatchInputCharge), so a batch built before the memory is held needs nothing at its commit that
+    // retired memory holds back, and its row could not fail for the reason this test states.
+    public static IEnumerable<TheoryDataRow<string, bool>> WritesThatReserveAtTheirTry =>
+        from kind in new[] { "insert", "replace", "update", "batch" }
+        from forwarded in new[] { false, true }
+        where forwarded || kind != "batch"
+        select new TheoryDataRow<string, bool>(kind, forwarded);
+
+    // The memory of the master is held once a forwarded request has arrived, or before a write on the master
+    // is made.
     [Theory]
-    [MemberData(nameof(Writes))]
+    [MemberData(nameof(WritesThatReserveAtTheirTry))]
     public async Task A_write_whose_estimate_fits_only_once_retired_memory_is_freed_commits_on_the_master_and_through_a_child(string kind, bool forwarded)
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
@@ -37,7 +45,7 @@ public sealed class ForwardedEstimateTests
             $"The tables retired hold {nodes.Master.Counters.RetiredIndexBytes} bytes, too few for the write and its margin.");
 
         var node = forwarded ? nodes.Child : nodes.Master;
-        var commit = Prepare(node, kind, onMaster: !forwarded);
+        var commit = Prepare(node, kind);
         LatticeWriteResult written;
         using (forwarded ? nodes.LeaveAtNextRequestFrame(0) : LeaveAbout(nodes.Master, 0, out _))
         {
@@ -48,10 +56,7 @@ public sealed class ForwardedEstimateTests
         await nodes.Child.WaitForPositionAsync(written.Position, Bound);
         ExpectWritten(nodes.Master, kind);
         ExpectWritten(nodes.Child, kind);
-        if (forwarded || kind != "batch")
-        {
-            Assert.Equal(0, nodes.Master.Counters.RetiredIndexBytes);
-        }
+        Assert.Equal(0, nodes.Master.Counters.RetiredIndexBytes);
 
         ExpectAtRest(nodes.Master, nodes.Allocator);
     }
@@ -69,7 +74,7 @@ public sealed class ForwardedEstimateTests
 
         using (forwarded ? nodes.LeaveAtNextRequestFrame(0) : LeaveAbout(nodes.Master, 0, out _))
         {
-            await RefusedAsync(Task.Run(() => Prepare(node, kind, onMaster: !forwarded)()), LatticeLimitEnum.Memory);
+            await RefusedAsync(Task.Run(() => Prepare(node, kind)()), LatticeLimitEnum.Memory);
         }
 
         Assert.Equal(position, nodes.Master.Position);
@@ -79,9 +84,9 @@ public sealed class ForwardedEstimateTests
         await nodes.ExpectTheChildKeptItsMasterAsync(2);
     }
 
-    // The write of the kind, made through the node: an insert and a batch add Inserted, a replace and an update
-    // change entity 1. A batch is built now, when it is a batch of the master; the other writes are made later.
-    private static Func<Task<LatticeWriteResult>> Prepare(EngineDatabase node, string kind, bool onMaster)
+    // The write of the kind, made through the node when the returned function runs: an insert and a batch add
+    // Inserted, a replace and an update change entity 1.
+    private static Func<Task<LatticeWriteResult>> Prepare(EngineDatabase node, string kind)
     {
         var pieces = node.Set<PieceSchema.Piece>();
 
@@ -99,13 +104,6 @@ public sealed class ForwardedEstimateTests
                     return update.CommitAsync().AsTask();
                 };
             default:
-                if (onMaster)
-                {
-                    var built = node.CreateWriteBatch();
-                    built.Insert(PieceSchema.Of(Inserted, 8));
-                    return () => built.CommitAsync().AsTask();
-                }
-
                 return () =>
                 {
                     var batch = node.CreateWriteBatch();

@@ -29,12 +29,11 @@ public sealed class ForwardedBodyRefusalTests
         {
             var writing = pieces.InsertAsync(PieceSchema.Of(2, 8, data: Body)).AsTask();
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
-            await nodes.ExpectEndedAtTheDeadlineAsync(writing);
+            await nodes.ExpectEndedAtTheDeadlineAsync(writing, () => nodes.Master.Budget.HasWaiter);
         }
 
         Assert.Null(source.Get(2L));
-        await pieces.InsertAsync(PieceSchema.Of(3, 8)).AsTask().WaitAsync(Bound);
-        Assert.Equal(3L, source.Get(3L)?.Id);
+        await nodes.ExpectTheChildKeptItsMasterAsync(3);
         Assert.Null(pieces.Get(2L));
         ExpectAtRest(nodes.Master, nodes.Allocator);
     }

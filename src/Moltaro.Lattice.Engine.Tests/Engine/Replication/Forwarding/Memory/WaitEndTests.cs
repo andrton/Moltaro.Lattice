@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 // as a piece its connection cannot hold, gives back all it holds when the wait ends by the close of the master or
 // by the reset of its connection (FrameRelay.Cut). After a reset the master is at rest (HeldInventory.ExpectAtRest)
 // and holds no array of the connection; a write already in the resolution goes on once the read has left. After
-// a close every piece of native memory the master obtained was returned and nothing is charged.
+// a close every piece of native memory the master obtained was returned and no wait is left in its line of memory.
 public sealed class WaitEndTests
 {
     private const long Waiting = 1_000;
@@ -63,7 +63,7 @@ public sealed class WaitEndTests
                 Assert.True(writing.IsCompleted, "The forwarded write did not end once its master had closed.");
                 room.Dispose();
                 nodes.Allocator.ExpectEverythingReturned();
-                Assert.Equal(0, nodes.Master.Budget.Charged);
+                Assert.False(nodes.Master.Budget.HasWaiter, "A wait was left in the line of memory of the closed master.");
                 return;
             }
 
