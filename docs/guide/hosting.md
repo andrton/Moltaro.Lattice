@@ -41,9 +41,17 @@ reporting a failed open later.
 **The saved base.** In the background the master saves the entities that changed into the
 base and then removes the journal the base covers. It starts once 64 MiB of journal has been
 written since the last save (`CheckpointJournalBytes`) or five seconds after the first change
-that is not saved yet (`CheckpointAge`). Lower either to shorten a reopen after heavy writes,
-at the cost of more writing to PostgreSQL. A save that fails is tried again later and never
-stops the master.
+that is not saved yet (`CheckpointAge`). Lower either to shorten a reopen after a crash
+during heavy writes, at the cost of more writing to PostgreSQL. A save that fails is tried
+again later and never stops the master.
+
+**Closing saves the rest.** A durable master's close first saves the entities that changed
+since its last background save, so that the next open loads the saved base and replays no
+journal. That makes the close as long as writing them to PostgreSQL takes: little after
+ordinary use, longer after a bulk import that wrote faster than the background save could
+follow. Cancelling the `CloseAsync` token stops only your wait, not the save. If the save
+fails, or the process ends before it finished, nothing is lost: the next open replays the
+journal instead.
 
 If the open is
 cancelled or times out during connection negotiation, the driver may hold a socket until

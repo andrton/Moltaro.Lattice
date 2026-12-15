@@ -577,9 +577,12 @@ roots changed since the last checkpoint, read from the live arena under the prot
 of reads, one row per root, in bounded transactions that check the leadership, and moves
 its position only after the last of them committed. It starts after
 `CheckpointJournalBytes` of journal since its position or `CheckpointAge` after the first
-change, both options of the instance. Images written while writes go on may be newer
+change, both options of the instance; a graceful close finishes the checkpoint in progress
+without its pauses and then saves what the base is still missing, and a failure of that
+save loses nothing, since the journal behind it stays. Images written while writes go on may be newer
 than the position. A master reopens into a new arena, keeping no secondary index
-meanwhile: it loads the images of the base, checking each as a child does, replays the
+meanwhile: it loads the images of the base in runs, checking each as a child does and
+publishing a run of up to 1,024 roots at once, each with its own last mutation, replays the
 journal after the position and skips an entry whose root image is already at or past its
 sequence, the same rule a child uses on load. It then builds each index once from the
 live roots ([ordered index](ordered-index.md#the-build-after-a-load)) and becomes Ready.
@@ -1621,7 +1624,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Checkpoint saves | Up to 1,024 roots or 4 MiB of images, and 16,384 removals, in one save, each one transaction; after each save a pause as long as it took; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge` |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge` |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |

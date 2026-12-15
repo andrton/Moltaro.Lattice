@@ -14,13 +14,14 @@ using Moltaro.Lattice.Storage.Roots.Edits;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The recovery of a Durable master at its open, offline, into its only arena: the saved base, each root
-// placed as a child places a root of its load, then the journal after the position of the base
-// (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md, "Independent base, journal and
-// recovery"). No child or caller can see a prefix, and a failed open discards the whole arena. Every row
-// and every entry must pass its digest and the checks of the schema, and reserve what it publishes before
-// publication; the secondary indexes are built once, at the end, and a value of a unique index held twice
-// then is damage.
+// The recovery of a Durable master at its open, offline, into its only arena: the saved base, in runs of
+// roots placed and published together as roots of a load (BaseRun), each read on a task of its own while
+// the run before it is placed (BaseRuns), then the journal after the position of the base, one publication
+// per entry (docs/design/checkpoint-and-load.md; milestone-1-engine-contract.md, "Independent base, journal
+// and recovery"). No child or caller can see a prefix, and a failed open discards the whole arena. Every
+// row and every entry must pass its digest and the checks of the schema, and reserve what it publishes
+// before publication; the secondary indexes are built once, at the end, and a value of a unique index held
+// twice then is damage.
 //
 // The base may hold images newer than its position: a checkpoint copies each root as it is when it
 // reaches it, and one that ended between its saves leaves rows newer than the position it kept. So an
@@ -51,6 +52,14 @@ internal sealed class DurableRecovery
 
     private readonly BlockImport _import;
 
+    // The scratch of the placement of a run of the base (BaseRuns): its changes, its stamps and its keys, which
+    // the primary index holds only once the run is published.
+    private readonly PreparedChange[] _runChanges;
+
+    private readonly ulong[] _runStamps;
+
+    private readonly TransactionKeys _runKeys;
+
     // The stored root IDs given out up to the position of the base, and since, as the journal gives them.
     private readonly long _baseLastRootId;
 
@@ -71,6 +80,9 @@ internal sealed class DurableRecovery
         _live = new(ById, parts.Arena.Budget);
         _missing = new(EqualityComparer<long>.Default, parts.Arena.Budget);
         _import = new(parts.Arena);
+        _runChanges = parts.Arena.Budget.Allocate<PreparedChange>(CheckpointBatch.MostRoots);
+        _runStamps = parts.Arena.Budget.Allocate<ulong>(CheckpointBatch.MostRoots);
+        _runKeys = new(CheckpointBatch.MostRoots, parts.Arena.Budget);
         _baseLastRootId = baseLastRootId;
         _lastRootId = baseLastRootId;
     }
@@ -98,12 +110,16 @@ internal sealed class DurableRecovery
                 ChildLoad.PresizeIndexes(tables, parts.Roots, parts.Writes, state.Counts, parts.Arena.Budget);
             }
 
-            await foreach (var row in session.ReadBaseAsync(cancellationToken).ConfigureAwait(false))
+            await using (var runs = new BaseRuns(session, parts.Arena.Budget, cancellationToken))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                lock (parts.Writes)
+                while (await runs.NextAsync(cancellationToken).ConfigureAwait(false) is { } run)
                 {
-                    recovery.Load(row, head);
+                    lock (parts.Writes)
+                    {
+                        recovery.Load(run, head);
+                    }
+
+                    runs.Placed(run);
                 }
             }
 
@@ -174,6 +190,9 @@ internal sealed class DurableRecovery
             recovery._live.Release();
             recovery._missing.Release();
             recovery._import.Dispose();
+            parts.Arena.Budget.Release(recovery._runChanges);
+            parts.Arena.Budget.Release(recovery._runStamps);
+            recovery._runKeys.Release();
         }
     }
 
@@ -213,43 +232,56 @@ internal sealed class DurableRecovery
         return bytes.Slice(Journal.HeaderSize, length);
     }
 
-    // Under the write lock: places one saved root and publishes it with the stamp of its last mutation, as a
-    // root of a load. The position is published once the whole base is placed.
-    private void Load(in ReadOnlySequence<byte> row, in LatticePersistenceHead head)
+    // Under the write lock: places the roots of the run and publishes them together, each with the stamp of
+    // its last mutation, as roots of a load. The position is published once the whole base is placed.
+    private void Load(BaseRun run, in LatticePersistenceHead head)
     {
-        var image = SavedRow.Read(row, out var typeId, out var rootId, out var lastMutation, out var member);
-        if (!_parts.Tables.TryGetStored(typeId, out var table) || lastMutation == 0 || lastMutation > head.Sequence ||
-            rootId <= 0 || rootId > head.LastRootId || _live.Contains((rootId, default)))
+        _runKeys.Clear();
+        var changes = _runChanges.AsSpan(0, run.Count);
+        var stamps = _runStamps.AsSpan(0, run.Count);
+        for (var index = 0; index < run.Count; index++)
         {
-            throw Damaged();
+            ref readonly var row = ref run[index];
+            if (!_parts.Tables.TryGetStored(row.TypeId, out var table) || row.LastMutation == 0 ||
+                row.LastMutation > head.Sequence || row.RootId <= 0 || row.RootId > head.LastRootId ||
+                _live.Contains((row.RootId, default)))
+            {
+                throw Damaged();
+            }
+
+            var input = new SequenceReader<byte>(run.Image(index));
+            var received = _import.Check(ref input, table.Layout);
+            if (!input.End)
+            {
+                throw Damaged();
+            }
+
+            // A key of an earlier run is published; one of this run is not yet.
+            var key = ReceivedKey.Of(table, _import, received);
+            if (table.TryFind(key, out _, out _) || !_runKeys.TryAdd(table, key))
+            {
+                throw Damaged();
+            }
+
+            var handle = _parts.Roots.Add(row.TypeId);
+            _parts.Roots.Entry(handle).StoredRootId = row.RootId;
+            _live.Add((row.RootId, handle));
+            var root = _import.Place(received, handle, out _);
+            if (root.IsNull)
+            {
+                throw NoMemory();
+            }
+
+            changes[index] = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = row.Member };
+            stamps[index] = row.LastMutation;
+            _baseRoots++;
+            _baseBytes += row.RowLength;
         }
 
-        var input = new SequenceReader<byte>(image);
-        var received = _import.Check(ref input, table.Layout);
-        if (!input.End)
-        {
-            throw Damaged();
-        }
-
-        var key = ReceivedKey.Of(table, _import, received);
-        if (table.TryFind(key, out _, out _))
-        {
-            throw Damaged();
-        }
-
-        var handle = _parts.Roots.Add(typeId);
-        _parts.Roots.Entry(handle).StoredRootId = rootId;
-        _live.Add((rootId, handle));
-        var root = _import.Place(received, handle, out _);
-        if (root.IsNull)
-        {
-            throw NoMemory();
-        }
-
-        var change = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = member };
-        Publish(new Span<PreparedChange>(ref change), lastMutation, publishesPosition: false);
-        _baseRoots++;
-        _baseBytes += row.Length;
+        Reserve(changes);
+        _parts.Publisher.PublishLoaded(changes, stamps);
+        _parts.Retired.AfterWrite();
+        changes.Clear();
     }
 
     // Under the write lock. All members resolve against the same predecessor; in particular a batch can
@@ -298,7 +330,7 @@ internal sealed class DurableRecovery
                 throw Damaged();
             }
 
-            Publish(changes.AsSpan(0, prepared), sequence, publishesPosition: true);
+            Publish(changes.AsSpan(0, prepared), sequence);
             _applied += prepared;
         }
         finally
@@ -308,7 +340,16 @@ internal sealed class DurableRecovery
         }
     }
 
-    private void Publish(Span<PreparedChange> changes, ulong stamp, bool publishesPosition)
+    private void Publish(Span<PreparedChange> changes, ulong stamp)
+    {
+        Reserve(changes);
+        _parts.Publisher.PublishBeforePosition(changes, stamp);
+        _parts.Publisher.PublishPositionAndAfter(changes, stamp, publishesPosition: true);
+        _parts.Retired.AfterWrite();
+    }
+
+    // Reserves what the publication of the changes uses, and tops the reserves of the indexes up.
+    private void Reserve(Span<PreparedChange> changes)
     {
         var reservation = _parts.Publisher.TryReserve(changes, checksUnique: false, out _);
         if (reservation == ReservationEnum.RefusedForMemory)
@@ -322,9 +363,6 @@ internal sealed class DurableRecovery
         }
 
         _parts.Publisher.TopUp(changes);
-        _parts.Publisher.PublishBeforePosition(changes, stamp);
-        _parts.Publisher.PublishPositionAndAfter(changes, stamp, publishesPosition);
-        _parts.Retired.AfterWrite();
     }
 
     // Reads one effect and prepares its change; false when the rule skips it (see the class).

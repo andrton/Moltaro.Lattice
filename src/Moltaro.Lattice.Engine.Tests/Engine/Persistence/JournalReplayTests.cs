@@ -23,7 +23,7 @@ public sealed class JournalReplayTests
         LatticePosition position;
         var data = new byte[TransferBuffer.PieceSize + 1];
         data[^1] = 123;
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(UpdateSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(UpdateSchema.Schema))
         {
             var items = master.Set<UpdateItem>();
             var ada = UpdateSchema.Item("Ada");
@@ -100,6 +100,7 @@ public sealed class JournalReplayTests
         }, new EngineTestInputs());
         await reopened.OpenAsync();
         Assert.Equal(provider.Journal.Count, released);
+        Assert.Equal(4, provider.JournalEntriesRead);
 
         Check(reopened);
         await using var child = await ReplicationNodes.OpenChildAsync(reopened.ListenUri!);
@@ -144,7 +145,7 @@ public sealed class JournalReplayTests
     {
         var provider = new ControlledProvider();
         LatticePosition position;
-        await using (var original = await LatticeDatabase.OpenAsync(provider.Options(PieceSchema.Schema)))
+        await using (var original = await provider.OpenJournalOnlyAsync(PieceSchema.Schema))
         {
             var items = original.Set<PieceSchema.Piece>();
             await items.InsertAsync(PieceSchema.Of(1, 1));
@@ -212,7 +213,7 @@ public sealed class JournalReplayTests
     public async Task Deleted_lifetimes_still_count_and_a_reinsertion_after_reopen_gets_a_new_stored_id()
     {
         var provider = new ControlledProvider();
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(UpdateSchema.Schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(UpdateSchema.Schema))
         {
             using var batch = master.CreateWriteBatch();
             batch.Insert(UpdateSchema.Item("a"));
@@ -224,6 +225,7 @@ public sealed class JournalReplayTests
 
         await using (var master = await LatticeDatabase.OpenAsync(provider.Options()))
         {
+            Assert.Equal(2, provider.JournalEntriesRead);
             Assert.Equal(1, StoredId(master, "a"));
             Assert.Null(master.Set("Item").Get("b"));
             await master.Set<UpdateItem>().UpsertAsync(UpdateSchema.Item("B"));
@@ -271,7 +273,7 @@ public sealed class JournalReplayTests
         var parent = PrimaryKey.Create("Branch", Guid.NewGuid());
         var instant = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)).AddTicks(1);
         var provider = new ControlledProvider();
-        await using (var master = await LatticeDatabase.OpenAsync(provider.Options(schema)))
+        await using (var master = await provider.OpenJournalOnlyAsync(schema))
         {
             var entries = master.Set("Entry");
             var entry = new LatticeRecord(entries.EntityType)
@@ -290,6 +292,7 @@ public sealed class JournalReplayTests
 
         await using (var reopened = await LatticeDatabase.OpenAsync(provider.Options()))
         {
+            Assert.Equal(1, provider.JournalEntriesRead);
             var entries = reopened.Set("Entry");
             var entry = entries.Get(key)!;
             Assert.Equal("Lódź", entry["Name"]);

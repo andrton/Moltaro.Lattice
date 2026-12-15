@@ -125,7 +125,23 @@ internal sealed class ReadEpochs
     // Enters a read as Enter does, but returns false, holding no slot, where Enter refuses the read after
     // the close or once the database is faulted, so that the caller can let go of what it holds before it
     // reports the refusal (LifecycleState.ReadRefusal).
-    public bool TryEnter(CancellationToken cancellationToken, out int slot)
+    public bool TryEnter(CancellationToken cancellationToken, out int slot) =>
+        TryEnter(cancellationToken, closeRefuses: true, out slot);
+
+    // Enters for the checkpoint as Enter does, but only a fault refuses it: the close waits for the
+    // checkpoint before it frees the arena, and its last checkpoint reads the arena after the close began.
+    public int EnterForCheckpoint(CancellationToken cancellationToken)
+    {
+        if (!TryEnter(cancellationToken, closeRefuses: false, out var slot))
+        {
+            throw InstanceLifecycle.FaultedRefusal();
+        }
+
+        return slot;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryEnter(CancellationToken cancellationToken, bool closeRefuses, out int slot)
     {
         var start = Thread.GetCurrentProcessorId();
         var spinner = default(SpinWait);
@@ -141,7 +157,7 @@ internal sealed class ReadEpochs
                     continue;
                 }
 
-                if (Lifecycle.Read().RefusesReads)
+                if (Refuses(closeRefuses))
                 {
                     Exit(slot);
 
@@ -151,7 +167,7 @@ internal sealed class ReadEpochs
                 return true;
             }
 
-            if (Lifecycle.Read().RefusesReads)
+            if (Refuses(closeRefuses))
             {
                 slot = 0;
 
@@ -161,6 +177,14 @@ internal sealed class ReadEpochs
             cancellationToken.ThrowIfCancellationRequested();
             spinner.SpinOnce();
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool Refuses(bool closeRefuses)
+    {
+        var state = Lifecycle.Read();
+
+        return closeRefuses ? state.RefusesReads : state.IsFaulted;
     }
 
     // Leaves the slot a read took. The release orders everything the read read before the slot is

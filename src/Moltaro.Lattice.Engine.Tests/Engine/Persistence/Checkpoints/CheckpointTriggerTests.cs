@@ -85,7 +85,7 @@ public sealed class CheckpointTriggerTests
     }
 
     [Fact]
-    public async Task A_close_during_a_checkpoint_ends_it_before_the_session_and_leaves_the_position()
+    public async Task A_close_waits_for_a_hung_save_up_to_the_attempt_timeout_and_then_leaves_the_position_and_the_journal()
     {
         var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new ControlledProvider
@@ -96,7 +96,15 @@ public sealed class CheckpointTriggerTests
                 await Task.Delay(Timeout.Infinite, token);
             },
         };
-        var master = await LatticeDatabase.OpenAsync(Options(provider, bytes: 1, age: TimeSpan.FromDays(1)));
+        var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = provider,
+            Schema = PieceSchema.Schema,
+            OpenTimeout = Bound,
+            CheckpointJournalBytes = 1,
+            CheckpointAge = TimeSpan.FromDays(1),
+            PersistenceAttemptTimeout = TimeSpan.FromMilliseconds(200),
+        });
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
         await saving.Task.WaitAsync(Bound);
 
@@ -104,6 +112,7 @@ public sealed class CheckpointTriggerTests
         Assert.Equal(1, provider.CloseCalls);
         Assert.Empty(provider.Moves);
         Assert.Empty(provider.Base);
+        Assert.Single(provider.Journal);
     }
 
     private static LatticeDatabaseOptions Options(ControlledProvider provider, long bytes, TimeSpan age, bool schema = true) => new()

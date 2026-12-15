@@ -74,4 +74,8 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     [PostgreSqlFact]
     public Task An_image_larger_than_a_fragment_given_in_segments_reads_back_whole() =>
         ProviderBase.LargeImagesAsync(database.Provider("base_images"));
+
+    [PostgreSqlFact]
+    public Task Images_small_and_larger_than_a_read_buffer_read_back_whole_side_by_side() =>
+        ProviderBase.ImagesOfMixedSizesAsync(database.Provider("base_mixed_images"));
 }

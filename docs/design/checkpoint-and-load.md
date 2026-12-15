@@ -4,8 +4,10 @@ The design of the saved base and of loading that the
 [owner's decision of 14 December 2026](../decisions/checkpoint-and-journal.md#one-root-image-and-a-checkpoint-from-the-arena)
 calls for, after a study of established systems. **[E]** marks established practice,
 **[O]** a choice of our own. The checkpoint, the base in PostgreSQL and recovery from it
-are built. Of fast loading, the presizing of the primary tables and the bulk build of the
-indexes are built; the rest is planned, and the text says so where it is.
+are built, and so is the checkpoint of a graceful close. Of fast loading, a reopen reads
+the base on a task of its own while it places it in runs, and the presizing of the primary
+tables and the bulk build of the indexes are built; the rest is planned, and the text says
+so where it is.
 
 ## Checkpoint
 
@@ -42,11 +44,43 @@ a set of changed roots writes only what changed, which suits hot data changed no
    removal never misses a row that save commits afterwards.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
-   the base is missing; both are options of the instance, validated when it opens. After
-   each transaction it pauses as long as the transaction took, so it never holds the store
-   for more than half the time and journal commits are not starved (Tarantool's
-   `snap_io_rate_limit` is the precedent **[E]**; **[O]** a share of time instead of a rate
-   needs no figure of the disk to tune).
+   the base is missing; both are options of the instance, validated when it opens. It
+   keeps to the schedule of PostgreSQL's checkpointer **[E]** (`checkpoint_completion_target`,
+   `IsCheckpointOnSchedule`): it should end within 0.9 of the interval to the next one,
+   measured by both triggers. Between two transactions it naps 100 ms at a time while it is
+   on schedule, that is while the share of its work done (the slots it has scanned) times
+   0.9 is at least the share of `CheckpointAge` elapsed and the share of
+   `CheckpointJournalBytes` written since it began; behind, it saves without pausing. So a
+   checkpoint spreads its writes over the interval and leaves the store to journal
+   commits, and under sustained writes it saves without pausing instead of halving its
+   rate. A checkpoint of a close, or one a test starts, runs at once, as the shutdown
+   checkpoint and the `CHECKPOINT` command do.
+6. A graceful close of a Durable master does what the shutdown checkpoint of PostgreSQL
+   does **[E]**: once no write runs, it saves what the base is missing, without pauses,
+   so that the next open replays no journal. A checkpoint the close finds running goes on
+   without its pauses, and then a last one saves what changed after its position. That
+   last one is not tried if the one in progress failed during the close, and its own
+   failure ends the close without an error: nothing is lost, since the position moves
+   only after the last save and the journal behind it stays. It reads the arena after
+   the close has refused new reads, under an entry into the protection of reads that only
+   a fault refuses, and before the arena is freed. A master opened without background
+   work, as some engine tests open one, saves nothing at its close.
+
+Measured on `durable-reopen-graphs`, 8 callers inserting 100,000 graphs of about 3 KiB in
+write batches of 100, each import beside an import with no checkpoint, on a shared
+workstation whose import rates varied by a factor of two between rounds; nine imports
+each, interleaved. With the earlier fixed pause, as long as each save took, the base
+position stood at 199 to 408 of 1,000 entries when the writes ended, median 200. With
+the schedule it stood at 446 to 626, median 458; the close, which saves the rest, took a
+median 0.81 of its time before (0.34 to 1.64); the imports ran at a median 1.02 of those
+beside them (0.88 to 1.27), against 1.10 (0.67 to 1.74) with the fixed pause, a difference
+within the spread of the rounds. Besides the schedule, which lets a checkpoint take up to
+0.9 of the interval by design, what keeps the base behind is that a root inserted while
+a checkpoint runs is saved twice: by that checkpoint, in the pass between the two slot
+fences or by its stamp past P, and by the next, since its stamp is past the position the
+first one moved to. Step 3 keeps that pass. In two earlier experiments, three imports each,
+a checkpoint without any pause left the position at 764 to 800 with the imports at a
+median 0.93 of those beside it, and one without the pass at 596 to 808.
 
 Recovery loads the base, then replays the journal after the position. An entry whose
 root already holds an image at or past its sequence is skipped; a write batch that
@@ -99,8 +133,14 @@ first image is placed.
 - Load reads the images with one query in one stream, each copied into one buffer that the
   next reuses. A binary `COPY … TO STDOUT` gives each image as a new array: on the 102,000
   roots of the reference fixture the query read allocated 31.6 MiB in the whole open
-  instead of 52.7, in the same time (five interleaved pairs, ratios 0.89 to 1.02). Ranges
-  over several connections only if one stream becomes the floor.
+  instead of 52.7, in the same time (five interleaved pairs, ratios 0.89 to 1.02). On
+  100,000 images of about 3 KiB, seven interleaved rounds of the read alone against the
+  default reader: sequential access 0.92 and 0.95 (medians of two runs, rounds from 0.79
+  to 1.08), a read buffer of 256 KiB 0.85 and 0.95, a binary COPY 0.91 with 328 MiB
+  allocated, four connections reading a range each 0.19. The first three are within the
+  spread of the rounds, so the plain reader stays. Ranges over several connections pay
+  only together with a faster placer, since placing takes about as long as reading
+  (Fast loading, 1).
 - A save passes each key as the engine holds it; the statement forms the stored key, the
   first byte and the key or its SHA-256.
 - The journal is partitioned by sequence range, 262,144 sequences a partition. A
@@ -122,13 +162,28 @@ first image is placed.
 
 ## Fast loading
 
-The same loader serves a child and a reopened master.
+A child and a reopened master check and place a root the same way; the reader, the runs
+and the overlap of reading and placing (1) are built for a reopen so far.
 
-1. **Pipeline [E].** One reader (PostgreSQL or the replication connection) feeds workers
-   that do the pure work: digests, the structure check, key and text hashes, extraction
-   of secondary keys. One placer allocates, resolves texts and inserts handles, since
-   the arena, the text table and the primary table have one writer. Planned: today one
-   task reads and places, in the order the images arrive.
+1. **Pipeline [E].** Built for a reopen as one reader and one placer. A task of its own
+   reads the base into runs of up to 1,024 roots or 4 MiB of images, as a checkpoint
+   saves them, checking each row's digest and copying its image out of the driver's
+   buffer; the opening task places a run under one hold of the lock of the writes and
+   publishes it once, each root with its own last mutation, so every revision is kept.
+   Two runs alternate, so the store sends one run while the other is placed: placed one
+   after the other, a reopen was slower than one row at a time, which the store's
+   streaming overlapped with placing. On the large-graph scenario
+   (`durable-reopen-graphs`: 100,000 roots, 325 MiB of images), a reopen from the base
+   took 0.82, 0.88 and 0.86 of a pure journal replay of the same roots against 1.06, 1.01
+   and 0.95 before (medians of five, three interleaved pairs), with 47 MiB of managed
+   allocation against 28.7, the room of the two runs; the base read alone through the
+   provider took 0.53, 0.67 and 0.69 of the reopen, and placing measured about as long as
+   reading. So the planned workers for the pure work (structure check, key and text
+   hashes, extraction of secondary keys) and several read streams would each shorten a
+   reopen little alone: the reader and the placer are now the floor together. Planned:
+   the workers, and a child's load in runs. The journal is not placed in runs across
+   entries: the skip rule of an entry depends on the state the entries before it left,
+   and each entry is already one publication.
 2. **Presize [E, Redis].** The checkpoint position records the root count per type, the
    distinct text count and the image bytes; a master announces its root counts before a
    child's load. The primary tables are reserved once from the counts, on a reopen and on
@@ -151,7 +206,10 @@ write batch that straddles the position; a stale master's checkpoint refused; a 
 that follows one still open on the server; a master that takes the store while a move
 commits; a partition left pending detach; a commit into a new partition while another
 session holds a lock on the journal; a layout change during a checkpoint (the position
-stores the layout version and the schema fingerprint); a damaged image.
+stores the layout version and the schema fingerprint); a damaged image; a close that
+finds a checkpoint running, one whose save fails, and one with nothing to save; a key
+saved under two root IDs within one run of the load; images smaller and larger than a
+read buffer side by side.
 
 ## Sources
 
@@ -160,5 +218,6 @@ ARIES (Mohan et al., TODS 1992); SQL Server In-Memory OLTP durability and recove
 (BSD-2-Clause); FASTER/Garnet recovery and Tsavorite state machine (MIT); Redis
 persistence and `rdb.c` `RESIZEDB` (BSD-3-Clause through 7.2); VoltDB command logging;
 SingleStore logs and snapshots; PostgreSQL documentation on TOAST, HOT, COPY,
-partitioning, `ALTER TABLE … DETACH PARTITION CONCURRENTLY` and `nbtsort.c`
+partitioning, `ALTER TABLE … DETACH PARTITION CONCURRENTLY`, `nbtsort.c`, the shutdown
+checkpoint and `checkpoint_completion_target` (`checkpointer.c`)
 (PostgreSQL Licence). No code is ported.

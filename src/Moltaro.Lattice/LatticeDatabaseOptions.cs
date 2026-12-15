@@ -127,7 +127,9 @@ public sealed class LatticeDatabaseOptions
     /// A checkpoint runs in the background and saves the entities changed since the last
     /// one, so that a reopen loads the saved base and replays only the journal after it.
     /// Writes go on while it runs. A checkpoint starts when either this size or
-    /// <see cref="CheckpointAge"/> is reached, whichever comes first.
+    /// <see cref="CheckpointAge"/> is reached, whichever comes first. It spreads its saves over
+    /// nine tenths of the interval these two settings give the next one, pausing between saves
+    /// only while it is ahead of that schedule; behind it, it saves at full speed.
     /// </para>
     /// <para>
     /// Lower it to shorten the replay at reopen after bursts of writes, at the cost of more
