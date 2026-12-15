@@ -216,6 +216,31 @@ public sealed class LockQueueTests
         Assert.Equal(baseline, time.LiveTimers);
     }
 
+    [Fact(Skip = Planned)]
+    public async Task A_blocked_loss_callback_cannot_block_a_fresh_call_on_the_closing_master()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var locks = master.Locks;
+        var holder = await locks.AcquireExclusiveAsync(Team);
+        using var callback = new HeldEngineCallback();
+        using var registration = holder.LockLostToken.Register(callback.Hold);
+        var closing = Task.Run(async () => await master.CloseAsync());
+        try
+        {
+            await callback.ReachedAsync();
+            var separate = Task.Run(async () => await locks.TryAcquireSharedAsync("different"));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => separate.WaitAsync(Bound));
+            Assert.False(callback.HasContinued);
+        }
+        finally
+        {
+            callback.Release();
+            await closing.WaitAsync(Bound);
+        }
+
+        await holder.DisposeAsync();
+    }
+
     private static async Task ExpectUnavailableAsync(Task pending)
     {
         var error = await Assert.ThrowsAsync<LatticeException>(() => pending.WaitAsync(Bound));

@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -10,6 +11,44 @@ public sealed class LockSettlementTests
 {
     private const string Name = "balance";
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
+
+    [Fact(Skip = Planned)]
+    public async Task Cancelling_a_durable_join_cannot_transfer_exclusive_ownership_before_publication()
+    {
+        var provider = new ControlledProvider();
+        LatticeOperationId id = default;
+        await using var master = await DurableMaster.OpenAsync(provider, capture: value => id = value);
+        using var commit = new HeldEngineCallback();
+        provider.Committing = _ => commit.HoldAsync();
+        var edit = await master.Locks.AcquireExclusiveAsync(Name);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+        await commit.ReachedAsync(original);
+        Assert.Equal(id, Assert.Single(provider.Commits[^1]));
+        using var cancel = new CancellationTokenSource();
+        var joined = pieces.InsertAsync(PieceSchema.Of(1, 8), LatticeSession.ForRetry(id), cancel.Token).AsTask();
+        Assert.False(joined.IsCompleted);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => joined.WaitAsync(Bound));
+
+        var release = edit.DisposeAsync().AsTask();
+        var reader = master.Locks.AcquireSharedAsync(Name).AsTask();
+        Assert.False(release.IsCompleted);
+        Assert.False(reader.IsCompleted);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync(Name));
+        Assert.Null(pieces.Get(1L));
+        Assert.False(commit.HasContinued);
+        commit.Release();
+
+        await using var granted = await reader.WaitAsync(Bound);
+        Assert.Equal(8, pieces.Get(1L)!.Name.Length);
+        var observed = master.Position;
+        await release.WaitAsync(Bound);
+        var result = await original.WaitAsync(Bound);
+        Assert.Equal(result.Position, observed);
+        Assert.Single(provider.Receipts);
+        Assert.Single(provider.Journal);
+    }
 
     [Fact(Skip = Planned)]
     public async Task Publication_of_an_unrelated_earlier_write_cannot_release_an_uncertain_insert()
