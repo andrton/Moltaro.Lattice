@@ -181,6 +181,15 @@ in the meantime.
 | **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
 | **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
 
+### Q90. Should the held MemoryOnly completion stay a test seam?
+
+| | |
+| --- | --- |
+| **Found** | 15 December 2026, the architect's review after S29 at `706b2949`. |
+| **Question** | Durable writes have their own path since S29. The asynchronous MemoryOnly completion (`WriteCoordinator.CompletePersistenceAsync`) is now reached only through the `HeldPersistence` test double, which 68 test files and 3 measurement scenarios use to hold a commit. Should it stay as the seam that holds a commit, or should those tests hold a durable provider and the branch go? |
+| **Until answered** | The branch and its tests stay as they are. |
+| **Decides** | The planner, before [S40](epic-1/sprints/s40.md), whose gates time the write path. |
+
 ## Answered
 
 ### Q89. Can a single delete always retain its receipt?
