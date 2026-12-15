@@ -168,15 +168,17 @@ public enum LatticeErrorEnum
 
     /// <summary>
     /// A persistence provider reports that its session no longer leads the store: the connection
-    /// that held the leadership has ended, or another master advanced the store's leadership
-    /// number. Nothing the call would have changed took effect.
+    /// that held the leadership has ended, another master advanced the store's leadership
+    /// number, or the store no longer holds what the session committed. Nothing the call would
+    /// have changed took effect.
     /// </summary>
     /// <remarks>
     /// Only an <see cref="ILatticePersistenceSession"/> reports this error, to the engine. An
     /// application never receives it: the master takes the leadership back with
     /// <see cref="ILatticePersistenceSession.ConfirmLeadershipAsync"/>, or becomes
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/> and reports
-    /// <see cref="Unavailable"/> to the writes it could not complete.
+    /// <see cref="Unavailable"/> to the writes it could not complete. It is public because a
+    /// persistence provider is an assembly of its own that reports it.
     /// </remarks>
     LeadershipLost = 18,
 }

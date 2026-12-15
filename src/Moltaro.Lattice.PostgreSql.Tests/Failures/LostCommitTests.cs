@@ -50,7 +50,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     }
 
     // The store as a standby holds it that did not receive the last commit: without its journal entry and
-    // receipt, and with the committed sequence before it.
+    // receipt, and with the counters before it. The last commit inserted one entity, which took one root ID.
     private async Task LoseLastCommitAsync(string store)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
@@ -59,7 +59,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
             BEGIN;
             DELETE FROM {store}.journal WHERE sequence = (SELECT sequence FROM {store}.control);
             DELETE FROM {store}.receipts WHERE sequence = (SELECT sequence FROM {store}.control);
-            UPDATE {store}.control SET sequence = sequence - 1;
+            UPDATE {store}.control SET sequence = sequence - 1, last_root_id = last_root_id - 1;
             COMMIT
             """, connection);
         await lose.ExecuteNonQueryAsync();

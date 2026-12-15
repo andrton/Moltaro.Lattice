@@ -30,6 +30,9 @@ internal sealed partial class WriteCoordinator
 
         var decisions = new LatticePersistenceDecision[_group.Writes.Count];
         var dispatched = false;
+
+        // Set once the store confirmed the group: a failure after it, in publication, is never definite.
+        var committed = false;
         try
         {
             while (true)
@@ -82,9 +85,10 @@ internal sealed partial class WriteCoordinator
                 if (count != 0)
                 {
                     dispatched = true;
-                    var committed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), CancellationToken.None)
+                    var confirmed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), CancellationToken.None)
                         .ConfigureAwait(false);
-                    if (committed != expected)
+                    committed = true;
+                    if (confirmed != expected)
                     {
                         throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
                             "The provider confirmed an unexpected journal position.");
@@ -122,7 +126,7 @@ internal sealed partial class WriteCoordinator
             {
                 // A definite failure while the store still leads changed nothing: the group gives back what
                 // it took, as a write withdrawn before dispatch does, and the master goes on.
-                var definite = !store.Ended && !_lifecycle.Read().IsFaulted && DurableStore.Definite(error);
+                var definite = !committed && !store.Ended && !_lifecycle.Read().IsFaulted && DurableStore.Definite(error);
                 _groupPending = false;
                 foreach (var prepared in _group.Writes)
                 {

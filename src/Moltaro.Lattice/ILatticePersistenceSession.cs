@@ -32,11 +32,14 @@ namespace Moltaro.Lattice;
 /// <see cref="ConfirmLeadershipAsync"/> has succeeded.</description></item>
 /// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
 /// nothing of the call took effect, and the session no longer leads the store, because its
-/// connection ended before the call was sent or another master advanced the leadership
-/// number. The engine then calls <see cref="ConfirmLeadershipAsync"/>.</description></item>
+/// connection ended, another master advanced the leadership number, or the store no longer
+/// holds what this session committed. The engine then calls
+/// <see cref="ConfirmLeadershipAsync"/>.</description></item>
 /// </list>
 /// <para>
-/// The engine treats any other exception from such a call as an unknown outcome.
+/// The engine treats any other exception from such a call as an unknown outcome. A receipt
+/// lookup reports <see cref="LatticeErrorEnum.LeadershipLost"/> in the same way when the
+/// connection that holds the leadership has ended.
 /// </para>
 /// </remarks>
 public interface ILatticePersistenceSession
@@ -80,7 +83,9 @@ public interface ILatticePersistenceSession
     /// leads, including an existing receipt, a failed check, a counter rewind or an overflow.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
     /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed and
-    /// the session no longer leads.
+    /// the session no longer leads, including when the counters failed their check because the
+    /// store no longer holds what this session committed, as after a failover to a standby that
+    /// had not received a commit.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(
@@ -93,7 +98,11 @@ public interface ILatticePersistenceSession
     /// Returns an owned snapshot of the stored receipt or null for a confirmed absence.
     /// The engine checks expiry and compares the fingerprint on a repeat.
     /// </summary>
-    /// <exception cref="LatticeException"><see cref="LatticeErrorEnum.Unavailable"/> if lookup failed.</exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if the store refused the lookup.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> if the connection that holds the leadership
+    /// has ended, before or during the lookup.
+    /// </exception>
     /// <exception cref="OperationCanceledException">Lookup was cancelled.</exception>
     ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
         LatticeOperationId operationId, CancellationToken cancellationToken);
@@ -132,10 +141,13 @@ public interface ILatticePersistenceSession
     /// A removal names a lifetime, not a key: it never removes the row of a later lifetime
     /// of the same key. The engine never passes a root whose ID is among the removals of the
     /// same call, so the order in which a store applies the two within one call does not
-    /// matter. Saves and moves take effect in the order the engine makes them: one that
-    /// follows a call reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> waits
-    /// until that transaction can no longer commit, so a removal never misses a row an
-    /// earlier save commits afterwards.
+    /// matter. Saves and moves take effect in the order the engine makes them: once a call
+    /// that follows one reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> has
+    /// begun, that earlier transaction can no longer commit, even when the network delivers
+    /// it to the store later, so a removal never misses a row an earlier save commits
+    /// afterwards. Waiting for a transaction still open in the store is not enough: the store
+    /// has to refuse one it receives later, for example by a fencing token that each new
+    /// connection for the base advances and that every save and move checks.
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
@@ -180,12 +192,15 @@ public interface ILatticePersistenceSession
     /// after a failure of another call, and tries again within
     /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>. Return true only when no
     /// transaction sent on an earlier connection of this session can still commit, so that the
-    /// engine can settle an unknown outcome by reading the store.
+    /// engine can settle an unknown outcome by reading the store, and only when the store holds
+    /// what this session committed: the counters of its last confirmed commit, or of the commit
+    /// whose outcome is unknown.
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>
     /// True when the session leads the store. False when another master has advanced the
-    /// leadership number: the session can never lead again.
+    /// leadership number, or when the store lost a commit this session saw confirmed, as after a
+    /// failover to a standby that had not received it: the session can never lead again.
     /// </returns>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another

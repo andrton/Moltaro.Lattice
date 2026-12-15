@@ -46,13 +46,16 @@ internal static class DurableMaster
         EngineDatabase master, ControlledProvider provider, HeldEngineCallback held, bool rollBack = false)
     {
         var pieces = master.Set("Piece");
-        provider.Committing = rollBack
-            ? async _ =>
+        provider.Committing = _ => held.HoldAsync();
+        if (rollBack)
+        {
+            provider.Committing = async _ =>
             {
                 await held.HoldAsync();
                 throw new LatticeException(LatticeErrorEnum.Unavailable, "Rolled back.");
-            }
-            : _ => held.HoldAsync();
+            };
+        }
+
         var writes = new Task<LatticeWriteResult>[CommitGroup.MaxOperations];
         writes[0] = pieces.DeleteAsync(1L).AsTask();
         await held.ReachedAsync(writes[0]);

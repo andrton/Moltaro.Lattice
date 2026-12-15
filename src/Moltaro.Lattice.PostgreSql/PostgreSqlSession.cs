@@ -11,12 +11,13 @@ namespace Moltaro.Lattice.PostgreSql;
 //
 // A failure is sorted into the three kinds of ILatticePersistenceSession. An error PostgreSQL
 // reports for a statement (severity ERROR) rolled the transaction back: the session ends it and
-// keeps its connection, and with it the leadership, unless the error came from the check of the
-// leadership number. A connection known to be ended sends nothing and has lost the leadership.
-// Every other failure leaves the outcome unknown: the connection is discarded, which rolls back a
-// transaction that did not reach its COMMIT. ConfirmLeadershipAsync connects again and takes the
-// advisory lock back while the number is still the session's own (docs/design/milestone-1-engine-contract.md,
-// "One store has one master").
+// keeps its connection, and with it the leadership, unless the check of the control row failed
+// because another master advanced the number or the store no longer holds what this session
+// committed. A connection known to be ended sends nothing and has lost the leadership. Every other
+// failure leaves the outcome unknown: the connection is discarded, which rolls back a transaction
+// that did not reach its COMMIT. ConfirmLeadershipAsync connects again and takes the advisory lock
+// back while the number is still the session's own, and leads only a store that holds what the
+// session committed (docs/design/milestone-1-engine-contract.md, "One store has one master").
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head, HashSet<ulong> partitions) : ILatticePersistenceSession
@@ -30,6 +31,14 @@ internal sealed partial class PostgreSqlSession(
     private const int RowsPerStatement = 32;
     private const int FragmentBytes = 64 * 1024;
     private const int GroupBytes = RowsPerStatement * FragmentBytes;
+
+    // The counters of the control row as this session last saw them committed. Used, as the connection, only
+    // under the engine's use of the session.
+    private (ulong Sequence, long LastRootId) _stored = (head.Sequence, head.LastRootId);
+
+    // The counters the control row holds if the commit whose outcome is unknown committed; null when no
+    // outcome is unknown.
+    private (ulong Sequence, long LastRootId)? _sent;
 
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
@@ -55,14 +64,15 @@ internal sealed partial class PostgreSqlSession(
         await using var batch = new NpgsqlBatch(connection);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
 
-        // The shared lock of the leadership row precedes the control row and lasts through COMMIT.
+        // The shared leadership lock precedes the control row and lasts through COMMIT.
         // A missing, duplicate or superseded leader cannot authorize the transition.
-        batch.BatchCommands.Add(Leader());
         var control = Checked("control", 1, $"""
             UPDATE ONLY {schema}.control
-            SET sequence = sequence + $1, last_root_id = $2, admission_state = $3
-            WHERE sequence = $4 AND last_root_id <= $2 AND ($1 <> 0 OR last_root_id = $2)
+            SET sequence = sequence + $2, last_root_id = $3, admission_state = $4
+            WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1
+                AND sequence = $5 AND last_root_id <= $3 AND ($2 <> 0 OR last_root_id = $3)
             """);
+        control.Parameters.AddWithValue(leadershipNumber);
         control.Parameters.AddWithValue(successes);
         control.Parameters.AddWithValue(lastRootId);
         control.Parameters.AddWithValue(admissionState);
@@ -88,8 +98,10 @@ internal sealed partial class PostgreSqlSession(
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-        await ExecuteAsync(batch, cancellationToken).ConfigureAwait(false);
         var committed = expectedSequence + (uint)successes;
+        await ExecuteAsync(batch, control, (committed, lastRootId), cancellationToken).ConfigureAwait(false);
+        _stored = (committed, lastRootId);
+        _sent = null;
         AfterCommit(committed);
         return committed;
     }
@@ -257,7 +269,9 @@ internal sealed partial class PostgreSqlSession(
         FROM changed
         """);
 
-    private async ValueTask ExecuteAsync(NpgsqlBatch batch, CancellationToken token)
+    // Sends a group; target is what the control row holds once it committed.
+    private async ValueTask ExecuteAsync(NpgsqlBatch batch, NpgsqlBatchCommand control,
+        (ulong Sequence, long LastRootId) target, CancellationToken token)
     {
         try
         {
@@ -265,8 +279,9 @@ internal sealed partial class PostgreSqlSession(
         }
         catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
         {
-            // The error left the transaction aborted and skipped its COMMIT. Ending it keeps the
-            // connection; if that fails, discarding the connection rolls it back as well.
+            // The error left the transaction aborted and skipped its COMMIT: nothing committed. Ending it keeps
+            // the connection. If that fails, discarding the connection rolls the transaction back as well, and
+            // the leadership ends with the connection.
             try
             {
                 await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
@@ -275,9 +290,10 @@ internal sealed partial class PostgreSqlSession(
             catch (Exception)
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
+                throw LeadershipLost(error);
             }
 
-            if (Superseded(error))
+            if (ReferenceEquals(error.BatchCommand, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
             {
                 throw LeadershipLost(error);
             }
@@ -289,18 +305,30 @@ internal sealed partial class PostgreSqlSession(
             // Discarding the dedicated connection rolls back a transaction that did not reach its
             // COMMIT; one that did may have committed, even if the driver observed cancellation.
             await connection.DisposeAsync().ConfigureAwait(false);
+            _sent = target;
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
                 "The PostgreSQL commit was not confirmed.", error);
         }
     }
 
-    // The check of the leadership number (Leader) raised its error: another master advanced the number. Npgsql
-    // names no command of a batch in the error, so the check is known by the text it fails to cast, which
-    // PostgreSQL quotes in the message in every language.
-    private const string Superseding = "another master leads this store";
-
-    private static bool Superseded(PostgresException error) =>
-        error.SqlState == PostgresErrorCodes.InvalidTextRepresentation && error.MessageText.Contains(Superseding, StringComparison.Ordinal);
+    // After the check of the control row failed, which checks the leadership number as well: true when the number
+    // is still the session's own and the store holds what this session last committed, so that the check refused
+    // the request itself. Otherwise another master advanced the number, or the store changed under the session,
+    // as a failover to a standby that lacks a commit does. Numbers only grow and nothing else changes the control
+    // row, so a read after the failure tells which. A read that fails ends the connection.
+    private async ValueTask<bool> StillLeadsAsync(CancellationToken token)
+    {
+        try
+        {
+            var held = await ReadHeldAsync(connection, token).ConfigureAwait(false);
+            return held.Number == leadershipNumber && (held.Sequence, held.LastRootId) == _stored;
+        }
+        catch (Exception)
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            return false;
+        }
+    }
 
     private static LatticeException Unavailable(string message, Exception? error = null) =>
         new(LatticeErrorEnum.Unavailable, message, error);
@@ -311,7 +339,8 @@ internal sealed partial class PostgreSqlSession(
     // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock,
     // since the lock lasts as long as its backend. A new connection takes the lock back only while the number
     // is still the session's own; taking it means that the backend of every earlier connection has ended, so
-    // no transaction sent on one can still commit.
+    // no transaction sent on one can still commit. Either way the session leads only a store that holds what
+    // it committed (Holds).
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -319,7 +348,7 @@ internal sealed partial class PostgreSqlSession(
         {
             try
             {
-                return await NumberAsync(connection, cancellationToken).ConfigureAwait(false) == leadershipNumber;
+                return Holds(await ReadHeldAsync(connection, cancellationToken).ConfigureAwait(false));
             }
             catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
             {
@@ -352,12 +381,13 @@ internal sealed partial class PostgreSqlSession(
 
             // A statement of its own, whose snapshot follows the lock: an advance by another master
             // committed before it and is read here, or waits for the lock this connection now holds.
-            var own = await NumberAsync(fresh, cancellationToken).ConfigureAwait(false) == leadershipNumber;
+            var held = await ReadHeldAsync(fresh, cancellationToken).ConfigureAwait(false);
+            var own = held.Number == leadershipNumber;
             if (acquired && own)
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
                 connection = fresh;
-                return true;
+                return Holds(held);
             }
 
             await fresh.DisposeAsync().ConfigureAwait(false);
@@ -377,10 +407,40 @@ internal sealed partial class PostgreSqlSession(
         }
     }
 
-    private async ValueTask<long> NumberAsync(NpgsqlConnection target, CancellationToken cancellationToken)
+    // Whether the session leads the store it committed to: its number, and the counters of the last commit it
+    // saw confirmed or of the one whose outcome it does not know, which the engine then settles by its
+    // operation ID. Other counters mean that the store lost a commit the session saw confirmed, as after a
+    // failover to a standby that had not received it: the session can never lead that store again.
+    private bool Holds((long Number, ulong Sequence, long LastRootId) held)
     {
-        await using var read = new NpgsqlCommand($"SELECT (SELECT number FROM ONLY {schema}.leadership)", target);
-        return await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as long? ?? 0;
+        var counters = (held.Sequence, held.LastRootId);
+        if (held.Number != leadershipNumber || (counters != _stored && counters != _sent))
+        {
+            return false;
+        }
+
+        _stored = counters;
+        _sent = null;
+        return true;
+    }
+
+    // The leadership number and the counters of the control row. A missing row reads as the number 0, which no
+    // session holds: such a store is not the one the session led.
+    private async ValueTask<(long Number, ulong Sequence, long LastRootId)> ReadHeldAsync(
+        NpgsqlConnection target, CancellationToken cancellationToken)
+    {
+        await using var read = new NpgsqlCommand($"""
+            SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
+                (SELECT last_root_id FROM ONLY {schema}.control)
+            """, target);
+        await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2))
+        {
+            return (0, 0, 0);
+        }
+
+        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2));
     }
 
     // A connection of this session with the settings every statement of it assumes. Npgsql can wait for an

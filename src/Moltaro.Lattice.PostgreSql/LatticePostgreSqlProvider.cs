@@ -62,6 +62,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             CancellationTimeout = -1,
             ClientEncoding = "UTF8",
             Encoding = "UTF8",
+            IncludeFailedBatchedCommand = true,
         };
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.Host, nameof(connectionString));
         if (settings.Timeout == 0)
@@ -209,10 +210,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             CREATE INDEX ON {_quotedSchema}.base (root_id);
             CREATE TABLE {_quotedSchema}.base_position (
                 sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
-                state bytea NOT NULL);
+                state bytea NOT NULL,
+                generation bigint NOT NULL);
             INSERT INTO {_quotedSchema}.leadership VALUES (1);
             INSERT INTO {_quotedSchema}.control VALUES (0, 0, '');
-            INSERT INTO {_quotedSchema}.base_position VALUES (0, '')
+            INSERT INTO {_quotedSchema}.base_position VALUES (0, '', 0)
             """, connection);
         await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
@@ -261,7 +263,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                         ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
                         ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea'),
                         ('base', 'type_id integer,key bytea,root_id bigint,data bytea'),
-                        ('base_position', 'sequence numeric(20,0),state bytea')))
+                        ('base_position', 'sequence numeric(20,0),state bytea,generation bigint')))
                 FROM fixed)
             AND (SELECT coalesce(bool_and(lower IS NOT NULL AND relkind = 'r' AND (parent IS NULL OR (
                     parent = (SELECT oid FROM journal) AND relpersistence = 'p' AND exact_ids AND

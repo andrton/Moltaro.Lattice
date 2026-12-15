@@ -44,6 +44,13 @@ internal sealed partial class WriteCoordinator
 
         lock (_writes)
         {
+            // A lookup that could not take the store back within the recovery wait ended it: nothing is
+            // prepared for a store that has ended.
+            if (store.Ended)
+            {
+                FaultStore(ref hold);
+            }
+
             foreach (var attempt in attempts)
             {
                 FinishAdmission(attempt, ref hold);
