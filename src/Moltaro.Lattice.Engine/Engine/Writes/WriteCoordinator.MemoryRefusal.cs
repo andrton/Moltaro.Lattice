@@ -257,11 +257,12 @@ internal sealed partial class WriteCoordinator
                 coordinator._changes.GiveBackReserves();
                 coordinator._waitingEntities.Release(coordinator._newestWaiter!);
 
+                ThrowIfWithdrawn(write);
                 var preparation = coordinator.TryPrepare(write, ref hold, out var prepared, out var refusal);
 
                 if (preparation == PreparationEnum.RefusedForMemory && write.Kind == WriteKindEnum.Delete && write.Members is null)
                 {
-                    write.Token.ThrowIfCancellationRequested();
+                    ThrowIfWithdrawn(write);
                     preparation = TryPrepareReserved(write, ref hold, out prepared, out refusal);
                 }
 
@@ -292,6 +293,15 @@ internal sealed partial class WriteCoordinator
             catch (Exception exception)
             {
                 coordinator.DecideFailure(write, exception, ref hold);
+            }
+        }
+
+        // Under the lock, before a try of the write: it ends as withdrawn (PendingWrite.IsWithdrawn).
+        private void ThrowIfWithdrawn(PendingWrite write)
+        {
+            if (write.IsWithdrawn(coordinator._operationTime))
+            {
+                throw new OperationCanceledException(write.Token);
             }
         }
 

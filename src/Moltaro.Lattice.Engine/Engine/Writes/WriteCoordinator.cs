@@ -929,12 +929,12 @@ internal sealed partial class WriteCoordinator
     // before it in its chain, or at the end of a resolution that deferred it. The decision of a write
     // inside the barrier before its dispatch (docs/design/milestone-1-engine-contract.md, "The lifecycle of
     // an instance"): the token is read, then the word, and a fault outranks the token. So after a fault a
-    // write ends here, before it enters a list the fault has ended. A write whose token was cancelled
-    // while it waited ends here, before anything is prepared for it, whether or not the thread of the pool
-    // its cancellation went to has run.
+    // write ends here, before it enters a list the fault has ended. A write withdrawn while it waited ends
+    // here, before anything is prepared for it, whether or not the thread of the pool its cancellation went
+    // to, or the timer of its deadline, has run (PendingWrite.IsWithdrawn).
     private void Start(PendingWrite write, ref Hold hold)
     {
-        var cancelled = write.Token.IsCancellationRequested;
+        var cancelled = write.IsWithdrawn(_operationTime);
 
         if (_lifecycle.Read().IsFaulted)
         {

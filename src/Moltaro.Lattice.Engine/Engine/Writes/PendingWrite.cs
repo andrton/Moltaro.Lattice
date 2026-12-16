@@ -193,6 +193,12 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         Registration = RegisterWithdrawal();
     }
 
+    // Under the lock, before a try of its preparation: whether the write is withdrawn, by its token or, for a
+    // forwarded write that waited, by its deadline on the operation clock, which has passed even when its timer
+    // has not run yet, as a load is not given memory at the instant of its OpenTimeout.
+    public bool IsWithdrawn(TimeProvider time) =>
+        Token.IsCancellationRequested || (Forwarded is { DeadlineArmed: true } forwarded && forwarded.Deadline.Left(time) <= TimeSpan.Zero);
+
     // The cancellation of the token hands the withdrawal of the write to the thread pool; at once when the token
     // is cancelled already.
     public CancellationTokenRegistration RegisterWithdrawal() =>
