@@ -43,6 +43,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     private Action? _atChildAdmission;
 
+    private Action? _atLoadReservation;
+
     private long _sentBytes;
 
     private FrameRelay? _relay;
@@ -84,11 +86,12 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     // A relay between the child and the master, so that a test can reset their connection, when one is asked
     // for; the persistence step of a MemoryOnly master or the store of a durable one, its admission timeout, the
-    // memory limit of both and the child's SlowPeerTimeout, when they are given. A durable master gives every
-    // attempt of its store an hour, so that no attempt ends while its clock moves to a deadline.
+    // memory limit of both, the child's SlowPeerTimeout and the master's clock of delivery, when they are given. A
+    // durable master gives every attempt of its store an hour, so that no attempt ends while its clock moves to a
+    // deadline.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
         TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit, ControlledProvider? store = null,
-        TimeSpan? timeLeft = null)
+        TimeSpan? timeLeft = null, ControlledTime? delivery = null)
     {
         var nodes = new ForwardingNodes { Durable = store is not null };
         try
@@ -102,7 +105,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 ListenUri = MasterAndChild.Loopback,
                 MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
-            }, nodes.Inputs(persistence));
+            }, nodes.Inputs(persistence, delivery));
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
@@ -136,6 +139,10 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // Runs the action once, on the thread of the next write the child admits, once the child has charged its
     // request and before the request is queued (EngineTestInputs.BeforeChildWriteAdmission).
     public void AtNextChildAdmission(Action action) => Volatile.Write(ref _atChildAdmission, action);
+
+    // Runs the action once, on the thread of the next attempt of a load to reserve its memory, before the attempt
+    // (EngineTestInputs.BeforeChildLoadReservation).
+    public void AtNextLoadReservation(Action action) => Volatile.Write(ref _atLoadReservation, action);
 
     // Holds the memory of the master at the next forwarded frame it accepts, leaving the room given, until the
     // returned hold is disposed; runs the step given first.
@@ -311,13 +318,18 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         return sent;
     }
 
-    private EngineTestInputs Inputs(IPersistence? persistence) => new()
+    private EngineTestInputs Inputs(IPersistence? persistence, ControlledTime? delivery) => new()
     {
         Allocator = Allocator,
         DisableBackgroundMaintenance = true,
         OperationTime = Time,
+        DeliveryTime = delivery,
         Persistence = persistence,
-        BeforeChildLoadReservation = _loads.Enqueue,
+        BeforeChildLoadReservation = bytes =>
+        {
+            _loads.Enqueue(bytes);
+            Interlocked.Exchange(ref _atLoadReservation, null)?.Invoke();
+        },
         BeforeForwardedPieceReservation = _pieceAttempts.Enqueue,
         ObserveMasterRequestFrame = _ => Interlocked.Exchange(ref _atRequestFrame, null)?.Invoke(),
     };

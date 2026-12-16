@@ -136,5 +136,88 @@ public sealed class LineOfMemoryTests
         }
     }
 
+    // A newer child waits for the memory of its load behind a first piece. Once that piece has its room, the load
+    // leads and is held after it read its lead, before its attempt; a second piece joins ahead of it and attempts.
+    // The load, let go, makes no attempt of its own: a free that holds the second piece, though not the load, wakes
+    // that piece. The master's clock of delivery tells when the load waits again (LoadTurn.WaitAtMostAsync).
+    [Fact]
+    public async Task A_load_held_after_it_read_its_lead_leaves_the_wake_of_a_free_to_the_piece_that_joined_ahead()
+    {
+        var delivery = new ControlledTime();
+        await using var nodes = await ForwardingNodes.OpenAsync(delivery: delivery);
+        var master = nodes.Master;
+        var measured = Assert.Single(nodes.LoadReservations);
+
+        await nodes.StoreAsync(1);
+        master.DrainRetired();
+        var filler = 0L;
+        IDisposable? full = null;
+        IDisposable? refilled = null;
+        using var held = new HeldEngineCallback();
+
+        try
+        {
+            Assert.True(master.Budget.TryReserveWithinLimit(measured - 1), "No room for the bytes released later.");
+            filler = measured - 1;
+            full = LeaveAbout(master, 0, out var left);
+            Assert.True(master.Budget.TryReserveWithinLimit(left));
+            filler += left;
+
+            await using var newer = TurnChild.Start(master);
+            await Eventually.HoldsAsync(() => nodes.Loads == 2 && master.Budget.HasWaiter,
+                "The newer child did not come to its wait for the memory of its load.");
+            var loadBytes = nodes.LoadReservations.Last();
+            nodes.AtNextLoadReservation(held.Hold);
+
+            var first = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8)).AsTask();
+            await nodes.ExpectPieceAttemptsAsync(first, 1);
+            var room = Assert.Single(nodes.PieceAttempts) + UnitEstimate(1) + 1024;
+            Assert.True(room < loadBytes && 2 * room <= filler, $"The room for a piece and its write, {room} bytes, would hold the load of {loadBytes} bytes.");
+
+            master.Budget.Release(room);
+            filler -= room;
+            await held.ReachedAsync();
+            var committed = await first.WaitAsync(Bound);
+            await nodes.Child.WaitForPositionAsync(committed.Position, Bound);
+            master.DrainRetired();
+            refilled = LeaveAbout(master, 0, out left);
+            Assert.True(master.Budget.TryReserveWithinLimit(left));
+            filler += left;
+
+            // The premise: the first piece left the line, and the held load has made no attempt since.
+            Assert.False(master.Budget.HasWaiter);
+
+            // The first piece made one or two attempts, as its room came before or after its first.
+            var attempts = nodes.PieceAttempts.Count;
+            var second = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting + 1, 8)).AsTask();
+            await nodes.ExpectPieceAttemptsAsync(second, attempts + 1);
+            await Eventually.HoldsAsync(() => master.Budget.HasWaiter, "The second piece made no attempt.");
+
+            var arms = delivery.ArmCount;
+            held.Release();
+            await Eventually.HoldsAsync(() => delivery.ArmCount > arms, "The load did not wait again.");
+
+            master.Budget.Release(room);
+            filler -= room;
+
+            Assert.True((await second.WaitAsync(Bound)).Changed);
+            Assert.False(newer.Replied);
+
+            master.Budget.Release(filler);
+            filler = 0;
+            full.Dispose();
+            full = null;
+            refilled.Dispose();
+            refilled = null;
+            await newer.ReleaseAsync();
+        }
+        finally
+        {
+            master.Budget.Release(filler);
+            full?.Dispose();
+            refilled?.Dispose();
+        }
+    }
+
     private static long Free(EngineDatabase master) => master.Counters.MemoryLimit - master.Budget.Charged;
 }
