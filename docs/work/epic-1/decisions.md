@@ -26,8 +26,11 @@ The same day the owner decided to remove `LatticeSession` and the
 expected-revision parameters from every public data operation. An
 application waits for a position once per request and then reads and
 writes as usual. Optimistic concurrency moves to the model: a version
-property marked with an attribute, filled on read and checked by a
-replace. A partial update keeps its explicit expected revision, by
+field filled on read and checked by a replace. On 16 December he kept
+the revision check in the engine, because only the master can compare
+atomically and a check costs less than a lock per edit. He placed the
+version in the schema only: an entity type names an `Int64` or `String`
+field as its version, with no attribute. A partial update keeps its explicit expected revision, by
 the owner's word. A repeat after a lost reply keeps an explicit path with its
 operation ID. He placed it in S33F as part 5. Its contract and the
 amended decision records come to him before its tests. Since S34

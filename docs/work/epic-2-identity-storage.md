@@ -103,10 +103,12 @@ claims is one batch. By decision O18 of Epic 1 a batch has no limit of its own, 
 is deleted in one step however many belongings it has; a batch that the master cannot
 hold is refused as a whole, and the store reports that and does not delete in parts.
 
-**Concurrency.** Saving a user is: read the stored user together with its revision; fail
-with a concurrency error if its `ConcurrencyStamp` differs from the one in the copy being
-saved; set a new stamp; replace the entity, conditional on the revision that was read. A
-revision conflict is reported as the same concurrency error.
+**Concurrency.** The schema declares `ConcurrencyStamp` as the version of users and roles,
+a `String` that the database fills with the revision on read. Saving a user replaces the
+entity, and the master compares the stamp in the copy with the current revision in the
+same write. A stale stamp fails with `RevisionConflict`, which the store reports as the
+concurrency error; on success the copy carries the new stamp. `SecurityStamp` stays an
+ordinary field. This follows the versions of S33F part 5.
 
 **Decided on 14 November 2026: separate entity types, not one entity per user with
 collections inside.** Each role, claim, login and token of a user is found and made unique
