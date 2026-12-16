@@ -14,7 +14,16 @@ internal static class ConnectionProbe
 {
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
+    // The structures of a connection on a master that report arrays (HeldInventory.Structures). The import of the
+    // write executor, which WriteExecutor reports as its own, is not memory of a connection.
+    private static readonly string[] Structures = ["FrameConnection", "MessageAssembler", "BlockImport", "RootFramer", "TransferBuffer"];
+
     public static int Count(EngineDatabase master) => Connections(master).Length;
+
+    // The listener runs no connection and the master holds no array of one. The arrays alone do not say that a
+    // connection has ended: its run releases their charge after they leave the inventory (FrameConnection.ReleaseBacking).
+    public static bool NoneHeld(EngineDatabase master) =>
+        Count(master) == 0 && !master.InspectHeld().Arrays.Any(array => Structures.Contains(array.Owner));
 
     // Waits until the listener runs no connection.
     public static Task NoneAsync(EngineDatabase master) =>

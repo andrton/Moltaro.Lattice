@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Forwarding;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
@@ -15,9 +16,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Brea
 // child's SlowPeerTimeout is ForwardingNodes.TimeLeft.
 internal sealed class BreakerNodes : IAsyncDisposable
 {
-    // The structures of a connection on a master that report arrays (HeldInventory.Structures).
-    private static readonly string[] ConnectionStructures = ["FrameConnection", "MessageAssembler", "BlockImport", "RootFramer", "TransferBuffer"];
-
     private readonly ConcurrentQueue<long> _pieceAttempts = new();
 
     private Action? _atChildAdmission;
@@ -121,9 +119,9 @@ internal sealed class BreakerNodes : IAsyncDisposable
         await Child.WaitForPositionAsync(stored.Position, Bound);
     }
 
-    // The master holds no array of a connection: the one of its child has ended.
+    // The master holds no connection: the one of its child has ended.
     public bool HoldsNoConnection() =>
-        !Master.InspectHeld().Arrays.Any(array => ConnectionStructures.Contains(array.Owner));
+        ConnectionProbe.NoneHeld(Master);
 
     // Another child of the master, with the options of the first and its own clock of delivery; the caller
     // disposes it.

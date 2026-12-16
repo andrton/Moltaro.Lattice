@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
@@ -29,9 +30,6 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     public static readonly TimeSpan Deadline = TimeLeft / 2;
 
     public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-
-    // The structures of a connection on a master that report arrays (HeldInventory.Structures).
-    private static readonly string[] ConnectionStructures = ["FrameConnection", "MessageAssembler", "BlockImport", "RootFramer", "TransferBuffer"];
 
     private readonly ConcurrentQueue<long> _loads = new();
 
@@ -288,10 +286,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // Resets the connection between the child and the master; only with a relay.
     public void Cut() => _relay!.Cut();
 
-    // The master holds no array of a connection any more: the one of its child has ended. The import of its write
-    // executor, which WriteExecutor reports as its own, is not memory of a connection.
+    // The master holds no connection any more: the one of its child has ended.
     public bool HoldsNoConnection() =>
-        !Master.InspectHeld().Arrays.Any(array => ConnectionStructures.Contains(array.Owner));
+        ConnectionProbe.NoneHeld(Master);
 
     public async ValueTask DisposeAsync()
     {
