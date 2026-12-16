@@ -965,13 +965,14 @@ the bytes taken grow with the bytes received, never with the length announced.
 
 **A piece the master cannot hold.** When the budget refuses the piece of a frame, the
 receiver keeps the frame and reads nothing more from the connection. It asks the write path
-to free what is retired and no read can reach, and waits for the bytes of the piece in the
-line of memory of the master, behind the loads already running and ahead of the loads that
-wait for their first reservation ([the memory
+to free what is retired and no read can reach, and what the reads in progress hold once they
+have left, which is what wakes the piece when only they hold its memory; and it waits for the
+bytes of the piece in the line of memory of the master, behind the loads already running
+and ahead of the loads that wait for their first reservation ([the memory
 budget](storage-and-maintenance.md#the-memory-budget)). Once they are reserved, the same
-frame is taken. The wait ends at the deadline of the request (see the time left), which
-gives the request up: its reply is Unavailable, it is not executed, its other frames are
-dropped and the connection goes on. A status request or a single delete received whole in
+frame is taken. The wait ends at its bound (see a pause of the reading), which gives the
+request up: its reply is Unavailable, it is not executed, its other frames are dropped and
+the connection goes on. A status request or a single delete received whole in
 that one frame needs no piece: it is read where it lies, and nothing of its body is kept
 once it is submitted.
 

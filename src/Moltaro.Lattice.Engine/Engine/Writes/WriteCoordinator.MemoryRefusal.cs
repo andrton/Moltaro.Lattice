@@ -42,9 +42,19 @@ internal sealed partial class WriteCoordinator
             return preparation;
         }
 
-        // Under the lock: frees what is retired and no read can reach, for a piece of a request a connection could
-        // not hold (WriteCoordinator.FreeRetired).
-        public void FreeRetired() => retired.Drain();
+        // Under the lock: frees what is retired and no read can reach (WriteCoordinator.FreeRetired), and returns
+        // the epoch before which reads still hold retired memory when asked for it, 0 otherwise or when none does.
+        public long FreeRetired(bool readsToWaitFor)
+        {
+            retired.Drain();
+
+            return readsToWaitFor ? retired.ReadsToWaitFor() : 0;
+        }
+
+        // Outside the lock: returns once no read that entered before the epoch is inside, or the master faults; the
+        // token ends the wait with OperationCanceledException.
+        public void WaitForReads(long epoch, CancellationToken cancellationToken) =>
+            epochs.WaitForReadsBefore(epoch, stopOnFault: true, cancellationToken);
 
         private bool CanRetry(LatticeException refusal)
         {

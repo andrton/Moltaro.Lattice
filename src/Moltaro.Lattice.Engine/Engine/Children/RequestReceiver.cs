@@ -210,7 +210,6 @@ internal sealed class RequestReceiver : IDisposable
     {
         var time = _writes.OperationTime;
         _pausedSince ??= time.GetTimestamp();
-        _writes.Coordinator.FreeRetired();
 
         var bound = new ForwardedDeadline(_arrival, timeLeft);
         var pause = new ForwardedDeadline(_pausedSince.Value, _peerTimeout);
@@ -222,7 +221,9 @@ internal sealed class RequestReceiver : IDisposable
         using var deadline = bound.Arm(time);
         using var departed = new CancellationTokenSource();
         using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
+        // Ends what runs beside the wait: the wait for the reads that hold retired memory and the watch.
         using var watching = new CancellationTokenSource();
+        _writes.Coordinator.FreeRetired(watching.Token);
         var watch = WatchAsync(departed, watching.Token);
         bool reserved;
 

@@ -558,10 +558,11 @@ protection of reads, leaves the protection and waits in the same line for that p
 `OpenTimeout` from the start of that wait, then copies the root again. Such a running load goes ahead of every load still waiting for the memory of
 its turn, so that the loads already running go on. A piece of a request that a Ready child
 forwards, which the budget refused, waits in the same line behind the running loads and
-ahead of the loads waiting for their turn's memory, until the deadline of its request
+ahead of the loads waiting for their turn's memory, until its bound
 ([the requests of a child on the
 master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)). The loads
-and pieces behind the head wait for it to leave, so that one waiter at a time tries.
+and pieces behind the head wait for it to leave, so that one waiter at a time tries: the head
+reads its lead and makes its attempt under the lock of the turns.
 
 <a id="backup-and-restore-q09.4"></a>
 

@@ -311,24 +311,47 @@ internal sealed partial class WriteCoordinator
     public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
         SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
 
-    // For a connection whose piece of a request the budget refused, before the piece waits in the line of memory:
-    // frees what is retired and no read can reach, as a write refused for memory does first
-    // (docs/design/write-path.md, "The refusal"). Nothing once the master closes or faults.
-    public void FreeRetired()
+    // For a batch builder whose addition the budget refused: frees what is retired and no read can reach, as a write
+    // refused for memory does first (docs/design/write-path.md, "The refusal"). Nothing once the master closes or
+    // faults.
+    public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
+
+    // For a connection whose piece of a request the budget refused, while the piece waits in the line of memory: frees
+    // what is retired now and, when reads still hold retired memory, what they hold once they have left, by a wait on
+    // the thread pool that the token ends. That free wakes the line; a read that leaves frees nothing itself.
+    public void FreeRetired(CancellationToken cancellationToken)
+    {
+        var epoch = FreeRetiredNow(readsToWaitFor: true);
+
+        if (epoch == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(
+            () =>
+            {
+                _memory.WaitForReads(epoch, cancellationToken);
+                FreeRetiredNow(readsToWaitFor: false);
+            },
+            cancellationToken);
+    }
+
+    // Inside the barrier of the close and under the lock: frees what is retired and no read can reach, and returns
+    // the epoch before which reads still hold retired memory when asked for it, 0 otherwise, when none does or once
+    // the master closes or faults.
+    private long FreeRetiredNow(bool readsToWaitFor)
     {
         if (!_barrier.TryEnter(out var scope))
         {
-            return;
+            return 0;
         }
 
         using (scope)
         {
             lock (_writes)
             {
-                if (!_lifecycle.Read().IsFaulted)
-                {
-                    _memory.FreeRetired();
-                }
+                return _lifecycle.Read().IsFaulted ? 0 : _memory.FreeRetired(readsToWaitFor);
             }
         }
     }
