@@ -173,8 +173,8 @@ internal sealed class Forwarder
     // A write batch of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"): its
     // members, in their order, as one request, which its master executes as one write
     // (docs/design/write-path.md, "A write batch"), with the roots the batch of the core encoded when they were
-    // added. The members are not kept once the request is written, so their roots are held only until then.
-    // Every refusal comes through the task.
+    // added. The request refers to those roots, so their charge passes from the builder to the request, which
+    // returns it when it is released; the builder returns the rest at the reply. Every refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, object?[]? attempted, BatchInputCharge charge,
         LatticeOperationId id, LatticeSession? session, CancellationToken cancellationToken)
     {
@@ -189,13 +189,14 @@ internal sealed class Forwarder
             RequestEncoding.Write(request, members);
             request.Complete();
 
-            var total = checked(request.BodyLength + AttemptBytes(attempted));
+            var total = checked(request.ChargedLength + AttemptBytes(attempted));
             if (!_budget.TryReserve(total))
             {
                 throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), session, cancellationToken);
             }
 
-            estimate = total;
+            charge.Take(request.ReferredLength);
+            estimate = total + request.ReferredLength;
             var updates = UpdateReplies.Of(members);
             var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates) { OperationId = id };
             return QueueAsync(call, updates, session, minimum, estimate, charge, cancellationToken);

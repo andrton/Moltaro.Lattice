@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Replication.Transactions;
 //
 // Memory. A transaction of one frame is handed out where it lies, in the payload of its frame, so it is
 // valid only until the next frame is received. One of several frames is collected in a TransferBuffer,
-// charged to the budget of the child, which keeps its pieces for the next large one. The pieces a frame
+// charged to the budget of the child, which keeps KeptPieces of its pieces for the next one. The pieces a frame
 // needs are taken before any of its bytes is accepted, and the framing state is changed only after them,
 // so a frame the budget cannot hold, or a transaction announced larger than the limit of the child, is
 // refused with the limit that refused it and changes nothing: the follower keeps the frame and tries it again
@@ -28,7 +28,7 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
 {
     // The pieces the buffer keeps after a transaction of several frames: 256 KiB, the per-peer I/O allowance of
     // the engine contract (docs/design/milestone-1-engine-contract.md, the table of limits); the pieces beyond are
-    // returned with their charge. Not applied yet: the buffer keeps every piece.
+    // returned with their charge (Reset).
     public const int KeptPieces = 4;
 
     private readonly TransferBuffer _large = new(budget);
@@ -138,11 +138,11 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
         return null;
     }
 
-    // Forgets the transaction in progress, when the connection it arrived on has ended: nothing of it is
-    // applied.
+    // Forgets the transaction handed out, once it is applied, or the one in progress, when the connection it
+    // arrived on has ended: nothing of it is applied. The buffer keeps KeptPieces of its pieces.
     public void Reset()
     {
-        _large.Clear();
+        _large.Clear(KeptPieces);
         _effects.Reset();
     }
 

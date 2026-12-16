@@ -89,7 +89,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
         {
             var last = index == request.FrameCount - 1;
             AddApplied();
-            link.AddRequest(call.CorrelationId, last, request.Frame(index));
+            link.AddRequest(call.CorrelationId, request, index);
             await FlushAsync(last, cancellationToken).ConfigureAwait(false);
         }
     }

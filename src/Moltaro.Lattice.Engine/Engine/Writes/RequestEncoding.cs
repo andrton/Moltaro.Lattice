@@ -47,7 +47,7 @@ internal static class RequestEncoding
         object?[]? values, UpdateInput? update, LatticeRevision? expectedRevision, byte[]? keyWidths)
     {
         var widths = values is null ? keyWidths : ReferenceWidths.OfRoot(table.EntityType, values);
-        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths))
+        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths, sized: true))
         {
             return;
         }
@@ -56,6 +56,7 @@ internal static class RequestEncoding
         try
         {
             RootValues.Write(ref writer, table.EntityType, values!);
+            SizeRest(output, sizeof(ulong) + RootEnvelope.Size + writer.ExportLength);
             WriteEnvelope(output, table, writer.ExportLength);
             writer.Export(output);
         }
@@ -71,13 +72,22 @@ internal static class RequestEncoding
         ForwardEncoding.WriteBatchHead(output, members.Length);
         foreach (ref readonly var member in members.AsSpan())
         {
-            if (WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths))
+            if (!WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths, sized: false))
             {
-                WriteEnvelope(output, member.Table, member.Root.Length);
-                foreach (var piece in member.Root)
-                {
-                    UpdateOperands.WriteBytes(output, piece.Span);
-                }
+                continue;
+            }
+
+            WriteEnvelope(output, member.Table, member.Root.Length);
+            if (output is OutgoingMessage request)
+            {
+                // The root the builder exported, which its charge holds until the request is released (Forwarder).
+                request.Refer(member.Root);
+                continue;
+            }
+
+            foreach (var piece in member.Root)
+            {
+                UpdateOperands.WriteBytes(output, piece.Span);
             }
         }
     }
@@ -90,8 +100,9 @@ internal static class RequestEncoding
 
     // True when a full root follows the key. Delete and update keys record
     // the supplied integer type at each integer field in schema order.
+    // A sized member is a single write, whose request knows its rest once its commands or its root are known.
     private static bool WriteMember(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths)
+        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths, bool sized)
     {
         ForwardEncoding.WriteMemberHead(output, kind, (uint)table.EntityType.Id, revision);
         if (kind is WriteKindEnum.Update or WriteKindEnum.Delete && inputWidths is not null)
@@ -120,9 +131,24 @@ internal static class RequestEncoding
         }
 
         var layout = table.Layout.Structure;
-        ForwardEncoding.WriteRootLength(output, UpdateCommands.Length(layout, update.Commands));
+        var length = UpdateCommands.Length(layout, update.Commands);
+        if (sized)
+        {
+            SizeRest(output, sizeof(ulong) + length);
+        }
+
+        ForwardEncoding.WriteRootLength(output, length);
         UpdateCommands.Write(output, layout, update.Commands);
         return false;
+    }
+
+    // A request sizes its pieces for the bytes it still writes (OutgoingMessage.SizeRest); a hash takes them as they come.
+    private static void SizeRest(IBufferWriter<byte> output, long bytes)
+    {
+        if (output is OutgoingMessage request)
+        {
+            request.SizeRest(bytes);
+        }
     }
 
     private static byte[]? OperandWidths(ReadOnlySpan<UpdateCommand> commands)

@@ -431,8 +431,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.KeyArgument), go on a master to the write coordinator as one write
     // (Writes.WriteCoordinator.SubmitBatchAsync), and on a child to its master as one request
     // (Child.Forwarding.Forwarder.WriteBatchAsync), which returns the charge of the input at the reply of
-    // the master. The close, and every refusal, come through the task. A batch whose parts the close has let
-    // go of is refused at the call: its token, then Closed.
+    // the master, but that of its roots, which its request refers to and releases with itself. The close, and
+    // every refusal, come through the task. A batch whose parts the close has let go of is refused at the call:
+    // its token, then Closed.
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
         LatticeSession? session, CancellationToken cancellationToken)
     {

@@ -125,6 +125,28 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
         Length = 0;
     }
 
+    // Empties the buffer and keeps at most the pieces given and a list of their room; the pieces beyond and the
+    // room of the list beyond are let go of, with their charge.
+    public void Clear(int keptPieces)
+    {
+        Clear();
+        if (_pieces.Count <= keptPieces)
+        {
+            return;
+        }
+
+        budget.Release((_pieces.Count - keptPieces) * PieceBytes);
+        _pieces.RemoveRange(keptPieces, _pieces.Count - keptPieces);
+
+        var listBytes = MemoryBudget.ArrayBytes<TransferPiece>(_pieces.Capacity);
+        _pieces.Capacity = keptPieces;
+        budget.Release(listBytes - (keptPieces == 0 ? 0 : MemoryBudget.ArrayBytes<TransferPiece>(keptPieces)));
+        if (keptPieces != 0)
+        {
+            _pieces[keptPieces - 1].Unlink();
+        }
+    }
+
     // Appends the bytes, across as many pieces as they need.
     public void Write(ReadOnlySpan<byte> bytes)
     {

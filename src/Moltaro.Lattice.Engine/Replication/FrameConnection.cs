@@ -135,6 +135,17 @@ internal sealed class FrameConnection : IDisposable
         _added++;
     }
 
+    // The same, for a payload not held in one span (Forwarding.OutgoingMessage): the caller copies it in after the
+    // header of the frame returned, then ends the frame with SealFrame.
+    public Span<byte> OpenFrame(FrameKindEnum kind, uint flags, ulong correlationId, int payloadLength) =>
+        FrameCodec.Open(_outgoing, kind, flags, correlationId, _added + 1, payloadLength);
+
+    public void SealFrame(Span<byte> frame)
+    {
+        FrameCodec.Seal(_outgoing, frame);
+        _added++;
+    }
+
     // Writes a Hello or a HelloReply.
     public void AddHello(FrameKindEnum kind, in HelloBody hello)
     {

@@ -592,8 +592,8 @@ internal sealed class ChildConnection
             var body = await EncodeReplyAsync(reply, cancellationToken).ConfigureAwait(false);
             for (var index = 0; index < body.FrameCount; index++)
             {
-                await MakeRoomAsync(body.Frame(index).Length, cancellationToken).ConfigureAwait(false);
-                _connection.Add(FrameKindEnum.WriteReply, index == body.FrameCount - 1 ? Protocol.EndsABody : 0, reply.CorrelationId, body.Frame(index));
+                await MakeRoomAsync(body.FrameLength(index), cancellationToken).ConfigureAwait(false);
+                body.AddFrame(_connection, FrameKindEnum.WriteReply, reply.CorrelationId, index);
             }
         }
     }

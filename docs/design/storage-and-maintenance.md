@@ -314,12 +314,13 @@ instance has one; a structure made alone in a test has an unlimited one.
     abandons the batch without disposal, the finalizer of `BatchInputCharge` returns it.
     After submission only the write returns the charge, once, at the end of execution.
     On a child this happens at the reply or forwarding failure, before any wait for
-    local application. A snapshot longer than one piece of a
-    transfer (64 KiB) is held in pieces, which keep it off the large object heap and charge
-    nothing of their own: its encoded length is charged here. A batch committed on a child
-    also reserves the encoded length of its request once it is encoded and before it is
-    sent, since the request copies the roots of its members once more. This
-    charge follows the encoded body as for a single write. If any
+    local application, but for the encoded roots: the request refers to them and does not
+    copy them, so their charge passes to the request and is returned when the request is
+    released, once both its send and its reply have ended. A snapshot longer than one piece of a transfer
+    (64 KiB) is held in pieces, which keep it off the large object heap and charge nothing
+    of their own: its encoded length is charged here. A batch committed on a child also
+    reserves the rest of its request, the encoded body beside the roots, once it is encoded
+    and before it is sent. This charge follows the encoded body as for a single write. If any
     member can claim a unique value, the child also reserves one
     array of attempted keys, 24 bytes plus 8 per operation. It
     reuses the normalized keys charged to the builder. For scalar

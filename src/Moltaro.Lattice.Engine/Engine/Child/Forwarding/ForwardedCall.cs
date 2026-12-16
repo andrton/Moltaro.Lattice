@@ -83,6 +83,8 @@ internal sealed class ForwardedCall
     // A single delete that holds the reserve for one delete of its child, which it gives back with its request.
     public DeleteReserve? Reserve { get; set; }
 
+    // The whole body: the bytes the request holds and those it refers to, the roots of a batch, whose charge it took
+    // from the builder of the batch (Forwarder.WriteBatchAsync).
     public long RequestCharge => Request.BodyLength + HeldEstimate;
 
     // A status request has no write estimate held by its caller, nor has a delete that holds the reserve. The

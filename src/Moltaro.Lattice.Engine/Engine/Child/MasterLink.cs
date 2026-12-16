@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Schema;
@@ -237,8 +238,8 @@ internal sealed class MasterLink : IDisposable
     }
 
     // The same, for one frame of a forwarded write, the last one marked.
-    public void AddRequest(ulong correlationId, bool last, ReadOnlySpan<byte> payload) =>
-        _connection.Add(FrameKindEnum.WriteRequest, last ? Protocol.EndsABody : 0, correlationId, payload);
+    public void AddRequest(ulong correlationId, OutgoingMessage request, int index) =>
+        request.AddFrame(_connection, FrameKindEnum.WriteRequest, correlationId, index);
 
     // Ends the connection in order. The master sees the child go, and holds nothing for it afterwards.
     public void Dispose() => _connection.Dispose();

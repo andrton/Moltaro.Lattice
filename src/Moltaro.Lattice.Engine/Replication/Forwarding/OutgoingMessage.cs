@@ -1,33 +1,39 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 
 namespace Moltaro.Lattice.Replication.Forwarding;
 
-// The bytes of one forwarded write or of one reply as they are sent: the announced length, the length of
-// the body (UInt64), then the body, written through this IBufferWriter and cut into the payloads of its
-// frames as it is written (ForwardEncoding), so that a large write is never held as one array. Each piece the writer holds is the payload of one frame, at most
-// Protocol.MaxDataPayload bytes, the first beginning with the announced length, which Complete writes; a
-// request of any size is held in pieces of a frame each, so that nothing of it lies in the large object
-// heap, and a small one takes one small array, which grows while it is written.
-//
-// A span asked for is given whole in one piece: when the piece being written cannot give it, that piece
-// ends shorter than a frame and the next one begins. A receiver takes any cut (Protocol, MessageAssembler).
-//
-// One thread at a time writes a message; once it is complete, the sender of the connection reads its
-// pieces, and nothing writes it any more but the sender, which writes the time left of a request in place
-// at take (ForwardEncoding.WriteTimeLeft).
+// The bytes of one forwarded write or of one reply as they are sent: the length of the body (UInt64), then the
+// body, cut into frames of Protocol.MaxDataPayload bytes but the last. The message holds what is written
+// through this IBufferWriter in pieces of a frame's worth, sized from what SizeRest says is left, so that nothing
+// lies in the large object heap; a sequence it refers to (Refer) stays where it is and is copied into its frames
+// as they are added. One thread writes it; once complete, only the sender reads it and writes the time left.
 internal sealed class OutgoingMessage : IBufferWriter<byte>
 {
     // The first capacity of a piece, enough for the body of a small write without growing.
     private const int FirstCapacity = 512;
 
-    private readonly List<byte[]> _pieces = [];
+    private const int FrameBytes = Protocol.MaxDataPayload;
 
-    private readonly List<int> _lengths = [];
+    // The pieces of the bytes written, each a frame's worth but the current one, the length prefix first.
+    private readonly List<byte[]> _pieces = [];
 
     private byte[] _current;
 
     private int _used;
+
+    // The bytes written, prefix included, at which SizeRest says the bytes written end; -1 while it has not.
+    private long _plannedEnd = -1;
+
+    // A span asked for that the current piece cannot give whole is given here, and Advance copies what is written
+    // into the end of the piece and the start of the next one (_spilling).
+    private byte[]? _spill;
+
+    private bool _spilling;
+
+    // The sequences the body refers to, each with where it starts in the message and the bytes referred before it.
+    private List<(long Start, long Before, ReadOnlySequence<byte> Bytes)>? _referred;
 
     public OutgoingMessage()
     {
@@ -35,11 +41,17 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
         _used = sizeof(ulong);
     }
 
-    // The bytes of the body written so far.
+    // The bytes of the body, those it refers to included.
     public long BodyLength { get; private set; }
 
+    // The bytes of the body it refers to, which their owner holds and charges.
+    public long ReferredLength { get; private set; }
+
+    // The bytes of the body the message holds itself, which its sender charges.
+    public long ChargedLength => BodyLength - ReferredLength;
+
     // The frames of the message, once it is complete.
-    public int FrameCount => _pieces.Count;
+    public int FrameCount => (int)((Length + FrameBytes - 1) / FrameBytes);
 
     // For tests that observe the lifetime of the encoded payload independently of its owner.
     internal WeakReference WatchFirstPayload() => new(_pieces[0]);
@@ -47,28 +59,111 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // For the tests of the engine: the bytes of the arrays of the pieces, once the message is complete.
     internal long HeldBytes => _pieces.Sum(piece => (long)piece.Length);
 
-    // Sizes the pieces for the bytes the body still has to write: the piece being written is replaced once by
-    // one that holds what it holds and those bytes, up to a frame, and each later piece holds what is left, up
-    // to a frame. Not built yet.
-    public void SizeRest(long bytes) => throw new NotSupportedException("A message sized from the length of its body is not built yet.");
+    // The bytes of the body in the first piece, once it is complete; the head of a request lies there.
+    public Span<byte> BodyStart => _pieces[0].AsSpan(sizeof(ulong));
 
-    // The payload of a frame of the message, once it is complete.
-    public ReadOnlySpan<byte> Frame(int index) => _pieces[index].AsSpan(0, _lengths[index]);
+    // The length prefix and the body.
+    private long Length => sizeof(ulong) + BodyLength;
+
+    // The bytes written so far, prefix included; every piece before the current one is a frame's worth.
+    private long Written => ((long)_pieces.Count * FrameBytes) + _used;
+
+    // Sizes the pieces for the bytes still to be written: the current piece is replaced once by one that holds what
+    // it holds and those bytes, up to a frame, and each later piece holds what is left, up to a frame. A writer that
+    // writes more still gets every byte, in pieces that grow.
+    public void SizeRest(long bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(bytes);
+        Debug.Assert(!_spilling, "No span is pending when the rest is sized.");
+
+        _plannedEnd = Written + bytes;
+        var length = (int)Math.Min(FrameBytes, _used + bytes);
+        if (length != _current.Length)
+        {
+            Replace(length);
+        }
+    }
+
+    // Adds bytes to the body that their owner holds until the message is let go of, and that the message does not
+    // copy: they go into its frames as they are added (AddFrame).
+    public void Refer(ReadOnlySequence<byte> bytes)
+    {
+        Debug.Assert(!_spilling, "No span is pending when bytes are referred to.");
+        if (bytes.IsEmpty)
+        {
+            return;
+        }
+
+        _referred ??= [];
+        _referred.Add((Length, ReferredLength, bytes));
+        BodyLength += bytes.Length;
+        ReferredLength += bytes.Length;
+    }
 
     // The bytes of the payload of a frame of the message, once it is complete.
-    public int FrameLength(int index) => _lengths[index];
+    public int FrameLength(int index) => (int)Math.Min(FrameBytes, Length - ((long)index * FrameBytes));
 
     // Copies the payload of a frame of the message, once it is complete, into a destination of its length.
-    public void CopyFrame(int index, Span<byte> destination) => Frame(index).CopyTo(destination);
+    public void CopyFrame(int index, Span<byte> destination)
+    {
+        var position = (long)index * FrameBytes;
+        var referred = _referred?.Count ?? 0;
+        var next = FirstReferredAfter(position);
 
-    // The bytes of the body in its first frame, once it is complete.
-    public Span<byte> BodyStart => _pieces[0].AsSpan(sizeof(ulong), _lengths[0] - sizeof(ulong));
+        while (!destination.IsEmpty)
+        {
+            int copied;
+            if (next < referred && _referred![next].Start <= position)
+            {
+                var (start, _, bytes) = _referred[next];
+                var offset = position - start;
+                copied = (int)Math.Min(bytes.Length - offset, destination.Length);
+                bytes.Slice(offset, copied).CopyTo(destination);
+                if (offset + copied == bytes.Length)
+                {
+                    next++;
+                }
+            }
+            else
+            {
+                // Written bytes up to the next sequence referred to; their place among the pieces skips those before.
+                var end = next < referred ? _referred![next].Start : Length;
+                var before = next < referred ? _referred![next].Before : ReferredLength;
+                copied = (int)Math.Min(end - position, destination.Length);
+                CopyWritten(position - before, destination[..copied]);
+            }
 
-    // Ends the body: its length goes into the first frame. Nothing is written afterwards.
+            destination = destination[copied..];
+            position += copied;
+        }
+    }
+
+    // Adds a frame of the message, once it is complete, to the frames the connection sends, the last one marked.
+    public void AddFrame(FrameConnection connection, FrameKindEnum kind, ulong correlationId, int index)
+    {
+        var length = FrameLength(index);
+        var frame = connection.OpenFrame(kind, index == FrameCount - 1 ? Protocol.EndsABody : 0, correlationId, length);
+
+        CopyFrame(index, frame.Slice(Protocol.HeaderSize, length));
+        connection.SealFrame(frame);
+    }
+
+    // Ends the body: the last piece keeps only what it holds, and the length goes into the first. Nothing is
+    // written afterwards.
     public void Complete()
     {
-        _pieces.Add(_current);
-        _lengths.Add(_used);
+        Debug.Assert(!_spilling, "No span is pending when the message is complete.");
+        if (_used > 0)
+        {
+            if (_used < _current.Length)
+            {
+                Replace(_used);
+            }
+
+            _pieces.Add(_current);
+        }
+
+        _spill = null;
         BinaryPrimitives.WriteUInt64LittleEndian(_pieces[0], (ulong)BodyLength);
     }
 
@@ -77,38 +172,63 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(sizeHint, Protocol.MaxDataPayload);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(sizeHint, FrameBytes);
 
         var wanted = Math.Max(sizeHint, 1);
+        _spilling = false;
 
-        if (_current.Length - _used < wanted)
+        if (_current.Length - _used < wanted && _current.Length < FrameBytes)
         {
-            if (_used + wanted <= Protocol.MaxDataPayload)
-            {
-                // The piece grows, up to a frame's worth.
-                var grown = new byte[Math.Min(Protocol.MaxDataPayload, Math.Max(2 * _current.Length, _used + wanted))];
-
-                _current.AsSpan(0, _used).CopyTo(grown);
-                _current = grown;
-            }
-            else
-            {
-                _pieces.Add(_current);
-                _lengths.Add(_used);
-                _current = new byte[Protocol.MaxDataPayload];
-                _used = 0;
-            }
+            // Unsized, or more than SizeRest said: the piece grows, up to a frame's worth.
+            Replace(Math.Min(FrameBytes, Math.Max(2 * _current.Length, _used + wanted)));
         }
 
-        return _current.AsMemory(_used);
+        var room = _current.Length - _used;
+        if (room >= wanted)
+        {
+            return _current.AsMemory(_used);
+        }
+
+        if (room == 0)
+        {
+            NextPiece(wanted);
+            return _current;
+        }
+
+        if (_spill is null || _spill.Length < wanted)
+        {
+            _spill = new byte[wanted];
+        }
+
+        _spilling = true;
+        return _spill.AsMemory(0, wanted);
     }
 
     public void Advance(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _current.Length - _used);
 
-        _used += count;
+        if (_spilling)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _spill!.Length);
+            _spilling = false;
+
+            var first = Math.Min(count, _current.Length - _used);
+            _spill.AsSpan(0, first).CopyTo(_current.AsSpan(_used));
+            _used += first;
+            if (count > first)
+            {
+                NextPiece(count - first);
+                _spill.AsSpan(first, count - first).CopyTo(_current);
+                _used = count - first;
+            }
+        }
+        else
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _current.Length - _used);
+            _used += count;
+        }
+
         BodyLength += count;
     }
 
@@ -123,6 +243,66 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
             bytes[..count].CopyTo(place);
             Advance(count);
             bytes = bytes[count..];
+        }
+    }
+
+    private void Replace(int length)
+    {
+        var replaced = new byte[length];
+
+        _current.AsSpan(0, _used).CopyTo(replaced);
+        _current = replaced;
+    }
+
+    // After a full piece: the next one holds what SizeRest says is left, up to a frame, and at least what is wanted.
+    private void NextPiece(int wanted)
+    {
+        Debug.Assert(_used == FrameBytes, "Every piece but the last is a frame's worth.");
+
+        _pieces.Add(_current);
+        _used = 0;
+        var left = _plannedEnd < 0 ? FrameBytes : _plannedEnd - Written;
+        _current = new byte[(int)Math.Clamp(left, wanted, FrameBytes)];
+    }
+
+    // The first sequence referred to that ends after the position, or the count of them.
+    private int FirstReferredAfter(long position)
+    {
+        if (_referred is null)
+        {
+            return 0;
+        }
+
+        var low = 0;
+        var high = _referred.Count;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            var (start, _, bytes) = _referred[middle];
+            if (start + bytes.Length <= position)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return low;
+    }
+
+    private void CopyWritten(long from, Span<byte> destination)
+    {
+        while (!destination.IsEmpty)
+        {
+            var piece = _pieces[(int)(from / FrameBytes)];
+            var offset = (int)(from % FrameBytes);
+            var count = Math.Min(piece.Length - offset, destination.Length);
+
+            piece.AsSpan(offset, count).CopyTo(destination);
+            destination = destination[count..];
+            from += count;
         }
     }
 }
