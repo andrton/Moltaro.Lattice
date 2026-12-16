@@ -46,34 +46,44 @@ internal sealed class Peer : IDisposable
     public ulong NextStreamSequence => _sent + 1;
 
     // Sends an Applied of the sequence (TransactionPayload), as the next frame of the stream of this peer.
-    public Task SendAppliedAsync(ulong applied)
-    {
-        var payload = new byte[sizeof(ulong)];
-
-        BinaryPrimitives.WriteUInt64LittleEndian(payload, applied);
-
-        return SendAsync(WireFrame.Make(FrameKindEnum.Applied, flags: 0, correlationId: 0, _sent + 1, payload));
-    }
+    public Task SendAppliedAsync(ulong applied) => SendAsync(AppliedFrame(applied, _sent + 1));
 
     // Sends an Applied of each sequence, in their order, in one buffer, so that they reach the master together.
     public async Task SendAppliedTogetherAsync(params ulong[] sequences)
     {
         var bytes = new List<byte>();
-        var payload = new byte[sizeof(ulong)];
 
         foreach (var applied in sequences)
         {
-            BinaryPrimitives.WriteUInt64LittleEndian(payload, applied);
-            bytes.AddRange(WireFrame.Make(FrameKindEnum.Applied, flags: 0, correlationId: 0, _sent + 1, payload).Bytes);
+            bytes.AddRange(AppliedFrame(applied, _sent + 1).Bytes);
             _sent++;
         }
 
-        await SendBytesAsync([.. bytes]);
+        await SendBytesAsync(bytes.ToArray());
     }
 
-    private async Task SendBytesAsync(byte[] bytes)
+    // The frame of an Applied of the sequence, with the stream sequence given, for a test that sends it among other
+    // frames (SendBytesAsync).
+    public static WireFrame AppliedFrame(ulong applied, ulong streamSequence)
     {
-        var unsent = bytes.AsMemory();
+        var payload = new byte[sizeof(ulong)];
+
+        BinaryPrimitives.WriteUInt64LittleEndian(payload, applied);
+
+        return WireFrame.Make(FrameKindEnum.Applied, flags: 0, correlationId: 0, streamSequence, payload);
+    }
+
+    // Sends the bytes as they are, in one send: frames of the stream of this peer, numbered by the test from
+    // NextStreamSequence and cut anywhere, whose bytes complete the number of frames given.
+    public async Task SendBytesAsync(ReadOnlyMemory<byte> bytes, int completedFrames)
+    {
+        await SendBytesAsync(bytes);
+        _sent += (ulong)completedFrames;
+    }
+
+    private async Task SendBytesAsync(ReadOnlyMemory<byte> bytes)
+    {
+        var unsent = bytes;
 
         while (!unsent.IsEmpty)
         {
