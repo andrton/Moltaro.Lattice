@@ -125,9 +125,10 @@ If the master cannot hold the rest of a request's body as it arrives, it stops r
 that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
 acknowledgements of applied changes wait behind that request. Such a pause lasts at most half
 of the master's `SlowPeerTimeout`, so a write held behind it may fail with `Unavailable`
-sooner than half of its own time. If the changes the child has not acknowledged pass the
-master's `PendingDeliveryByteLimit` during the pause, the master disconnects the child.
-Reopen the child to resume.
+sooner than half of its own time. The master still disconnects a child that falls behind:
+when, during the pause, the changes the child has not acknowledged pass the master's
+`PendingDeliveryByteLimit`, or the oldest of them becomes `SlowPeerTimeout` old. Reopen the
+child to resume.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 

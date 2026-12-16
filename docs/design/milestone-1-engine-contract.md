@@ -1027,13 +1027,14 @@ it: a request whose first frame arrived in that time counts its arrival from the
 the pause. Under steady pressure the next piece may wait before the reading has caught up, so
 the pause goes on unbroken, and a later request may be given up, Unavailable, well before
 half of its own time left. A piece waits no longer than half of the master's own
-SlowPeerTimeout from the start of the pause either, whichever comes first, so that a pause
-the master made does not last until its SlowPeerTimeout ends the connection of the child.
-The master's `PendingDeliveryByteLimit` still applies: the Applied frames of the child are
-not read during the pause, and once the transactions that child has not acknowledged pass
-that limit, the master ends its connection, as for any child that falls behind ([the tail of
-the children](#the-tail-of-the-children)). A piece waits behind those ahead of it in the line
-of memory, as long as the one at the head waits, up to that one's bound. While it waits the
+SlowPeerTimeout from the start of the pause either, whichever comes first, so that the pause
+alone never lasts as long as its SlowPeerTimeout. The tail of the children still applies:
+the Applied frames of the child are not read during the pause, and once the transactions that
+child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
+SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
+tail of the children](#the-tail-of-the-children)). A change the child had not acknowledged
+when the pause began may so reach that age within the pause. A piece waits behind those
+ahead of it in the line of memory, as long as the one at the head waits, up to that one's bound. While it waits the
 connection is watched: what the child sends meanwhile is received into the room the buffer of
 the connection has, and the end of the child's stream or a reset of the connection ends the
 wait and the connection at once. An end behind more than that room holds is found once the
