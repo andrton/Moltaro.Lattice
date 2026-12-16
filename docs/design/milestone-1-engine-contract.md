@@ -1014,7 +1014,9 @@ operation clock (Writes.ForwardedDeadline). The time left is read from the head 
 request, which a child sends in its first frame; a piece whose request has not brought its
 head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
 the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
-master. A write already dispatched is not withdrawn.
+master. The clock is read before each try to prepare the write and before each attempt of a
+piece, so memory freed at the instant of the deadline is not taken. A write already
+dispatched is not withdrawn.
 
 **A pause of the reading.** While a piece waits, the connection reads no frame after it, so the
 Applied frames and the later requests of that child wait behind it. The pause lasts
@@ -1166,8 +1168,9 @@ A call, in its order:
    child keeps in its headroom, the estimate of one write and the payload of one frame
    (Child.Forwarding.DeleteReserve). One delete holds it, from those reservations until
    its request is released; another waits for it until `SlowPeerTimeout` has passed since
-   its call, on the clock of delivery, then ends `Unavailable`, not executed, or ends by
-   its token. A delete that waited keeps that one deadline through the queue: it is
+   its call, on the clock of delivery, then ends `Unavailable`, not executed; it ends by its
+   token too, and at once when the child closes or loses its master, as a call decided then
+   ends. A delete that waited keeps that one deadline through the queue: it is
    queued with the time of its call, so its wait counts in the time it has left at take,
    and the queue ends it at that deadline even behind older calls. The reserve does not
    cover the application of the delete: the call waits for it as for any write (step 4).
