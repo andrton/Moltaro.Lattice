@@ -34,7 +34,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 //   for two seconds, and two more seconds of the ordinary profile after it.
 // Every window reports what the master held: the peaks of QueuedWrites, its admission, and of
 // PendingDeliveryBytes, its backlog, both sampled every 5 ms, and the bytes of the arrays of its operation
-// receipts at the end of the window.
+// receipts at the end of the window. Children that lost their claim on delivery by the end of the loads
+// are reported, and that load is not followed.
 //
 // Both sides run in one process, so the children's work takes processors from the master's readers. A
 // run takes a few minutes on the development machine.
@@ -137,8 +138,17 @@ internal static class ChildUnderWritesScenario
                 }
             }
 
-            DeliveryChecks.RequireFollowing(users.Database, children);
             lines.Add($"master during the load: {read}; {held}");
+
+            // A child that lost its claim during the load is a result of the run, which then ends this load.
+            var claims = DeliveryChecks.Claims(users.Database);
+            if (claims < children)
+            {
+                lines.Add($"{children - claims} of {children} children lost their claim on delivery by the end of the loads, at a PendingDeliveryByteLimit of {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes; no following measured");
+                return lines;
+            }
+
+            DeliveryChecks.RequireFollowing(users.Database, children);
             lines.Add(Follow(users, keys, instances, "following"));
 
             if (paced)

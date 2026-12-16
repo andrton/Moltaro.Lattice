@@ -21,6 +21,16 @@ internal static class DeliveryChecks
         }
     }
 
+    // The children that hold a claim on delivery now, loading or following.
+    public static int Claims(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery;
+        lock (tail.Writes)
+        {
+            return tail.CursorCount;
+        }
+    }
+
     public static void WaitForDrain(EngineDatabase master, int children, bool spin = false) =>
         Drain(master, children, spin, failOnLoss: true);
 
