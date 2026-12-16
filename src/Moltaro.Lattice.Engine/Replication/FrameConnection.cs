@@ -164,10 +164,17 @@ internal sealed class FrameConnection : IDisposable
         Add(FrameKindEnum.Refuse, 0, body.WrittenSpan);
     }
 
-    // Completes when the peer sends a byte or ends the connection, and takes nothing it sent: a receive of
-    // no bytes, which the system completes once there is something to read. The token ends the wait.
-    public async Task WaitForPeerAsync(CancellationToken cancellationToken) =>
-        await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+    // Completes when the peer sends a byte or ends the connection, and takes nothing it sent. A receive of no bytes
+    // is only a hint: on Linux it also completes with nothing to read, so the wait goes on until the socket can be
+    // read, which a byte, the end or a reset makes it. The token ends the wait.
+    public async Task WaitForPeerAsync(CancellationToken cancellationToken)
+    {
+        do
+        {
+            await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+        }
+        while (!_socket.Poll(0, SelectMode.SelectRead));
+    }
 
     // While the reading pauses with the frame it took last not used yet: receives what the peer sends into the
     // room after the unread bytes, which stay where they are, as the next ReceiveAsync would. True once the peer
