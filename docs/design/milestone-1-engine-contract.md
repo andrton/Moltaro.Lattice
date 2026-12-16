@@ -1076,6 +1076,15 @@ end when the next block appears. Unlink the block and keep at most one
 empty spare. Removal clears a cursor's block immediately. The last
 removal gives up all blocks and history metadata.
 
+**Acknowledgements.** The receiver of a connection checks each Applied when
+it arrives, against the one before it (R before the first) and against what
+was sent, and gives the tail only the newest of those received together:
+before the next request, and whenever the next frame has to be read from
+the socket. Each acknowledgement takes the writes lock. With 16 writers one
+hold per frame waited 74 to 93 µs against 3 to 4 µs with one writer, longer
+than a child that keeps up takes to send its next Applied, so the frames
+queued on the master and a current child lost its claim at the default limit.
+
 **Limits.** PendingDeliveryBytes counts the unconfirmed encoded suffix,
 including transaction headers and excluding network frames. Removing a
 prefix cannot increase its total less its largest entry. Only the longest

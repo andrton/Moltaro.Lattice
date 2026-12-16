@@ -690,9 +690,15 @@ internal sealed class ChildConnection
     // is added. Any other frame, an Applied before R or one the child cannot have applied, and a forwarded
     // write that is not valid end it. A piece of a request the budget cannot hold stops the reading until it is
     // reserved or its request is given up (RequestReceiver.AcceptAsync).
+    // Each Applied is checked when it arrives; the tail is given only the newest of those received together, in
+    // one hold of the lock of the writes (milestone contract, "The tail of the children").
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;
+
+        // The newest sequence the child acknowledged, R before its first Applied, and whether the tail has it.
+        var applied = readiness;
+        var unacknowledged = false;
 
         while (true)
         {
@@ -701,17 +707,20 @@ internal sealed class ChildConnection
             switch (frame.Kind)
             {
                 case FrameKindEnum.Applied:
-                    var applied = TransactionFormat.ReadApplied(frame.Payload.Span);
+                    var sequence = TransactionFormat.ReadApplied(frame.Payload.Span);
 
-                    _beforeAcknowledgement?.Invoke(applied);
-                    if (applied < readiness || !_capture.Acknowledge(cursor, applied))
+                    if (sequence < applied || sequence > cursor.Sent)
                     {
-                        throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"A child acknowledged the sequence {applied}, which it cannot have applied.");
+                        throw NotApplied(sequence);
                     }
 
+                    applied = sequence;
+                    unacknowledged = true;
                     break;
 
                 case FrameKindEnum.WriteRequest:
+                    Acknowledge(cursor, applied, ref unacknowledged);
+
                     if (!_closed)
                     {
                         await requests.AcceptAsync(frame, cancellationToken, _finishing.Token).ConfigureAwait(false);
@@ -722,8 +731,31 @@ internal sealed class ChildConnection
                 default:
                     throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"A child sent a {frame.Kind} frame where only Applied and WriteRequest come.");
             }
+
+            if (!_connection.HoldsFrame)
+            {
+                Acknowledge(cursor, applied, ref unacknowledged);
+            }
         }
     }
+
+    private void Acknowledge(DeliveryCursor cursor, ulong applied, ref bool unacknowledged)
+    {
+        if (!unacknowledged)
+        {
+            return;
+        }
+
+        unacknowledged = false;
+        _beforeAcknowledgement?.Invoke(applied);
+        if (!_capture.Acknowledge(cursor, applied))
+        {
+            throw NotApplied(applied);
+        }
+    }
+
+    private static LatticeException NotApplied(ulong sequence) =>
+        new(LatticeErrorEnum.ValidationFailed, $"A child acknowledged the sequence {sequence}, which it cannot have applied.");
 
     private void AddLoadEnd(LoadEndBody end)
     {
