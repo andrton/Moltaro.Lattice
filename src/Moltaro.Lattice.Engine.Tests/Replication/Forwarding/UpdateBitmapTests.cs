@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
@@ -35,7 +36,13 @@ public sealed class UpdateBitmapTests
         }
 
         commands[^1] = update.SetAdd("Tags", "last");
-        var result = await update.CommitAsync().AsTask().WaitAsync(LargeCommitBound);
+        var commit = update.CommitAsync().AsTask();
+        var started = Stopwatch.GetTimestamp();
+        await BoundedWait.ForAsync(commit, "The commit of the large bitmap", LargeCommitBound, () =>
+            $"{relay.FromMaster.Count(frame => frame.Kind == ForwardPayload.WriteReply)} WriteReply frames from the master, " +
+            $"{relay.FromChild.Sum(frame => (long)frame.Bytes.Length)} bytes in whole frames from the child, the master at {master.Position}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"The commit of the large bitmap took {Stopwatch.GetElapsedTime(started)}.");
+        var result = await commit;
         Assert.True(result.Changed);
         Assert.True(commands[0].Changed);
         Assert.True(commands[^1].Changed);

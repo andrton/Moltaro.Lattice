@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches;
@@ -45,11 +46,12 @@ internal sealed class HeldPublication : IDisposable
     }
 
     // Completes once a publication stands at the place, within the bound.
-    public Task ReachedAsync() => ReachedAsync(Bound);
+    public Task ReachedAsync() => _reached.Task.WaitAsync(Bound);
 
     // Completes once a publication stands at the place, within the bound given, for a test whose
-    // publication comes after more work than the bound of the tests allows.
-    public Task ReachedAsync(TimeSpan bound) => _reached.Task.WaitAsync(bound);
+    // publication comes after more work than the bound of the tests allows; the state joins a timeout.
+    public Task ReachedAsync(TimeSpan bound, Func<string> state) =>
+        BoundedWait.ForAsync(_reached.Task, "A publication at the place held", bound, state);
 
     // The safety bound can let the publication continue without the test releasing it.
     public bool HasContinued => Volatile.Read(ref _hasContinued);

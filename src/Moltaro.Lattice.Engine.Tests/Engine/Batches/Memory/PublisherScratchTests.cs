@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
@@ -82,7 +83,9 @@ public sealed class PublisherScratchTests
         using var childBefore = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
         var commit = CommitMovesAsync(child, session);
 
-        await childBefore.ReachedAsync(BatchBound);
+        var started = Stopwatch.GetTimestamp();
+        await childBefore.ReachedAsync(BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"The child's publication of the batch was reached after {Stopwatch.GetElapsedTime(started)}.");
         var childScratch = WatchScratch(child);
 
         await timerArmed.Task.WaitAsync(Bound);

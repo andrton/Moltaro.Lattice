@@ -11,7 +11,10 @@ internal static class BoundedWait
 {
     public static Task ForAsync(Task task, string awaited) => ForAsync(task, awaited, Bound);
 
-    public static async Task ForAsync(Task task, string awaited, TimeSpan bound)
+    public static Task ForAsync(Task task, string awaited, TimeSpan bound) => ForAsync(task, awaited, bound, state: null);
+
+    // The state, when given, is read once the bound is reached and joins the message: how far the work had come.
+    public static async Task ForAsync(Task task, string awaited, TimeSpan bound, Func<string>? state)
     {
         try
         {
@@ -19,7 +22,9 @@ internal static class BoundedWait
         }
         catch (TimeoutException exception) when (!task.IsCompleted)
         {
-            throw new TimeoutException($"{awaited} did not end within the bound of {bound}.", exception);
+            var reached = state is null ? "" : $" At the bound: {state()}.";
+
+            throw new TimeoutException($"{awaited} did not end within the bound of {bound}.{reached}", exception);
         }
     }
 }
