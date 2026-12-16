@@ -99,6 +99,13 @@ internal sealed partial class WriteCoordinator
 
     private readonly MemoryRefusal _memory;
 
+    // The one wait for the reads that hold retired memory while pieces of requests wait in the line of memory
+    // (FreeRetired): the latest epoch a piece asked for, the pieces that wait, and what cancels the wait, null while
+    // none runs. Under the lock of the writes.
+    private long _readsEpoch;
+    private int _piecesWaiting;
+    private CancellationTokenSource? _readsWait;
+
     // The budget of the instance, which the estimates of ordinary writes are reserved in.
     private readonly MemoryBudget _budget;
 
@@ -317,8 +324,9 @@ internal sealed partial class WriteCoordinator
     public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
 
     // For a connection whose piece of a request the budget refused, while the piece waits in the line of memory: frees
-    // what is retired now and, when reads still hold retired memory, what they hold once they have left, by a wait on
-    // the thread pool that the token ends. That free wakes the line; a read that leaves frees nothing itself.
+    // what is retired now and, when reads still hold retired memory, what they hold once they have left. One wait on
+    // the thread pool serves every waiting piece (WaitForReadsOfPieces); the token says this piece waits no more.
+    // That free wakes the line; a read that leaves frees nothing itself.
     public void FreeRetired(CancellationToken cancellationToken)
     {
         var epoch = FreeRetiredNow(readsToWaitFor: true);
@@ -328,13 +336,83 @@ internal sealed partial class WriteCoordinator
             return;
         }
 
-        _ = Task.Run(
-            () =>
+        bool start;
+        lock (_writes)
+        {
+            _readsEpoch = Math.Max(_readsEpoch, epoch);
+            _piecesWaiting++;
+            start = _readsWait is null;
+            if (start)
             {
-                _memory.WaitForReads(epoch, cancellationToken);
-                FreeRetiredNow(readsToWaitFor: false);
-            },
-            cancellationToken);
+                _readsWait = new CancellationTokenSource();
+            }
+        }
+
+        cancellationToken.UnsafeRegister(static coordinator => ((WriteCoordinator)coordinator!).StopWaitingForReads(), this);
+        if (start)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static coordinator => coordinator.WaitForReadsOfPieces(), this, preferLocal: false);
+        }
+    }
+
+    // On the thread pool, the one wait of FreeRetired: frees what the reads before the latest epoch a piece asked for
+    // held, once they have left, and waits again while a piece asks for a later one. It ends there, or once no piece
+    // waits, which cancels it.
+    private void WaitForReadsOfPieces()
+    {
+        while (true)
+        {
+            long epoch;
+            CancellationToken stop;
+            lock (_writes)
+            {
+                epoch = _readsEpoch;
+                stop = _readsWait!.Token;
+            }
+
+            try
+            {
+                _memory.WaitForReads(epoch, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                // No piece waits.
+            }
+
+            FreeRetiredNow(readsToWaitFor: false);
+
+            lock (_writes)
+            {
+                if (_piecesWaiting == 0 || (_readsEpoch == epoch && !stop.IsCancellationRequested))
+                {
+                    _readsWait!.Dispose();
+                    _readsWait = null;
+                    _readsEpoch = 0;
+                    return;
+                }
+
+                // A piece came after the last one had cancelled the wait.
+                if (stop.IsCancellationRequested)
+                {
+                    _readsWait!.Dispose();
+                    _readsWait = new CancellationTokenSource();
+                }
+            }
+        }
+    }
+
+    // Under no lock, from the token of a piece that no longer waits: the last such piece cancels the wait for reads.
+    // Nothing is registered on the token of that wait, so its cancel runs nothing under the lock.
+    private void StopWaitingForReads()
+    {
+        lock (_writes)
+        {
+            _piecesWaiting--;
+            if (_piecesWaiting == 0)
+            {
+                _readsWait?.Cancel();
+            }
+        }
     }
 
     // Inside the barrier of the close and under the lock: frees what is retired and no read can reach, and returns
