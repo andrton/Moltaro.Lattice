@@ -185,6 +185,52 @@ public sealed class RequestArraysTests
         Assert.All(requests, request => Assert.Equal(sizeof(ulong) + request.Body, request.Held));
     }
 
+    // A delete is sized from its key and a batch from its members before they are written, so the child allocates the
+    // pieces of the request once: from the call to its admission, what the request holds and at most Overhead more.
+    [Theory]
+    [InlineData("a delete with a long key")]
+    [InlineData("a batch with a long update")]
+    public async Task A_request_sized_from_its_key_or_its_members_allocates_its_pieces_once(string write)
+    {
+        const int Overhead = 4 * 1024;
+        const int Characters = 100_000;
+
+        await using var master = await ReplicationNodes.OpenMasterAsync(WideSchema);
+        await master.Set("Wide").InsertAsync(new LatticeRecord(master.Set("Wide").EntityType) { ["Id"] = "k" });
+        var thread = 0;
+        long before = 0;
+        long allocated = -1;
+        long held = 0;
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            BeforeChildWriteAdmission = (_, call) =>
+            {
+                if (Environment.CurrentManagedThreadId == thread)
+                {
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                }
+
+                held = call.Request.HeldBytes;
+            },
+        });
+        await child.WaitForPositionAsync(master.Position, Bound);
+        var wide = child.Set("Wide");
+        var key = Text(Characters, 0);
+        var batch = child.CreateWriteBatch();
+        var update = wide.CreateUpdate("k");
+        update.Assign("Text", Text(Characters, 1));
+        batch.Update(update);
+
+        thread = Environment.CurrentManagedThreadId;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        var writing = write == "a delete with a long key" ? wide.DeleteAsync(key) : batch.CommitAsync();
+        await writing.AsTask().WaitAsync(Bound);
+
+        Assert.True(allocated >= 0, "The request was not admitted on the thread of its call.");
+        Assert.True(allocated <= held + Overhead,
+            $"The child allocated {allocated:N0} bytes from the call of {write} to its admission, where its request holds {held:N0}.");
+    }
+
     // The frames of a complete request, each but the last full, as the sender reads them: the length prefix of the
     // body, which the test checks, and the body, which it returns.
     private static byte[] Sent(OutgoingMessage request)
