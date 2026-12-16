@@ -272,7 +272,8 @@ internal sealed class ChildConnection
             _connection.TakeFullBuffers();
             left -= FrameConnection.FullBufferBytes;
             var descriptors = _writes.Tables.MostDescriptors;
-            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _observeRequestFrame);
+            _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _connection,
+                _capture.Tail.PeerTimeout, _observeRequestFrame);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;

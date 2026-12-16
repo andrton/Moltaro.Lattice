@@ -55,20 +55,35 @@ internal sealed class RequestReceiver : IDisposable
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
     private readonly Action<RequestReceiver>? _observeFrame;
 
+    // The connection the requests arrive on, watched while a piece waits, and the master's own SlowPeerTimeout,
+    // half of which bounds a pause of its reading.
+    private readonly FrameConnection _connection;
+
+    private readonly TimeSpan _peerTimeout;
+
     // The correlation id of the last request of the connection, and when its first frame arrived on the
     // operation clock (Writes.ForwardedDeadline).
     private ulong _lastId;
 
     private long _arrival;
 
+    // The pause of the reading: when its first piece began to wait on the operation clock, null while the reading
+    // does not pause, and how far the stream of the child had arrived when its last wait ended. A frame that begins
+    // before that point arrived during the pause.
+    private long? _pausedSince;
+
+    private long _pauseEnds;
+
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
-        Action<RequestReceiver>? observeFrame = null)
+        FrameConnection connection, TimeSpan peerTimeout, Action<RequestReceiver>? observeFrame = null)
     {
         _writes = writes;
         _import = import;
         _replies = replies;
         _line = line;
+        _connection = connection;
+        _peerTimeout = peerTimeout;
         _observeFrame = observeFrame;
         _requests = new MessageAssembler(writes.Budget);
     }
@@ -88,12 +103,18 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
-    // master"). A piece the budget cannot hold is waited for before the next frame is read, until the deadline of
-    // its request or the close of the master (finishing), which give the request up; a status request or a single
-    // delete received whole in that frame is read in place instead. ValidationFailed for a request that is not
-    // valid; OperationCanceledException once the connection ends (ending).
+    // master"). A piece the budget cannot hold is waited for before the next frame is read, until its bound
+    // (WaitForPieceAsync) or the close of the master (finishing), which give the request up; a status request or a
+    // single delete received whole in that frame is read in place instead. ValidationFailed for a request that is not
+    // valid; OperationCanceledException once the connection ends (ending) or the child departs while a piece waits.
     public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
+        // The pause ends once what arrived during it is read.
+        if (_pausedSince is not null && _connection.FrameStart >= _pauseEnds)
+        {
+            _pausedSince = null;
+        }
+
         var begins = !_requests.InProgress;
         if (begins)
         {
@@ -102,8 +123,9 @@ internal sealed class RequestReceiver : IDisposable
                 throw Protocol.Invalid($"A forwarded write has the correlation id {frame.CorrelationId}, where {_lastId + 1} comes next.");
             }
 
+            // A request that arrived during a pause counts its arrival from the start of the pause.
             _lastId = frame.CorrelationId;
-            _arrival = _writes.OperationTime.GetTimestamp();
+            _arrival = _pausedSince ?? _writes.OperationTime.GetTimestamp();
         }
 
         var memoryLimit = _writes.MemoryLimit;
@@ -178,28 +200,76 @@ internal sealed class RequestReceiver : IDisposable
     private static TimeSpan TimeLeftIn(ReadOnlySequence<byte> received) =>
         received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
 
-    // Waits in the line of memory for the bytes of a piece, once the write path has freed what is retired: true
-    // once they are reserved, false at the deadline of the request or at the close of the master.
-    // OperationCanceledException once the connection ends.
+    // Waits in the line of memory for the bytes of a piece, once the write path has freed what is retired, while
+    // the reading of the connection pauses: true once they are reserved, false at the bound of the wait or at the
+    // close of the master. The bound is half of the time the call had left from the arrival of its request, or half
+    // of the master's SlowPeerTimeout from the start of the pause, whichever comes first, so that the master never
+    // ends the connection of a child for a pause it made (docs/design/milestone-1-engine-contract.md, "The requests
+    // of a child on the master"). OperationCanceledException once the connection ends or the child departs.
     private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
     {
+        var time = _writes.OperationTime;
+        _pausedSince ??= time.GetTimestamp();
         _writes.Coordinator.FreeRetired();
 
-        var time = _writes.OperationTime;
         var bound = new ForwardedDeadline(_arrival, timeLeft);
+        var pause = new ForwardedDeadline(_pausedSince.Value, _peerTimeout);
+        if (pause.Left(time) < bound.Left(time))
+        {
+            bound = pause;
+        }
+
         using var deadline = bound.Arm(time);
-        using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing);
+        using var departed = new CancellationTokenSource();
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
+        using var watching = new CancellationTokenSource();
+        var watch = WatchAsync(departed, watching.Token);
+        bool reserved;
 
         try
         {
             await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
-
-            return true;
+            reserved = true;
         }
-        catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested)
+        catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
         {
-            return false;
+            reserved = false;
         }
+        finally
+        {
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+        }
+
+        _pauseEnds = _connection.ArrivedBytes;
+
+        return reserved;
+    }
+
+    // While a piece waits, the connection is watched as during a load (ChildConnection): the end of the child's
+    // stream or a reset of the connection cancels departed. Bytes the child sends meanwhile stay unread; an end
+    // behind them is found once the reading goes on, at the bound of the wait at the latest.
+    private async Task WatchAsync(CancellationTokenSource departed, CancellationToken stop)
+    {
+        try
+        {
+            await _connection.WaitForPeerAsync(stop).ConfigureAwait(false);
+
+            if (_connection.HoldsUnreceived)
+            {
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // A reset: the child has gone.
+        }
+
+        await departed.CancelAsync().ConfigureAwait(false);
     }
 
     // Checks the request and submits it (docs/design/milestone-1-engine-contract.md, "The requests of a child

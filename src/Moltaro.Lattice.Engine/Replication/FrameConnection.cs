@@ -44,6 +44,11 @@ internal sealed class FrameConnection : IDisposable
 
     private int _end;
 
+    // The bytes of the frames taken so far, and where the last of them begins, in the stream of the peer.
+    private long _taken;
+
+    public long FrameStart { get; private set; }
+
     // The frames added and not sent yet. The full buffer holds an Applied and the largest frame
     // (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and never grows: a caller
     // that adds several frames asks Fits before each and sends what waits, so a full budget never refuses a
@@ -151,6 +156,14 @@ internal sealed class FrameConnection : IDisposable
     // no bytes, which the system completes once there is something to read. The token ends the wait.
     public async Task WaitForPeerAsync(CancellationToken cancellationToken) =>
         await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+
+    // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
+    // and those the system holds for the next receive. ObjectDisposedException once the connection has ended.
+    public long ArrivedBytes => _taken + (_end - _start) + _socket.Available;
+
+    // Whether the system holds bytes of the peer for the next receive: once WaitForPeerAsync has completed, bytes
+    // rather than the end of the stream.
+    public bool HoldsUnreceived => _socket.Available > 0;
 
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;
@@ -389,6 +402,8 @@ internal sealed class FrameConnection : IDisposable
         _expected++;
         frame = new ReceivedFrame(header, _received.AsMemory(_start + Protocol.HeaderSize, (int)payload.Length));
         _start += (int)reader.Consumed;
+        FrameStart = _taken;
+        _taken += reader.Consumed;
 
         return true;
     }
