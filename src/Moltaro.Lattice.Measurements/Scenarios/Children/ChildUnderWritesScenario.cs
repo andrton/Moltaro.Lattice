@@ -16,12 +16,12 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // the reference fixture, MemoryOnly, accepting children on the loopback interface. One writer replaces
 // the users in turn with the values they have; of every 50 changes it makes 48 single replaces and one
 // write batch that replaces two users. It runs at one of two rates: the ordinary profile of 200 changes a
-// second, paced against the clock (192 singles and 4 batches a second), and the full rate of one caller
-// that awaits each write. Sixteen readers read by key through the class beside it, as in write-callers,
-// every 64th read timed. Children are instances of the engine in the same process, opened at the address
-// of the master.
+// second, paced against the clock (192 singles and 4 batches a second), each write submitted when due with
+// as many in flight as the pace needs, and the full rate of one caller that awaits each write. Sixteen
+// readers read by key through the class beside it, as in write-callers, every 64th read timed up to 10 ms.
+// Children are instances of the engine in the same process, opened at the address of the master.
 //
-// For each rate, after a warm-up of the writer:
+// For each rate, after a warm-up of the writer and the readers:
 // - no load: the readers beside the writer, for a window of a second, about as long as a load takes, the
 //   line the others are read against;
 // - 1, 5 and 10 children load at once, 10 being the default ConcurrentChildLoadLimit: for each child its
@@ -33,9 +33,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 //   the first child, its local reads. At the ordinary profile a burst of 10,000 changes a second follows
 //   for two seconds, and two more seconds of the ordinary profile after it.
 // Every window reports what the master held: the peaks of QueuedWrites, its admission, and of
-// PendingDeliveryBytes, its backlog, both sampled every 5 ms, and the bytes of the arrays of its operation
-// receipts at the end of the window. Children that lost their claim on delivery by the end of the loads
-// are reported, and that load is not followed.
+// PendingDeliveryBytes, its backlog, both sampled every 5 ms, and how much the bytes of the arrays of its
+// operation receipts grew over the window. A child that does not open or loses its claim on delivery is
+// reported, and that load ends there.
 //
 // Both sides run in one process, so the children's work takes processors from the master's readers. A
 // run takes a few minutes on the development machine.
@@ -83,7 +83,8 @@ internal static class ChildUnderWritesScenario
             var rate = paced ? $"the ordinary profile of {OrdinaryRate} changes a second" : "the full rate of one caller";
             using var writer = new Writer(users, paced ? OrdinaryRate : 0);
 
-            Thread.Sleep(WarmUp);
+            // The writer and the readers warm up together.
+            _ = Readings(users, keys, WarmUp);
 
             // The line the loads are read against, before them.
             lines.Add($"Writer at {rate}, no load, a window of {Milliseconds(Baseline)} ms: {Readings(users, keys, Baseline)}");
@@ -112,6 +113,7 @@ internal static class ChildUnderWritesScenario
         {
             string read;
             string held;
+            var opened = 0;
 
             using (var readers = new ReaderGroup(users.ByClass, keys))
             using (var sampler = new Sampler(users.Database))
@@ -124,39 +126,53 @@ internal static class ChildUnderWritesScenario
                     return Stopwatch.GetElapsedTime(started);
                 })).ToArray();
 
-                if (!Task.WaitAll(times, DeliveryChecks.Bound))
-                {
-                    throw new TimeoutException("The children did not finish loading beside the writer.");
-                }
+                _ = Task.WhenAll(times).ContinueWith(static _ => { }, TaskScheduler.Default).Wait(DeliveryChecks.Bound);
 
                 read = readers.Stop();
                 held = sampler.Stop();
+                opened = times.Count(time => time.Status == TaskStatus.RanToCompletion);
 
                 for (var index = 0; index < instances.Count; index++)
                 {
-                    lines.Add(CatchUp(index, instances[index], times[index].Result));
+                    lines.Add(times[index].Status switch
+                    {
+                        TaskStatus.RanToCompletion => CatchUp(index, instances[index], times[index].Result),
+                        TaskStatus.Faulted => $"child {index + 1} did not open: {times[index].Exception!.InnerException!.Message}",
+                        _ => $"child {index + 1} had not opened within {DeliveryChecks.Bound}",
+                    });
                 }
             }
 
             lines.Add($"master during the load: {read}; {held}");
 
-            // A child that lost its claim during the load is a result of the run, which then ends this load.
-            var claims = DeliveryChecks.Claims(users.Database);
-            if (claims < children)
+            // A child that did not open or lost its claim is a result of the run, which then ends this load.
+            if (opened < children)
             {
-                lines.Add($"{children - claims} of {children} children lost their claim on delivery by the end of the loads, at a PendingDeliveryByteLimit of {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes; no following measured");
+                lines.Add($"{children - opened} of {children} children did not open; no following measured");
                 return lines;
             }
 
-            DeliveryChecks.RequireFollowing(users.Database, children);
-            lines.Add(Follow(users, keys, instances, "following"));
-
-            if (paced)
+            if (Lost(users, children) is { } lost)
             {
-                writer.Pace(BurstRate);
-                lines.Add(Follow(users, keys, instances, $"a burst of {ReadSeries.Number(BurstRate)} changes a second"));
-                writer.Pace(OrdinaryRate);
-                lines.Add(Follow(users, keys, instances, "the ordinary profile after the burst"));
+                lines.Add($"{lost} by the end of the loads; no following measured");
+                return lines;
+            }
+
+            (string Name, int Rate)[] windows = paced
+                ? [("following", OrdinaryRate), ($"a burst of {ReadSeries.Number(BurstRate)} changes a second", BurstRate), ("the ordinary profile after the burst", OrdinaryRate)]
+                : [("following", 0)];
+
+            foreach (var (window, rate) in windows)
+            {
+                writer.Pace(rate);
+
+                var (line, lostThen) = Follow(users, keys, instances, window);
+
+                lines.Add(line);
+                if (lostThen)
+                {
+                    break;
+                }
             }
 
             return lines;
@@ -183,7 +199,7 @@ internal static class ChildUnderWritesScenario
 
     // The children follow the writer for a while: the rates of both sides, the lag at the end, the local
     // reads of the first child and what the master held.
-    private static string Follow(UserDatabase users, long[] keys, List<EngineDatabase> children, string window)
+    private static (string Line, bool Lost) Follow(UserDatabase users, long[] keys, List<EngineDatabase> children, string window)
     {
         string local;
         string held;
@@ -202,9 +218,10 @@ internal static class ChildUnderWritesScenario
 
             Thread.Sleep(Following);
 
+            // The master last, so that no child is ahead of it.
             elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
-            masterAfter = users.Counters.PublishedSequence;
             childrenAfter = [.. children.Select(child => child.Counters.PublishedSequence)];
+            masterAfter = users.Counters.PublishedSequence;
             local = readers.Stop();
             held = sampler.Stop();
         }
@@ -219,8 +236,27 @@ internal static class ChildUnderWritesScenario
         parts.Add($"local reads of child 1: {local}");
         parts.Add(held);
 
-        DeliveryChecks.RequireFollowing(users.Database, children.Count);
-        return string.Join("; ", parts);
+        var lost = Lost(users, children.Count);
+        if (lost is not null)
+        {
+            parts.Add($"{lost} by the end of the window; the load ends here");
+        }
+
+        return (string.Join("; ", parts), lost is not null);
+    }
+
+    // How many of the children hold no claim on delivery, or null when all of them follow.
+    private static string? Lost(UserDatabase users, int children)
+    {
+        var claims = DeliveryChecks.Claims(users.Database);
+
+        if (claims >= children)
+        {
+            DeliveryChecks.RequireFollowing(users.Database, children);
+            return null;
+        }
+
+        return $"{children - claims} of {children} children hold no claim on delivery at a PendingDeliveryByteLimit of {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes";
     }
 
     private static string Readings(UserDatabase users, long[] keys, TimeSpan window)
@@ -244,11 +280,14 @@ internal static class ChildUnderWritesScenario
     private static string Milliseconds(TimeSpan elapsed) => elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture);
 
     // One writer on a thread of its own, from its making to its Dispose: it replaces the users in turn, 48
-    // singles and then a batch of two, paced to the changes a second it was last given, or as fast as it
-    // awaits its writes at zero. A new pace counts from the moment it is given.
+    // singles and then a batch of two. Paced to the changes a second it was last given, it submits each write
+    // when it is due without waiting for the earlier ones, so that as many are in flight as the pace needs; at
+    // zero it awaits each write before the next. A new pace counts from the moment it is given.
     private sealed class Writer : IDisposable
     {
         private readonly Thread _thread;
+
+        private readonly Queue<Task> _inFlight = [];
 
         private volatile int _rate;
 
@@ -285,15 +324,19 @@ internal static class ChildUnderWritesScenario
                         }
                     }
 
-                    if (unit % (SinglesPerBatch + 1) == SinglesPerBatch)
+                    var batch = unit % (SinglesPerBatch + 1) == SinglesPerBatch;
+                    var write = batch ? users.ReplaceNextTwoAsync() : users.ReplaceNextAsync();
+
+                    changes += batch ? 2 : 1;
+
+                    if (perSecond > 0)
                     {
-                        users.ReplaceNextTwo();
-                        changes += 2;
+                        _inFlight.Enqueue(write);
+                        Collect();
                     }
                     else
                     {
-                        users.ReplaceNext();
-                        changes++;
+                        write.GetAwaiter().GetResult();
                     }
                 }
             })
@@ -311,19 +354,35 @@ internal static class ChildUnderWritesScenario
         {
             _stopping = true;
             _thread.Join();
+
+            if (!Task.WhenAll(_inFlight).Wait(DeliveryChecks.Bound))
+            {
+                throw new TimeoutException("The writes in flight did not end.");
+            }
+        }
+
+        // Drops the oldest writes that ended, failing the writer with one that failed.
+        private void Collect()
+        {
+            while (_inFlight.TryPeek(out var oldest) && oldest.IsCompleted)
+            {
+                _inFlight.Dequeue().GetAwaiter().GetResult();
+            }
         }
     }
 
     // Sixteen readers on threads of their own, from its making to Stop, every 64th read timed.
     private sealed class ReaderGroup : IDisposable
     {
-        private const int MostTicks = 100_000;
+        // In units of 100 ns (TimeSpan ticks) on every platform, up to 100 ms; a slower read counts at the
+        // bound, which the line then shows as at least that.
+        private const int MostTicks = 1_000_000;
 
         private readonly List<Thread> _threads = [];
 
         private readonly long[] _reads = new long[Readers];
 
-        private readonly long[][] _times = new long[Readers][];
+        private readonly int[][] _times = new int[Readers][];
 
         private readonly long _started = Stopwatch.GetTimestamp();
 
@@ -337,7 +396,7 @@ internal static class ChildUnderWritesScenario
             {
                 var index = reader;
 
-                _times[index] = new long[MostTicks + 1];
+                _times[index] = new int[MostTicks + 1];
                 _threads.Add(new Thread(() => Read(users, keys, index))
                 {
                     IsBackground = true,
@@ -402,8 +461,8 @@ internal static class ChildUnderWritesScenario
             return 0;
         }
 
-        private static string Microseconds(long ticks) =>
-            $"{(ticks * 1_000_000.0 / Stopwatch.Frequency).ToString("F2", CultureInfo.InvariantCulture)} µs";
+        private static string Microseconds(long ticks) => (ticks == MostTicks ? "at least " : "") +
+            $"{(ticks / 10.0).ToString("F2", CultureInfo.InvariantCulture)} µs";
 
         private void Read(ILatticeSet<FixtureUser> users, long[] keys, int reader)
         {
@@ -423,7 +482,7 @@ internal static class ChildUnderWritesScenario
 
                 if (timed)
                 {
-                    times[Math.Min(Stopwatch.GetTimestamp() - before, MostTicks)]++;
+                    times[Math.Min(Stopwatch.GetElapsedTime(before).Ticks, MostTicks)]++;
                 }
 
                 reads++;
@@ -435,7 +494,7 @@ internal static class ChildUnderWritesScenario
     }
 
     // Samples QueuedWrites and PendingDeliveryBytes of the master on a thread of its own, from its making
-    // to Stop, which reads the bytes of its operation receipts.
+    // to Stop, and the growth of the bytes of its operation receipts from its making to Stop.
     private sealed class Sampler : IDisposable
     {
         private readonly EngineDatabase _master;
@@ -448,11 +507,14 @@ internal static class ChildUnderWritesScenario
 
         private long _pending;
 
+        private readonly long _receipts;
+
         private string? _result;
 
         public Sampler(EngineDatabase master)
         {
             _master = master;
+            _receipts = HeldBytes.Of(master, "OperationReceipts");
             _thread = new Thread(() =>
             {
                 while (!_stopping)
@@ -478,7 +540,7 @@ internal static class ChildUnderWritesScenario
             {
                 _stopping = true;
                 _thread.Join();
-                _result = $"peak QueuedWrites {_queued}, peak PendingDeliveryBytes {ReadSeries.Number(_pending)}, operation receipts {ReadSeries.Number(HeldBytes.Of(_master, "OperationReceipts"))} bytes at the end";
+                _result = $"peak QueuedWrites {_queued}, peak PendingDeliveryBytes {ReadSeries.Number(_pending)}, operation receipts grew by {ReadSeries.Number(HeldBytes.Of(_master, "OperationReceipts") - _receipts)} bytes";
             }
 
             return _result;

@@ -11,13 +11,14 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // persistence step a HeldPersistence; four children in processes of their own (SaturatingForwarder), each
 // with 64 callers that replace, one that looks up an outcome and one that cancels its replaces. After a
 // warm-up of a second, three phases: the storage commits at once for 3 s, holds the commit in flight for
-// 5 s, beyond the 2 s of the children's SlowPeerTimeout, and commits at once again for 3 s.
+// 5 s, within the 10 s of the children's SlowPeerTimeout, and commits at once again for 3 s.
 //
 // For each phase, of the master: the transactions it published, the request frames it decoded
-// (EngineTestInputs.ObserveMasterRequestFrame), the peak of the bytes of the request pieces its connections
-// held (MessageAssembler) apart from the peak of its admitted writes (QueuedWrites), and the peak of
-// PendingDeliveryBytes, sampled every 10 ms; of each child, what its callers met (SaturatingForwarder.Phase)
-// and the transactions it applied.
+// (EngineTestInputs.ObserveMasterRequestFrame), write and status requests together, since the engine tells
+// them apart only inside its receiver, and the peaks of its admitted writes (QueuedWrites) and of
+// PendingDeliveryBytes, sampled every 100 ms. What a decoded request charges while it waits for admission
+// has no counter of its own. Of each child: what its callers met (SaturatingForwarder.Phase), its status
+// lookups apart from its writes, and the transactions it applied.
 internal static class ForwardingHeldScenario
 {
     public const string Name = "forwarding-held";
@@ -33,7 +34,7 @@ internal static class ForwardingHeldScenario
         ("storage committing again", TimeSpan.FromSeconds(3), false),
     ];
 
-    private static readonly TimeSpan Sampling = TimeSpan.FromMilliseconds(10);
+    private static readonly TimeSpan Sampling = TimeSpan.FromMilliseconds(100);
 
     public static IReadOnlyList<string> Run()
     {
@@ -80,7 +81,7 @@ internal static class ForwardingHeldScenario
                 var decoded = Interlocked.Read(ref frames[0]);
                 var peaks = Sample(master, length);
 
-                lines.Add($"{name} for {length.TotalSeconds} s, master: {master.Counters.PublishedSequence - published} transactions published, {ReadSeries.Number(Interlocked.Read(ref frames[0]) - decoded)} request frames decoded; {peaks}");
+                lines.Add($"{name} for {length.TotalSeconds} s, master: {master.Counters.PublishedSequence - published} transactions published, {ReadSeries.Number(Interlocked.Read(ref frames[0]) - decoded)} request frames decoded, of writes and status lookups together; {peaks}");
 
                 for (var index = 0; index < forwarders.Count; index++)
                 {
@@ -105,20 +106,18 @@ internal static class ForwardingHeldScenario
     private static string Sample(EngineDatabase master, TimeSpan window)
     {
         var queued = 0;
-        var pieces = 0L;
         var pending = 0L;
         var started = Stopwatch.GetTimestamp();
 
         while (Stopwatch.GetElapsedTime(started) < window)
         {
-            var counters = master.Counters;
+            var status = master.GetLocalStatus();
 
-            queued = Math.Max(queued, counters.QueuedWrites);
-            pending = Math.Max(pending, counters.PendingDeliveryBytes);
-            pieces = Math.Max(pieces, HeldBytes.Of(master, "MessageAssembler"));
+            queued = Math.Max(queued, status.QueuedWrites ?? 0);
+            pending = Math.Max(pending, status.PendingDeliveryBytes ?? 0);
             Thread.Sleep(Sampling);
         }
 
-        return $"peak request pieces held {ReadSeries.Number(pieces)} bytes, peak QueuedWrites {queued}, peak PendingDeliveryBytes {ReadSeries.Number(pending)}";
+        return $"peak QueuedWrites {queued}, peak PendingDeliveryBytes {ReadSeries.Number(pending)}";
     }
 }

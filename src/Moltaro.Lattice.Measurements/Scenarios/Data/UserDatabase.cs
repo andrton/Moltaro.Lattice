@@ -107,16 +107,21 @@ internal sealed class UserDatabase : IDisposable
     }
 
     // One replace of the next user with the values it has, for a writer on one thread.
-    public void ReplaceNext() => ByName.ReplaceAsync(_users[_replaced++ % _users.Count]).AsTask().GetAwaiter().GetResult();
+    public void ReplaceNext() => ReplaceNextAsync().GetAwaiter().GetResult();
 
-    // One write batch that replaces the next two users with the values they have, for the same writer.
-    public void ReplaceNextTwo()
+    // The same replace, submitted for a writer that does not wait for it before the next; the next user is
+    // taken before the call returns.
+    public Task ReplaceNextAsync() => ByName.ReplaceAsync(_users[_replaced++ % _users.Count]).AsTask();
+
+    // One write batch that replaces the next two users with the values they have, submitted as the replace
+    // above is; the two users are taken before the call returns.
+    public async Task ReplaceNextTwoAsync()
     {
         using var batch = _database.CreateWriteBatch();
 
         batch.Replace(_users[_replaced++ % _users.Count]);
         batch.Replace(_users[_replaced++ % _users.Count]);
-        batch.CommitAsync().AsTask().GetAwaiter().GetResult();
+        await batch.CommitAsync().ConfigureAwait(false);
     }
 
     // One replace of the user at the place, taken modulo the users, with the values it has, for writers

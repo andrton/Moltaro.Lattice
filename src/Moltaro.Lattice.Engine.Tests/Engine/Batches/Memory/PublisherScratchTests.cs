@@ -52,7 +52,11 @@ public sealed class PublisherScratchTests
         master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => masterScratch = WatchScratch(master));
         child.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => childScratch = WatchScratch(child));
 
-        var result = await CommitMovesAsync(child, session).WaitAsync(BatchBound);
+        var started = Stopwatch.GetTimestamp();
+        var commit = CommitMovesAsync(child, session);
+        await BoundedWait.ForAsync(commit, "The forwarded batch", BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"The forwarded batch committed after {Stopwatch.GetElapsedTime(started)}.");
+        var result = await commit;
         Assert.True(result.Changed);
         Assert.NotNull(masterScratch);
         Assert.NotNull(childScratch);

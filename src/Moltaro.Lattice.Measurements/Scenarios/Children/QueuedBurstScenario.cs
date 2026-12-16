@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -11,11 +13,12 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // SlowPeerTimeout. The child is held where it begins to follow (EngineTestInputs.BeforeChildFollowing)
 // until the burst of replaces of small blobs waits in the queue of its sender; then it goes on.
 //
-// For bursts of 1,000, 4,096 and 10,000 writes, three rounds each: from the release, the first and the
-// last send (BeforeChildSendAdmission) and the first and the last reply decision (BeforeChildEvidenceDecision);
-// the send order, as how many sends and bytes went before the first reply decision; the longest time from
-// the queuing of the burst to a reply decision against the SlowPeerTimeout; and the outcome of every write,
-// which says whether a reply the child had received missed its deadline.
+// After a round of warm-up that is not reported, for bursts of 1,000, 4,096 and 10,000 writes, three rounds
+// each: from the release, the first and the last send that carries a WriteRequest frame
+// (BeforeChildSendAdmission), and the first and the last reply decision (BeforeChildEvidenceDecision); the
+// send order, as how many WriteRequest frames and bytes went before the first reply decision; the longest
+// time from the queuing of the burst to a reply decision against the SlowPeerTimeout; and the outcome of
+// every write, which says whether a reply the child had received missed its deadline.
 internal static class QueuedBurstScenario
 {
     public const string Name = "queued-burst";
@@ -31,6 +34,8 @@ internal static class QueuedBurstScenario
             $"Master of forwarding-costs; one child in the same process, SlowPeerTimeout {new LatticeDatabaseOptions().SlowPeerTimeout.TotalSeconds} s; times from the release of the child's start to follow",
             "",
         };
+
+        _ = Burst(Bursts[0]);
 
         foreach (var burst in Bursts)
         {
@@ -48,7 +53,7 @@ internal static class QueuedBurstScenario
         using var master = ForwardingCostsScenario.OpenMaster();
         using var reached = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        var sends = new List<(long At, int Length)>();
+        var sends = new List<(long At, int Length, int Requests)>();
         var decisions = new List<long>();
         using var child = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -64,9 +69,14 @@ internal static class QueuedBurstScenario
             },
             BeforeChildSendAdmission = bytes =>
             {
-                lock (sends)
+                var requests = WriteRequests(bytes.Span);
+
+                if (requests > 0)
                 {
-                    sends.Add((Stopwatch.GetTimestamp(), bytes.Length));
+                    lock (sends)
+                    {
+                        sends.Add((Stopwatch.GetTimestamp(), bytes.Length, requests));
+                    }
                 }
             },
             BeforeChildEvidenceDecision = id =>
@@ -118,10 +128,30 @@ internal static class QueuedBurstScenario
 
                 return $"{queued} queued at the release; sends from {Since(released, sends[0].At)} to {Since(released, sends[^1].At)} ms, {sends.Count} in all; " +
                     $"reply decisions from {Since(released, first)} to {Since(released, decisions.Max())} ms, {decisions.Count} in all; " +
-                    $"before the first reply decision {before.Count} sends of {ReadSeries.Number(before.Sum(send => (long)send.Length))} bytes; " +
+                    $"before the first reply decision {before.Sum(send => send.Requests)} WriteRequest frames in {before.Count} sends of {ReadSeries.Number(before.Sum(send => (long)send.Length))} bytes; " +
                     $"the last reply decision {Since(queuedAt, decisions.Max())} ms after the burst was queued; outcomes {string.Join(", ", outcomes)}; the child {child.GetLocalStatus().Connection}";
             }
         }
+    }
+
+    // The WriteRequest frames that begin in the bytes of a send; a send that continues a frame cut by a
+    // short count begins with no header and counts none.
+    private static int WriteRequests(ReadOnlySpan<byte> bytes)
+    {
+        var requests = 0;
+
+        while (bytes.Length >= Protocol.HeaderSize && BinaryPrimitives.ReadUInt32LittleEndian(bytes) == Protocol.Magic)
+        {
+            if ((FrameKindEnum)BinaryPrimitives.ReadUInt16LittleEndian(bytes[6..]) == FrameKindEnum.WriteRequest)
+            {
+                requests++;
+            }
+
+            var length = Protocol.HeaderSize + (long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[12..]);
+            bytes = length < bytes.Length ? bytes[(int)length..] : [];
+        }
+
+        return requests;
     }
 
     private static string Since(long from, long at) =>

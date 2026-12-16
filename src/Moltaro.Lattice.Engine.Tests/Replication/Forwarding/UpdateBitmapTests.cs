@@ -36,8 +36,8 @@ public sealed class UpdateBitmapTests
         }
 
         commands[^1] = update.SetAdd("Tags", "last");
-        var commit = update.CommitAsync().AsTask();
         var started = Stopwatch.GetTimestamp();
+        var commit = update.CommitAsync().AsTask();
         await BoundedWait.ForAsync(commit, "The commit of the large bitmap", LargeCommitBound, () =>
             $"{relay.FromMaster.Count(frame => frame.Kind == ForwardPayload.WriteReply)} WriteReply frames from the master, " +
             $"{relay.FromChild.Sum(frame => (long)frame.Bytes.Length)} bytes in whole frames from the child, the master at {master.Position}");

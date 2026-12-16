@@ -7,17 +7,17 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Remote;
 
 // A child in a process of its own that forwards as much as it can, for the scenario forwarding-held: 64
 // callers that replace small blobs of their own, one that looks up the outcome of its first write over and
-// over, and one that cancels each of its replaces 5 ms after submitting it. Its SlowPeerTimeout is 2 s, so
-// that deadlines fall inside a phase. The process writes "ready" once its callers run; each line of its
-// input ends a phase, which it answers with one line of what its callers met in it (Phase); the end of its
-// input stops the callers and the process.
+// over, and one that cancels each of its replaces 5 ms after submitting it. Its SlowPeerTimeout of 10 s
+// outlasts the hold of the scenario, so that it stays connected. The process writes "ready" once its
+// callers run; each line of its input ends a phase, which it answers with one line of what its callers met
+// in it (Phase); the end of its input stops the callers and the process.
 internal sealed class SaturatingForwarder : IDisposable
 {
     public const string Mode = "remote-saturating-forwarder";
 
     public const int Callers = 64;
 
-    public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
 
     // The blobs of one caller: each process and caller replaces blobs no other one replaces, within the
     // 1,000 small blobs for four processes.
@@ -121,7 +121,11 @@ internal sealed class SaturatingForwarder : IDisposable
     public void Dispose()
     {
         _process.StandardInput.Close();
-        _process.WaitForExit();
+        if (!_process.WaitForExit(SlowPeerTimeout * 2))
+        {
+            _process.Kill();
+        }
+
         _process.Dispose();
     }
 
