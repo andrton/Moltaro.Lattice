@@ -225,27 +225,37 @@ internal sealed class RequestReceiver : IDisposable
         using var watching = new CancellationTokenSource();
         _writes.Coordinator.FreeRetired(watching.Token);
         var watch = WatchAsync(departed, watching.Token);
-        bool reserved;
+        var reserved = false;
 
         try
         {
-            // Armed right before the piece joins the line, which an armed deadline then shows.
-            using var deadline = bound.Arm(time);
-            using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
-            await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
-            reserved = true;
-        }
-        catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
-        {
-            reserved = false;
-        }
-        finally
-        {
-            await watching.CancelAsync().ConfigureAwait(false);
-            await watch.ConfigureAwait(false);
-        }
+            try
+            {
+                // Armed right before the piece joins the line, which an armed deadline then shows.
+                using var deadline = bound.Arm(time);
+                using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
+                await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
+                reserved = true;
+            }
+            catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
+            {
+                // The bound passed or the master closes: the request is given up.
+            }
+            finally
+            {
+                await watching.CancelAsync().ConfigureAwait(false);
+                await watch.ConfigureAwait(false);
+            }
 
-        _pauseEnds = _connection.ArrivedBytes;
+            // A reset of the connection may dispose its socket before it ends the reading.
+            _pauseEnds = _connection.ArrivedBytes;
+        }
+        catch when (reserved)
+        {
+            // Nothing takes the piece now: its bytes go back.
+            _writes.Budget.Release(bytes);
+            throw;
+        }
 
         return reserved;
     }
