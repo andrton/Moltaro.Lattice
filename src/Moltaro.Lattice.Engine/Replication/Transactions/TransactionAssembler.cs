@@ -13,7 +13,7 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
 {
     // The pieces the buffer keeps after a transaction of several frames: 256 KiB, the per-peer I/O allowance of
     // the engine contract (docs/design/milestone-1-engine-contract.md, the table of limits); the pieces beyond are
-    // returned with their charge (Reset).
+    // returned with their charge (Trim).
     public const int KeptPieces = 4;
 
     private readonly TransferBuffer _large = new(budget);
@@ -123,12 +123,22 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
         return null;
     }
 
-    // Forgets the transaction handed out, once it is applied: the buffer keeps KeptPieces of its pieces. The end of the
+    // Forgets the transaction handed out, once it is applied; the buffer keeps its pieces for the next one. The end of the
     // connection disposes the assembler instead.
     public void Reset()
     {
-        _large.Clear(KeptPieces);
+        _large.Clear();
         _effects.Reset();
+    }
+
+    // Once no more of the stream has arrived, between two transactions: the buffer keeps KeptPieces of its pieces, so
+    // that a stream of transactions of several frames reuses its pieces and a connection at rest keeps no more.
+    public void Trim()
+    {
+        if (!_effects.InProgress)
+        {
+            _large.Clear(KeptPieces);
+        }
     }
 
     // Adds the pieces of the buffer of transactions of several frames.

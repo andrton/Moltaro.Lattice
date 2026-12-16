@@ -42,9 +42,14 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
 
     private int _referredCount;
 
+    // The first piece is borrowed from the shared pool until SizeRest, a growth or Complete replaces it by an array of
+    // the message, so that a complete message holds only arrays of its own, of its charged length.
+    private bool _borrowed;
+
     public OutgoingMessage()
     {
-        _current = new byte[FirstCapacity];
+        _current = ArrayPool<byte>.Shared.Rent(FirstCapacity);
+        _borrowed = true;
         _used = sizeof(ulong);
     }
 
@@ -106,7 +111,7 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
 
         _plannedEnd = Written + bytes;
         var length = (int)Math.Min(FrameBytes, _used + bytes);
-        if (length != _current.Length)
+        if (length != _current.Length || _borrowed)
         {
             Replace(length);
         }
@@ -202,7 +207,7 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
         Debug.Assert(!_spilling, "No span is pending when the message is complete.");
         if (_used > 0)
         {
-            if (_used < _current.Length)
+            if (_used < _current.Length || _borrowed)
             {
                 Replace(_used);
             }
@@ -298,6 +303,12 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
         var replaced = new byte[length];
 
         _current.AsSpan(0, _used).CopyTo(replaced);
+        if (_borrowed)
+        {
+            _borrowed = false;
+            ArrayPool<byte>.Shared.Return(_current);
+        }
+
         _current = replaced;
     }
 
