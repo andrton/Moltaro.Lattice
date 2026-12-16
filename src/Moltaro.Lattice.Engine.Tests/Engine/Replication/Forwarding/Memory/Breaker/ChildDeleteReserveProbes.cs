@@ -128,6 +128,10 @@ public sealed class ChildDeleteReserveProbes
         }
 
         Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(2L));
+
+        // The sender keeps the charge of the last request until it has finished that send, which can be after
+        // the reply; it sends the acknowledgement of the master's position only after it.
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
         await ExpectAtRestAsync(nodes);
     }
 
