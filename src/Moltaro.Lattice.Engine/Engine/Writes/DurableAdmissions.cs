@@ -120,7 +120,10 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         _lookups.Remove(attempt);
         Leave();
         attempt.Complete(time);
-        if (write.Updates.Bits is { } bits)
+
+        // A write answered from its stored receipt never reached its first try: its record is the decoded one,
+        // which the budget does not hold (WriteCoordinator.Replay).
+        if (attempt.Receipt is null && write.Updates.Bits is { } bits)
         {
             budget.Release(bits);
         }
