@@ -116,14 +116,18 @@ batch never takes it. A child keeps one too, for a single delete it forwards to 
 When every root slot is in use or worn out and no new one can be
 addressed, `Limit` is `RootSlots`.
 
-On a full master, a write that a child forwards may wait there for memory. Meanwhile the master
-reads nothing more from that child: its later writes, its `GetOperationStatusAsync` lookups and
-its acknowledgements of the changes it has applied wait too, until the memory is reserved or
-the wait reaches its bound. The bound is half of the time the call had left, and never more
-than half of the master's `SlowPeerTimeout`. At the bound the write fails with `Unavailable`
-and is not executed, and the child stays connected. While the acknowledgements wait, the
-master's `PendingDeliveryByteLimit` still applies, so a child that falls that far behind is
-disconnected.
+On a full master, a write that a child forwards waits there for memory, or for room to record
+its outcome, for at most half of the time its call had left under the child's
+`SlowPeerTimeout`. After that it fails with `Unavailable`, it is not executed, and the child
+stays connected. Send it again once memory is free.
+
+If the master cannot hold the rest of a request's body as it arrives, it stops reading from
+that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
+acknowledgements of applied changes wait behind that request. Such a pause lasts at most half
+of the master's `SlowPeerTimeout`, so a write held behind it may fail with `Unavailable`
+sooner than half of its own time. If the changes the child has not acknowledged pass the
+master's `PendingDeliveryByteLimit` during the pause, the master disconnects the child.
+Reopen the child to resume.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
