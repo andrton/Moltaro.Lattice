@@ -91,6 +91,11 @@ removes the queued call. After take it ends the link. A timely `Closed` frame
 proves an unanswered write did not execute. If delivery was possible and the
 outcome remains unknown, the child reports `IndeterminateOutcome`.
 A confirmed commit has a separate synchronization wait.
+Since [S33](sprints/s33.md) a master loads at most `ConcurrentChildLoadLimit` children at
+once, 10 by default; the others wait for a turn within their `OpenTimeout`. A forwarded
+write waits on the master for memory at most half of the time its call had left, then ends
+`Unavailable`, not executed. A child keeps a reserve for one forwarded delete of one frame.
+Every send of a Ready child is bounded by `SlowPeerTimeout`.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
@@ -152,7 +157,7 @@ still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 | Feature | Sprint |
 | --- | --- |
 | Physical cleanup of expired receipts | [S33F](sprints/s33f.md) |
-| Bounded delivery and child reconnect | S33–S34 |
+| Child reconnect and reload | S34 |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
 | Diagnostics | S39 |

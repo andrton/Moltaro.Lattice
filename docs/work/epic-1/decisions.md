@@ -49,6 +49,15 @@ that does not wait. This replaces "No timeout travels over the wire" of
 [S25T](sprints/s25t.md#goal-and-public-contract); the caller's cancellation after the
 sender took the write still does not reach the master.
 
+Read with it by the coordinator on 16 December 2026, for the owner to read. A piece of a
+request that the master cannot hold pauses the reading of that child's connection, and
+the master's own `SlowPeerTimeout` would end that connection; so the pause also ends at
+half of the master's `SlowPeerTimeout` from its start, and a request behind it may end
+`Unavailable` before half of its own time. That is the same rule applied to a wait the
+master made, so that the master never costs a child its connection by waiting. It also
+bounds the answer of Q67, that a piece is refused only when it cannot fit beside the stored
+data: a piece that would fit later but not within its bound ends `Unavailable`.
+
 ## S33F fixes from the independent review
 
 On 15 December 2026 an independent review of `b0ab94cf` found four

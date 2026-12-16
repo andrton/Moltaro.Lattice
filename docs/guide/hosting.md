@@ -117,8 +117,10 @@ unless the key is about 64 KB or longer: such a delete is refused for memory on 
 When every root slot is in use or worn out and no new one can be addressed, `Limit` is
 `RootSlots`.
 
-On a full master, a write that a child forwards waits there for memory, or for room to record
-its outcome, for at most half of the time its call had left under the child's
+On a master, a write that a child forwards gets the outcome it would get there: one that
+cannot fit beside the stored data fails with `WriteRejected` and `Memory`. While it waits on
+the master, for reads to release memory, for room to record its outcome or for the rest of
+its body, it waits at most half of the time its call had left under the child's
 `SlowPeerTimeout`. After that it fails with `Unavailable`, it is not executed, and the child
 stays connected. Send it again once memory is free.
 
