@@ -183,12 +183,9 @@ internal sealed class RequestReceiver : IDisposable
     private static TimeSpan TimeLeftIn(ReadOnlySequence<byte> received) =>
         received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
 
-    // Waits in the line of memory for the bytes of a piece, once the write path has freed what is retired, while
-    // the reading of the connection pauses: true once they are reserved, false at the bound of the wait or at the
-    // close of the master. The bound is half of the time the call had left from the arrival of its request, or half
-    // of the master's SlowPeerTimeout from the start of the pause, whichever comes first, so that a pause the master
-    // made does not last until its SlowPeerTimeout ends the connection (docs/design/milestone-1-engine-contract.md,
-    // "A pause of the reading"). OperationCanceledException once the connection ends or the child departs.
+    // Waits in the line of memory for the bytes of a piece while the reading pauses: true once they are reserved,
+    // false at the close of the master or at the bound (docs/design/milestone-1-engine-contract.md, "A pause of the
+    // reading"). OperationCanceledException once the connection ends or the child departs.
     private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
     {
         var time = _writes.OperationTime;
