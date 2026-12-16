@@ -115,6 +115,16 @@ a small reserve for a single delete of one entity, so that you can free memory b
 batch never takes it. A child keeps one too, for a single delete it forwards to its master.
 When every root slot is in use or worn out and no new one can be
 addressed, `Limit` is `RootSlots`.
+
+On a full master, a write that a child forwards may wait there for memory. Meanwhile the master
+reads nothing more from that child: its later writes, its `GetOperationStatusAsync` lookups and
+its acknowledgements of the changes it has applied wait too, until the memory is reserved or
+the wait reaches its bound. The bound is half of the time the call had left, and never more
+than half of the master's `SlowPeerTimeout`. At the bound the write fails with `Unavailable`
+and is not executed, and the child stays connected. While the acknowledgements wait, the
+master's `PendingDeliveryByteLimit` still applies, so a child that falls that far behind is
+disconnected.
+
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
 ## Closing
