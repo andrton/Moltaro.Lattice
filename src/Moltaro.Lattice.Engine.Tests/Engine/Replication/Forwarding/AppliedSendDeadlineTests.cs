@@ -20,9 +20,8 @@ public sealed class AppliedSendDeadlineTests
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs { DeliveryTime = time });
         await NothingToSendAsync(master);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master, time);
 
-        // The send of the Applied stays open, its timer armed, until the sender continues after the socket.
-        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The send of the child did not end.");
         time.Advance(2 * Interval);
         time.DeliverDueTimers();
 
