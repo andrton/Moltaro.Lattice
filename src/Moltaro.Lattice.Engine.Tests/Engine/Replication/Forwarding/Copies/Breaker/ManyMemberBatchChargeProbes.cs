@@ -21,7 +21,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies.Brea
 // frame while its other frames are still sent. The child then charges the request alone, its body; the memory the
 // process frees when the request is let go is held against that charge (storage-and-maintenance.md, "The memory
 // budget"), beside the headers of the arrays of the roots, whose encoded length is what is charged for them, and the
-// arrays the shared ArrayPool drops between the two measures, which are not the request's (PoolTrims); the
+// arrays the shared array pools drop between the two measures, which are not the request's (PoolTrims); the
 // child returns to rest with the roots let go.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ManyMemberBatchChargeProbes
@@ -72,6 +72,7 @@ public sealed class ManyMemberBatchChargeProbes
         long heldLive;
         long heldCharge;
         long trimmedBefore;
+        long unsizedBefore;
         using var trims = new PoolTrims();
         using (_held)
         {
@@ -95,6 +96,7 @@ public sealed class ManyMemberBatchChargeProbes
             }, "Once the reply has come, the child does not charge exactly the body of the request its sender owns.");
 
             trimmedBefore = trims.Bytes;
+            unsizedBefore = trims.Unsized;
             (heldLive, heldCharge) = Measure(master, child);
         }
 
@@ -120,7 +122,7 @@ public sealed class ManyMemberBatchChargeProbes
         var released = heldCharge - restCharge;
         var trimmed = trims.Bytes - trimmedBefore;
         Assert.True(freed <= released + rootHeaders + trimmed + Tolerance,
-            $"Letting go of the request of {Members} members freed {freed:N0} bytes of the process; the nodes released {released:N0}, the body of the request {_body:N0}, the headers of the arrays of its roots are {rootHeaders:N0}, and the shared pool let go of {trimmed:N0}.");
+            $"Letting go of the request of {Members} members freed {freed:N0} bytes of the process; the nodes released {released:N0}, the body of the request {_body:N0}, the headers of the arrays of its roots are {rootHeaders:N0}, and the shared pools let go of {trimmed:N0} and of {trims.Unsized - unsizedBefore} arrays of a pool PoolTrims cannot size.");
         GC.KeepAlive(batch);
         GC.KeepAlive(members);
     }
