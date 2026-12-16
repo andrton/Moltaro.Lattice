@@ -55,6 +55,12 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // The payload of a frame of the message, once it is complete.
     public ReadOnlySpan<byte> Frame(int index) => _pieces[index].AsSpan(0, _lengths[index]);
 
+    // The bytes of the payload of a frame of the message, once it is complete.
+    public int FrameLength(int index) => _lengths[index];
+
+    // Copies the payload of a frame of the message, once it is complete, into a destination of its length.
+    public void CopyFrame(int index, Span<byte> destination) => Frame(index).CopyTo(destination);
+
     // The bytes of the body in its first frame, once it is complete.
     public Span<byte> BodyStart => _pieces[0].AsSpan(sizeof(ulong), _lengths[0] - sizeof(ulong));
 
