@@ -13,30 +13,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Children;
 
-// What a master does with the writes one child forwards: it puts each request together from its frames,
-// checks it, and submits it to its write path, in the order the requests arrive and without awaiting one
-// before it submits the next (docs/design/write-path.md, "Forwarded writes"). Every frame of the child goes
-// through the receiver of its connection (ChildConnection), and so do the requests, one at a time.
-// docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is checked,
-// how a request is answered and what it charges.
-//
-// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
-// of the writes for as long as one write takes in memory and waits for nothing else: a forwarded write that
-// waits for memory does so off this task (docs/design/write-path.md, "Forwarded writes"). A piece of a request
-// that the budget cannot hold stops the reading of the connection: the task waits for it in the line of memory
-// of the master (LoadTurn.ReservePieceAsync), and holds no lock while it waits.
-//
-// What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
-// a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
-// root are not validated again (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one
-// database"). The bytes taken for a request grow with the bytes received, never with the length announced. A
-// request received whole is a submitted write: it runs although the connection ends. Its pieces are charged
-// as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge passes to its record
-// (Writes.ForwardedOrigin), which releases it when the write ends; its estimate is computed here and reserved
-// by the write path at its first try. A body longer than the budget can hold is refused with WriteRejected
-// and Memory as its reply, and a request whose piece did not come within its deadline is refused Unavailable,
-// not executed, or each as the write path would refuse it when the master is Closed or Faulted (Refuse); the
-// connection goes on.
+// What a master does with the writes one child forwards: it puts each request together from its frames, checks it
+// and submits it to its write path, in the order the requests arrive (docs/design/write-path.md, "Forwarded
+// writes"). Only the task that receives on the connection uses it, and it holds no lock while a piece waits for
+// memory. docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is
+// checked, how a request is answered and what it charges.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -205,9 +186,9 @@ internal sealed class RequestReceiver : IDisposable
     // Waits in the line of memory for the bytes of a piece, once the write path has freed what is retired, while
     // the reading of the connection pauses: true once they are reserved, false at the bound of the wait or at the
     // close of the master. The bound is half of the time the call had left from the arrival of its request, or half
-    // of the master's SlowPeerTimeout from the start of the pause, whichever comes first, so that the master never
-    // ends the connection of a child for a pause it made (docs/design/milestone-1-engine-contract.md, "The requests
-    // of a child on the master"). OperationCanceledException once the connection ends or the child departs.
+    // of the master's SlowPeerTimeout from the start of the pause, whichever comes first, so that a pause the master
+    // made does not last until its SlowPeerTimeout ends the connection (docs/design/milestone-1-engine-contract.md,
+    // "A pause of the reading"). OperationCanceledException once the connection ends or the child departs.
     private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
     {
         var time = _writes.OperationTime;
