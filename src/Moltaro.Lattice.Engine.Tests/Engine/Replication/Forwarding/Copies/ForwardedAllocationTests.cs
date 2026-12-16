@@ -112,16 +112,9 @@ public sealed class ForwardedAllocationTests
         }
     }
 
-    // The bytes of the pieces of the copies a write keeps, for its request of the body given:
-    // - the request on the child, its body and length prefix; for a batch, the head of the request and the export of
-    //   the root of its member, an array of its length up to a piece of a transfer, else whole pieces;
-    // - the master's pieces of the request, its body and length prefix;
-    // - the child's pieces of the transaction beyond those its connection keeps, counted from the body, which carries
-    //   the root of the transaction; no length here lies near the end of a piece.
-    // The other copies go into buffers that are reused and allocate nothing: the send buffer of the child's
-    // connection and the receive buffer of the master's, the master's check of the root, its delivery blocks
-    // (Engine.Delivery.DeliveryTail), and the child's pieces of a transaction within those kept. The margin covers
-    // the headers of the arrays, the segments of the pieces and what grows with the data on a direct write.
+    // The pieces of the copies a write keeps: the child's request (for a batch, its head and the builder's export of
+    // the root), the master's copy of it, and the child's pieces of the transaction beyond those its connection keeps.
+    // Every other copy goes into a buffer that is reused; the margin covers array headers and what grows with the data.
     private static long Copies(long body, long? export)
     {
         var request = sizeof(ulong) + body;

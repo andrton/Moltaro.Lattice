@@ -5,25 +5,10 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Transactions;
 
-// Puts the transactions a child receives together from their Transaction frames (TransactionFormat), one
-// at a time, and hands out each whole: its sequence, the number of effects its header states and its
-// effects. Whether the effects are valid, and as many as stated, is the applier's (Engine.Child.Following).
-//
-// What it checks of a frame, before any of it is used: while no transaction is in progress, the frame
-// begins one, with the sequence that comes next, the length of its effects, at least one byte, no more
-// effects than that length can carry, and no more bytes than the length announces; while one is in
-// progress, the frame holds only its next bytes, no more than it still announces (AnnouncedBody). The frame carries Protocol.EndsABody exactly when it completes
-// the transaction. Each failure is a LatticeException with ValidationFailed.
-//
-// Memory. A transaction of one frame is handed out where it lies, in the payload of its frame, so it is
-// valid only until the next frame is received. One of several frames is collected in a TransferBuffer,
-// charged to the budget of the child, which keeps KeptPieces of its pieces for the next one. The pieces a frame
-// needs are taken before any of its bytes is accepted, and the framing state is changed only after them,
-// so a frame the budget cannot hold, or a transaction announced larger than the limit of the child, is
-// refused with the limit that refused it and changes nothing: the follower keeps the frame and tries it again
-// (Engine.Child.Following.Follower).
-//
-// One thread at a time uses an assembler: the task that receives on the connection.
+// Puts the transactions a child receives together from their Transaction frames (TransactionFormat), one at a time,
+// checks each frame before any of it is used, and hands out each whole; one of several frames is collected in a
+// TransferBuffer charged to the child (docs/design/milestone-1-engine-contract.md, "Assembly"). One thread at a time
+// uses an assembler: the task that receives on the connection.
 internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : IDisposable
 {
     // The pieces the buffer keeps after a transaction of several frames: 256 KiB, the per-peer I/O allowance of
@@ -138,8 +123,8 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
         return null;
     }
 
-    // Forgets the transaction handed out, once it is applied, or the one in progress, when the connection it
-    // arrived on has ended: nothing of it is applied. The buffer keeps KeptPieces of its pieces.
+    // Forgets the transaction handed out, once it is applied: the buffer keeps KeptPieces of its pieces. The end of the
+    // connection disposes the assembler instead.
     public void Reset()
     {
         _large.Clear(KeptPieces);

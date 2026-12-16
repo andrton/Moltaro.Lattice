@@ -245,7 +245,10 @@ instance has one; a structure made alone in a test has an unlimited one.
   the text table, the trim of the retirement queue, of a map of the collection tails and
   of the store of the arrays released after the reads once it is empty again, or, for the
   publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
-  publication on a master and the end of the attempt on a child. A structure with no such
+  publication on a master and the end of the attempt on a child, or, for the buffer in which
+  a child collects a transaction of several frames, the application of that transaction,
+  after which it keeps `TransactionAssembler.KeptPieces` of its pieces (four, 256 KiB)
+  until its connection ends. A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
   The two buffers of a connection, the bytes it receives and the frames it sends, are
   charged by their arrays in the same way, but once, and they never grow: a child's when
@@ -320,7 +323,10 @@ instance has one; a structure made alone in a test has an unlimited one.
     (64 KiB) is held in pieces, which keep it off the large object heap and charge nothing
     of their own: its encoded length is charged here. A batch committed on a child also
     reserves the rest of its request, the encoded body beside the roots, once it is encoded
-    and before it is sent. This charge follows the encoded body as for a single write. If any
+    and before it is sent, with the arrays the request keeps for each member until it is
+    released: its references to the roots, 40 bytes each in chunks of 2,048 that keep them
+    off the large object heap, and the entity types of the members, 8 bytes each. This
+    charge follows the encoded body as for a single write. If any
     member can claim a unique value, the child also reserves one
     array of attempted keys, 24 bytes plus 8 per operation. It
     reuses the normalized keys charged to the builder. For scalar
