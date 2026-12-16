@@ -44,6 +44,14 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // For tests that observe the lifetime of the encoded payload independently of its owner.
     internal WeakReference WatchFirstPayload() => new(_pieces[0]);
 
+    // For the tests of the engine: the bytes of the arrays of the pieces, once the message is complete.
+    internal long HeldBytes => _pieces.Sum(piece => (long)piece.Length);
+
+    // Sizes the pieces for the bytes the body still has to write: the piece being written is replaced once by
+    // one that holds what it holds and those bytes, up to a frame, and each later piece holds what is left, up
+    // to a frame. Not built yet.
+    public void SizeRest(long bytes) => throw new NotSupportedException("A message sized from the length of its body is not built yet.");
+
     // The payload of a frame of the message, once it is complete.
     public ReadOnlySpan<byte> Frame(int index) => _pieces[index].AsSpan(0, _lengths[index]);
 

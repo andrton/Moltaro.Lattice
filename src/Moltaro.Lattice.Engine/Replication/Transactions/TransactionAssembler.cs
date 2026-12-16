@@ -26,6 +26,10 @@ namespace Moltaro.Lattice.Replication.Transactions;
 // One thread at a time uses an assembler: the task that receives on the connection.
 internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : IDisposable
 {
+    // The pieces the buffer keeps after a transaction of several frames, the room of an ordinary one, 256 KiB;
+    // the pieces beyond are returned with their charge. Not applied yet: the buffer keeps every piece.
+    public const int KeptPieces = 4;
+
     private readonly TransferBuffer _large = new(budget);
 
     // The transaction in progress: its sequence, the number of its effects, and its effects, whose bytes are
