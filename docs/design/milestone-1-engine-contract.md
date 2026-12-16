@@ -1745,7 +1745,9 @@ holds of its input, including independently retained keys. The input
 of a batch is charged at addition. Count the encoded length, retained key
 and the member constant, and with the first member also the base and a constant for the
 builder; the reservation comes after every check of the addition and after the snapshot
-it builds. An ordinary write, a child transaction and a forwarded request reserve their
+it builds. A refused addition on a master first frees what is retired and no read holds, and
+tries once more; it does not wait for reads to leave, as a forwarded write does. An ordinary
+write, a child transaction and a forwarded request reserve their
 estimate when they start — the base, the member constant for each member and the encoded
 commands of a partial update — and release it when they end; a write a child forwards, and a
 batch committed on a child, also reserve the encoded length of the request once it is encoded and
