@@ -47,6 +47,7 @@ internal sealed partial class EngineDatabase
         _listener?.ReportHeld(held);
         _master?.ReportHeld(held);
         _follower?.ReportHeld(held);
+        parts.Forwarder?.ReportHeld(held);
         if (_heldBackings is { } backings)
         {
             lock (backings)

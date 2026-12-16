@@ -31,6 +31,8 @@ internal sealed class ForwardedCall
     // Resolve can validate a reply even if the connection ends concurrently.
     private readonly object? _types;
 
+    private readonly long _typeBytes;
+
     // Only the terminal owner reads and clears these keys. A sender can hold
     // the call after it has an outcome, but needs only its request then.
     private object? _attempted;
@@ -49,6 +51,7 @@ internal sealed class ForwardedCall
     {
         Request = request;
         _types = memberTypes;
+        _typeBytes = MemoryBudget.ArrayBytes<LatticeEntityType?>(memberTypes.Length);
         _attempted = attempted;
         Sender = sender;
         CommandCount = updates?.Count ?? 0;
@@ -83,9 +86,27 @@ internal sealed class ForwardedCall
     // A single delete that holds the reserve for one delete of its child, which it gives back with its request.
     public DeleteReserve? Reserve { get; set; }
 
-    // The whole body: the bytes the request holds and those it refers to, the roots of a batch, whose charge it took
-    // from the builder of the batch (Forwarder.WriteBatchAsync).
-    public long RequestCharge => Request.BodyLength + HeldEstimate;
+    // What the request holds until it is released: the whole body, the bytes it holds and the roots of a batch it refers
+    // to, whose charge it took from the builder of the batch (Forwarder.WriteBatchAsync), and for a batch the arrays of
+    // those references and of the member types.
+    public long RequestBytes => Request.BodyLength + Request.ReferenceBytes + _typeBytes;
+
+    public long RequestCharge => RequestBytes + HeldEstimate;
+
+    // For the inspection of the tests: the arrays charged beside the body, while the request is not released.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        if (Request is not { } request)
+        {
+            return;
+        }
+
+        request.ReportReferences(held);
+        if (_types is LatticeEntityType?[] types)
+        {
+            held.Add(new HeldArray(nameof(ForwardedCall), typeof(LatticeEntityType), types.Length));
+        }
+    }
 
     // A status request has no write estimate held by its caller, nor has a delete that holds the reserve. The
     // pending call itself keeps that charge through cancellation after take.

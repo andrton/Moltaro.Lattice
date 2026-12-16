@@ -31,6 +31,9 @@ internal static class HeldInventory
         "RetiredQueue", "RetiredMemory", "OperationReceipts",
         "ChangePublisher", "FrameConnection", "TransferBuffer", "RootFramer", "BlockImport", "ReceivedChanges", "MessageAssembler",
 
+        // The arrays a request a child forwards and its call hold beside its body, while it is not released.
+        "OutgoingMessage", "ForwardedCall",
+
         // The import a master holds from its open: memory of the master, not of a connection, whose import
         // reports as BlockImport.
         "WriteExecutor",

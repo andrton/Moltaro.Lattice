@@ -124,6 +124,8 @@ internal static class ForwardEncoding
     }
 
     // The head of a write batch, before its first member.
+    public const int BatchHeadLength = 1 + sizeof(uint);
+
     public static void WriteBatchHead(IBufferWriter<byte> output, int count)
     {
         output.GetSpan(1)[0] = BatchKind;
@@ -133,6 +135,9 @@ internal static class ForwardEncoding
     }
 
     // The part of a write before its key.
+    public static int MemberHeadLength(LatticeRevision? expectedRevision) =>
+        1 + sizeof(uint) + 1 + (expectedRevision is null ? 0 : 2 * sizeof(ulong));
+
     public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision)
     {
         const int Most = 1 + sizeof(uint) + 1 + (2 * sizeof(ulong));

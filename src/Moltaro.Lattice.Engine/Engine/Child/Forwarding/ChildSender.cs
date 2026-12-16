@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Storage.Budgeting;
+
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // The only writer to the child's socket once it is following. Send the
@@ -31,6 +33,9 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     }
 
     public void Withdraw(ForwardedCall call) => pending.Withdraw(call);
+
+    // For the inspection of the tests (Forwarder.ReportHeld).
+    public void ReportHeld(List<HeldArray> held) => pending.ReportHeld(held);
 
     // For the follower: everything up to the sequence is applied; the sender tells the master.
     public void Acknowledge(ulong applied)

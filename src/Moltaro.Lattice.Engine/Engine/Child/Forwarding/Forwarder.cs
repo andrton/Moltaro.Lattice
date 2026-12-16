@@ -84,6 +84,9 @@ internal sealed class Forwarder
     // The child follows its master, and its writes go through the sender of the connection.
     public void Attach(ChildSender sender) => _sender = sender;
 
+    // For the inspection of the tests: the arrays the calls of the connection hold beside their bodies.
+    public void ReportHeld(List<HeldArray> held) => _sender?.ReportHeld(held);
+
     // The child has lost its master: every write from now on is Unavailable, and a wait for a position it
     // has not reached or for the reserve for one delete ends at once (Lost in the lifecycle, the wake of the
     // clock, the stop of the reserve). Called once the follower has published what it applied, and before the
@@ -174,7 +177,8 @@ internal sealed class Forwarder
     // members, in their order, as one request, which its master executes as one write
     // (docs/design/write-path.md, "A write batch"), with the roots the batch of the core encoded when they were
     // added. The request refers to those roots, so their charge passes from the builder to the request, which
-    // returns it when it is released; the builder returns the rest at the reply. Every refusal comes through the task.
+    // returns it when it is released with the rest of its charge; the builder returns the rest of its own at the reply.
+    // Every refusal comes through the task.
     public ValueTask<LatticeWriteResult> WriteBatchAsync(BatchMember[] members, object?[]? attempted, BatchInputCharge charge,
         LatticeOperationId id, LatticeSession? session, CancellationToken cancellationToken)
     {
@@ -189,7 +193,9 @@ internal sealed class Forwarder
             RequestEncoding.Write(request, members);
             request.Complete();
 
-            var total = checked(request.ChargedLength + AttemptBytes(attempted));
+            var updates = UpdateReplies.Of(members);
+            var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates) { OperationId = id };
+            var total = checked(call.RequestBytes - request.ReferredLength + AttemptBytes(attempted));
             if (!_budget.TryReserve(total))
             {
                 throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), session, cancellationToken);
@@ -197,8 +203,6 @@ internal sealed class Forwarder
 
             charge.Take(request.ReferredLength);
             estimate = total + request.ReferredLength;
-            var updates = UpdateReplies.Of(members);
-            var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates) { OperationId = id };
             return QueueAsync(call, updates, session, minimum, estimate, charge, cancellationToken);
         }
         catch (Exception exception)
@@ -417,7 +421,7 @@ internal sealed class Forwarder
         LatticePosition? minimum, long estimate, BatchInputCharge? charge, CancellationToken cancellationToken)
     {
         var outcome = call.Outcome;
-        estimate -= call.Request.BodyLength;
+        estimate -= call.RequestBytes;
         try
         {
             _testInputs?.BeforeChildWriteAdmission?.Invoke(call.Sender, call);

@@ -377,6 +377,18 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         StopExpired(failed);
     }
 
+    // For the inspection of the tests: the arrays of every call in the list, sent or answered, whose request is held.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        lock (_lock)
+        {
+            for (var call = _first; call is not null; call = call.Next)
+            {
+                call.ReportHeld(held);
+            }
+        }
+    }
+
     public ForwardedCall? Find(ulong id)
     {
         lock (_lock)

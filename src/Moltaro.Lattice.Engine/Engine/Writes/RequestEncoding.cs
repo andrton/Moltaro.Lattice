@@ -69,6 +69,11 @@ internal static class RequestEncoding
 
     public static void Write(IBufferWriter<byte> output, BatchMember[] members)
     {
+        if (output is OutgoingMessage message)
+        {
+            Size(message, members);
+        }
+
         ForwardEncoding.WriteBatchHead(output, members.Length);
         foreach (ref readonly var member in members.AsSpan())
         {
@@ -92,6 +97,50 @@ internal static class RequestEncoding
         }
     }
 
+    // A batch's request is sized before its members are written: for each, the bytes WriteMember writes and the envelope
+    // of its root, and the references to the roots.
+    private static void Size(OutgoingMessage request, BatchMember[] members)
+    {
+        var held = (long)ForwardEncoding.BatchHeadLength;
+        var roots = 0;
+        foreach (ref readonly var member in members.AsSpan())
+        {
+            held += MemberLength(member);
+            if (member.Update is null && member.Kind != WriteKindEnum.Delete)
+            {
+                held += sizeof(ulong) + RootEnvelope.Size;
+                roots++;
+            }
+        }
+
+        request.SizeReferences(roots);
+        request.SizeRest(held);
+    }
+
+    // The bytes WriteMember writes for the member.
+    private static long MemberLength(in BatchMember member)
+    {
+        var length = (long)ForwardEncoding.MemberHeadLength(member.ExpectedRevision);
+        if (member.Kind is WriteKindEnum.Update or WriteKindEnum.Delete && member.InputWidths is { } inputWidths)
+        {
+            length += inputWidths.Length - inputWidths.AsSpan().Count((byte)0);
+        }
+
+        length += member.Table.Keys.KeyLength(member.Key);
+        if (member.Kind != WriteKindEnum.Delete && member.Table.EntityType.HoldsCompositeReferences)
+        {
+            var widths = member.Update is null ? member.InputWidths : OperandWidths(member.Update.Commands);
+            length += sizeof(uint) + (widths?.Length ?? 0);
+        }
+
+        if (member.Update is { } update)
+        {
+            length += sizeof(ulong) + UpdateCommands.Length(member.Table.Layout.Structure, update.Commands);
+        }
+
+        return length;
+    }
+
     private static void WriteEnvelope(IBufferWriter<byte> output, EntityTable table, long length)
     {
         ForwardEncoding.WriteRootLength(output, RootEnvelope.Size + length);
@@ -100,7 +149,7 @@ internal static class RequestEncoding
 
     // True when a full root follows the key. Delete and update keys record
     // the supplied integer type at each integer field in schema order.
-    // A sized member is a single write, whose request knows its rest once its commands or its root are known.
+    // A sized member is a single write, whose request knows its rest once its key, its commands or its root are known.
     private static bool WriteMember(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
         UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths, bool sized)
     {
@@ -115,6 +164,11 @@ internal static class RequestEncoding
                     output.Advance(1);
                 }
             }
+        }
+
+        if (sized && kind == WriteKindEnum.Delete)
+        {
+            SizeRest(output, table.Keys.KeyLength(key));
         }
 
         table.Keys.WriteKey(key, output);

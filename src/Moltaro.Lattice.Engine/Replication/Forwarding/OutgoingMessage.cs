@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication.Forwarding;
 
@@ -32,8 +33,14 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
 
     private bool _spilling;
 
-    // The sequences the body refers to, each with where it starts in the message and the bytes referred before it.
-    private List<(long Start, long Before, ReadOnlySequence<byte> Bytes)>? _referred;
+    // The references of a chunk: as many as keep its array in the small object heap, 81,944 bytes.
+    private const int ReferencesPerChunk = 2_048;
+
+    // The sequences the body refers to, each with where it starts in the message and the bytes referred before it, in
+    // chunks sized once from their number (SizeReferences).
+    private (long Start, long Before, ReadOnlySequence<byte> Bytes)[][]? _referred;
+
+    private int _referredCount;
 
     public OutgoingMessage()
     {
@@ -50,6 +57,9 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // The bytes of the body the message holds itself, which its sender charges.
     public long ChargedLength => BodyLength - ReferredLength;
 
+    // The bytes of the arrays of the references, which its sender charges beside the body.
+    public long ReferenceBytes { get; private set; }
+
     // The frames of the message, once it is complete.
     public int FrameCount => (int)((Length + FrameBytes - 1) / FrameBytes);
 
@@ -58,6 +68,21 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
 
     // For the tests of the engine: the bytes of the arrays of the pieces, once the message is complete.
     internal long HeldBytes => _pieces.Sum(piece => (long)piece.Length);
+
+    // For the inspection of the tests: the arrays of the references, charged beside the body (ReferenceBytes).
+    public void ReportReferences(List<HeldArray> held)
+    {
+        if (_referred is null)
+        {
+            return;
+        }
+
+        held.Add(new HeldArray(nameof(OutgoingMessage), typeof((long, long, ReadOnlySequence<byte>)[]), _referred.Length));
+        foreach (var chunk in _referred)
+        {
+            held.Add(new HeldArray(nameof(OutgoingMessage), typeof((long, long, ReadOnlySequence<byte>)), chunk.Length));
+        }
+    }
 
     // The bytes of the body in the first piece, once it is complete; the head of a request lies there.
     public Span<byte> BodyStart => _pieces[0].AsSpan(sizeof(ulong));
@@ -84,8 +109,27 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
         }
     }
 
+    // Makes room for the number of sequences the body will refer to (Refer), in chunks that are not resized.
+    public void SizeReferences(int count)
+    {
+        Debug.Assert(_referred is null, "The references are sized once.");
+        if (count == 0)
+        {
+            return;
+        }
+
+        _referred = new (long, long, ReadOnlySequence<byte>)[(count + ReferencesPerChunk - 1) / ReferencesPerChunk][];
+        ReferenceBytes = MemoryBudget.ArrayBytes<(long, long, ReadOnlySequence<byte>)[]>(_referred.Length);
+        for (var chunk = 0; chunk < _referred.Length; chunk++)
+        {
+            var length = Math.Min(ReferencesPerChunk, count - (chunk * ReferencesPerChunk));
+            _referred[chunk] = new (long, long, ReadOnlySequence<byte>)[length];
+            ReferenceBytes += MemoryBudget.ArrayBytes<(long, long, ReadOnlySequence<byte>)>(length);
+        }
+    }
+
     // Adds bytes to the body that their owner holds until the message is let go of, and that the message does not
-    // copy: they go into its frames as they are added (AddFrame).
+    // copy: they go into its frames as they are added (AddFrame). The references are sized first (SizeReferences).
     public void Refer(ReadOnlySequence<byte> bytes)
     {
         Debug.Assert(!_spilling, "No span is pending when bytes are referred to.");
@@ -94,8 +138,8 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
             return;
         }
 
-        _referred ??= [];
-        _referred.Add((Length, ReferredLength, bytes));
+        var index = _referredCount++;
+        _referred![index / ReferencesPerChunk][index % ReferencesPerChunk] = (Length, ReferredLength, bytes);
         BodyLength += bytes.Length;
         ReferredLength += bytes.Length;
     }
@@ -107,15 +151,15 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     public void CopyFrame(int index, Span<byte> destination)
     {
         var position = (long)index * FrameBytes;
-        var referred = _referred?.Count ?? 0;
+        var referred = _referredCount;
         var next = FirstReferredAfter(position);
 
         while (!destination.IsEmpty)
         {
             int copied;
-            if (next < referred && _referred![next].Start <= position)
+            if (next < referred && Referred(next).Start <= position)
             {
-                var (start, _, bytes) = _referred[next];
+                var (start, _, bytes) = Referred(next);
                 var offset = position - start;
                 copied = (int)Math.Min(bytes.Length - offset, destination.Length);
                 bytes.Slice(offset, copied).CopyTo(destination);
@@ -127,8 +171,8 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
             else
             {
                 // Written bytes up to the next sequence referred to; their place among the pieces skips those before.
-                var end = next < referred ? _referred![next].Start : Length;
-                var before = next < referred ? _referred![next].Before : ReferredLength;
+                var end = next < referred ? Referred(next).Start : Length;
+                var before = next < referred ? Referred(next).Before : ReferredLength;
                 copied = (int)Math.Min(end - position, destination.Length);
                 CopyWritten(position - before, destination[..copied]);
             }
@@ -265,20 +309,18 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
         _current = new byte[(int)Math.Clamp(left, wanted, FrameBytes)];
     }
 
+    private ref readonly (long Start, long Before, ReadOnlySequence<byte> Bytes) Referred(int index) =>
+        ref _referred![index / ReferencesPerChunk][index % ReferencesPerChunk];
+
     // The first sequence referred to that ends after the position, or the count of them.
     private int FirstReferredAfter(long position)
     {
-        if (_referred is null)
-        {
-            return 0;
-        }
-
         var low = 0;
-        var high = _referred.Count;
+        var high = _referredCount;
         while (low < high)
         {
             var middle = (low + high) / 2;
-            var (start, _, bytes) = _referred[middle];
+            var (start, _, bytes) = Referred(middle);
             if (start + bytes.Length <= position)
             {
                 low = middle + 1;
