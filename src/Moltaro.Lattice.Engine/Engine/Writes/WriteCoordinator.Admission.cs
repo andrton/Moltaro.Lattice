@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -117,6 +118,14 @@ internal sealed partial class WriteCoordinator
 
         if (write.Updates.Count != 0)
         {
+            // The record of the outcomes is made at the first try of a write, which a replay does not reach; the
+            // attempt answers the writes that join it from this record (DurableAttempt).
+            if (write.Updates.Bits is null && !TryMakeUpdates(write))
+            {
+                DecideFailure(write, WriteRejection.Of(LatticeLimitEnum.Memory), ref hold);
+                return;
+            }
+
             answer.Updates.Bits!.CopyTo(write.Updates.Bits!, 0);
             if (write.Forwarded is null)
             {
