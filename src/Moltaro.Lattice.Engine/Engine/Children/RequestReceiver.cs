@@ -218,9 +218,7 @@ internal sealed class RequestReceiver : IDisposable
             bound = pause;
         }
 
-        using var deadline = bound.Arm(time);
         using var departed = new CancellationTokenSource();
-        using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
         // Ends what runs beside the wait: the wait for the reads that hold retired memory and the watch.
         using var watching = new CancellationTokenSource();
         _writes.Coordinator.FreeRetired(watching.Token);
@@ -229,6 +227,9 @@ internal sealed class RequestReceiver : IDisposable
 
         try
         {
+            // Armed right before the piece joins the line, which an armed deadline then shows.
+            using var deadline = bound.Arm(time);
+            using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
             await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
             reserved = true;
         }
@@ -247,18 +248,21 @@ internal sealed class RequestReceiver : IDisposable
         return reserved;
     }
 
-    // While a piece waits, the connection is watched as during a load (ChildConnection): the end of the child's
-    // stream or a reset of the connection cancels departed. Bytes the child sends meanwhile stay unread; an end
-    // behind them is found once the reading goes on, at the bound of the wait at the latest.
+    // While a piece waits, the connection is watched: what the child sends meanwhile is received into the room of
+    // its buffer, unread, and the end of the child's stream or a reset of the connection cancels departed. An end
+    // behind more than that room holds is found once the reading goes on, at the bound of the wait at the latest.
     private async Task WatchAsync(CancellationTokenSource departed, CancellationToken stop)
     {
         try
         {
-            await _connection.WaitForPeerAsync(stop).ConfigureAwait(false);
-
-            if (_connection.HoldsUnreceived)
+            if (!await _connection.ReceiveAheadAsync(stop).ConfigureAwait(false))
             {
-                return;
+                await _connection.WaitForPeerAsync(stop).ConfigureAwait(false);
+
+                if (_connection.HoldsUnreceived)
+                {
+                    return;
+                }
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)

@@ -1016,17 +1016,18 @@ head yet does not wait. The deadline is armed only when such a wait begins. When
 the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
 master. A write already dispatched is not withdrawn.
 
-**A pause of the reading.** While a piece waits, the connection reads nothing more, so the
-Applied frames and the later requests of that child wait unread behind it. The pause lasts
+**A pause of the reading.** While a piece waits, the connection reads no frame after it, so the
+Applied frames and the later requests of that child wait behind it. The pause lasts
 from the start of its first wait until the reading has caught up with what arrived during
 it: a request whose first frame arrived in that time counts its arrival from the start of
 the pause. A piece waits no longer than half of the master's own SlowPeerTimeout from the
 start of the pause either, whichever comes first, so that the master never ends the
 connection of a child for a pause it made. A piece waits behind those ahead of it in the line
 of memory, as long as the one at the head waits, up to that one's bound. While it waits the
-connection is watched: the end of the child's stream or a reset of the connection ends the
-wait and the connection at once. An end behind bytes the child sent during the pause is found
-once the reading goes on, at the bound of the wait at the latest.
+connection is watched: what the child sends meanwhile is received into the room the buffer of
+the connection has, and the end of the child's stream or a reset of the connection ends the
+wait and the connection at once. An end behind more than that room holds is found once the
+reading goes on, at the bound of the wait at the latest.
 
 ### The tail of the children
 

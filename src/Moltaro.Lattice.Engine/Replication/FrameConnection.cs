@@ -34,7 +34,8 @@ internal sealed class FrameConnection : IDisposable
 
     // Received bytes: the unread ones lie from _start to _end. The full buffer holds two of the largest
     // frames: a frame is used before the next is received, so one frame and the start of the next always
-    // fit, and the payload a receive returns lies here, valid only until the next receive.
+    // fit, and the payload a receive returns lies here until the next ReceiveAsync; ReceiveAheadAsync leaves it
+    // in place.
     private byte[] _received;
 
     // For the tests of the engine: the array the bytes are received into.
@@ -156,6 +157,25 @@ internal sealed class FrameConnection : IDisposable
     // no bytes, which the system completes once there is something to read. The token ends the wait.
     public async Task WaitForPeerAsync(CancellationToken cancellationToken) =>
         await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+
+    // While the reading pauses with the frame it took last not used yet: receives what the peer sends into the
+    // room after the unread bytes, which stay where they are, as the next ReceiveAsync would. True once the peer
+    // has ended the connection, false once the room is full; the token ends the wait, and a reset passes through.
+    public async Task<bool> ReceiveAheadAsync(CancellationToken cancellationToken)
+    {
+        while (_end < _received.Length)
+        {
+            var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return true;
+            }
+
+            _end += read;
+        }
+
+        return false;
+    }
 
     // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
     // and those the system holds for the next receive. ObjectDisposedException once the connection has ended.
