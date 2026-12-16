@@ -130,28 +130,30 @@ internal sealed class RequestReceiver : IDisposable
 
         var memoryLimit = _writes.MemoryLimit;
 
-        var step = _requests.Accept(frame, memoryLimit, out var correlationId, out var body);
-        if (step == MessageStepEnum.NeedsMemory && ReadsInPlace(body))
+        var pieceBytes = _requests.PieceBytesOf(frame, memoryLimit, out var whole);
+        var reserved = pieceBytes;
+        var gaveUp = false;
+        if (pieceBytes != 0 && !_writes.Budget.TryReserve(pieceBytes))
         {
-            step = MessageStepEnum.Whole;
-        }
-        else if (step == MessageStepEnum.NeedsMemory)
-        {
-            // The head of the request is in the first frame, or among the pieces taken before this one.
-            var received = begins ? new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]) : _requests.Received;
-
-            if (!await WaitForPieceAsync(_requests.PieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false))
+            reserved = 0;
+            if (!ReadsInPlace(whole))
             {
-                _requests.Refuse(frame, memoryLimit);
-                _observeFrame?.Invoke(this);
-                Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
-                return;
-            }
+                // The head of the request is in the first frame, or among the pieces taken before this one.
+                var received = begins ? new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]) : _requests.Received;
 
-            step = _requests.AcceptReserved(frame, memoryLimit, out correlationId, out body);
+                gaveUp = !await WaitForPieceAsync(pieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false);
+                reserved = gaveUp ? 0 : pieceBytes;
+            }
         }
 
+        var step = _requests.Accept(frame, memoryLimit, reserved, out var correlationId, out var body);
         _observeFrame?.Invoke(this);
+        if (gaveUp)
+        {
+            Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
+            return;
+        }
+
         switch (step)
         {
             case MessageStepEnum.Refused:
@@ -180,8 +182,8 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
-    // request, or a single delete, of whose body nothing is kept once it is submitted. Body is empty for a frame
-    // that was not the whole request.
+    // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
+    // that is not the whole request.
     private static bool ReadsInPlace(ReadOnlySequence<byte> body)
     {
         if (body.IsEmpty)

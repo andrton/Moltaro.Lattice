@@ -391,15 +391,11 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // the limit too.
     public void CloseReserve() => Volatile.Write(ref _reserveThread, 0);
 
-    // The wait of one waiter at a time (see _waiting), for the wait of a child to apply, which any free wakes.
-    // Sets the waiter's flag and the thread of its next attempt with an interlocked write and returns a
-    // ticket, the count of frees so far.
-    public long BeginRetry() => BeginRetry(wanted: 0);
-
-    // As BeginRetry, for a waiter that needs the bytes given, a load or a piece of a forwarded request on a
-    // master: a release counts a free for it only when they then fit under the limit, and a slot made
-    // reusable without bytes counts none.
-    public long BeginRetry(long wanted)
+    // The wait of one waiter at a time (see _waiting). Sets the waiter's flag and the thread of its next attempt
+    // with an interlocked write and returns a ticket, the count of frees so far. Any free wakes a child that
+    // waits to apply; for a waiter that wants bytes, a load or a piece of a forwarded request on a master, a
+    // release counts a free only when they then fit under the limit, and a slot made reusable without bytes none.
+    public long BeginRetry(long wanted = 0)
     {
         Interlocked.Exchange(ref _wanted, wanted);
         Interlocked.Exchange(ref _attemptThread, Environment.CurrentManagedThreadId);
