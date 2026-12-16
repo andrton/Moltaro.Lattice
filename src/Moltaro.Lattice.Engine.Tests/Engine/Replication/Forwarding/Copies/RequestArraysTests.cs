@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Access;
@@ -101,6 +102,21 @@ public sealed class RequestArraysTests
         Assert.Equal(length, request.BodyLength);
         Assert.Equal(sizeof(ulong) + length, request.HeldBytes);
         Assert.Equal(body, Sent(request));
+    }
+
+    // The first piece of a request is borrowed from the shared pool until the request is sized: then the request holds
+    // it no more and the pool gives it to the next request made on the same thread.
+    [Fact]
+    public void A_request_returns_its_first_piece_to_the_shared_pool_once_it_is_sized()
+    {
+        var request = new OutgoingMessage();
+        var first = request.CurrentPiece;
+        request.Write(new byte[Head]);
+
+        request.SizeRest(100);
+
+        Assert.NotSame(first, request.CurrentPiece);
+        Assert.Same(first, new OutgoingMessage().CurrentPiece);
     }
 
     [Fact]

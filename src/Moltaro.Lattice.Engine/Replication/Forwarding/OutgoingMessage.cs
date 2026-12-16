@@ -66,6 +66,9 @@ internal sealed class OutgoingMessage : IBufferWriter<byte>
     // For tests that observe the lifetime of the encoded payload independently of its owner.
     internal WeakReference WatchFirstPayload() => new(_pieces[0]);
 
+    // For the tests of the engine: the piece being written.
+    internal byte[] CurrentPiece => _current;
+
     // For the tests of the engine: the bytes of the arrays of the pieces, once the message is complete.
     internal long HeldBytes => _pieces.Sum(piece => (long)piece.Length);
 

@@ -12,9 +12,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// A child's connection keeps the pieces of a transaction of several frames up to the room of an ordinary one
-// (TransactionAssembler.KeptPieces) and lets go of the pieces beyond, with their charge, so that it does not keep the
-// room of the largest transaction it applied. A transaction of one frame takes no piece and allocates nothing more.
+// A child's connection keeps the pieces of a transaction of several frames while more of the stream has arrived, so
+// that transactions arriving back to back reuse them; once a transaction is applied and nothing more has arrived, it
+// keeps the room of an ordinary one (TransactionAssembler.KeptPieces) and lets go of the pieces beyond, with their
+// charge, so that it does not keep the room of the largest transaction it applied (docs/design/milestone-1-engine-
+// contract.md, "Assembly"). A transaction of one frame takes no piece and allocates nothing more.
 // The transactions are inserts of Pieces on the master, whose Data sets how many pieces they take; the tests force
 // collections and count the allocation of the whole process, so they run alone.
 [Collection<WholeProcessAllocationCollection>]
@@ -82,6 +84,54 @@ public sealed class TransactionBufferTests
         ExpectKept(child, allocator, kept, before);
     }
 
+    // The child holds the application of the first of two transactions of 1 MiB until bytes of the second wait on its
+    // connection, so that the second arrives while the first is applied.
+    [Fact]
+    public async Task Transactions_of_several_frames_that_arrive_back_to_back_reuse_the_pieces_and_the_connection_keeps_those_of_an_ordinary_one_once_the_stream_pauses()
+    {
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        var allocator = new CountingNativeAllocator();
+        var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = ulong.MaxValue;
+        var piecesOfSecond = new List<TransferPiece[]>();
+        TransferBuffer? buffer = null;
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            Allocator = allocator,
+            DisableBackgroundMaintenance = true,
+            AfterChildApplicationSuspended = () => suspended.TrySetResult(),
+            BeforeChildTransactionFrame = (sequence, _) =>
+            {
+                if (sequence == Volatile.Read(ref second))
+                {
+                    piecesOfSecond.Add([.. buffer!.Pieces]);
+                }
+            },
+        });
+        buffer = child.Follower!.Assembler.Large;
+        var connection = child.Follower!.Link.Connection;
+        Volatile.Write(ref second, master.Position.Sequence + 2);
+
+        TransferPiece[] piecesOfFirst;
+        Task inserting;
+        using (child.SuspendApplying())
+        {
+            inserting = Task.WhenAll(InsertAsync(master, child, Large), InsertAsync(master, child, Large));
+            await suspended.Task.WaitAsync(Bound);
+            piecesOfFirst = [.. buffer.Pieces];
+            await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
+                "No byte of the second transaction arrived while the first waited to be applied.");
+        }
+
+        await inserting;
+
+        Assert.True(piecesOfFirst.Length > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst.Length} pieces.");
+        Assert.NotEmpty(piecesOfSecond);
+        Assert.All(piecesOfSecond, pieces => Assert.Equal(piecesOfFirst, pieces));
+        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        Assert.Equal(TransactionAssembler.KeptPieces, Arrays(ExpectAtRest(child, allocator), typeof(byte)).Length);
+    }
+
     [Fact]
     public async Task A_transaction_of_one_frame_takes_no_piece_on_a_child_connection_that_has_none()
     {
@@ -97,8 +147,8 @@ public sealed class TransactionBufferTests
     }
 
     // Inserts a piece of patterned data of the length given on the master, waits until the child has applied it and
-    // acknowledged it, which it does after it has let go of the pieces of the transaction, and checks every byte of it
-    // on the child.
+    // acknowledged it, which, with nothing more of the stream arrived, it does after it has let go of the pieces of the
+    // transaction, and checks every byte of it on the child.
     private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
     {
         var piece = Patterned(++_ids, data);
