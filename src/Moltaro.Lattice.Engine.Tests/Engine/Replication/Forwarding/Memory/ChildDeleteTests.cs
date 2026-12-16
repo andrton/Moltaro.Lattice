@@ -1,4 +1,9 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Forwarding;
+using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -10,6 +15,18 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 // token. The child holds a charged array that leaves no room (LeaveAbout) while its deletes are made.
 public sealed class ChildDeleteTests
 {
+    private static readonly LatticeSchema Named = LatticeSchema.Compile("""
+        {
+          "EntityTypes": [
+            {
+              "Id": 1, "Name": "Named",
+              "Fields": [ { "Id": 1, "Name": "Name", "Type": "String" }, { "Id": 2, "Name": "Body", "Type": "String" } ],
+              "PrimaryKey": [1]
+            }
+          ]
+        }
+        """);
+
     // The array is let go once the master has received the request, so that what the child does after the
     // master has answered does not depend on it.
     [Theory]
@@ -34,6 +51,57 @@ public sealed class ChildDeleteTests
         Assert.Equal(deleted.Position, nodes.Child.Position);
         Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(key));
         Assert.Null(nodes.Child.Set<PieceSchema.Piece>().Get(key));
+    }
+
+    // The reserve holds the largest request a delete sends in one frame: that of the longest String key whose
+    // request is one frame, as the child encodes it.
+    [Fact]
+    public async Task A_single_delete_of_the_longest_String_key_whose_request_is_one_frame_commits_on_a_child_whose_budget_is_full()
+    {
+        await using var nodes = await ForwardingNodes.OpenAsync(Named);
+        var records = nodes.Child.Set("Named");
+        var key = new string('k', LongestKeyInOneFrame(nodes.Child));
+        var named = nodes.Master.Set("Named");
+        var stored = await named.InsertAsync(new LatticeRecord(named.EntityType) { ["Name"] = key, ["Body"] = "body" }).AsTask().WaitAsync(Bound);
+        await nodes.Child.WaitForPositionAsync(stored.Position, Bound);
+        LatticeWriteResult deleted;
+
+        using (var full = LeaveAbout(nodes.Child, 0, out _))
+        {
+            nodes.AtNextRequestFrame(full.Dispose);
+            deleted = await records.DeleteAsync(key).AsTask().WaitAsync(Bound);
+        }
+
+        Assert.True(deleted.Changed);
+        Assert.Equal(deleted.Position, nodes.Child.Position);
+        Assert.Null(named.Get(key));
+        Assert.Null(records.Get(key));
+    }
+
+    // The child stays full, so it cannot apply the delete its master committed: the call ends at the
+    // SynchronizationTimeout of its session with the committed position, and the child applies the delete once
+    // it has room.
+    [Fact]
+    public async Task A_single_delete_on_a_child_that_stays_full_reports_SynchronizationTimeout_with_the_committed_position()
+    {
+        await using var nodes = await ForwardingNodes.OpenAsync();
+        await nodes.StoreAsync(1);
+        var position = nodes.Master.Position;
+        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromMilliseconds(200) };
+        LatticeException failure;
+
+        using (LeaveAbout(nodes.Child, 0, out _))
+        {
+            failure = await Assert.ThrowsAsync<LatticeException>(() =>
+                nodes.Child.Set<PieceSchema.Piece>().DeleteAsync(1L, session).AsTask().WaitAsync(Bound));
+            Assert.Equal(position, nodes.Child.Position);
+        }
+
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+        Assert.Equal(position.Sequence + 1, failure.CommittedPosition?.Sequence);
+        Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(1L));
+        await nodes.Child.WaitForPositionAsync(failure.CommittedPosition!.Value, Bound);
+        Assert.Null(nodes.Child.Set<PieceSchema.Piece>().Get(1L));
     }
 
     // The first delete is held once the child has charged it and before it is queued, so that no deadline of
@@ -98,5 +166,42 @@ public sealed class ChildDeleteTests
         Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(1L));
         Assert.Equal(2L, nodes.Master.Set<PieceSchema.Piece>().Get(2L)?.Id);
         await nodes.ExpectTheChildKeptItsMasterAsync(3);
+    }
+
+    // The length of the longest key of Named whose delete the child sends in one frame, found by halving between
+    // a length of one frame and one of two, with the encoding of the child's request (Child.Forwarding.Forwarder).
+    private static int LongestKeyInOneFrame(EngineDatabase child)
+    {
+        var table = child.Parts!.Tables.Stored(1);
+        var oneFrame = 1;
+        var twoFrames = Protocol.MaxDataPayload;
+
+        Assert.Equal(1, FramesOfDelete(table, oneFrame));
+        Assert.Equal(2, FramesOfDelete(table, twoFrames));
+
+        while (twoFrames - oneFrame > 1)
+        {
+            var length = (oneFrame + twoFrames) / 2;
+            if (FramesOfDelete(table, length) == 1)
+            {
+                oneFrame = length;
+            }
+            else
+            {
+                twoFrames = length;
+            }
+        }
+
+        return oneFrame;
+    }
+
+    private static int FramesOfDelete(EntityTable table, int length)
+    {
+        var request = new OutgoingMessage();
+        ForwardEncoding.WriteRequestHead(request, default, minimumPosition: null);
+        RequestEncoding.Write(request, table, WriteKindEnum.Delete, EntityKey.OfText(new string('k', length), 0), null, null, null, null);
+        request.Complete();
+
+        return request.FrameCount;
     }
 }

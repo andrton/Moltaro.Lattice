@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -13,10 +15,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // A master and one child of the tests of a forwarded write that waits for memory on the master. The master is
-// MemoryOnly, listens on loopback, counts its native memory, the loads it serves and the attempts of a piece
-// that waits, and runs the action a test gives at the next forwarded frame it accepts. Its operation clock and
-// the child's clock of delivery move only when a test moves them, so that a call arrives with exactly the
-// child's SlowPeerTimeout left (TimeLeft) and a wait of the master ends at half of it (Deadline).
+// MemoryOnly, or durable when a test gives it a store; it listens on loopback, counts its native memory, the
+// loads it serves and the attempts of a piece that waits, and runs the action a test gives at the next forwarded
+// frame it accepts. Its operation clock and the child's clock of delivery move only when a test moves them, so
+// that a call arrives with exactly the child's SlowPeerTimeout left (TimeLeft) and a wait of the master ends at
+// half of it (Deadline).
 internal sealed class ForwardingNodes : IAsyncDisposable
 {
     public const long Limit = 4L * InstanceBudget.Segment;
@@ -39,6 +42,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     private Action? _atRequestFrame;
 
     private Action? _atChildAdmission;
+
+    private long _sentBytes;
 
     private FrameRelay? _relay;
 
@@ -68,22 +73,32 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // The child's clock of delivery, which moves only when a test moves it.
     public ControlledTime ChildTime { get; } = new();
 
+    // The bytes the child has sent its master, counted once its socket has taken them.
+    public long SentBytes => Interlocked.Read(ref _sentBytes);
+
     // The operation ID the child gave its last write.
     public LatticeOperationId LastOperation => _operations.Last();
 
+    // Whether the master stores through a provider: its write path is then the durable one.
+    public bool Durable { get; private set; }
+
     // A relay between the child and the master, so that a test can reset their connection, when one is asked
-    // for; the persistence step of the master, its admission timeout and the memory limit of both, when they
-    // are given.
+    // for; the persistence step of a MemoryOnly master or the store of a durable one, its admission timeout, the
+    // memory limit of both and the child's SlowPeerTimeout, when they are given. A durable master gives every
+    // attempt of its store an hour, so that no attempt ends while its clock moves to a deadline.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
-        TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit)
+        TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit, ControlledProvider? store = null,
+        TimeSpan? timeLeft = null)
     {
-        var nodes = new ForwardingNodes();
+        var nodes = new ForwardingNodes { Durable = store is not null };
         try
         {
             nodes.Master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
                 Schema = schema ?? PieceSchema.Schema,
-                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+                PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
+                PersistenceProvider = store,
+                PersistenceAttemptTimeout = store is null ? new LatticeDatabaseOptions().PersistenceAttemptTimeout : TimeSpan.FromHours(1),
                 ListenUri = MasterAndChild.Loopback,
                 MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
@@ -96,7 +111,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
                 MemoryLimit = limit,
-                SlowPeerTimeout = TimeLeft,
+                SlowPeerTimeout = timeLeft ?? TimeLeft,
                 SynchronizationTimeout = Bound,
                 OperationSubmitting = nodes._operations.Enqueue,
             }, new EngineTestInputs
@@ -104,6 +119,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 DeliveryTime = nodes.ChildTime,
                 DisableBackgroundMaintenance = true,
                 BeforeChildWriteAdmission = (_, _) => Interlocked.Exchange(ref nodes._atChildAdmission, null)?.Invoke(),
+                ChildSocketSend = nodes.SendAsync,
             });
             return nodes;
         }
@@ -233,7 +249,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.Equal(key, Master.Set<PieceSchema.Piece>().Get(key)?.Id);
     }
 
-    // As above, with the write given. A write that does not wait arms no timer of the operation clock.
+    // As above, with the write given. A write that does not wait arms no timer of the operation clock; a durable
+    // master arms the timers of the turns of its store there, so only a MemoryOnly master is held to it.
     public async Task ExpectTheChildKeptItsMasterAsync(Func<EngineDatabase, Task<LatticeWriteResult>> write)
     {
         Assert.Equal(LatticeConnectionStateEnum.Connected, Child.GetLocalStatus().Connection);
@@ -242,8 +259,23 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         var written = await write(Child).WaitAsync(Bound);
 
         Assert.True(written.Changed);
-        Assert.Equal(arms, Time.ArmCount);
+        Assert.True(Durable || arms == Time.ArmCount, "A write that did not wait armed a timer of the operation clock.");
         Assert.Equal(1, Loads);
+    }
+
+    // The master is at rest (HeldInventory.ExpectAtRest). A durable master charges bytes its inventory does not
+    // report (Memory.Breaker.DurableUpdateAdmissionProbes), so it is held only to its native memory and its peak.
+    public void ExpectAtRest()
+    {
+        if (!Durable)
+        {
+            HeldInventory.ExpectAtRest(Master, Allocator);
+            return;
+        }
+
+        var held = Master.InspectHeld();
+        Assert.Equal(Allocator.OutstandingBytes, (long)held.GrantedSegments * held.SegmentBytes);
+        Assert.InRange(held.Peak, held.Charged, Master.Counters.MemoryLimit);
     }
 
     // Resets the connection between the child and the master; only with a relay.
@@ -270,6 +302,13 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         {
             await Master.DisposeAsync();
         }
+    }
+
+    private async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
+    {
+        var sent = await socket.SendAsync(bytes, SocketFlags.None, token);
+        Interlocked.Add(ref _sentBytes, sent);
+        return sent;
     }
 
     private EngineTestInputs Inputs(IPersistence? persistence) => new()

@@ -8,9 +8,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // A forwarded request reserves its estimate on the master when the coordinator first tries it, and the check of
-// its roots takes no memory after the turn (Memory.RootCheckTests). Refused with Memory when it does not fit
-// beside what the master stores, nothing being retired; accepted when its estimate fits. The memory of the
-// master is held once the request has arrived whole, before its handling starts, leaving the room given.
+// its roots takes no memory after the turn (Memory.RootCheckTests): a refused request and a committed one leave
+// the starts of its import as the turn took them. Refused with Memory when it does not fit beside what the master
+// stores, nothing being retired; accepted when its estimate fits. The memory of the master is held once the
+// request has arrived whole, before its handling starts, leaving the room given.
 public sealed class ForwardedRequestRefusalTests
 {
     private const long Limit = 16L * Segment;
@@ -34,6 +35,7 @@ public sealed class ForwardedRequestRefusalTests
             _ => UnitEstimate(1) - 8,
         };
         await using var nodes = await HeldMaster.OpenAsync(left);
+        var starts = Assert.Single(nodes.Master.InspectHeld().Arrays, StartsOfTheImport);
 
         try
         {
@@ -53,7 +55,7 @@ public sealed class ForwardedRequestRefusalTests
         var written = await WriteAsync(nodes.Child, batch).WaitAsync(Bound);
         await nodes.Child.WaitForPositionAsync(written.Position, Bound);
         Assert.Equal(10, nodes.Child.Set<PieceSchema.Piece>().Get(2L)?.Note?.Length);
-        Assert.Contains(nodes.Master.InspectHeld().Arrays, StartsOfTheImport);
+        Assert.Equal(starts, Assert.Single(nodes.Master.InspectHeld().Arrays, StartsOfTheImport));
     }
 
     [Theory]

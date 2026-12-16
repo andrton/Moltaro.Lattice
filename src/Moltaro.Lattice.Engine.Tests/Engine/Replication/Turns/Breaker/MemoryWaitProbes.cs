@@ -132,6 +132,76 @@ public sealed class MemoryWaitProbes
         Assert.True(reservations.Count == recorded + 1, "The release too small woke the load to try again.");
     }
 
+    // The load waits for memory from t0. A second later a release lets it fit and wakes it; before its attempt
+    // the room is taken back (BeforeChildLoadReservation), so the attempt fails and the load waits on for what is
+    // left of its OpenTimeout. One tick before t0 + OpenTimeout it still waits; at it the load ends, after two
+    // attempts.
+    [Fact]
+    public async Task A_load_woken_by_a_release_that_fits_whose_room_is_taken_back_before_its_attempt_still_waits_one_tick_before_the_masters_OpenTimeout_and_ends_at_it()
+    {
+        var time = new ControlledTime();
+        var reservations = new ConcurrentQueue<long>();
+        Action? beforeAttempt = null;
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
+        {
+            DeliveryTime = time,
+            DisableBackgroundMaintenance = true,
+            BeforeChildLoadReservation = bytes =>
+            {
+                reservations.Enqueue(bytes);
+                Interlocked.Exchange(ref beforeAttempt, null)?.Invoke();
+            },
+        }, OpenTimeout, Limit);
+        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        {
+        }
+
+        var loadBytes = Assert.Single(reservations);
+        await ConnectionProbe.NoneAsync(master);
+        await Eventually.HoldsAsync(() => master.Counters.ActiveCaptures == 0, "The measured child still holds a capture.");
+        var handshake = await Handshake.RecordSettledAsync(master);
+        await ConnectionProbe.NoneAsync(master);
+        var recorded = reservations.Count;
+        using var room = LoadRoom.Leave(master, loadBytes - 2);
+        var arms = time.ArmCount;
+        var takenBack = false;
+
+        try
+        {
+            using var waiting = await Peer.ConnectAsync(master.ListenUri!);
+            await waiting.SendAsync(handshake.Hello);
+            await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+                "The connection did not come to its memory wait.");
+            var armed = time.ArmCount;
+
+            Volatile.Write(ref beforeAttempt, () => takenBack = master.Budget.TryReserveWithinLimit(2));
+            time.Advance(TimeSpan.FromSeconds(1));
+            room.Give(2);
+            await Eventually.HoldsAsync(() => reservations.Count == recorded + 2 && time.ArmCount > armed,
+                "The release that fits did not wake the load, or the load did not wait again after its attempt.");
+            Assert.True(takenBack, "The room was not taken back before the attempt.");
+
+            // The only timer of the clock of delivery is that of the memory wait.
+            time.Advance(OpenTimeout - TimeSpan.FromSeconds(1) - Tick);
+            Assert.Equal(0, time.DeliverDueTimers());
+            Assert.Equal(1, master.LoadTurns!.Held);
+
+            time.Advance(Tick);
+            time.DeliverDueTimers();
+            var (frames, inOrder) = await waiting.ReceiveToTheEndAsync();
+            Assert.Empty(frames);
+            Assert.False(inOrder);
+            Assert.Equal(recorded + 2, reservations.Count);
+        }
+        finally
+        {
+            if (takenBack)
+            {
+                master.Budget.Release(2);
+            }
+        }
+    }
+
     // The memory is released at the instant the OpenTimeout of the load is up, before the master has delivered
     // its timer, as a turn freed at the instant a waiter expires is not given to it (MasterTurnTimeoutTests).
     [Fact]
