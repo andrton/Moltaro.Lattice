@@ -10,8 +10,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Brea
 // "The requests of a child on the master": "a time left that is positive and at most a day"). The child's sends
 // pass through ChildSends, which changes the head of the next request: zero and negative values, one tick above a
 // day and a truncated head are not valid, and the master ends the connection without executing the request; one
-// day and one tick are valid, and a piece that waits ends at half of them. The time left written at take after a
-// wait in the child's queue of all but one tick is that tick.
+// day and one tick are valid, and a piece that waits ends at half of them, or at half of the master's SlowPeerTimeout
+// when that is earlier. The time left written at take after a wait in the child's queue of all but one tick is that
+// tick.
 public sealed class TimeLeftProbes
 {
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
@@ -51,11 +52,18 @@ public sealed class TimeLeftProbes
         await ExpectTheConnectionEndedAsync(nodes, full);
     }
 
-    // The largest time left a child gives: a piece the master cannot hold waits until half of it, twelve hours,
-    // and not a tick less; the child keeps its master.
+    // The largest time left a child gives: a piece the master cannot hold waits until the earlier of half of it,
+    // twelve hours, and half of the master's SlowPeerTimeout from the start of the pause, which here is its default,
+    // and not a tick less; the child keeps its master. That option is at most one day, so the master's bound cannot
+    // be set beyond twelve hours, and the earlier is the master's: fifteen seconds.
     [Fact]
-    public async Task A_piece_of_a_request_with_one_day_left_waits_twelve_hours_and_the_child_keeps_its_master()
+    public async Task A_piece_of_a_request_with_one_day_left_waits_until_the_earlier_of_its_two_bounds_and_the_child_keeps_its_master()
     {
+        var halfOfTheTimeLeft = TimeSpan.FromDays(1) / 2;
+        var halfOfTheMastersTimeout = new LatticeDatabaseOptions().SlowPeerTimeout / 2;
+        var end = halfOfTheMastersTimeout < halfOfTheTimeLeft ? halfOfTheMastersTimeout : halfOfTheTimeLeft;
+        Assert.Equal(TimeSpan.FromSeconds(15), end);
+
         using var sends = new ChildSends();
         await using var nodes = await BreakerNodes.OpenAsync(send: sends.SendAsync);
         var position = nodes.Master.Position;
@@ -67,16 +75,16 @@ public sealed class TimeLeftProbes
             writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
             await PieceWaitsAsync(nodes, writing);
 
-            nodes.Time.Advance(TimeSpan.FromHours(12) - Tick);
+            nodes.Time.Advance(end - Tick);
             nodes.Time.DeliverDueTimers();
-            Assert.False(writing.IsCompleted, "The piece ended before half of one day had passed.");
+            Assert.False(writing.IsCompleted, "The piece ended before the earlier of its two bounds.");
 
             nodes.Time.Advance(Tick);
             await Eventually.HoldsAsync(() =>
             {
                 nodes.Time.DeliverDueTimers();
                 return writing.IsCompleted;
-            }, "The piece did not end at half of one day.");
+            }, "The piece did not end at the earlier of its two bounds.");
         }
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => writing);
