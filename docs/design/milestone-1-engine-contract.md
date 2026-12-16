@@ -967,8 +967,10 @@ the bytes taken grow with the bytes received, never with the length announced.
 receiver keeps the frame and reads nothing more from the connection. It asks the write path
 to free what is retired and no read can reach, and what the reads in progress hold once they
 have left, which is what wakes the piece when only they hold its memory. One wait of the write
-path on the thread pool does that for every piece that waits, and ends once the reads have
-left or no piece waits. The receiver waits for the
+path on the thread pool does that for every piece that waits, oldest retirement first, so that
+what a read that leaves early held is freed then, though a later read still holds what was
+retired after it; the wait ends once the reads have left or no piece waits. The receiver
+waits for the
 bytes of the piece in the line of memory of the master, behind the loads already running
 and ahead of the loads that wait for their first reservation ([the memory
 budget](storage-and-maintenance.md#the-memory-budget)). Once they are reserved, the same

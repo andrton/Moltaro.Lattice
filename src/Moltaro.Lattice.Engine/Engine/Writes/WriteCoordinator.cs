@@ -99,10 +99,10 @@ internal sealed partial class WriteCoordinator
 
     private readonly MemoryRefusal _memory;
 
-    // The one wait for the reads that hold retired memory while pieces of requests wait in the line of memory
-    // (FreeRetired): the latest epoch a piece asked for, the pieces that wait, and what cancels the wait, null while
-    // none runs. Under the lock of the writes.
-    private long _readsEpoch;
+    // The one wait for the reads of the pieces that wait in the line of memory (FreeRetired): the epochs asked for
+    // and not served yet, the pieces that wait, and what cancels the wait, null while none runs. Under the lock of
+    // the writes.
+    private readonly SortedSet<long> _readsEpochs = [];
     private int _piecesWaiting;
     private CancellationTokenSource? _readsWait;
 
@@ -323,10 +323,9 @@ internal sealed partial class WriteCoordinator
     // faults.
     public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
 
-    // For a connection whose piece of a request the budget refused, while the piece waits in the line of memory: frees
-    // what is retired now and, when reads still hold retired memory, what they hold once they have left. One wait on
-    // the thread pool serves every waiting piece (WaitForReadsOfPieces); the token says this piece waits no more.
-    // That free wakes the line; a read that leaves frees nothing itself.
+    // For a connection whose piece the budget refused, while it waits in the line of memory: frees what is retired now
+    // and, by the one wait of the pieces (WaitForReadsOfPieces), what reads hold once they have left; the token ends
+    // the wait of this piece. That free wakes the line; a read that leaves frees nothing itself.
     public void FreeRetired(CancellationToken cancellationToken)
     {
         var epoch = FreeRetiredNow(readsToWaitFor: true);
@@ -339,7 +338,7 @@ internal sealed partial class WriteCoordinator
         bool start;
         lock (_writes)
         {
-            _readsEpoch = Math.Max(_readsEpoch, epoch);
+            _readsEpochs.Add(epoch);
             _piecesWaiting++;
             start = _readsWait is null;
             if (start)
@@ -355,9 +354,8 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // On the thread pool, the one wait of FreeRetired: frees what the reads before the latest epoch a piece asked for
-    // held, once they have left, and waits again while a piece asks for a later one. It ends there, or once no piece
-    // waits, which cancels it.
+    // On the thread pool: for the oldest epoch asked for first, waits until the reads before it have left, frees what
+    // they held and goes on to the next. It ends once none is left, or once no piece waits, which cancels it.
     private void WaitForReadsOfPieces()
     {
         while (true)
@@ -366,7 +364,7 @@ internal sealed partial class WriteCoordinator
             CancellationToken stop;
             lock (_writes)
             {
-                epoch = _readsEpoch;
+                epoch = _readsEpochs.Min;
                 stop = _readsWait!.Token;
             }
 
@@ -383,11 +381,16 @@ internal sealed partial class WriteCoordinator
 
             lock (_writes)
             {
-                if (_piecesWaiting == 0 || (_readsEpoch == epoch && !stop.IsCancellationRequested))
+                if (!stop.IsCancellationRequested)
                 {
+                    _readsEpochs.Remove(epoch);
+                }
+
+                if (_piecesWaiting == 0 || _readsEpochs.Count == 0)
+                {
+                    _readsEpochs.Clear();
                     _readsWait!.Dispose();
                     _readsWait = null;
-                    _readsEpoch = 0;
                     return;
                 }
 
