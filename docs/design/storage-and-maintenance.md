@@ -247,8 +247,8 @@ instance has one; a structure made alone in a test has an unlimited one.
   publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
   publication on a master and the end of the attempt on a child, or, for the buffer in which
   a child collects a transaction of several frames, the application of that transaction once nothing more
-  has arrived on its connection, after which it keeps `TransactionAssembler.KeptPieces` of its pieces (four, 256 KiB)
-  until its connection ends. A structure with no such
+  has arrived on its connection, or a wait of the child for memory, after which it keeps `TransactionAssembler.KeptPieces`
+  of its pieces (four, 256 KiB) until its connection ends. A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
   The two buffers of a connection, the bytes it receives and the frames it sends, are
   charged by their arrays in the same way, but once, and they never grow: a child's when

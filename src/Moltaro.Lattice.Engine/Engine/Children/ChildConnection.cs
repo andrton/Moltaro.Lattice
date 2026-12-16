@@ -685,13 +685,9 @@ internal sealed class ChildConnection
         }
     }
 
-    // Receives what the child sends, until the connection ends (docs/design/milestone-1-engine-contract.md, "A
-    // connection on the master"): Applied and the frames of the writes it forwards, which it drops once Closed
-    // is added. Any other frame, an Applied before R or one the child cannot have applied, and a forwarded
-    // write that is not valid end it. A piece of a request the budget cannot hold stops the reading until it is
-    // reserved or its request is given up (RequestReceiver.AcceptAsync).
-    // Each Applied is checked when it arrives; the tail is given only the newest of those received together, in
-    // one hold of the lock of the writes (milestone contract, "The tail of the children").
+    // Receives Applied and the frames of forwarded writes until the connection ends; any other frame or one not valid
+    // ends it (docs/design/milestone-1-engine-contract.md, "A connection on the master", "Acknowledgements"). A piece
+    // of a request the budget cannot hold stops the reading (RequestReceiver.AcceptAsync).
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;

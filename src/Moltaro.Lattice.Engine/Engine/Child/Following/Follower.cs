@@ -264,7 +264,7 @@ internal sealed class Follower
             {
                 // No more of the stream has arrived: the buffer of transactions of several frames returns to its
                 // ordinary size (TransactionAssembler.Trim) before Applied tells the master the child is at rest.
-                if (!_link.Connection.HoldsUnreceived)
+                if (!_link.Connection.HoldsUnread)
                 {
                     _assembler.Trim();
                 }
@@ -332,11 +332,12 @@ internal sealed class Follower
                 throw new BudgetRefusedException(beforeReady);
             }
 
-            // Once Ready, a frame the child cannot hold waits for memory
-            // (docs/design/milestone-1-engine-contract.md, "Following the master").
+            // Once Ready, a frame the child cannot hold waits for memory, after the idle pieces of the buffer of
+            // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity").
             var framePause = default(RetryPause);
             while (refused is { } limit)
             {
+                _assembler.ReturnIdlePieces();
                 _pause = LatticeStatusReasonEnum.Memory;
                 _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, true, received));
                 cancellationToken.ThrowIfCancellationRequested();
@@ -390,12 +391,13 @@ internal sealed class Follower
         await WhileSuspendedAsync(cancellationToken).ConfigureAwait(false);
         var pressure = _changes.Apply(sequence, effects, effectCount, ready: acknowledges, retry: false, cancellationToken);
 
-        // Once Ready, a transaction the child cannot hold waits for memory
-        // (docs/design/milestone-1-engine-contract.md, "Following the master"). The pressure is observed after
-        // the refused attempt gave back what it prepared, before the follower marks itself.
+        // Once Ready, a transaction the child cannot hold waits for memory, after the idle pieces of the buffer of
+        // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity"). The pressure
+        // is observed after the refused attempt gave back what it prepared, before the follower marks itself.
         var pause = default(RetryPause);
         while (pressure is { } limit)
         {
+            _assembler.ReturnIdlePieces();
             _pause = ApplicationPause(limit);
             _inputs?.ObserveChildPressure?.Invoke(new ChildPressureSample(sequence, limit, false, received));
             cancellationToken.ThrowIfCancellationRequested();
