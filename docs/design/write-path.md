@@ -59,14 +59,20 @@ Nothing is handed to another thread, and nothing waits.
 The master serializes access to the provider session. At most 32
 durable operations are active from admission to commit. With no room,
 the submitting call waits outside admission using the admission
-deadline and the caller's cancellation token. A retry can join its
-active operation. An outstanding caller still retains its submission.
+deadline and the caller's cancellation token; a forwarded request waits
+no longer than its own deadline
+([the time left](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)).
+A retry can join its active operation. An outstanding caller still retains its submission.
 A forwarded request that the master has already decoded still counts
 against the memory budget while waiting.
 
 A write with a fresh operation ID is prepared at once under the write
 lock. A retry or a forwarded request first looks up its receipt in a
-session turn and replays a stored result without executing. A group of
+session turn and replays a stored result without executing. Either one
+reserves its estimate at its first try, and a refusal goes through the
+[resolution](#the-refusal), as on a MemoryOnly master. Only a single
+delete whose estimate does not fit when it arrives waits for the
+reserve for one delete in place of its place of admission. A group of
 prepared writes is then committed in one transaction: the admission
 state, a receipt for every operation, the journal entry of every
 success and the counters. There is no separate admission transaction;

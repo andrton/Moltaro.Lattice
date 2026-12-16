@@ -1006,7 +1006,8 @@ ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
 **The time left.** A forwarded write that waits on the master for memory — in the
 resolution of a refusal, or deferred behind one — for a place to record the result of a
-delete, or for a piece of its request, waits until half of the time its call had left when
+delete, on a durable master for a place of admission or for the reserve for one delete, or
+for a piece of its request, waits until half of the time its call had left when
 the child took it, counted from the arrival of the first frame of its request on the
 operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
 request, which a child sends in its first frame; a piece whose request has not brought its

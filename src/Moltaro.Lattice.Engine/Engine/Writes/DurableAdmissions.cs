@@ -59,10 +59,22 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
 
     public bool TryEnter() => _room.Wait(0);
 
-    public async Task ReserveAsync(bool delete, long started, TimeSpan timeout, CancellationToken cancellationToken)
+    // Waits for a place, or for the reserve for one delete, until the admission timeout counted from the start
+    // of the call or, for a forwarded write, its deadline, whichever comes first (ForwardedDeadline): Unavailable
+    // then, not executed. A place granted at that instant is given back.
+    public async Task ReserveAsync(bool delete, long started, TimeSpan timeout, ForwardedDeadline? deadline, CancellationToken cancellationToken)
     {
         var slots = delete ? _reserve : _room;
         var remaining = timeout - time.GetElapsedTime(started);
+        var left = deadline?.Left(time) ?? TimeSpan.MaxValue;
+        var forwarded = left <= remaining;
+
+        // The timer of the deadline is rounded up as ForwardedDeadline.Arm rounds it, so that it never ends early.
+        if (forwarded)
+        {
+            remaining = TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds));
+        }
+
         if (remaining > TimeSpan.Zero)
         {
             using var elapsed = new CancellationTokenSource(remaining, time);
@@ -71,7 +83,8 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
             try
             {
                 await slots.WaitAsync(linked.Token).ConfigureAwait(false);
-                if (!linked.IsCancellationRequested && time.GetElapsedTime(started) < timeout)
+                var inTime = time.GetElapsedTime(started) < timeout && (deadline is null || deadline.Value.Left(time) > TimeSpan.Zero);
+                if (!linked.IsCancellationRequested && inTime)
                 {
                     return;
                 }
@@ -85,7 +98,9 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        throw new LatticeException(LatticeErrorEnum.Unavailable, "The write could not enter durable admission.");
+        throw forwarded
+            ? ForwardedOrigin.DeadlinePassed()
+            : new LatticeException(LatticeErrorEnum.Unavailable, "The write could not enter durable admission.");
     }
 
     public void Leave() => _room.Release();
