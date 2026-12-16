@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -121,11 +122,8 @@ public sealed class ManyMemberBatchChargeProbes
 
     // The live bytes of the process and the charges of both nodes, with the request held or let go: after a commit the
     // master lets go of the transaction it delivered once the child acknowledges it.
-    private static (long Live, long Charge) Measure(EngineDatabase master, EngineDatabase child)
-    {
-        GC.GetTotalMemory(forceFullCollection: true);
-        return (GC.GetTotalMemory(forceFullCollection: true), master.Budget.Charged + child.Budget.Charged);
-    }
+    private static (long Live, long Charge) Measure(EngineDatabase master, EngineDatabase child) =>
+        (RetainedBytes.Measure(), master.Budget.Charged + child.Budget.Charged);
 
     // The first request passes until the frame of its stop, held before it is sent, or, with no such frame, until its
     // last frame, whose send is held once its bytes are passed.
