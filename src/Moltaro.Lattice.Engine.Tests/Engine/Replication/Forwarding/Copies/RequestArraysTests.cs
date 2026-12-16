@@ -108,26 +108,29 @@ public sealed class RequestArraysTests
         Assert.Equal(body, Sent(request));
     }
 
-    // The first piece of a request is borrowed from the shared pool until the request is sized, so that sizing allocates
-    // the sized piece alone. The first use of the pool on a thread is a cost of the thread, not of the request: a first
-    // request warms it, and the least of three sizings is the figure (Measured).
+    // The first piece of a request is borrowed from the shared pool until the request is sized, so that a request sized
+    // from its start allocates the message, its list of pieces and the sized piece alone. The first use of the pool on a
+    // thread is a cost of the thread, not of the request: a first request warms it, and the least of three requests is
+    // the figure (Measured).
     [Fact]
-    public void Sizing_a_request_allocates_its_sized_piece_and_nothing_more()
+    public void A_request_sized_from_its_start_allocates_the_message_its_list_and_its_sized_piece_and_nothing_more()
     {
         SizedRequest();
 
         var allocated = Measured(() =>
         {
+            var before = GC.GetAllocatedBytesForCurrentThread();
             var request = new OutgoingMessage();
             request.Write(stackalloc byte[Head]);
-            var before = GC.GetAllocatedBytesForCurrentThread();
 
             request.SizeRest(100);
 
             return GC.GetAllocatedBytesForCurrentThread() - before;
         });
 
-        Assert.Equal(RuntimeLayout.ArrayBytes(typeof(byte), sizeof(ulong) + Head + 100), allocated);
+        var expected = RuntimeLayout.ObjectBytes(typeof(OutgoingMessage)) + RuntimeLayout.ObjectBytes(typeof(List<byte[]>))
+            + RuntimeLayout.ArrayBytes(typeof(byte), sizeof(ulong) + Head + 100);
+        Assert.Equal(expected, allocated);
     }
 
     // A status request is completed without being sized: it too holds only arrays of its charged length.
@@ -227,15 +230,15 @@ public sealed class RequestArraysTests
     }
 
     // A delete is sized from its key and a batch from its members before they are written, so the child allocates the
-    // pieces of the request once: from the call to its admission, what the request holds and at most Overhead more.
+    // pieces of the request once: from the call to its admission, what the request holds and at most the overhead more.
     // The first use of the shared pool on a thread is a cost of the thread, not of the request: a first request warms
-    // it, and the least of three requests of the same shape is the figure.
+    // it, and the least of three requests of the same shape is the figure. The overhead is above the least measured on
+    // the workstation, 621 bytes for the delete and 991 for the batch, by less than a first piece of 512 bytes would add.
     [Theory]
-    [InlineData("a delete with a long key")]
-    [InlineData("a batch with a long update")]
-    public async Task A_request_sized_from_its_key_or_its_members_allocates_its_pieces_once(string write)
+    [InlineData("a delete with a long key", 1_024)]
+    [InlineData("a batch with a long update", 1_280)]
+    public async Task A_request_sized_from_its_key_or_its_members_allocates_its_pieces_once(string write, int overhead)
     {
-        const int Overhead = 4 * 1024;
         const int Characters = 100_000;
 
         await using var master = await ReplicationNodes.OpenMasterAsync(WideSchema);
@@ -282,7 +285,7 @@ public sealed class RequestArraysTests
         }
 
         var (least, itsHeld) = beyond.MinBy(measure => measure.Allocated - measure.Held);
-        Assert.True(least <= itsHeld + Overhead,
+        Assert.True(least <= itsHeld + overhead,
             $"The child allocated at least {least:N0} bytes from the call of {write} to its admission, where its request holds {itsHeld:N0}.");
     }
 
