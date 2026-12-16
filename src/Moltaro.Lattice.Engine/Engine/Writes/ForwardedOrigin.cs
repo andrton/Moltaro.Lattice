@@ -55,8 +55,8 @@ internal sealed class ForwardedOrigin
 
     public ForwardedDeadline Deadline { get; }
 
-    // Whether the write has begun to wait for memory, which armed its deadline (ArmDeadline).
-    public bool Waited => _deadline is not null;
+    // Whether the deadline is armed, which it is once the write begins to wait (ArmDeadline).
+    public bool DeadlineArmed => _deadline is not null;
 
     public RecordedReplies Replies { get; }
 

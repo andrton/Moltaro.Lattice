@@ -184,7 +184,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // Nothing for a write made here.
     public void ArmDeadline(TimeProvider time)
     {
-        if (Forwarded is not { Waited: false } forwarded)
+        if (Forwarded is not { DeadlineArmed: false } forwarded)
         {
             return;
         }

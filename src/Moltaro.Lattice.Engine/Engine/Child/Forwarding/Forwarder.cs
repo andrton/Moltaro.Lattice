@@ -85,14 +85,16 @@ internal sealed class Forwarder
     public void Attach(ChildSender sender) => _sender = sender;
 
     // The child has lost its master: every write from now on is Unavailable, and a wait for a position it
-    // has not reached ends at once (Lost in the lifecycle, and the wake of the clock). Called once the
-    // follower has published what it applied, and before the child ends its side of the connection, so
-    // that the master's close, which waits for that, finds the child marked.
+    // has not reached or for the reserve for one delete ends at once (Lost in the lifecycle, the wake of the
+    // clock, the stop of the reserve). Called once the follower has published what it applied, and before the
+    // child ends its side of the connection, so that the master's close, which waits for that, finds the child
+    // marked.
     public void LoseMaster()
     {
         _sender = null;
         _lifecycle.Lose();
         _clock.WakeAll();
+        _deleteReserve.Stop();
     }
 
     // A write of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"). The values
@@ -142,10 +144,14 @@ internal sealed class Forwarder
                 return QueueAsync(call, updates, session, minimum, estimate, charge: null, cancellationToken);
             }
 
-            // The reserve holds the request of a delete sent in one frame (Headroom.ChildDeleteReserveBytes).
-            if (kind != WriteKindEnum.Delete || request.FrameCount != 1)
+            if (kind != WriteKindEnum.Delete)
             {
                 throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), session, cancellationToken);
+            }
+
+            if (request.FrameCount != 1)
+            {
+                throw RefusalForMemory(RefusalOfLongDelete(table), session, cancellationToken);
             }
 
             Release(estimate);
@@ -248,7 +254,19 @@ internal sealed class Forwarder
 
         try
         {
-            if (await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false))
+            bool waited;
+
+            try
+            {
+                waited = await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The child lost its master, or closed, while the delete waited for the reserve.
+                throw RefusalAtCall(call.Sender, session, cancellationToken) ?? NoMaster();
+            }
+
+            if (waited)
             {
                 call.WaitedFrom = started;
             }
@@ -323,6 +341,15 @@ internal sealed class Forwarder
             _budget.Release(estimate);
         }
     }
+
+    // The reserve for one delete holds the request of a delete sent in one frame (Headroom.ChildDeleteReserveBytes):
+    // a longer one is refused for what it is, not for its entity.
+    private static LatticeException RefusalOfLongDelete(EntityTable table) =>
+        new(LatticeErrorEnum.WriteRejected,
+            $"The memory budget of this child cannot hold the request of this delete of {table.EntityType.Name}, which takes more than one frame, and the memory it keeps for one delete holds a request of one frame only.")
+        {
+            Limit = LatticeLimitEnum.Memory,
+        };
 
     private static LatticeException NoMaster() =>
         new(LatticeErrorEnum.Unavailable, "This child has no connection to its master: the write was not executed.");

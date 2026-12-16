@@ -825,7 +825,7 @@ internal sealed partial class WriteCoordinator
                 // No task or registration escaped, so the next caller can reuse this record as soon as the lock is
                 // free; the call still owns the barrier scope. A forwarded write whose deadline was armed is let go
                 // instead: its withdrawal may already be queued.
-                if (forwarded is { Waited: true })
+                if (forwarded is { DeadlineArmed: true })
                 {
                     write.Registration.Unregister();
                 }

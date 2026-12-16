@@ -382,13 +382,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         _deleteReserve = deleteReserve;
     }
 
-    // For the publishing thread, under the lock of the writes, for the one try of a single delete that the
-    // last ordinary try of its resolution refused for memory (docs/design/write-path.md, "The refusal"); on a
-    // child, for the single delete that holds its reserve (Child.Forwarding.DeleteReserve): until CloseReserve,
-    // a reservation of this thread that the limit refuses is made when the charge stays within the limit and
-    // the part of the headroom that is the reserve. Every other thread is refused as before. The bytes lent are charged as any other, so the charge and Peak may read above the limit by
-    // the part at most; the part is in the headroom, which no structure takes, so what the structures hold
-    // stays within the limit. Nothing waits, and a closed budget still refuses.
+    // Opens the reserve for one delete on this thread until CloseReserve (docs/design/write-path.md, "The refusal";
+    // on a child, Child.Forwarding.DeleteReserve): a reservation the limit refuses is made when it fits the limit and
+    // the reserve. The bytes lent are charged, so the charge and Peak may exceed the limit by the reserve at most.
     public void OpenReserve() => Volatile.Write(ref _reserveThread, Environment.CurrentManagedThreadId);
 
     // Closes the reserve for one delete, in a finally after its try: from here on this thread is refused at
