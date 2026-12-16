@@ -11,8 +11,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 
 // A request is sized from the length of its body (OutgoingMessage.SizeRest), so a live request holds arrays of its
-// charged length, the body, and of the length prefix its first frame begins with, and nothing more: no piece doubles
-// and no last piece is a whole frame.
+// charged length, the body, and of the length prefix its first frame begins with, and nothing more: no piece doubles,
+// no last piece is a whole frame, and a span asked for at the end of a piece leaves no piece short. Every frame but
+// the last is full. The writes of every kind at frame boundaries are in ValueBytesTests.
 public sealed class RequestArraysTests
 {
     // A body that fills one frame with the length prefix before it.
@@ -38,6 +39,20 @@ public sealed class RequestArraysTests
         }
         """);
 
+    // Text of two bytes a character, whose writer asks for spans of two bytes (Storage.Roots.ExportedValues).
+    private static readonly LatticeSchema WideSchema = LatticeSchema.Compile("""
+        {
+          "StringEncoding": "Utf16",
+          "EntityTypes": [
+            {
+              "Id": 1, "Name": "Wide",
+              "Fields": [ { "Id": 1, "Name": "Id", "Type": "String" }, { "Id": 2, "Name": "Text", "Type": "String", "Nullable": true } ],
+              "PrimaryKey": [1]
+            }
+          ]
+        }
+        """);
+
     [Theory]
     [InlineData(1)]
     [InlineData(32_836)]
@@ -57,22 +72,35 @@ public sealed class RequestArraysTests
 
         Assert.Equal(length, request.BodyLength);
         Assert.Equal(sizeof(ulong) + length, request.HeldBytes);
-        var frames = (sizeof(ulong) + length + Protocol.MaxDataPayload - 1) / Protocol.MaxDataPayload;
-        Assert.Equal(frames, request.FrameCount);
-        var sent = new List<byte>();
-        for (var frame = 0; frame < frames; frame++)
-        {
-            var payload = request.Frame(frame);
-            if (frame < frames - 1)
-            {
-                Assert.Equal(Protocol.MaxDataPayload, payload.Length);
-            }
+        Assert.Equal(body, Sent(request));
+    }
 
-            sent.AddRange(payload.ToArray());
-        }
+    // A writer asks for a span of a few bytes and may write fewer (ForwardEncoding.WriteMemberHead), or for a whole
+    // payload (Storage.Roots.RootWriter.Export); here the first piece has one byte of room left when it asks.
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(22, 9)]
+    [InlineData(300, 300)]
+    public void A_span_asked_for_at_the_end_of_a_piece_is_given_whole_and_leaves_no_piece_short(int asked, int written)
+    {
+        var length = 2 * OneFrame;
+        var body = Pattern(length);
+        var before = OneFrame - 1;
+        var request = new OutgoingMessage();
 
-        Assert.Equal((ulong)length, BinaryPrimitives.ReadUInt64LittleEndian(sent.Take(sizeof(ulong)).ToArray()));
-        Assert.Equal(body, sent.Skip(sizeof(ulong)));
+        request.Write(body.AsSpan(0, Head));
+        request.SizeRest(length - Head);
+        request.Write(body.AsSpan(Head, before - Head));
+        var span = request.GetSpan(asked);
+        Assert.True(span.Length >= asked, $"A span of {asked} bytes was asked for and {span.Length} were given.");
+        body.AsSpan(before, written).CopyTo(span);
+        request.Advance(written);
+        request.Write(body.AsSpan(before + written));
+        request.Complete();
+
+        Assert.Equal(length, request.BodyLength);
+        Assert.Equal(sizeof(ulong) + length, request.HeldBytes);
+        Assert.Equal(body, Sent(request));
     }
 
     [Fact]
@@ -118,6 +146,68 @@ public sealed class RequestArraysTests
         Assert.Equal(Queued, child.Set("Item").Enumerate().Count());
     }
 
+    // The text is the last of the body; with a key of one character or of two its bytes start at an odd place in one
+    // of the two, so that a span of two bytes is asked for where its piece has one byte of room left. The length of
+    // the text puts the end of the body one byte before the end of the third frame or at it.
+    [Fact]
+    public async Task A_wide_text_whose_spans_meet_the_end_of_a_piece_arrives_whole_from_a_request_of_its_charged_length()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(WideSchema);
+        long body = 0;
+        long held = 0;
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            BeforeChildWriteAdmission = (_, call) =>
+            {
+                body = call.Request.BodyLength;
+                held = call.Request.HeldBytes;
+            },
+        });
+        var wide = child.Set("Wide");
+        var requests = new List<(long Body, long Held, long Start)>();
+
+        foreach (var key in new[] { "k", "kk" })
+        {
+            const int Probe = 50_000;
+            await wide.UpsertAsync(new LatticeRecord(wide.EntityType) { ["Id"] = key, ["Text"] = Text(Probe, 0) }).AsTask().WaitAsync(Bound);
+            var characters = Probe + (int)((((3L * Protocol.MaxDataPayload) - sizeof(ulong)) - body) / sizeof(char));
+            var text = Text(characters, key.Length);
+
+            await wide.UpsertAsync(new LatticeRecord(wide.EntityType) { ["Id"] = key, ["Text"] = text }).AsTask().WaitAsync(Bound);
+
+            Assert.InRange(sizeof(ulong) + body, (3L * Protocol.MaxDataPayload) - 1, 3L * Protocol.MaxDataPayload);
+            Assert.Equal(text, wide.Get(key)?["Text"]);
+            Assert.Equal(text, master.Set("Wide").Get(key)?["Text"]);
+            requests.Add((body, held, sizeof(ulong) + body - (sizeof(char) * (long)characters)));
+        }
+
+        Assert.Contains(requests, request => request.Start % 2 == 1);
+        Assert.All(requests, request => Assert.Equal(sizeof(ulong) + request.Body, request.Held));
+    }
+
+    // The frames of a complete request, each but the last full, as the sender reads them: the length prefix of the
+    // body, which the test checks, and the body, which it returns.
+    private static byte[] Sent(OutgoingMessage request)
+    {
+        var frames = (int)((sizeof(ulong) + request.BodyLength + Protocol.MaxDataPayload - 1) / Protocol.MaxDataPayload);
+        Assert.Equal(frames, request.FrameCount);
+        var sent = new List<byte>();
+        for (var frame = 0; frame < frames; frame++)
+        {
+            var payload = new byte[request.FrameLength(frame)];
+            request.CopyFrame(frame, payload);
+            if (frame < frames - 1)
+            {
+                Assert.Equal(Protocol.MaxDataPayload, payload.Length);
+            }
+
+            sent.AddRange(payload);
+        }
+
+        Assert.Equal((ulong)request.BodyLength, BinaryPrimitives.ReadUInt64LittleEndian(sent.Take(sizeof(ulong)).ToArray()));
+        return [.. sent.Skip(sizeof(ulong))];
+    }
+
     private static byte[] Pattern(int length)
     {
         var bytes = new byte[length];
@@ -128,4 +218,12 @@ public sealed class RequestArraysTests
 
         return bytes;
     }
+
+    private static string Text(int length, int seed) => string.Create(length, seed, static (chars, first) =>
+    {
+        for (var index = 0; index < chars.Length; index++)
+        {
+            chars[index] = (char)('a' + ((index + first) % 26));
+        }
+    });
 }

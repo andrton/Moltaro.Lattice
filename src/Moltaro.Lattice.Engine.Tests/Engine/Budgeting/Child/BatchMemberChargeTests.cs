@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -12,8 +14,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Child;
 
 // The members of a batch a child forwards are charged once: the request refers to the roots the builder exported and
 // charged at Add, so while it is sent the child charges the builder's charge and the head of the request, the body
-// beyond the roots. The charge passes to the request and returns to rest after the reply, after a disposal of the
-// batch or the end of the connection before the reply, and after a refusal while the request is still being sent.
+// beyond the roots. The charge passes to the request and returns to rest after the reply, whenever the application
+// disposes the batch, after the end of the connection, and after a refusal while the request is still being sent;
+// the roots are let go once the reply has come. The test forces collections, so it runs alone.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class BatchMemberChargeTests
 {
     private const int First = 100_000;
@@ -25,7 +29,8 @@ public sealed class BatchMemberChargeTests
 
     [Theory]
     [InlineData("reply")]
-    [InlineData("disposal")]
+    [InlineData("disposal before the reply")]
+    [InlineData("disposal after the reply")]
     [InlineData("connection")]
     public async Task A_forwarded_batch_charges_its_builder_and_the_head_of_its_request_while_it_is_sent_and_returns_to_rest(string end)
     {
@@ -50,7 +55,7 @@ public sealed class BatchMemberChargeTests
         });
         await child.WaitForPositionAsync(ready.Position, Bound);
         var idle = ExpectAtRest(child, allocator).Charged;
-        PieceSchema.Piece[] members = [PieceSchema.Of(2, 8, data: First), PieceSchema.Of(3, 8, data: Second)];
+        PieceSchema.Piece[] members = [Patterned(2, First), Patterned(3, Second)];
         var batch = child.CreateWriteBatch();
         foreach (var member in members)
         {
@@ -70,7 +75,7 @@ public sealed class BatchMemberChargeTests
             Assert.InRange(head, 1, Protocol.MaxDataPayload);
             Assert.Equal(idle + builder + head, child.Budget.Charged);
 
-            if (end == "disposal")
+            if (end == "disposal before the reply")
             {
                 batch.Dispose();
                 Assert.Equal(idle + builder + head, child.Budget.Charged);
@@ -85,13 +90,23 @@ public sealed class BatchMemberChargeTests
         {
             await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
             await child.FollowingTask!.WaitAsync(Bound);
+            Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
         }
         else
         {
             var written = await writing.WaitAsync(Bound);
-            Assert.Equal(Second, child.Set<PieceSchema.Piece>().Get(3L)?.Data?.Length);
             Assert.Equal(written.Position, master.Position);
             await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            foreach (var member in members)
+            {
+                Assert.Equal(member.Data, child.Set<PieceSchema.Piece>().Get(member.Id)?.Data);
+                Assert.Equal(member.Data, master.Set<PieceSchema.Piece>().Get(member.Id)?.Data);
+            }
+
+            if (end == "disposal after the reply")
+            {
+                batch.Dispose();
+            }
         }
 
         ExpectAtRest(child, allocator);
@@ -148,5 +163,68 @@ public sealed class BatchMemberChargeTests
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
         GC.KeepAlive(batch);
+    }
+
+    // One member is one array and one is held in pieces; the application keeps the batch.
+    [Fact]
+    public async Task The_roots_of_a_forwarded_batch_are_let_go_once_its_reply_has_come()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var batch = child.CreateWriteBatch();
+        var roots = AddAndWatch(batch);
+
+        await CommitAsync(batch);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+
+        Assert.NotEmpty(roots);
+        Assert.Equal(0, Collect(roots));
+        Assert.Equal(Second, child.Set<PieceSchema.Piece>().Get(3L)?.Data?.Length);
+        GC.KeepAlive(batch);
+    }
+
+    // The commit, apart from the test, so that no task of it stays on the stack of the test.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task CommitAsync(ILatticeWriteBatch batch) => await batch.CommitAsync().AsTask().WaitAsync(Bound);
+
+    // Adds the members and returns a weak reference to every array of their roots, which the batch of the core holds
+    // until its commit (KeptBatchTests).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<WeakReference> AddAndWatch(ILatticeWriteBatch batch)
+    {
+        batch.Insert(Patterned(2, 1_000));
+        batch.Insert(Patterned(3, Second));
+        var watched = new List<WeakReference>();
+        foreach (var operation in ((WriteBatch)batch).OperationArray)
+        {
+            foreach (var memory in operation.Root)
+            {
+                Assert.True(MemoryMarshal.TryGetArray(memory, out var segment));
+                watched.Add(new WeakReference(segment.Array));
+            }
+        }
+
+        return watched;
+    }
+
+    // The arrays still alive after a full collection.
+    private static int Collect(List<WeakReference> arrays)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        return arrays.Count(array => array.IsAlive);
+    }
+
+    private static PieceSchema.Piece Patterned(long id, int data)
+    {
+        var piece = PieceSchema.Of(id, 8, data: data);
+        for (var index = 0; index < data; index++)
+        {
+            piece.Data![index] = (byte)((index * 31) + id);
+        }
+
+        return piece;
     }
 }

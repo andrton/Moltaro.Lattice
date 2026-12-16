@@ -1,24 +1,30 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Load;
+using Moltaro.Lattice.Replication.Transactions;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 
-// A write a child forwards allocates, both nodes counted, at most its copies times its data beyond what it allocates
-// at no data: the request on the child (for a batch, the builder's export it refers to), the master's pieces of the
+// A write a child forwards allocates, both nodes counted, at most the pieces of its copies beyond what it allocates at
+// no data: the request on the child (for a batch, the builder's export it refers to), the master's pieces of the
 // request, and the child's pieces of a transaction beyond those its connection keeps. Each write is a whole replace
 // of a Piece, in lock-step; a figure is the median of windows over the whole process, lengths and kinds interleaved.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ForwardedAllocationTests
 {
-    private const int Copies = 3;
-
     private const int Pieces = 32;
 
     private const int Warmups = 2;
 
     private const int Windows = 5;
+
+    // A body that fills one frame with the length prefix before it.
+    private const int OneFrame = Protocol.MaxDataPayload - sizeof(ulong);
 
     // The lengths of the data and the writes of a window at each, fewer for the longer.
     private static readonly (int Data, int Writes)[] Sizes =
@@ -33,9 +39,12 @@ public sealed class ForwardedAllocationTests
     // The writes made so far at each length, which choose the next piece and its version.
     private readonly long[] _turns = new long[Sizes.Length];
 
+    // The body of the last request the child admitted.
+    private long _body;
+
     [Fact(Skip = "The figures belong to the optimized build that ships; a Debug build allocates more on its asynchronous paths.",
         SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
-    public async Task A_forwarded_single_write_and_batch_of_one_member_allocate_at_most_their_copies_times_the_data_beyond_the_figure_at_no_data()
+    public async Task A_forwarded_single_write_and_batch_of_one_member_allocate_at_most_the_pieces_of_their_copies_beyond_the_figure_at_no_data()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var stored = master.Set("Piece");
@@ -47,7 +56,10 @@ public sealed class ForwardedAllocationTests
             }
         }
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            BeforeChildWriteAdmission = (_, call) => Volatile.Write(ref _body, call.Request.BodyLength),
+        });
         await child.WaitForPositionAsync(master.Position, Bound);
 
         // The records are made with the schema the child received from its master, in two versions each, so that
@@ -60,6 +72,7 @@ public sealed class ForwardedAllocationTests
         }).ToArray();
 
         var figures = new Dictionary<(bool Batched, int Size), List<double>>();
+        var bodies = new Dictionary<(bool Batched, int Size), long>();
         var runs = Sizes.SelectMany((_, size) => new[] { (Batched: false, Size: size), (Batched: true, Size: size) }).ToArray();
         for (var window = 0; window < Warmups + Windows; window++)
         {
@@ -67,6 +80,7 @@ public sealed class ForwardedAllocationTests
             {
                 var run = runs[(turn + window) % runs.Length];
                 var figure = await RunAsync(child, versions[run.Size], run.Size, run.Batched);
+                bodies[run] = Volatile.Read(ref _body);
                 if (window >= Warmups)
                 {
                     figures.TryAdd(run, []);
@@ -85,14 +99,44 @@ public sealed class ForwardedAllocationTests
             for (var size = 1; size < Sizes.Length; size++)
             {
                 var data = Sizes[size].Data;
+                var body = bodies[(batched, size)];
+                var export = MemberEstimate(child, versions[size][0][0]) - BatchInputCharge.PerMemberBytes;
+                var copies = Copies(body, batched ? export : null);
+                var margin = (data / 32) + 1024;
                 var measured = Median(figures[(batched, size)]);
-                var bound = (Copies * (double)data) + none;
-                Assert.True(measured <= bound,
+                Assert.True(measured <= none + copies + margin,
                     $"A forwarded {(batched ? "batch of one member" : "single write")} with {data} bytes of data allocates {measured:F0} bytes, " +
-                    $"{(measured - none) / data:F2} times the data beyond the {none:F0} bytes at no data; {Copies} copies allow {bound:F0}. All figures: {report}.");
+                    $"{measured - none:F0} beyond the {none:F0} bytes at no data, where the pieces of its copies are {copies} and the margin {margin}. " +
+                    $"All figures: {report}.");
             }
         }
     }
+
+    // The bytes of the pieces of the copies a write keeps, for its request of the body given:
+    // - the request on the child, its body and length prefix; for a batch, the head of the request and the export of
+    //   the root of its member, an array of its length up to a piece of a transfer, else whole pieces;
+    // - the master's pieces of the request, its body and length prefix;
+    // - the child's pieces of the transaction beyond those its connection keeps, counted from the body, which carries
+    //   the root of the transaction; no length here lies near the end of a piece.
+    // The other copies go into buffers that are reused and allocate nothing: the send buffer of the child's
+    // connection and the receive buffer of the master's, the master's check of the root, its delivery blocks
+    // (Engine.Delivery.DeliveryTail), and the child's pieces of a transaction within those kept. The margin covers
+    // the headers of the arrays, the segments of the pieces and what grows with the data on a direct write.
+    private static long Copies(long body, long? export)
+    {
+        var request = sizeof(ulong) + body;
+        if (export is { } root)
+        {
+            var piecesOfExport = root <= TransferBuffer.PieceSize ? root : PiecesOf(root) * TransferBuffer.PieceSize;
+            request = sizeof(ulong) + (body - root) + piecesOfExport;
+        }
+
+        var transaction = body <= OneFrame ? 0 : PiecesOf(body);
+        var beyond = Math.Max(0, transaction - TransactionAssembler.KeptPieces) * TransferBuffer.PieceSize;
+        return request + sizeof(ulong) + body + beyond;
+    }
+
+    private static long PiecesOf(long bytes) => (bytes + TransferBuffer.PieceSize - 1) / TransferBuffer.PieceSize;
 
     private static long IdOf(int size, int piece) => (size * 1_000) + piece + 1;
 
