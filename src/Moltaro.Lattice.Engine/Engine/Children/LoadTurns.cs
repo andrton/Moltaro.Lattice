@@ -11,6 +11,7 @@ namespace Moltaro.Lattice.Engine.Children;
 internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
     Action<long>? beforeReservation = null, Action<long>? beforePieceReservation = null)
 {
+    // The lock of the budget is taken only inside this one, never the other way (LoadTurn.TryReserveInLine).
     private readonly Lock _lock = new();
 
     private readonly LinkedList<LoadTurn> _line = [];

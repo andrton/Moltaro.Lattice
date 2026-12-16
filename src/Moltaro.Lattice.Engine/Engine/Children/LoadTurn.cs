@@ -1,9 +1,12 @@
+using Moltaro.Lattice.Engine.Writes;
+
 namespace Moltaro.Lattice.Engine.Children;
 
 // The place of one connection among the turns of its master (LoadTurns), from its Hello until it ends
 // its capture or its connection, and its place in the line of memory until the connection ends. Dispose frees
 // the turn, grants the head of the line and wakes the others. Its state is protected by the lock of its
-// LoadTurns; its waits are taken outside it.
+// LoadTurns; its waits are taken outside it. An attempt to reserve runs under that lock and takes the lock of
+// the budget inside it: the turns first, then the budget.
 internal sealed class LoadTurn : IDisposable
 {
     private readonly LoadTurns _turns;
@@ -111,16 +114,31 @@ internal sealed class LoadTurn : IDisposable
 
     // For the connection of a Ready child, whose turn has ended: reserves the bytes of a piece of a request that
     // the budget refused, in the line of memory behind the running loads and ahead of the loads that wait for
-    // their first reservation, until the token ends the wait with OperationCanceledException.
-    public async Task ReservePieceAsync(long bytes, CancellationToken cancellationToken)
+    // their first reservation, until the bound passes on the clock given, TimeoutException, or the token ends the
+    // wait, OperationCanceledException. Both are checked before each attempt, so that memory freed at the instant
+    // of the bound is not taken.
+    public async Task ReservePieceAsync(long bytes, ForwardedDeadline bound, TimeProvider time, CancellationToken cancellationToken)
     {
         var beforeAttempt = _turns.BeforePieceReservation;
         var hooked = JoinMemoryLine(bytes, MemoryRankEnum.Piece, beforeAttempt);
 
         try
         {
-            while (!TryReserveInLine(bytes, beforeAttempt, ref hooked, out var wait))
+            while (true)
             {
+                BeforeAttempt(bytes, beforeAttempt, ref hooked);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (bound.Left(time) <= TimeSpan.Zero)
+                {
+                    throw new TimeoutException("No memory for a piece of a forwarded request was freed within its bound.");
+                }
+
+                if (TryReserveInLine(bytes, ref hooked, out var wait))
+                {
+                    return;
+                }
+
                 await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -138,8 +156,15 @@ internal sealed class LoadTurn : IDisposable
 
         try
         {
-            while (!TryReserveInLine(bytes, beforeAttempt, ref hooked, out var wait))
+            while (true)
             {
+                BeforeAttempt(bytes, beforeAttempt, ref hooked);
+
+                if (TryReserveInLine(bytes, ref hooked, out var wait))
+                {
+                    break;
+                }
+
                 // Once granted, only the holder uses the start of its turn. A turn granted at its join starts
                 // here, at its first wait, so that a load that waits for nothing reads no clock.
                 _since ??= time.GetTimestamp();
@@ -186,47 +211,71 @@ internal sealed class LoadTurn : IDisposable
         return true;
     }
 
-    // One round in the line of memory: when the turn leads it, it tries to reserve the bytes, and true once they
-    // are reserved. Otherwise wait completes at the next free counted for the bytes after the attempt, or when
-    // the lead of the line changes, and the caller waits for it within its bound before the next round.
-    private bool TryReserveInLine(long bytes, Action<long>? beforeAttempt, ref bool hooked, out Task wait)
+    // Before a round, outside the lock: when the turn leads the line of memory, the hook sees the bytes, once
+    // for each round (hooked: it has seen them for the next one, as at the join).
+    private void BeforeAttempt(long bytes, Action<long>? beforeAttempt, ref bool hooked)
     {
-        var budget = _turns.Budget;
-        var hookedForThis = hooked;
-        Task signal;
-        bool leads;
-
-        hooked = false;
+        if (hooked)
+        {
+            return;
+        }
 
         lock (_turns.Gate)
         {
-            leads = _turns.LeadsMemoryLine(this);
-            signal = (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            hooked = _turns.LeadsMemoryLine(this);
         }
 
-        if (!leads)
-        {
-            wait = signal;
-            return false;
-        }
-
-        if (!hookedForThis)
+        if (hooked)
         {
             beforeAttempt?.Invoke(bytes);
         }
+    }
 
-        // The ticket counts the frees from before the attempt, so that a free between the attempt and the wait is
-        // not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
-        var ticket = budget.BeginRetry(bytes);
+    // One round in the line of memory: when the turn leads it, it tries to reserve the bytes, and true once they
+    // are reserved. Otherwise wait completes at the next free counted for the bytes after the attempt, or when
+    // the lead of the line changes, and the caller waits for it within its bound before the next round. The lead
+    // is read and the attempt made under the lock of the turns, so that a waiter that joins ahead waits for the
+    // attempt to end and its own ticket is not overwritten (MemoryBudget.BeginRetry).
+    private bool TryReserveInLine(long bytes, ref bool hooked, out Task wait)
+    {
+        var budget = _turns.Budget;
+        Task signal;
+        long ticket;
         bool reserved;
 
-        try
+        lock (_turns.Gate)
         {
-            reserved = budget.TryReserve(bytes);
-        }
-        finally
-        {
-            budget.EndRetry();
+            signal = (_signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
+            // A hook that ran is used by this round, attempt or not, as at the join.
+            if (!_turns.LeadsMemoryLine(this))
+            {
+                hooked = false;
+                wait = signal;
+                return false;
+            }
+
+            // The lead came after BeforeAttempt looked: the next round runs the hook first.
+            if (!hooked)
+            {
+                wait = Task.CompletedTask;
+                return false;
+            }
+
+            hooked = false;
+
+            // The ticket counts the frees from before the attempt, so that a free between the attempt and the wait
+            // is not missed (docs/design/storage-and-maintenance.md, "The wait of a child").
+            ticket = budget.BeginRetry(bytes);
+
+            try
+            {
+                reserved = budget.TryReserve(bytes);
+            }
+            finally
+            {
+                budget.EndRetry();
+            }
         }
 
         // A waiter that joins ahead takes the lead and signals this one (LoadTurns.JoinMemoryLine).

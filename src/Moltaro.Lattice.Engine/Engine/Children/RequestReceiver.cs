@@ -185,16 +185,18 @@ internal sealed class RequestReceiver : IDisposable
     {
         _writes.Coordinator.FreeRetired();
 
-        using var deadline = new ForwardedDeadline(_arrival, timeLeft).Arm(_writes.OperationTime);
+        var time = _writes.OperationTime;
+        var bound = new ForwardedDeadline(_arrival, timeLeft);
+        using var deadline = bound.Arm(time);
         using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing);
 
         try
         {
-            await _line.ReservePieceAsync(bytes, ends.Token).ConfigureAwait(false);
+            await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
 
             return true;
         }
-        catch (OperationCanceledException) when (!ending.IsCancellationRequested)
+        catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested)
         {
             return false;
         }
