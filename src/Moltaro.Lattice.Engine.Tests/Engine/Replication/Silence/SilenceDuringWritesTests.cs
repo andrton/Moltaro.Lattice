@@ -213,6 +213,7 @@ public sealed class SilenceDuringWritesTests
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var frames = 0;
         long body = 0;
+        long arrays = 0;
         await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
@@ -220,7 +221,11 @@ public sealed class SilenceDuringWritesTests
             DeliveryTime = delivery,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
-            BeforeChildWriteAdmission = (_, call) => body = call.Request.BodyLength,
+            BeforeChildWriteAdmission = (_, call) =>
+            {
+                body = call.Request.BodyLength;
+                arrays = call.RequestBytes - call.Request.BodyLength;
+            },
             ChildSocketSend = SendAsync,
         });
         await AwaitReceiveAsync(time);
@@ -237,7 +242,7 @@ public sealed class SilenceDuringWritesTests
         var refusal = await RefusedAsync(writing, LatticeLimitEnum.Memory);
         await AwaitReceiveAsync(time, previous);
         Assert.True(body > 4L * Segment);
-        Assert.Equal(idle + body, child.Budget.Charged);
+        Assert.Equal(idle + body + arrays, child.Budget.Charged);
         var stale = delivery.QueueNotification();
         delivery.Advance(Interval - Tick);
         time.Advance(DefaultTimeout);

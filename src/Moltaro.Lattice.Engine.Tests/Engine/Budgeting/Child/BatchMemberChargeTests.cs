@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Child;
 
 // The members of a batch a child forwards are charged once: the request refers to the roots the builder exported and
 // charged at Add, so while it is sent the child charges the builder's charge and the head of the request, the body
-// beyond the roots. The charge passes to the request and returns to rest after the reply, whenever the application
+// beyond the roots, with the arrays the request keeps for its members. The charge passes to the request and returns to rest after the reply, whenever the application
 // disposes the batch, after the end of the connection, and after a refusal while the request is still being sent;
 // the roots are let go once the reply has come. The test forces collections, so it runs alone.
 [Collection<ForcedGarbageCollectionCollection>]
@@ -40,11 +40,16 @@ public sealed class BatchMemberChargeTests
         using var held = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
         long body = 0;
+        long arrays = 0;
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
-            BeforeChildWriteAdmission = (_, call) => body = call.Request.BodyLength,
+            BeforeChildWriteAdmission = (_, call) =>
+            {
+                body = call.Request.BodyLength;
+                arrays = call.RequestBytes - call.Request.BodyLength;
+            },
             BeforeChildSendAdmission = bytes =>
             {
                 if (WireFrame.TakeAll(bytes.Span).Any(frame => frame.Kind == FrameKindEnum.WriteRequest))
@@ -73,12 +78,12 @@ public sealed class BatchMemberChargeTests
             await held.ReachedAsync(writing);
             var head = body - roots;
             Assert.InRange(head, 1, Protocol.MaxDataPayload);
-            Assert.Equal(idle + builder + head, child.Budget.Charged);
+            Assert.Equal(idle + builder + head + arrays, child.Budget.Charged);
 
             if (end == "disposal before the reply")
             {
                 batch.Dispose();
-                Assert.Equal(idle + builder + head, child.Budget.Charged);
+                Assert.Equal(idle + builder + head + arrays, child.Budget.Charged);
             }
             else if (end == "connection")
             {

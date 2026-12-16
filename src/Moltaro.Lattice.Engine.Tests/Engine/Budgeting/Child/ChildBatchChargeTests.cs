@@ -41,6 +41,7 @@ public sealed class ChildBatchChargeTests
         var allocator = new CountingNativeAllocator();
         ChildSender? sender = null;
         long body = 0;
+        long arrays = 0;
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
         {
             Allocator = allocator,
@@ -50,6 +51,7 @@ public sealed class ChildBatchChargeTests
             {
                 sender = queue;
                 body = call.Request.BodyLength;
+                arrays = call.RequestBytes - call.Request.BodyLength;
             },
             BeforeChildSendAdmission = bytes =>
             {
@@ -75,13 +77,13 @@ public sealed class ChildBatchChargeTests
             await held.ReachedAsync(writing);
             Assert.Equal(beforeTake ? 1 : 0, sender!.QueuedCount);
             Assert.True(body > 0);
-            Assert.Equal(idle + input + body, child.Budget.Charged);
+            Assert.Equal(idle + input + body + arrays, child.Budget.Charged);
 
             batch.Dispose();
 
             Assert.False(held.HasContinued);
             Assert.False(writing.IsCompleted);
-            Assert.Equal(idle + input + body, child.Budget.Charged);
+            Assert.Equal(idle + input + body + arrays, child.Budget.Charged);
             Assert.Throws<InvalidOperationException>(() => command.Changed);
             ExpectSubmitted(batch);
             Assert.Equal(original.Position, master.Position);

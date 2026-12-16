@@ -1,5 +1,7 @@
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -21,6 +23,10 @@ public sealed class ForwardedCancellationBudgetTests
     private const int Member = 1 + 4 + 1 + 1 + 8;
     private const int SingleBody = 32 + 8 + 1 + Member + 8 + Commands;
     private const int BatchBody = 1 + 4 + SingleBody + Member;
+
+    // The array of the entity types of the two members, which the request of the batch charges beside its body
+    // (ForwardedCall.RequestBytes); with no root it keeps no references.
+    private static readonly long BatchArrays = MemoryBudget.ArrayBytes<LatticeEntityType?>(2);
 
     [Fact]
     public async Task Each_reservation_needs_exactly_its_bytes_and_a_cancelled_request_funds_the_next_while_sending_is_blocked()
@@ -49,7 +55,7 @@ public sealed class ForwardedCancellationBudgetTests
         {
             await ProbeAsync(single + extra, inBatch: false);
             await ProbeAsync(single + SingleBody + extra, inBatch: false);
-            await ProbeAsync(batch + BatchBody + extra, inBatch: true);
+            await ProbeAsync(batch + BatchBody + BatchArrays + extra, inBatch: true);
         }
 
         Assert.False(taken.IsCompleted);
@@ -60,7 +66,7 @@ public sealed class ForwardedCancellationBudgetTests
         async Task ProbeAsync(long room, bool inBatch)
         {
             var input = inBatch ? batch : single;
-            var total = input + (inBatch ? BatchBody : SingleBody);
+            var total = input + (inBatch ? BatchBody + BatchArrays : SingleBody);
             var held = budget.Limit - baseline - room;
             budget.Reserve(held);
             try
