@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
@@ -20,7 +21,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies.Brea
 // process frees when the request is let go is held against that charge (storage-and-maintenance.md, "The memory
 // budget"), beside the headers of the arrays of the roots, whose encoded length is what is charged for them, and the
 // child returns to rest with the roots let go.
-[Collection<ForcedGarbageCollectionCollection>]
+[Collection<WholeProcessAllocationCollection>]
 public sealed class ManyMemberBatchChargeProbes
 {
     private const int Members = 3_000;
@@ -130,20 +131,13 @@ public sealed class ManyMemberBatchChargeProbes
     // last frame, whose send is held once its bytes are passed.
     private async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
     {
-        var frames = WireFrame.TakeAll(bytes.Span);
-        var request = frames.Find(frame => frame.Kind == FrameKindEnum.WriteRequest && frame.CorrelationId == 1);
-        if (request is not null)
+        if (TakeRequestFrame(bytes) is { } endsABody)
         {
-            if (_requestFrames++ == 0)
-            {
-                _body = (long)BinaryPrimitives.ReadUInt64LittleEndian(request.Payload);
-            }
-
             if (_requestFrames - 1 == _stopFrame)
             {
                 await _held.HoldAsync();
             }
-            else if (request.EndsABody && _stopFrame == int.MaxValue)
+            else if (endsABody && _stopFrame == int.MaxValue)
             {
                 await LoopbackLink.SendAsync(socket, bytes, cancellationToken);
                 await _held.HoldAsync();
@@ -153,6 +147,26 @@ public sealed class ManyMemberBatchChargeProbes
 
         await LoopbackLink.SendAsync(socket, bytes, cancellationToken);
         return bytes.Length;
+    }
+
+    // Counts a frame of the first request among the bytes, takes the length of its body from the first, and says whether
+    // it ends the body; null when the bytes hold none. Apart from SendAsync, whose locals a Debug build keeps across its
+    // hold, so that no copy of a frame stays alive while the request is measured.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool? TakeRequestFrame(ReadOnlyMemory<byte> bytes)
+    {
+        var request = WireFrame.TakeAll(bytes.Span).Find(frame => frame.Kind == FrameKindEnum.WriteRequest && frame.CorrelationId == 1);
+        if (request is null)
+        {
+            return null;
+        }
+
+        if (_requestFrames++ == 0)
+        {
+            _body = (long)BinaryPrimitives.ReadUInt64LittleEndian(request.Payload);
+        }
+
+        return request.EndsABody;
     }
 
     // A weak reference to every array of the roots the builder exported, and the bytes of those arrays beside the
