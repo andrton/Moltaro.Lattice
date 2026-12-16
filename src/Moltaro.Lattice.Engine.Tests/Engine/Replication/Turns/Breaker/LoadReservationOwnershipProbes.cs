@@ -155,9 +155,15 @@ public sealed class LoadReservationOwnershipProbes
             Volatile.Write(ref leaving, peer);
             await peer.SendAsync(handshake.Hello);
 
+            // The next child starts once the one that leaves has its place: a next child that reached its
+            // reservation first would be the one at the instant the hook resets the peer.
             if (grant == "freed")
             {
                 await TurnMaster.WaitingAsync(master, 1);
+            }
+            else
+            {
+                await Eventually.HoldsAsync(() => Volatile.Read(ref attempts) > recorded, "The child that leaves did not reach its reservation.");
             }
 
             await using var next = TurnChild.Start(master);
