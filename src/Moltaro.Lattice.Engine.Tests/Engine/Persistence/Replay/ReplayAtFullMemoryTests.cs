@@ -55,8 +55,10 @@ public sealed class ReplayAtFullMemoryTests
         var original = await first.CommitAsync();
 
         // The builder charges its members as they are added, so the retry is built before the budget is full.
-        using var retry = Batch(master, out var renamed);
         master.DrainRetired();
+        var before = master.InspectHeld().Charged;
+        using var retry = Batch(master, out var renamed);
+        var built = master.InspectHeld().Charged - before;
         using var holder = LeaveAbout(master, 0, out _);
         var charged = master.InspectHeld().Charged;
 
@@ -65,7 +67,9 @@ public sealed class ReplayAtFullMemoryTests
         Assert.Equal(original, replayed);
         Assert.True(renamed.Changed);
         Assert.Single(provider.Journal, entry => entry.OperationId == original.OperationId);
-        Assert.Equal(charged, master.InspectHeld().Charged);
+
+        // The builder returns what it charged once the commit has ended; the replay charged and released nothing.
+        Assert.Equal(charged - built, master.InspectHeld().Charged);
     }
 
     [Theory]
