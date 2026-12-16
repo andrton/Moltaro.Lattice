@@ -16,7 +16,8 @@ public sealed class UpdateBitmapTests
     // more than one reply frame, and the master decodes and executes them all before it replies. Its
     // commit takes 0.65 s at rest; in a suite run beside three others, the process paused by the garbage
     // collector most of the time, it took 45 s, and once more than the minute of TestWait.Bound. A commit
-    // that hangs still fails the test.
+    // that hangs still fails the test. The child's SlowPeerTimeout, the deadline of a write it forwards, is
+    // the same bound: at its default of 30 s a slow commit ended in IndeterminateOutcome before the bound.
     private static readonly TimeSpan LargeCommitBound = TimeSpan.FromMinutes(3);
 
     [Fact]
@@ -25,7 +26,14 @@ public sealed class UpdateBitmapTests
         await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema);
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = relay.Address,
+            SynchronizationTimeout = Bound,
+            SlowPeerTimeout = LargeCommitBound,
+        }, new EngineTestInputs());
         var update = child.Set("Item").CreateUpdate("ada");
         var count = Protocol.MaxDataPayload * 8 + 1;
         var commands = new LatticeCommandResult[count];
