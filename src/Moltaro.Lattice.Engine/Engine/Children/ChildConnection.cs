@@ -56,11 +56,13 @@ internal sealed class ChildConnection
     // Set by the sender when it adds the frame Closed; the receiver drops every request from then on.
     private volatile bool _closed;
 
-    // The hooks of the tests of the engine (EngineTestInputs): the observation of each request frame and the
-    // step before the replies are drained; null for every other instance.
+    // The hooks of the tests of the engine (EngineTestInputs): the observation of each request frame, the
+    // step before the replies are drained and the one before an acknowledgement; null for every other instance.
     private readonly Action<RequestReceiver>? _observeRequestFrame;
 
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
+
+    private readonly Action<ulong>? _beforeAcknowledgement;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, TimeSpan helloTimeout,
         Func<long, bool> graceExpired, EngineTestInputs? testInputs)
@@ -74,6 +76,7 @@ internal sealed class ChildConnection
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
+        _beforeAcknowledgement = testInputs?.BeforeMasterAcknowledgement;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
         _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
         _replies = new RecordedReplies(capture.Tail);
@@ -700,6 +703,7 @@ internal sealed class ChildConnection
                 case FrameKindEnum.Applied:
                     var applied = TransactionFormat.ReadApplied(frame.Payload.Span);
 
+                    _beforeAcknowledgement?.Invoke(applied);
                     if (applied < readiness || !_capture.Acknowledge(cursor, applied))
                     {
                         throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"A child acknowledged the sequence {applied}, which it cannot have applied.");

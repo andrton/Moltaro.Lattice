@@ -38,15 +38,7 @@ internal sealed class Peer : IDisposable
 
     public async Task SendAsync(WireFrame frame)
     {
-        var unsent = frame.Bytes.AsMemory();
-
-        while (!unsent.IsEmpty)
-        {
-            var sent = await _socket.SendAsync(unsent, SocketFlags.None).AsTask().WaitAsync(Bound);
-
-            unsent = unsent[sent..];
-        }
-
+        await SendBytesAsync(frame.Bytes);
         _sent++;
     }
 
@@ -61,6 +53,34 @@ internal sealed class Peer : IDisposable
         BinaryPrimitives.WriteUInt64LittleEndian(payload, applied);
 
         return SendAsync(WireFrame.Make(FrameKindEnum.Applied, flags: 0, correlationId: 0, _sent + 1, payload));
+    }
+
+    // Sends an Applied of each sequence, in their order, in one buffer, so that they reach the master together.
+    public async Task SendAppliedTogetherAsync(params ulong[] sequences)
+    {
+        var bytes = new List<byte>();
+        var payload = new byte[sizeof(ulong)];
+
+        foreach (var applied in sequences)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(payload, applied);
+            bytes.AddRange(WireFrame.Make(FrameKindEnum.Applied, flags: 0, correlationId: 0, _sent + 1, payload).Bytes);
+            _sent++;
+        }
+
+        await SendBytesAsync([.. bytes]);
+    }
+
+    private async Task SendBytesAsync(byte[] bytes)
+    {
+        var unsent = bytes.AsMemory();
+
+        while (!unsent.IsEmpty)
+        {
+            var sent = await _socket.SendAsync(unsent, SocketFlags.None).AsTask().WaitAsync(Bound);
+
+            unsent = unsent[sent..];
+        }
     }
 
     // Every whole frame the master sent since the last receive, up to and with the first one the
