@@ -171,10 +171,10 @@ public sealed class ChildDeleteReserveProbes
     }
 
     // A composite key of a String and an Int64, whose text makes the request of its delete exactly one frame, or
-    // one byte over. One frame commits on a full child. Over one frame is an item open with the owner: the probe
-    // states only that the call ends without a hang and the child keeps nothing, and reports how it ended.
+    // one byte over. One frame commits on a full child; over one frame is refused for memory, not executed, and the
+    // child keeps nothing (docs/decisions/write-admission.md, the bound of one frame).
     [Fact]
-    public async Task A_composite_delete_of_exactly_one_frame_commits_on_a_full_child_and_one_byte_over_ends_without_a_hang_or_a_leak()
+    public async Task A_composite_delete_of_exactly_one_frame_commits_on_a_full_child_and_one_byte_over_is_rejected_for_memory_as_longer_than_one_frame_and_not_executed()
     {
         using var sends = new ChildSends();
         await using var nodes = await BreakerNodes.OpenAsync(Keys, send: sends.SendAsync);
@@ -201,19 +201,17 @@ public sealed class ChildDeleteReserveProbes
         }
 
         var position = nodes.Master.Position;
-        Exception? over;
+        LatticeException over;
         using (LoadRoom.Leave(nodes.Child, 0))
         {
-            over = await Record.ExceptionAsync(() => records.DeleteAsync(KeyOf(length + 1, 1)).AsTask().WaitAsync(Bound));
+            over = await Assert.ThrowsAsync<LatticeException>(() => records.DeleteAsync(KeyOf(length + 1, 1)).AsTask().WaitAsync(Bound));
         }
 
-        Assert.IsNotType<TimeoutException>(over);
-        TestContext.Current.TestOutputHelper?.WriteLine($"The delete one byte over one frame ended with {Describe(over)}.");
-        if (over is not null)
-        {
-            Assert.Equal(position, nodes.Master.Position);
-            Assert.NotNull(nodes.Master.Set("Composite").Get(KeyOf(length + 1, 1)));
-        }
+        Assert.Equal(LatticeErrorEnum.WriteRejected, over.Error);
+        Assert.Equal(LatticeLimitEnum.Memory, over.Limit);
+        Assert.Contains("takes more than one frame", over.Message);
+        Assert.Equal(position, nodes.Master.Position);
+        Assert.NotNull(nodes.Master.Set("Composite").Get(KeyOf(length + 1, 1)));
 
         await ExpectAtRestAsync(nodes);
     }
