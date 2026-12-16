@@ -395,8 +395,25 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // The input of a batch builder in the budget of the instance (Access.Batches.BatchInputCharge): false,
-    // with nothing reserved, when the instance cannot hold it, its close included.
-    bool IWriteBatchExecutor.TryReserveInput(long bytes) => _budget.TryReserve(bytes);
+    // with nothing reserved, when the instance cannot hold it, its close included. A refusal first frees what is
+    // retired and no read can reach, then tries once more. It does not wait for the reads that hold the rest: a
+    // builder adds on the caller's thread, with no token, and that thread may itself be inside a read.
+    bool IWriteBatchExecutor.TryReserveInput(long bytes)
+    {
+        if (_budget.TryReserve(bytes))
+        {
+            return true;
+        }
+
+        if (_parts is not { } parts)
+        {
+            return false;
+        }
+
+        parts.Coordinator.FreeRetired();
+
+        return _budget.TryReserve(bytes);
+    }
 
     void IWriteBatchExecutor.ReleaseInput(long bytes) => _budget.Release(bytes);
 
