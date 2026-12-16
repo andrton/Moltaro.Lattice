@@ -48,7 +48,9 @@ public sealed class LostTransactionProbes
         if (keptPieces)
         {
             await InsertAsync(master, child, 2 * Mebibyte);
-            Assert.Equal(TransactionAssembler.KeptPieces, child.Follower!.Assembler.Large.Pieces.Count);
+            // A heartbeat may arrive beside the acknowledgement; the connection then lets go of the pieces at its next wait.
+            await Eventually.HoldsAsync(() => child.Follower!.Assembler.Large.Pieces.Count == TransactionAssembler.KeptPieces,
+                "The connection does not hold the pieces it keeps.");
         }
 
         var applied = child.Position;

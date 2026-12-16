@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -104,19 +105,34 @@ public sealed class RequestArraysTests
         Assert.Equal(body, Sent(request));
     }
 
-    // The first piece of a request is borrowed from the shared pool until the request is sized: then the request holds
-    // it no more and the pool gives it to the next request made on the same thread.
+    // The first piece of a request is borrowed from the shared pool until the request is sized, so that sizing allocates
+    // the sized piece alone. A first request warms the pool of the thread.
     [Fact]
-    public void A_request_returns_its_first_piece_to_the_shared_pool_once_it_is_sized()
+    public void Sizing_a_request_allocates_its_sized_piece_and_nothing_more()
     {
+        SizedRequest();
         var request = new OutgoingMessage();
-        var first = request.CurrentPiece;
-        request.Write(new byte[Head]);
+        request.Write(stackalloc byte[Head]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
 
         request.SizeRest(100);
 
-        Assert.NotSame(first, request.CurrentPiece);
-        Assert.Same(first, new OutgoingMessage().CurrentPiece);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(RuntimeLayout.ArrayBytes(typeof(byte), sizeof(ulong) + Head + 100), allocated);
+    }
+
+    // A status request is completed without being sized: it too holds only arrays of its charged length.
+    [Fact]
+    public void A_request_completed_without_sizing_holds_arrays_of_its_body_and_its_length_prefix_only()
+    {
+        var body = Pattern(Head + 17);
+        var request = new OutgoingMessage();
+
+        request.Write(body);
+        request.Complete();
+
+        Assert.Equal(sizeof(ulong) + body.Length, request.HeldBytes);
+        Assert.Equal(body, Sent(request));
     }
 
     [Fact]
@@ -268,6 +284,15 @@ public sealed class RequestArraysTests
 
         Assert.Equal((ulong)request.BodyLength, BinaryPrimitives.ReadUInt64LittleEndian(sent.Take(sizeof(ulong)).ToArray()));
         return [.. sent.Skip(sizeof(ulong))];
+    }
+
+    private static void SizedRequest()
+    {
+        var request = new OutgoingMessage();
+
+        request.Write(stackalloc byte[Head]);
+        request.SizeRest(0);
+        request.Complete();
     }
 
     private static byte[] Pattern(int length)

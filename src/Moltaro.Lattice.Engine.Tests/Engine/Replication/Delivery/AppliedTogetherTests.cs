@@ -1,6 +1,11 @@
+using Moltaro.Lattice.Engine.Delivery;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
@@ -65,6 +70,50 @@ public sealed class AppliedTogetherTests
 
         await child.ReceiveUntilTheEndAsync();
         await NothingRegistered.ExpectAsync(master, 100);
+    }
+
+    // The child sends an Applied and the first frame of a request whose piece the master cannot hold, in one send of its
+    // socket (LoadedPeer): the master gives the tail the Applied before it takes the request, so the history is
+    // acknowledged while the piece waits and the reading of the connection is paused.
+    [Fact]
+    public async Task Master_acknowledges_an_Applied_received_with_a_request_whose_piece_waits_for_memory()
+    {
+        var attempts = 0;
+        await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
+        {
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = MarkedRoot.Schema,
+            ListenUri = MasterAndChild.Loopback,
+            MemoryLimit = 16L * InstanceBudget.Segment,
+        }, new EngineTestInputs { BeforeForwardedPieceReservation = _ => Interlocked.Increment(ref attempts) });
+        using var child = await LoadedPeer.ConnectAsync(master);
+        var marked = master.Set("Marked");
+        var written = await marked.UpsertAsync(MarkedRoot.RecordOf(marked.EntityType, "acknowledged"));
+        var sequence = PositionSequence.Of(written.Position);
+        await child.Peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Transaction && TransactionPayload.SequenceOf(frame) == sequence);
+        var delivery = master.Parts!.Delivery;
+        Assert.True(PendingBytes(delivery) > 0, "The master holds no history for the child to acknowledge.");
+
+        using (LoadRoom.Leave(master, 0))
+        {
+            var next = child.Peer.NextStreamSequence;
+            var request = child.RequestFrames(1, new byte[2 * Protocol.MaxDataPayload], firstSequence: next + 1);
+
+            await child.Peer.SendBytesAsync((byte[])[.. Peer.AppliedFrame(sequence, next).Bytes, .. request[0].Bytes], completedFrames: 2);
+
+            await Eventually.HoldsAsync(() => Volatile.Read(ref attempts) > 0, "The master did not take up the piece of the request.");
+            await Eventually.HoldsAsync(() => PendingBytes(delivery) == 0, "The master did not give the tail the Applied received with the request.");
+            Assert.Equal(1, Volatile.Read(ref attempts));
+            Assert.True(master.Budget.HasWaiter, "The piece no longer waits in the line of memory.");
+        }
+    }
+
+    private static long PendingBytes(DeliveryTail delivery)
+    {
+        lock (delivery.Writes)
+        {
+            return delivery.PendingBytes;
+        }
     }
 
     // A child made by hand that has loaded the master and is its only child.

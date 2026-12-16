@@ -82,9 +82,10 @@ internal sealed class LoadedPeer : IDisposable
         }
     }
 
-    // The frames of such a request, numbered from the next stream sequence of the peer, for a test that
+    // The frames of such a request, numbered from the stream sequence given or the next of the peer, for a test that
     // sends only some of them. Every request has an hour left, more than any test waits.
-    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
+        ulong? firstSequence = null)
     {
         var request = new byte[ForwardPayload.HeadLength + body.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
@@ -92,7 +93,7 @@ internal sealed class LoadedPeer : IDisposable
         Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
         BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), TimeSpan.FromHours(1).Ticks);
         body.CopyTo(request, ForwardPayload.HeadLength);
-        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, Peer.NextStreamSequence, request, announcedLength, framePayload);
+        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength, framePayload);
     }
 
     // The reply to the request of the id, put together from its frames; the transactions of the stream

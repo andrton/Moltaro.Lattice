@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
@@ -29,6 +30,9 @@ public sealed class TransactionBufferTests
     // The one-frame transactions of a measured window.
     private const int Small = 64;
 
+    // The memory limit of a child the test leaves no room on.
+    private const long ChildLimit = 16L * Segment;
+
     private long _ids;
 
     [Fact]
@@ -42,7 +46,7 @@ public sealed class TransactionBufferTests
 
         var returned = await InsertWatchingAsync(master, child, Large);
 
-        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        await ExpectKeptPiecesAsync(buffer);
         var kept = buffer.Pieces.ToArray();
         var held = ExpectAtRest(child, allocator);
         Assert.Equal(TransactionAssembler.KeptPieces, Arrays(held, typeof(byte)).Length);
@@ -50,7 +54,7 @@ public sealed class TransactionBufferTests
         Assert.Equal(0, Collect(returned));
 
         await InsertAsync(master, child, Large + 1);
-        ExpectKept(child, allocator, kept, held);
+        await ExpectKeptAsync(child, allocator, kept, held);
     }
 
     [Fact]
@@ -63,25 +67,25 @@ public sealed class TransactionBufferTests
         var buffer = child.Follower!.Assembler.Large;
 
         await InsertAsync(master, child, (TransactionAssembler.KeptPieces * Piece) - (Piece / 2));
-        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        await ExpectKeptPiecesAsync(buffer);
         var kept = buffer.Pieces.ToArray();
         var before = ExpectAtRest(child, allocator);
         var ordinary = await OneFrameAllocationAsync(master, child);
 
         await InsertAsync(master, child, (TransactionAssembler.KeptPieces * Piece) + (Piece / 2));
-        ExpectKept(child, allocator, kept, before);
+        await ExpectKeptAsync(child, allocator, kept, before);
 
         var returned = await InsertWatchingAsync(master, child, Large);
-        ExpectKept(child, allocator, kept, before);
+        await ExpectKeptAsync(child, allocator, kept, before);
         Assert.Equal(0, Collect(returned));
 
         var afterLarge = await OneFrameAllocationAsync(master, child);
-        ExpectKept(child, allocator, kept, before);
+        await ExpectKeptAsync(child, allocator, kept, before);
         Assert.True(afterLarge <= ordinary + 1024,
             $"After a transaction of 1 MiB a one-frame transaction allocates {afterLarge:F0} bytes in the process, before it {ordinary:F0}.");
 
         await InsertAsync(master, child, Large + 1);
-        ExpectKept(child, allocator, kept, before);
+        await ExpectKeptAsync(child, allocator, kept, before);
     }
 
     // The child holds the application of the first of two transactions of 1 MiB until bytes of the second wait on its
@@ -128,8 +132,71 @@ public sealed class TransactionBufferTests
         Assert.True(piecesOfFirst.Length > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst.Length} pieces.");
         Assert.NotEmpty(piecesOfSecond);
         Assert.All(piecesOfSecond, pieces => Assert.Equal(piecesOfFirst, pieces));
-        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        await ExpectKeptPiecesAsync(buffer);
         Assert.Equal(TransactionAssembler.KeptPieces, Arrays(ExpectAtRest(child, allocator), typeof(byte)).Length);
+    }
+
+    // The child holds the application of a transaction of 1 MiB until a one-frame transaction waits on its connection,
+    // so that it keeps the pieces of the first; before the second is applied the test leaves the child no room. The
+    // child returns the pieces beyond those kept before it waits for memory, applies the second, and a write forwarded
+    // through it is not refused for the memory those pieces held.
+    [Fact]
+    public async Task A_child_that_waits_for_memory_returns_the_idle_pieces_of_a_large_transaction_and_goes_on()
+    {
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = ulong.MaxValue;
+        EngineDatabase? receiving = null;
+        IDisposable? full = null;
+        TransferPiece[] piecesOfFirst = [];
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, ChildLimit),
+            new EngineTestInputs
+            {
+                DisableBackgroundMaintenance = true,
+                AfterChildApplicationSuspended = () => suspended.TrySetResult(),
+                BeforeChildTransactionFrame = (sequence, _) =>
+                {
+                    if (sequence == Volatile.Read(ref second) && full is null)
+                    {
+                        piecesOfFirst = [.. receiving!.Follower!.Assembler.Large.Pieces];
+                        full = LeaveAbout(receiving, 0, out long _);
+                    }
+                },
+            });
+        receiving = child;
+        var buffer = child.Follower!.Assembler.Large;
+        var connection = child.Follower!.Link.Connection;
+        var pieces = master.Set<PieceSchema.Piece>();
+
+        try
+        {
+            LatticeWriteResult small;
+            using (child.SuspendApplying())
+            {
+                await pieces.InsertAsync(Patterned(++_ids, Large)).AsTask().WaitAsync(Bound);
+                small = await pieces.InsertAsync(Patterned(++_ids, 1_000)).AsTask().WaitAsync(Bound);
+                Volatile.Write(ref second, small.Position.Sequence);
+                await suspended.Task.WaitAsync(Bound);
+                await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
+                    "No byte of the second transaction arrived while the first waited to be applied.");
+            }
+
+            await child.WaitForPositionAsync(small.Position, Bound);
+            var forwarded = Patterned(++_ids, 1_000);
+            var written = await child.Set<PieceSchema.Piece>().InsertAsync(forwarded).AsTask().WaitAsync(Bound);
+            await child.WaitForPositionAsync(written.Position, Bound);
+
+            Assert.NotNull(full);
+            Assert.True(piecesOfFirst.Length > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst.Length} pieces.");
+            Assert.Equal(piecesOfFirst[..TransactionAssembler.KeptPieces], buffer.Pieces);
+            Assert.True(written.Changed);
+            Assert.Equal(forwarded.Data, child.Set<PieceSchema.Piece>().Get(forwarded.Id)?.Data);
+        }
+        finally
+        {
+            full?.Dispose();
+        }
     }
 
     [Fact]
@@ -201,12 +268,19 @@ public sealed class TransactionBufferTests
 
     // The connection holds the pieces it kept, the same arrays, and nothing more, and the charge of the child is its
     // inventory: the pieces it let go of took their charge with them.
-    private static void ExpectKept(EngineDatabase child, CountingNativeAllocator allocator, TransferPiece[] kept, HeldMemory before)
+    private static async Task ExpectKeptAsync(EngineDatabase child, CountingNativeAllocator allocator, TransferPiece[] kept, HeldMemory before)
     {
-        Assert.Equal(kept, child.Follower!.Assembler.Large.Pieces);
+        var buffer = child.Follower!.Assembler.Large;
+        await ExpectKeptPiecesAsync(buffer);
+        Assert.Equal(kept, buffer.Pieces);
         var held = ExpectAtRest(child, allocator);
         Assert.Equal(Buffer(before), Buffer(held));
     }
+
+    // A heartbeat may arrive beside the acknowledgement; the connection then lets go of the pieces at its next wait.
+    private static Task ExpectKeptPiecesAsync(TransferBuffer buffer) =>
+        Eventually.HoldsAsync(() => buffer.Pieces.Count == TransactionAssembler.KeptPieces,
+            $"The connection does not hold the {TransactionAssembler.KeptPieces} pieces it keeps.");
 
     private static HeldArray[] Buffer(HeldMemory held) => [.. held.Arrays.Where(array => array.Owner == "TransferBuffer")];
 

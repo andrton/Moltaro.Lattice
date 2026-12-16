@@ -64,7 +64,7 @@ public sealed class IncompleteRequestChargeTests
                 await Eventually.HoldsAsync(() =>
                 {
                     time.DeliverDueTimers();
-                    return SameArrays(ConnectionArrays(master), healthyArrays);
+                    return HoldsOnly(master, healthyArrays);
                 }, "The master still holds the connection whose claim expired.");
             }
             else
@@ -93,7 +93,7 @@ public sealed class IncompleteRequestChargeTests
                 }
 
                 loaded.Peer.Reset();
-                await Eventually.HoldsAsync(() => SameArrays(ConnectionArrays(master), healthyArrays),
+                await Eventually.HoldsAsync(() => HoldsOnly(master, healthyArrays),
                     "The master still holds the connection that was reset.");
             }
 
@@ -130,8 +130,18 @@ public sealed class IncompleteRequestChargeTests
         await Eventually.HoldsAsync(() => received() == before + frames.Count - 1, "The master did not receive the frames of the request.");
     }
 
-    private static List<HeldArray> ConnectionArrays(EngineDatabase master) =>
-        [.. master.InspectHeld().Arrays.Where(array => ConnectionStructures.Contains(array.Owner))];
+    private static List<HeldArray> ConnectionArrays(EngineDatabase master) => ConnectionArrays(master.InspectHeld());
+
+    private static List<HeldArray> ConnectionArrays(HeldMemory held) => [.. held.Arrays.Where(array => ConnectionStructures.Contains(array.Owner))];
+
+    // The master holds the arrays of the healthy child's connection and no others, and the charge of those that ended
+    // went with them: a connection's buffers leave the inventory a step before their charge (FrameConnection.ReleaseBacking).
+    private static bool HoldsOnly(EngineDatabase master, List<HeldArray> healthyArrays)
+    {
+        var held = master.InspectHeld();
+
+        return SameArrays(ConnectionArrays(held), healthyArrays) && held.Charged == HeldInventory.Inventory(held) + held.Headroom;
+    }
 
     private static bool SameArrays(List<HeldArray> arrays, List<HeldArray> expected) =>
         arrays.Count == expected.Count && HeldInventory.Added(arrays, expected).Count == 0;
