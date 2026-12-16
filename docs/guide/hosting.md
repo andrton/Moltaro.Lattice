@@ -112,9 +112,10 @@ enumeration workspace and the master's delivery history for children are outside
 
 A write that cannot fit fails with `WriteRejected` and `Limit` set to `Memory`. A master keeps
 a small reserve for a single delete of one entity, so that you can free memory by deleting; a
-batch never takes it. A child keeps one too, for a single delete it forwards to its master.
-When every root slot is in use or worn out and no new one can be
-addressed, `Limit` is `RootSlots`.
+batch never takes it. A child keeps one too, for a single delete it forwards to its master,
+unless the key is about 64 KB or longer: such a delete is refused for memory on a full child.
+When every root slot is in use or worn out and no new one can be addressed, `Limit` is
+`RootSlots`.
 
 On a full master, a write that a child forwards waits there for memory, or for room to record
 its outcome, for at most half of the time its call had left under the child's

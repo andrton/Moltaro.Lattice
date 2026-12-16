@@ -1181,8 +1181,12 @@ A call, in its order:
    its request is released; another waits for it until `SlowPeerTimeout` has passed since
    its call, on the clock of delivery, then ends `Unavailable`, not executed; it ends by its
    token too, and at once when the child closes or loses its master, as a call decided then
-   ends. A delete that waited keeps that one deadline through the queue: it is
-   queued with the time of its call, so its wait counts in the time it has left at take,
+   ends. A delete whose request takes more than one frame, a key of about 64 KB or
+   longer, is outside that guarantee ([Q70, bounded to one
+   frame](../decisions/write-admission.md)): on a full child it is refused with
+   WriteRejected and Memory, saying so, and on a full master it waits as a piece and ends
+   `Unavailable` at its bound. A delete that waited keeps that one deadline through the
+   queue: it is queued with the time of its call, so its wait counts in the time it has left at take,
    and the queue ends it at that deadline even behind older calls. The reserve does not
    cover the application of the delete: the call waits for it as for any write (step 4).
 3. Admission to the sender's queue (ChildSender). The child looks up the sender before
