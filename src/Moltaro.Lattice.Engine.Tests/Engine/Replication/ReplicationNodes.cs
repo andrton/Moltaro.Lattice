@@ -89,9 +89,8 @@ internal static class ReplicationNodes
     }
 
     // The options of a child of the master at the address, with the default open timeout. Its waits for a
-    // position, the wait of a write it forwards for its application among them, have the patience of a test
-    // (TestWait): a test expects them to end, and a busy machine can hold a child behind for longer than the
-    // default of the options. A test that states what such a timeout does gives its own value.
+    // position have the patience of a test (TestWait); a write it forwards still ends at the default
+    // SlowPeerTimeout, 30 s. A test that states what such a timeout does gives its own value.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         Role = LatticeRoleEnum.Child,
