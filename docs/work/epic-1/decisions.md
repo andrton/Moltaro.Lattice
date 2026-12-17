@@ -83,6 +83,11 @@ amended decision records come to him before its tests. Since S34
 designs reconnect after this change, a wait that succeeded has to stay
 meaningful for the reads after it, across a disconnect and a reload.
 
+On 17 December, after S33, the owner decided that a child keeps the
+pieces of its transaction buffer through a pause between large
+transactions. They stay charged and are returned before the child waits
+for memory. This is S33F part 6.
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a
