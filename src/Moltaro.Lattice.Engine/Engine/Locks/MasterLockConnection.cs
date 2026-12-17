@@ -15,6 +15,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
     private readonly Dictionary<ulong, MasterClaim> _claims = [];
     private ForwardedAttemptGroup? _firstGroup;
     private ForwardedAttemptGroup? _lastGroup;
+    private ForwardedAttemptGroup? _idleGroup;
     private ulong _last;
     private Task? _ended;
 
@@ -29,7 +30,8 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
 
             if (_lastGroup is null)
             {
-                _firstGroup = new ForwardedAttemptGroup(_gate, Settled);
+                _firstGroup = _idleGroup ?? new ForwardedAttemptGroup(_gate, Settled);
+                _idleGroup = null;
                 _lastGroup = _firstGroup;
             }
             else if (_lastGroup.Sealed)
@@ -39,7 +41,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 _lastGroup = group;
             }
 
-            _lastGroup.Pending++;
+            _lastGroup.Register();
             origin.Attempt = _lastGroup;
             return true;
         }
@@ -73,6 +75,13 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 _firstGroup = ready.Next;
                 ready.Next = null;
                 ready.Complete();
+
+                // A fresh group per serial write cost 224 bytes. Keep one
+                // unobserved group outside the chain of outstanding writes.
+                if (ready.Reusable)
+                {
+                    _idleGroup = ready;
+                }
             }
 
             if (_firstGroup is null)

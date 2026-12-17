@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // gate each attempt leaves once, after a joined original if necessary.
 internal sealed class ForwardedAttemptGroup(Lock gate, Action<ForwardedAttemptGroup, bool> retire)
 {
-    private readonly TaskCompletionSource _settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _settled;
+
     // A set for one original took the registration to 536 B in Debug,
     // beyond its 512 B charge. Only distinct concurrent joins need a set.
     private Task? _first;
@@ -15,9 +16,39 @@ internal sealed class ForwardedAttemptGroup(Lock gate, Action<ForwardedAttemptGr
     public ForwardedAttemptGroup? Next { get; set; }
     public int Pending { get; set; }
     public bool Sealed { get; set; }
-    public Task Settlement => _settled.Task;
+    public bool Reusable { get; private set; }
 
-    public void Complete() => _settled.SetResult();
+    public Task Settlement
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (Reusable)
+                {
+                    return Task.CompletedTask;
+                }
+
+                _settled ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _settled.Task;
+            }
+        }
+    }
+
+    // Under the connection gate, like Complete.
+    public void Register()
+    {
+        Reusable = false;
+        Pending++;
+    }
+
+    // A group that ever issued a task is never reused.
+    public void Complete()
+    {
+        _others = null;
+        _settled?.SetResult();
+        Reusable = _settled is null;
+    }
 
     public void ReleaseInput(Task? original, bool charged)
     {
