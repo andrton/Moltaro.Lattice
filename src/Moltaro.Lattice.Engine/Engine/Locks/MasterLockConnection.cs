@@ -29,12 +29,12 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
 
             if (_lastGroup is null)
             {
-                _firstGroup = new ForwardedAttemptGroup(Settled);
+                _firstGroup = new ForwardedAttemptGroup(_gate, Settled);
                 _lastGroup = _firstGroup;
             }
             else if (_lastGroup.Sealed)
             {
-                var group = new ForwardedAttemptGroup(Settled);
+                var group = new ForwardedAttemptGroup(_gate, Settled);
                 _lastGroup.Next = group;
                 _lastGroup = group;
             }

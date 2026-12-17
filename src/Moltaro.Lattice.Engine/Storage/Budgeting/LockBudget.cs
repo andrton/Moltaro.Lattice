@@ -10,8 +10,8 @@ internal static class LockBudget
     // Two 64-bit references, the reply value and queue overhead.
     public const long ReplyBytes = 96;
 
-    // In a burst of 2,048 registrations the group cost 200 B and each
-    // unsettled join added 136 B (Release, .NET 10 x64). Allow a group per write.
+    // A group with a single shared original must fit in this allowance.
+    // LockJoinCostTests also checks a burst of 2,048 distinct originals.
     public const long RegistrationBytes = 512;
 
     // A burst of 4,096 locks left 8,419 table slots after release. Keep
