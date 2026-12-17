@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Engine.Locks;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;

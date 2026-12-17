@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Locks;
+namespace Moltaro.Lattice.Storage.Budgeting;
 
 internal static class LockBudget
 {
