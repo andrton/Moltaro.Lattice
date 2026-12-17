@@ -42,6 +42,8 @@ internal sealed class Node : IAsyncDisposable
         return JsonSerializer.Deserialize<T>(line)!;
     }
 
+    public void CloseInput() => _process.StandardInput.Close();
+
     public async Task KillAsync()
     {
         _process.Kill();
