@@ -2,7 +2,7 @@
 
 Runnable samples of the intended use of Moltaro.Lattice, as a learning path from simple to
 complex. From `src`, `dotnet run --project Moltaro.Lattice.Samples` runs them in the order
-below and prints "Sample 3 of 21: …" before each.
+below and prints "Sample 3 of 22: …" before each.
 
 The default run needs no PostgreSQL server. To try sample 20, set
 `LATTICE_SAMPLE_POSTGRES` to a connection string for a disposable PostgreSQL
@@ -49,3 +49,4 @@ samples or another order, so a sample is added or moved in both places at once.
 | 19 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several named databases | BasicCrud | Runs to the end |
 | 20 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
 | 21 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database | DependencyInjection | Stops at the first operation: the stores are not implemented yet |
+| 22 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |

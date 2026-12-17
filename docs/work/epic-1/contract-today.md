@@ -152,6 +152,11 @@ background checkpoint saves changed roots into the base after
 PostgreSQL provider drops the journal partitions behind it. Receipts
 still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 
+`database.Locks` grants [named advisory locks](../../guide/advisory-locks.md)
+to cooperating callers on the master and its children. A child waits for the
+grant position locally. Ownership ends with the original connection.
+Ordinary reads and writes do not consult the lock table.
+
 **Planned work**
 
 | Feature | Sprint |

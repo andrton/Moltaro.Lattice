@@ -4,25 +4,9 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// Where a write a child forwarded to this master came from, and what it brings in place of values
-// (Children.ChildConnection): the replies of the child's connection and the correlation id of the
-// request, so that the hold that publishes the write records its reply before its transaction is
-// appended to the tail (Delivery.RecordedReplies, "The order that matters"); and the root of an insert,
-// a replace or an upsert as the child sent it, in the load format, its last mutation 0 — empty for a
-// delete and for a write batch, whose members bring their roots (BatchMember). The receiver has checked the
-// root as a child checks a root of a load, and that its key is the key of the request; the write path places
-// it when it prepares the write, with the sequence it publishes at as its last mutation. The root is the
-// request's own memory and lives as long as this record.
-//
-// Memory. The record owns the pieces the body of the request was received in, charged to the budget of the
-// master, and releases them once when the write ends (ReleaseInput): by the publication of a write that
-// succeeded, before its reply can be sent (WriteExecutor), and by Refuse for a write that was refused. The
-// estimate of the request is the write's, which the coordinator reserves at its first try
-// (docs/design/storage-and-maintenance.md, "The memory budget").
-//
-// WriteCoordinator.Violation gives this record the index id before the
-// write drops its inputs. The caller side of the connection resolves the
-// name and the attempted key from the id and member number.
+// A forwarded request owns its input charge and memory deadline until publication,
+// refusal or replay. It records the reply on its original connection even after loss.
+// A joined attempt can outlive the input (docs/design/write-path.md).
 internal sealed class ForwardedOrigin
 {
     // What the request charged to the budget, 0 once it is released.
@@ -50,12 +34,16 @@ internal sealed class ForwardedOrigin
 
     public OperationIdentity Operation { get; }
 
-    // The estimate of the request, which the coordinator reserves at the first try of the write.
+    public ForwardedAttemptGroup? Attempt { get; set; }
+
+    private Task? _original;
+
+    public void Observe(Task original) => _original = original;
+
     public long Estimate { get; }
 
     public ForwardedDeadline Deadline { get; }
 
-    // Whether the deadline is armed, which it is once the write begins to wait (ArmDeadline).
     public bool DeadlineArmed => _deadline is not null;
 
     public RecordedReplies Replies { get; }
@@ -102,6 +90,11 @@ internal sealed class ForwardedOrigin
         _charged = 0;
         _budget.Release(charged);
         _deadline?.Dispose();
+        // An in-place delete has no input charge. Its registration is just
+        // the reference on this origin and a count in the current group.
+        Attempt?.ReleaseInput(_original, charged != 0);
+        _original = null;
+        Attempt = null;
     }
 
     // The reply that refuses a forwarded write for the exception that refused it (see Refuse).

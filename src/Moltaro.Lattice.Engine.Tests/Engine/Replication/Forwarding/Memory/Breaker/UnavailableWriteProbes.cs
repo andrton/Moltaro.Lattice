@@ -19,8 +19,8 @@ public sealed class UnavailableWriteProbes
 
     private const long Later = 1_002;
 
-    // Holds the piece of a forwarded insert, not the estimate of an insert made on the master.
-    private const long Room = 1_024;
+    // Both pieces and their two 512-byte registrations fit below the 3,712-byte local insert estimate.
+    private const long Room = 2_048;
 
     private static readonly TimeSpan Apart = TimeSpan.FromSeconds(2);
 

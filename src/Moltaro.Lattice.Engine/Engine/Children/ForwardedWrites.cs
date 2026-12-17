@@ -1,5 +1,7 @@
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -12,15 +14,22 @@ namespace Moltaro.Lattice.Engine.Children;
 // needs (RequestReceiver). One for the master, shared by the receivers of all its connections.
 internal sealed class ForwardedWrites
 {
-    public ForwardedWrites(WriteCoordinator coordinator, InstanceLifecycle lifecycle, EntityTables tables, Arena arena)
+    public ForwardedWrites(WriteCoordinator coordinator, InstanceLifecycle lifecycle, EntityTables tables, Arena arena,
+        AdvisoryLocks locks, PositionClock clock)
     {
         Coordinator = coordinator;
         Lifecycle = lifecycle;
         Tables = tables;
         Arena = arena;
+        Locks = locks;
+        Clock = clock;
     }
 
     public WriteCoordinator Coordinator { get; }
+
+    public AdvisoryLocks Locks { get; }
+
+    public PositionClock Clock { get; }
 
     // The clock the arrival of a request is read on, and its deadline decided by (Writes.ForwardedDeadline).
     public TimeProvider OperationTime => Coordinator.OperationTime;

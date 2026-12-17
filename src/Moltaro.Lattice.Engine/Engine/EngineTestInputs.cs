@@ -209,6 +209,12 @@ internal sealed class EngineTestInputs
     // accepted and before its completed request, if any, is handed to the writer.
     public Action<RequestReceiver>? ObserveMasterRequestFrame { get; init; }
 
+    // Outside locks, around registration of one fully decoded write or batch.
+    // The test can end that particular connection on either side of the cutoff.
+    public Action<Action>? BeforeForwardedRegistration { get; init; }
+
+    public Action<bool, Action>? AfterForwardedRegistration { get; init; }
+
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.
     public Action<ulong>? BeforeMasterAcknowledgement { get; init; }

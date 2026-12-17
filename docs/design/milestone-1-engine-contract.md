@@ -612,15 +612,16 @@ each wait: when the master cannot be reached, or nothing arrives from it, for th
 time, the open fails with Unavailable and the instance closes; a load that keeps
 arriving is not ended by it, and the cancellation of the open call bounds the whole open
 (decided after the study of S10, 17 November 2026).
-One connection multiplexes replication, write forwarding, status and acknowledgments;
-control frames have priority between bounded data frames. Embedded master reads/writes
+One connection multiplexes replication, write forwarding, advisory locks, status
+and acknowledgments. Control frames have priority between bounded data frames.
+Embedded master reads/writes
 invoke the same engine directly without transport or a mandatory local child.
 
 Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility and role. Reject unsupported formats before allocation.
-The frame protocol version is 3. A different version is a malformed frame.
+The frame protocol version is 4. A different version is a malformed frame.
 Hello and HelloReply each carry 76 payload bytes. After the role comes the
 heartbeat interval in milliseconds as a little-endian Int32. A child requests
 one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
@@ -628,6 +629,21 @@ one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
 including role, then refuses an invalid interval with `Refuse(Format)`
 before registration. A master sends zero. Any other reply interval fails
 the child's open. The data wire format and root layout remain unchanged.
+
+**Advisory lock frames.** A ready child sends LockRequest (16). The master
+returns LockReply (17). Each uses one frame, zero flags and zero header
+correlation ID. The payload starts with one kind byte and an unsigned
+64-bit acquisition ID. These IDs increase for new acquisitions on one
+connection, independently of write IDs. Cancel and release use the
+original ID. Fixed-width fields are little-endian.
+
+An acquisition adds a mode byte, a signed 64-bit duration in ticks, an
+unsigned 16-bit byte count and that many bytes of strict UTF-8. At most
+65,512 bytes of name fit beside the 20-byte prefix and four-byte checksum.
+A grant adds two unsigned 64-bit fields for history and published sequence.
+Other messages end after the acquisition ID. Only a busy reply establishes
+contention. A retired reply confirms that the identified request no longer
+owns or awaits a lock. See [advisory locks](../decisions/advisory-locks.md).
 
 Data frames are <=64 KiB; a larger transaction is fragmented, its first frame announces
 its length, and a child applies it only once all of it has arrived. A transaction begins
@@ -858,7 +874,9 @@ at its other end, from its Hello to the end of the connection. In its order:
    Ready, cut into Transaction frames, and the replies to the writes the child forwards;
    and, beside it, what the child sends (ReceiveAsync): what it has applied, which lets
    the tail release what every child has applied, and the writes it forwards, which the
-   receiver submits to the write path (RequestReceiver). The two run as two tasks, one
+   receiver submits to the write path (RequestReceiver). Both directions
+   also carry lock messages. Waiting for a grant or settlement leaves the
+   receiver free. The two run as two tasks, one
    sending and one receiving on the connection; the end of either ends both, but for the
    close of the master.
 
@@ -867,7 +885,7 @@ reason: the child closed or vanished, a send or a receive failed, a frame was no
 the child acknowledged what it cannot have applied or forwarded a write that is not valid,
 or the master closes.
 
-**Replies.** The sender sends every reply recorded for the connection before it frames its
+**Write replies.** The sender sends every write reply recorded for the connection before it frames its
 next transaction, and between the frames of a transaction, since a reply has priority
 there; a refusal as soon as it is recorded. So the child never receives the transaction of
 a write it forwarded before that write's reply (Delivery.RecordedReplies, "The order that
@@ -879,7 +897,7 @@ barrier has closed and the admitted writes have ended, each with its reply recor
 ([write path](write-path.md#forwarded-writes)). A connection in its stream has its sender
 do its ordinary work to the end — the replies recorded, then what the tail holds for the
 child, which no write changes any more — and then add one frame Closed: the master closed
-in order, and every request of the connection not answered before it was not executed and
+in order, and every write of the connection not answered before it was not executed and
 will not be. Then it ends its sending side in order, which the child reads as the end of
 the stream; the receiver goes on until the child ends its side, and from Closed on it
 reads every frame of a request and drops it, with no reply. A connection before its stream
@@ -1258,8 +1276,8 @@ after take ends the link. Further sends stop, even retries after a short
 send. Ending the link also interrupts the follower's waits for capacity
 and permission to apply.
 
-**The send deadline.** Every send of a Ready child, a standalone Applied
-included, has the child's `SlowPeerTimeout` from the start of each part
+**The send deadline.** Every send of a Ready child, including a lock
+request or a standalone Applied, has the child's `SlowPeerTimeout` from the start of each part
 the socket is given, so each part the socket takes starts it again. When
 it passes, the link ends with `ConnectionLost`, or `WriteTimeout` when a
 taken call has expired too. A call admitted before the part began expires
@@ -1298,12 +1316,18 @@ comes and, whenever no more of the stream has arrived whole and it is about to r
 acknowledges the last one it applied (Applied(sequence), once for each burst it received,
 within a transaction of several frames as well; ApplyNextAsync). It does not send the
 Applied itself: one task sends on the connection, the sender of the child
-(Forwarding.ChildSender), which also sends the writes the child forwards; the follower
+(Forwarding.ChildSender), which also sends lock requests and forwarded writes. The follower
 publishes its applied sequence to it and wakes it, and the sender sends the newest one.
 Reads go on meanwhile: they are protected by epochs, as on a master, and never wait for an
 application. Retired memory is freed by the applying thread (ReceivedChanges.Publish).
 
-**Replies.** The master answers a write the child forwarded with a WriteReply, which may come
+**Lock replies.** Only the endpoint of the original connection can deliver
+a reply. After a grant the caller waits for local application of its position
+and checks ownership again. The follower continues receiving transactions
+while that caller waits. An unconfirmed release or cancellation retires
+the link, including all other grants and waiters on it.
+
+**Write replies.** The master answers a write the child forwarded with a WriteReply, which may come
 anywhere in its stream, also between the frames of a transaction; the follower hands each
 frame to `Forwarding.ReplyReceiver`. Once a complete answer is validated,
 `PendingRequests` decides whether it is timely. The follower reads a reply of one frame
@@ -1363,11 +1387,12 @@ reached ends at once. The [forwarding rules](#a-write-through-a-child)
 decide outstanding calls separately. The follower releases the receive
 assembler after its last use.
 
-**The frame Closed.** A master that closes in order sends it after every reply it owes and
-every transaction of its tail: every request not answered before it was not executed and
+**The frame Closed.** A master that closes in order sends it after every write reply it owes and
+every transaction of its tail. Every write not answered before it was not executed and
 will not be (Children.ChildConnection). The child samples time once.
-For each unanswered request whose deadline has yet to pass, `Closed`
+For each unanswered write whose deadline has yet to pass, `Closed`
 proves non-execution. A late frame cannot resolve an uncertain outcome.
+The end of the connection invalidates its lock handles and pending acquisitions.
 The child stops following and reads no further frame. A nonzero correlation id,
 a body or an unfinished transaction or reply invalidates `Closed`.
 A `Closed` before Ready fails the open.

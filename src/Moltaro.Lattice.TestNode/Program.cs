@@ -11,6 +11,12 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["lock-owner" or "lock-reader", var address])
+        {
+            await RunLockChildAsync(new Uri(address), args[0] == "lock-owner");
+            return;
+        }
+
         if (args is ["memory"])
         {
             await using var memory = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
@@ -36,6 +42,39 @@ internal static class Program
         }
 
         await RunMasterAsync(args[0], args[1]);
+    }
+
+    private static async Task RunLockChildAsync(Uri address, bool owner)
+    {
+        await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            MasterUri = address,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        });
+        const string name = "warehouse:1";
+        var items = child.Set("Item");
+        if (owner)
+        {
+            await using var edit = await child.Locks.AcquireExclusiveAsync(name, TestWait.Bound);
+            using var batch = child.CreateWriteBatch();
+            batch.Insert(Item(items, 1, 21));
+            batch.Insert(Item(items, 2, 34));
+            await batch.CommitAsync();
+            Console.WriteLine(JsonSerializer.Serialize(child.Position.ToString()));
+            Console.ReadLine();
+            return;
+        }
+
+        await using var attempt = await child.Locks.TryAcquireSharedAsync(name);
+        Console.WriteLine(JsonSerializer.Serialize(attempt is null));
+        await using var read = await child.Locks.AcquireSharedAsync(name, TestWait.Bound);
+        Console.WriteLine(JsonSerializer.Serialize(child.Position.ToString()));
+        Console.WriteLine(JsonSerializer.Serialize(new[]
+        {
+            items.Get(PrimaryKey.Create(1, 1))!["Quantity"],
+            items.Get(PrimaryKey.Create(1, 2))!["Quantity"],
+        }));
     }
 
     private static async Task RunMasterAsync(string command, string store)

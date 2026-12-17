@@ -118,6 +118,7 @@ internal sealed partial class WriteCoordinator
 
     private readonly IPersistence? _persistence;
     private readonly TimeSpan _admissionTimeout;
+    private readonly Action<Task> _uncertainJoin;
 
     private readonly CloseBarrier _barrier;
 
@@ -176,6 +177,7 @@ internal sealed partial class WriteCoordinator
         LatticeFingerprint schemaFingerprint,
         LatticeDatabaseOptions options,
         TimeProvider operationTime,
+        Action<Task> uncertainJoin,
         Action faultDatabase)
     {
         _writes = writes;
@@ -196,6 +198,7 @@ internal sealed partial class WriteCoordinator
         SchemaFingerprint = schemaFingerprint;
         _capture = options.OperationSubmitting;
         _operationTime = operationTime;
+        _uncertainJoin = uncertainJoin;
         if (options.Role == LatticeRoleEnum.Master && !durable)
         {
             _receipts = new OperationReceipts(writes, _lifecycle, _budget, clock.History, operationTime, options);
@@ -793,6 +796,16 @@ internal sealed partial class WriteCoordinator
         return outcome;
     }
 
+    private Action<Task>? JoinObserver(ForwardedOrigin? forwarded)
+    {
+        if (forwarded is null)
+        {
+            return _uncertainJoin;
+        }
+
+        return forwarded.Attempt is not null ? forwarded.Observe : null;
+    }
+
     private async ValueTask<LatticeWriteResult> ReplayAsync(ValueTask<OperationAnswer> duplicate, WriteSubmission submission,
         LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
@@ -809,7 +822,8 @@ internal sealed partial class WriteCoordinator
                 submission = duplicate.IsCompletedSuccessfully ? new WriteSubmission(Key: submission.Key) : default;
             }
 
-            answer = await OperationReceipts.JoinAsync(duplicate, id, started, _operationTime, _admissionTimeout, cancellationToken).ConfigureAwait(false);
+            answer = await OperationReceipts.JoinAsync(duplicate, id, started, _operationTime, _admissionTimeout,
+                cancellationToken, JoinObserver(forwarded)).ConfigureAwait(false);
             if (answer.Failure(submission) is { } failure)
             {
                 throw failure;

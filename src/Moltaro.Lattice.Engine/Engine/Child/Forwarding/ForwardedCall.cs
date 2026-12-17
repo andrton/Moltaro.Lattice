@@ -77,6 +77,9 @@ internal sealed class ForwardedCall
     // waited before its queue (WaitedFrom).
     public long QueuedAt { get; set; }
 
+    // Only the lock messages already admitted at this call's queue position precede it.
+    public long PrecedingLocks { get; set; }
+
     // For a delete that waited for the reserve of its child: the time of its call, so that its one deadline covers
     // that wait and its queue (PendingRequests.TryQueue); null for a call that waited for nothing.
     public long? WaitedFrom { get; set; }

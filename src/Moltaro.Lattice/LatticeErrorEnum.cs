@@ -181,4 +181,10 @@ public enum LatticeErrorEnum
     /// persistence provider is an assembly of its own that reports it.
     /// </remarks>
     LeadershipLost = 18,
+
+    /// <summary>
+    /// The master could not grant the requested advisory lock within the contention
+    /// timeout. No lock was acquired. A TryAcquire call returns null in this case.
+    /// </summary>
+    LockAcquisitionTimeout = 19,
 }

@@ -37,6 +37,10 @@ Works today:
   indexes, with paging in either direction.
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
   unique indexes; an ID for every write to look up its outcome or repeat it safely.
+- [Named advisory locks](docs/guide/advisory-locks.md) across the master and
+  its children. Callers using the same name can share a lock for reading or
+  take it exclusively for editing. A child catches up through the grant
+  position before the call succeeds.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
 - A durable master in PostgreSQL that survives a restart, saves its base in the background

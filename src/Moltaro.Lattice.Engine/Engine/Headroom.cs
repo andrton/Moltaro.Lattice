@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
@@ -41,7 +42,7 @@ namespace Moltaro.Lattice.Engine;
 // delete it forwards (ChildDeleteReserveBytes).
 internal static class Headroom
 {
-    // The fixed part of every instance beside the slots of the protection of reads. Beside its type and
+    // The common fixed part, excluding read slots and the master's lock segments. Beside its type and
     // its primary index at EntityTypeBytes and IndexBytes, a master of one entity type retains at most
     // 5,888 bytes; 7 KiB is 22 % above.
     public const long InstanceBytes = 7_168;
@@ -64,6 +65,10 @@ internal static class Headroom
     // The fixed part a listener for children adds: a master that listens retains at most 3,072 bytes more
     // than one that does not, with IndexSchema; 3,584 is 17 % above.
     public const long ListenerBytes = 3_584;
+
+    // A master's empty advisory lock segment, including its gate and dictionary,
+    // allocates 152 bytes on Windows x64 with .NET 10. Allow 21 % above that.
+    public const long LockSegmentBytes = 184;
 
     // The array of the slots of the protection of reads, with as many slots as ReadEpochs makes on the
     // host, which grow with its processors, so it is computed rather than measured: 16,408 bytes for 128
@@ -121,9 +126,8 @@ internal static class Headroom
     }
 
     // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
-    // each entity type and each secondary index; plus ChildBytes and the reserve for one delete of a child
-    // (ChildDeleteReserveBytes) on a child, and on a master the reserve for one delete (DeleteReserveBytes) and
-    // ListenerBytes when the options open a listener.
+    // each entity type and each secondary index. Both roles reserve one delete. A child adds
+    // ChildBytes. A master adds the advisory lock directory and, when listening, ListenerBytes.
     public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
     {
         var types = schema.EntityTypes.Count;
@@ -139,6 +143,8 @@ internal static class Headroom
             return headroom + ChildBytes + ChildDeleteReserveBytes;
         }
 
+        headroom += MemoryBudget.ArrayBytes<LockSegment>(AdvisoryLocks.SegmentCount)
+            + AdvisoryLocks.SegmentCount * LockSegmentBytes;
         headroom += DeleteReserveBytes(schema);
         if (options.ListenUri is not null)
         {

@@ -1,0 +1,53 @@
+using Moltaro.Lattice.Engine.Tests.Replication;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
+
+public sealed class LockTimeoutBoundaryTests
+{
+    [Fact]
+    public async Task A_published_master_timeout_already_invalidates_grants_and_stops_admission_before_io_cancellation()
+    {
+        var silence = new ControlledTime();
+        var applying = new ControlledTime();
+        using var frozen = new HeldEngineCallback();
+        var delay = new DelayedTransactions();
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
+        await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs
+        {
+            SilenceTime = silence,
+            PositionWaitTime = applying,
+            AfterMasterTimeout = _ => frozen.Hold(),
+        });
+        var owner = await child.Locks.AcquireExclusiveAsync(Team);
+        var lost = owner.LockLostToken;
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        var arms = applying.ArmCount;
+        var pending = child.Locks.AcquireSharedAsync("catch-up").AsTask();
+        await Eventually.HoldsAsync(() => applying.ArmCount > arms, "The child did not wait for the grant position.");
+        await AwaitReceiveAsync(silence);
+
+        silence.Advance(DefaultTimeout);
+        var timeout = Task.Run(silence.DeliverDueTimers);
+        using (frozen)
+        {
+            await frozen.ReachedAsync(timeout);
+            var status = child.GetLocalStatus();
+            Assert.Equal(LatticeConnectionStateEnum.Disconnected, status.Connection);
+            Assert.Equal(LatticeStatusReasonEnum.MasterTimeout, status.Reason);
+            Assert.True(lost.IsCancellationRequested);
+            await ErrorAsync(child.Locks.TryAcquireExclusiveAsync("late").AsTask(), LatticeErrorEnum.Unavailable);
+            await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
+            await owner.DisposeAsync().AsTask().WaitAsync(Bound);
+            Assert.False(frozen.HasContinued);
+        }
+
+        await timeout.WaitAsync(Bound);
+        await child.FollowingTask!.WaitAsync(Bound);
+        await using var next = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
+    }
+}

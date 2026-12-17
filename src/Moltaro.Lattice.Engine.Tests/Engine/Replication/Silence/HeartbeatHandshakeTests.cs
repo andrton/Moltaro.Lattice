@@ -43,7 +43,7 @@ public sealed class HeartbeatHandshakeTests
         }
     }
 
-    // The Hello and the HelloReply carry the protocol version that has the Waiting frame, 3.
+    // The Hello and the HelloReply carry the current protocol version.
     [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
@@ -79,7 +79,7 @@ public sealed class HeartbeatHandshakeTests
 
         static int ReadInterval(WireFrame frame)
         {
-            Assert.Equal(3, frame.ProtocolVersion);
+            Assert.Equal(4, frame.ProtocolVersion);
             Assert.Equal(76, frame.Payload.Length);
             return BinaryPrimitives.ReadInt32LittleEndian(frame.Payload.AsSpan(72));
         }
