@@ -11,6 +11,53 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 public sealed class LockReplayTests
 {
     [Fact]
+    public async Task Repeated_in_place_timeouts_keep_the_grant_until_the_other_childs_original_publishes()
+    {
+        var storage = new HeldPersistence();
+        var timeout = TimeSpan.FromSeconds(1);
+        await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage, admissionTimeout: timeout);
+        await using var holder = await OpenChildAsync(nodes.Master.ListenUri!);
+        var owner = await holder.Locks.AcquireExclusiveAsync(Team);
+        try
+        {
+            var original = nodes.Child.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask();
+            await storage.NextAsync();
+            var id = nodes.LastOperation;
+            var pieces = holder.Set<PieceSchema.Piece>();
+            Task release;
+            using (LoadRoom.Leave(nodes.Master, 0))
+            {
+                for (var index = 0; index < 16; index++)
+                {
+                    var arms = nodes.Time.ArmCount;
+                    var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+                    await nodes.ExpectDeadlineArmedAsync(retry, arms);
+                    Advance(nodes.Time, timeout);
+                    await ErrorAsync(retry, LatticeErrorEnum.IndeterminateOutcome);
+                    Assert.False(nodes.Master.Budget.HasWaiter);
+                }
+
+                release = owner.DisposeAsync().AsTask();
+                var status = await holder.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
+                Assert.Equal(LatticeOperationStateEnum.Pending, status.State);
+                Assert.False(release.IsCompleted);
+                Assert.Null(await nodes.Master.Locks.TryAcquireSharedAsync(Team));
+            }
+
+            storage.ReleaseAll();
+            await release.WaitAsync(Bound);
+            await using var next = await holder.Locks.AcquireSharedAsync(Team);
+            Assert.Equal((await original.WaitAsync(Bound)).Position, holder.Position);
+            Assert.Single(storage.Commits);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+            await owner.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_receipted_delete_replays_at_a_full_master_while_an_earlier_delete_still_prevents_release()
     {
         await using var nodes = await ForwardingNodes.OpenAsync(admissionTimeout: TimeSpan.FromHours(1));
