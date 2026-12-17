@@ -152,9 +152,10 @@ background checkpoint saves changed roots into the base after
 PostgreSQL provider drops the journal partitions behind it. Receipts
 still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
 
-On a master, `database.Locks` grants [named advisory locks](../../guide/advisory-locks.md)
-to cooperating callers. Ordinary reads and writes do not consult the lock table.
-A child currently refuses lock acquisition.
+`database.Locks` grants [named advisory locks](../../guide/advisory-locks.md)
+to cooperating callers on the master and its children. A child waits for the
+grant position locally. Ownership ends with the original connection.
+Ordinary reads and writes do not consult the lock table.
 
 **Planned work**
 
@@ -162,7 +163,6 @@ A child currently refuses lock acquisition.
 | --- | --- |
 | Physical cleanup of expired receipts | [S33F](sprints/s33f.md) |
 | Child reconnect and reload | S34 |
-| Named advisory locks from a child | [S34A](sprints/s34a.md) |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
 | Diagnostics | S39 |

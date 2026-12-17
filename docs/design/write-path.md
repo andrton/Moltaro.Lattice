@@ -682,15 +682,15 @@ batch a child forwarded is one such write: its members bring their roots, slices
 request, and it is prepared, waits, is refused and is published as a batch of this master;
 its reply says Changed when a member changed an entity.
 
-The [advisory lock](../decisions/advisory-locks.md) endpoint can register a
-decoded origin before forwarding it. Registration and the end of the
+The receiver registers a complete write or batch with its
+[advisory lock](../decisions/advisory-locks.md) endpoint before forwarding
+it to the coordinator. Registration and the end of the
 connection are ordered together. Releasing input settles an ordinary
 attempt after publication or definitive refusal. A retry can stop waiting
 and return its input while the original is still active. In that case the
 registration also waits for the original outcome. A live release waits only
 for earlier unresolved attempts on its connection. If the connection ends
-with ownership still outstanding, all its accepted attempts count. The
-transport receiver still needs to call this registration point.
+with ownership still outstanding, all its accepted attempts count.
 
 ### A fault
 

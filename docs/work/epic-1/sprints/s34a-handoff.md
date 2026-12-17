@@ -3,31 +3,30 @@
 **Joint review completed on 15 December 2026.** The S34 developer confirmed
 parallel development and recorded four integration requirements in the S34 brief
 on `epic-1/sprint-33-bounded-delivery` at `f97add6b`, extended at `f9c679c0`.
-The S34A branch now tests the [connection endpoints](#using-the-connection-endpoints)
-and payload format directly. The socket paths and S34 reconnect paths still
-need integration and verification.
+S34A now connects the [lock endpoints](#using-the-connection-endpoints)
+to the S33 transport on its own branch. Keep these boundaries when
+S33F changes request encoding and S34 adds reconnection.
 
 | S34 evidence to record | S34A cases | Current boundary |
 | --- | --- | --- |
 | Old connection becomes unusable during a wait or after a grant | A06, A07, A11 | `Follower` observes loss. A resumed position wait cannot deliver a grant from the old connection. |
-| Responsibility for accepted writes outlives the reply path | A08, A09 | `ChildConnection.End` and `RequestReceiver` need an ordered cutoff. Track the original outcome across a joined retry. |
+| Responsibility for accepted writes outlives the reply path | A08, A09 | `RequestReceiver` registers before forwarding. `ChildConnection.End` ends registration on the same connection gate. Keep the original outcome across a joined retry. |
 | Lost release confirmation retires only the original connection | A10, A11 | Bind cleanup to that connection and grant. Test a delayed acknowledgement after reacquisition. |
-| Timeout, frame size and progress under contention | A02, A04, A05, A12 | Recheck S33 limits before assigning frame kinds. Verify a waiter leaves the receiver free. |
+| Timeout, frame size and progress under contention | A02, A04, A05, A12 | S34A uses protocol 4 with kinds 16 and 17. Preserve independent lock IDs, bounded sends and progress of Applied. |
 
 The [decision](../../../decisions/advisory-locks.md) and
 [acceptance cases A01–A12](s34a.md#acceptance) define the behavior. S34 keeps
 the connection boundaries below. S34A owns grant lifetime, queues, write tracking
 and cleanup. S34 does not need to introduce a lock API or placeholders.
 
-- Work on a separate sprint branch cut from main. Leave the S33 sender, load
-  queue, admission and wire changes alone. Assign frame numbers and the protocol
-  version after S33 merges. Give acquisition IDs their own sequence.
-- Integrate main after S33 and again after S33F. Recheck request encoding when
-  S33F removes the session position. Keep tracking beside `ForwardedOrigin` so
-  the receiver and coordinator need only the handoff points.
-- S34 owns the race between ending a connection and accepting a request.
-  S34A will rely on that boundary. If the work needs to move earlier, coordinate
-  ownership first. Recheck the S34 methods and tests before closing A06–A12.
+- S34A merged main at `d5c37b67`, including S33. It takes the cutoff between
+  accepting a complete request and ending the connection. Preserve both calls
+  when S34 changes connection teardown. See `LockWriteHandoffTests` for the
+  races on both sides of registration.
+- Recheck the request format when S33F removes the session position.
+  Keep the lock kinds distinct and choose the next common protocol version
+  if both branches change the wire format. Rerun the frame, replay, memory
+  pressure and handoff tests on the integrated branch.
 
 ## Why the order matters
 
@@ -165,16 +164,16 @@ the ended flag alone.
    even if cancellation or release was the first operation to detect loss.
    Preserve the failure of the protected work.
 
-The endpoint boundary is exercised directly in engine tests. The receiver
-and sender still need the S33 memory and progress checks for the combined
-traffic. In particular account for the queued payloads, active grants and
-pending write registrations before enabling child calls.
+The engine tests exercise both endpoints directly and over TCP.
+`LockPressureTests` and `LockBudgetTests` cover stopped sends, control
+traffic, large names and unfinished registrations. `ChildLockProcessTests`
+uses two child processes for orderly handoff and a killed owner.
 
 ### Integration checks still to run
 
-Use the [acceptance cases](s34a.md#acceptance) for executable evidence. In
-particular, distinguish a missing release from a missing acknowledgement, cover
-a delayed old release after reacquisition and verify that a late callback cannot
-retire the replacement connection. Recheck the [payload size](s34a.md#lock-payloads)
-and submission deadlines against the merged S33 transport. Both roles already
-enforce the encoded name limit before queueing.
+Repeat the [acceptance cases](s34a.md#acceptance) on actual S34 resume,
+reload and restart. In particular delay the old release until after
+reacquisition. A late reply or callback must not retire the replacement
+connection, even if a new grant has reused the old number. Repeat against
+the same history and a replacement history. Do not retry an old lock
+request automatically.

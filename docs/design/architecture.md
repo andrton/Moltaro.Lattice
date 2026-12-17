@@ -154,13 +154,14 @@ can still publish, the master records that pending outcome. A release keeps
 incompatible requests waiting for the outcomes recorded by then, even if the
 caller's disposal deadline passes.
 
-The internal endpoints for one connection share the same master queues.
+Each connection uses the master's existing queues for local and remote callers.
 Each grant captures the published position. The child checks the grant's
 history, waits for local application and checks that the original connection
 still owns it. A [forwarded write](write-path.md#forwarded-writes) can outlive
 its input and its connection. Its outcome can therefore delay handoff.
-These endpoints and the payload codec are tested directly. The replication
-transport does not carry lock requests yet. A public child still refuses them.
+Lock frames travel on the replication connection. Cancellation and release
+identify one acquisition on that connection. A child that loses the link
+invalidates its handles. A new child must acquire afresh.
 
 | Access path | Selected mechanism |
 | --- | --- |

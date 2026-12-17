@@ -432,6 +432,22 @@ Only a master holds the 32 advisory lock segments. Their reference array takes
 (21 % above that measurement), for 280 + 32 × 184 = 6,168 bytes in all.
 This fixed part covers no live names, handles or waiters.
 
+For a remote acquisition each end reserves 2,048 bytes plus the UTF-16
+name. The master reserves two replies of 96 bytes each, so that a full
+budget still allows cancellation and release. A refusal that cannot
+reserve its own reply waits for the sender to take it before the receiver
+admits more work. This wait has the connection deadline. Large sparse
+tables and queues shrink as requests leave.
+
+On the master, a forwarded write reserves 512 bytes with its last piece
+to track settlement. This charge can outlive the input when a retry
+stops waiting before the original settles. A single delete read in place
+still requires no piece. Repeated joins of the same unfinished original
+share one observer within each group. Releases share a completion until
+the next registration. Groups complete in order, even when individual
+writes settle out of order. Each connection can keep one empty group
+for its next write. A group that issued a completion task is never reused.
+
 The slots of the protection of reads are an array of 128 bytes a slot, as many slots as
 twice the processors, at least 128, rounded up to a power of two: their bytes depend on the
 host, so they are computed with the function the protection makes its slots with, not

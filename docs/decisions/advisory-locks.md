@@ -1,12 +1,12 @@
 # Named advisory locks
 
-**Q59 · 15 December 2026 · Agreed for S34A · Master available**
+**Q59 · 15 December 2026 · Agreed for S34A**
 
 The [sprint brief](../work/epic-1/sprints/s34a.md) gives the signatures, timeout
 policy and acceptance cases. The [S34 handoff](../work/epic-1/sprints/s34a-handoff.md)
-covers integration with reconnect and reload. [Local acquisition](../guide/advisory-locks.md)
-works on the master. Both connection endpoints and payloads exist internally.
-The public child path still needs transport integration.
+covers integration with reconnect and reload. [Acquisition](../guide/advisory-locks.md)
+works on the master and on connected children. Automatic reconnection is
+still planned.
 
 ## Problem and scope
 
