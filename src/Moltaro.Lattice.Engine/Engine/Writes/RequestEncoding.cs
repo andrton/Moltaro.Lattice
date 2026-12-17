@@ -47,7 +47,7 @@ internal static class RequestEncoding
         object?[]? values, UpdateInput? update, LatticeRevision? expectedRevision, byte[]? keyWidths)
     {
         var widths = values is null ? keyWidths : ReferenceWidths.OfRoot(table.EntityType, values);
-        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths))
+        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths, sized: true))
         {
             return;
         }
@@ -56,6 +56,7 @@ internal static class RequestEncoding
         try
         {
             RootValues.Write(ref writer, table.EntityType, values!);
+            SizeRest(output, sizeof(ulong) + RootEnvelope.Size + writer.ExportLength);
             WriteEnvelope(output, table, writer.ExportLength);
             writer.Export(output);
         }
@@ -68,18 +69,76 @@ internal static class RequestEncoding
 
     public static void Write(IBufferWriter<byte> output, BatchMember[] members)
     {
+        if (output is OutgoingMessage message)
+        {
+            Size(message, members);
+        }
+
         ForwardEncoding.WriteBatchHead(output, members.Length);
         foreach (ref readonly var member in members.AsSpan())
         {
-            if (WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths))
+            if (!WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths, sized: false))
             {
-                WriteEnvelope(output, member.Table, member.Root.Length);
-                foreach (var piece in member.Root)
-                {
-                    UpdateOperands.WriteBytes(output, piece.Span);
-                }
+                continue;
+            }
+
+            WriteEnvelope(output, member.Table, member.Root.Length);
+            if (output is OutgoingMessage request)
+            {
+                // The root the builder exported, which its charge holds until the request is released (Forwarder).
+                request.Refer(member.Root);
+                continue;
+            }
+
+            foreach (var piece in member.Root)
+            {
+                UpdateOperands.WriteBytes(output, piece.Span);
             }
         }
+    }
+
+    // A batch's request is sized before its members are written: for each, the bytes WriteMember writes and the envelope
+    // of its root, and the references to the roots.
+    private static void Size(OutgoingMessage request, BatchMember[] members)
+    {
+        var held = (long)ForwardEncoding.BatchHeadLength;
+        var roots = 0;
+        foreach (ref readonly var member in members.AsSpan())
+        {
+            held += MemberLength(member);
+            if (member.Update is null && member.Kind != WriteKindEnum.Delete)
+            {
+                held += sizeof(ulong) + RootEnvelope.Size;
+                roots++;
+            }
+        }
+
+        request.SizeReferences(roots);
+        request.SizeRest(held);
+    }
+
+    // The bytes WriteMember writes for the member.
+    private static long MemberLength(in BatchMember member)
+    {
+        var length = (long)ForwardEncoding.MemberHeadLength(member.ExpectedRevision);
+        if (member.Kind is WriteKindEnum.Update or WriteKindEnum.Delete && member.InputWidths is { } inputWidths)
+        {
+            length += inputWidths.Length - inputWidths.AsSpan().Count((byte)0);
+        }
+
+        length += member.Table.Keys.KeyLength(member.Key);
+        if (member.Kind != WriteKindEnum.Delete && member.Table.EntityType.HoldsCompositeReferences)
+        {
+            var widths = member.Update is null ? member.InputWidths : OperandWidths(member.Update.Commands);
+            length += sizeof(uint) + (widths?.Length ?? 0);
+        }
+
+        if (member.Update is { } update)
+        {
+            length += sizeof(ulong) + UpdateCommands.Length(member.Table.Layout.Structure, update.Commands);
+        }
+
+        return length;
     }
 
     private static void WriteEnvelope(IBufferWriter<byte> output, EntityTable table, long length)
@@ -90,8 +149,9 @@ internal static class RequestEncoding
 
     // True when a full root follows the key. Delete and update keys record
     // the supplied integer type at each integer field in schema order.
+    // A sized member is a single write, whose request knows its rest once its key, its commands or its root are known.
     private static bool WriteMember(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths)
+        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths, bool sized)
     {
         ForwardEncoding.WriteMemberHead(output, kind, (uint)table.EntityType.Id, revision);
         if (kind is WriteKindEnum.Update or WriteKindEnum.Delete && inputWidths is not null)
@@ -104,6 +164,11 @@ internal static class RequestEncoding
                     output.Advance(1);
                 }
             }
+        }
+
+        if (sized && kind == WriteKindEnum.Delete)
+        {
+            SizeRest(output, table.Keys.KeyLength(key));
         }
 
         table.Keys.WriteKey(key, output);
@@ -120,9 +185,24 @@ internal static class RequestEncoding
         }
 
         var layout = table.Layout.Structure;
-        ForwardEncoding.WriteRootLength(output, UpdateCommands.Length(layout, update.Commands));
+        var length = UpdateCommands.Length(layout, update.Commands);
+        if (sized)
+        {
+            SizeRest(output, sizeof(ulong) + length);
+        }
+
+        ForwardEncoding.WriteRootLength(output, length);
         UpdateCommands.Write(output, layout, update.Commands);
         return false;
+    }
+
+    // A request sizes its pieces for the bytes it still writes (OutgoingMessage.SizeRest); a hash takes them as they come.
+    private static void SizeRest(IBufferWriter<byte> output, long bytes)
+    {
+        if (output is OutgoingMessage request)
+        {
+            request.SizeRest(bytes);
+        }
     }
 
     private static byte[]? OperandWidths(ReadOnlySpan<UpdateCommand> commands)

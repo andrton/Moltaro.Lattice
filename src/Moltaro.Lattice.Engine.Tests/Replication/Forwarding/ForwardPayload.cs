@@ -33,7 +33,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //   request of the connection not answered before it was not executed.
 //
 // The body of a request.
-// - Its operation ID, added by LoadedPeer. The minimum position follows,
+// - Its operation ID and the time the call has left, a duration in ticks of a TimeSpan (Int64), both added
+//   by LoadedPeer (HeadLength). The minimum position follows,
 //   0 or 1 then its history and sequence.
 // - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete, the values of Access.WriteKindEnum.
 // - The type id of its entity type (UInt32).
@@ -55,6 +56,11 @@ internal static class ForwardPayload
 {
     // The frame kinds of a forwarded write, FrameKindEnum.WriteRequest and FrameKindEnum.WriteReply.
     public const int OperationIdLength = 32;
+
+    public const int TimeLeftLength = sizeof(long);
+
+    // The operation ID and the time left that begin the body of every request.
+    public const int HeadLength = OperationIdLength + TimeLeftLength;
 
     public const FrameKindEnum WriteRequest = FrameKindEnum.WriteRequest;
 

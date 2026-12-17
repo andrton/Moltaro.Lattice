@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Moltaro.Lattice.Engine;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Remote;
@@ -6,9 +7,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Remote;
 // A child of the engine in a process of its own, for the scenario following-children: so that what a
 // master pays for a child that follows it is measured without the child's work on the processors of the
 // master's process. The measurement program starts itself with the mode and the address of the master;
-// that process opens a child at the address, writes "ready" on its output once the child is Ready, and
-// closes the child and ends when its input ends. The process that started it ends its input to close
-// it (Dispose).
+// that process opens a child at the address, writes "ready" on its output once the child is Ready, answers
+// each line of its input with its report (Report), and closes the child and ends when its input ends. The
+// process that started it ends its input to close it (Dispose).
 internal sealed class RemoteChild : IDisposable
 {
     public const string Mode = "remote-child";
@@ -35,6 +36,22 @@ internal sealed class RemoteChild : IDisposable
         return new RemoteChild(process);
     }
 
+    // What the child reports now.
+    public RemoteChildReport Report()
+    {
+        _process.StandardInput.WriteLine("report");
+        _process.StandardInput.Flush();
+
+        var line = _process.StandardOutput.ReadLine() ?? throw new InvalidOperationException("The remote child ended before its report.");
+        var parts = line.Split(' ');
+
+        return new RemoteChildReport(
+            long.Parse(parts[0], CultureInfo.InvariantCulture),
+            bool.Parse(parts[1]),
+            long.Parse(parts[2], CultureInfo.InvariantCulture),
+            TimeSpan.FromTicks(long.Parse(parts[3], CultureInfo.InvariantCulture)));
+    }
+
     // In the process of the child: serves until the input ends; 0 when it did.
     public static int Serve(Uri masterUri)
     {
@@ -51,6 +68,12 @@ internal sealed class RemoteChild : IDisposable
 
         while (Console.In.ReadLine() is not null)
         {
+            using var process = Process.GetCurrentProcess();
+            var connected = child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Connected;
+
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{child.Counters.PublishedSequence} {connected} {GC.GetTotalAllocatedBytes(precise: true)} {process.TotalProcessorTime.Ticks}"));
+            Console.Out.Flush();
         }
 
         return 0;

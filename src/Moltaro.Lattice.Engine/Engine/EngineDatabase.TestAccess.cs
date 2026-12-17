@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
@@ -46,6 +47,7 @@ internal sealed partial class EngineDatabase
         _listener?.ReportHeld(held);
         _master?.ReportHeld(held);
         _follower?.ReportHeld(held);
+        parts.Forwarder?.ReportHeld(held);
         if (_heldBackings is { } backings)
         {
             lock (backings)
@@ -76,6 +78,9 @@ internal sealed partial class EngineDatabase
     internal Follower? Follower => _follower;
 
     internal Task? FollowingTask => _following;
+
+    // On a listening master: the turns of its children to load; null on any other instance.
+    internal LoadTurns? LoadTurns => _listener?.Turns;
 
     // A test can hold a charged array of the length given until it disposes it, to leave the room it needs.
     internal IDisposable HoldBudgetBacking(int length)

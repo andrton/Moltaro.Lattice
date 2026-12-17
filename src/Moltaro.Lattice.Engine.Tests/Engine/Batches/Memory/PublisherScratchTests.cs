@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
@@ -51,7 +52,11 @@ public sealed class PublisherScratchTests
         master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => masterScratch = WatchScratch(master));
         child.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => childScratch = WatchScratch(child));
 
-        var result = await CommitMovesAsync(child, session).WaitAsync(BatchBound);
+        var started = Stopwatch.GetTimestamp();
+        var commit = CommitMovesAsync(child, session);
+        await BoundedWait.ForAsync(commit, "The forwarded batch", BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"The forwarded batch committed after {Stopwatch.GetElapsedTime(started)}.");
+        var result = await commit;
         Assert.True(result.Changed);
         Assert.NotNull(masterScratch);
         Assert.NotNull(childScratch);
@@ -82,7 +87,9 @@ public sealed class PublisherScratchTests
         using var childBefore = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
         var commit = CommitMovesAsync(child, session);
 
-        await childBefore.ReachedAsync(BatchBound);
+        var started = Stopwatch.GetTimestamp();
+        await childBefore.ReachedAsync(BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"The child's publication of the batch was reached after {Stopwatch.GetElapsedTime(started)}.");
         var childScratch = WatchScratch(child);
 
         await timerArmed.Task.WaitAsync(Bound);

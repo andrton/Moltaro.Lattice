@@ -27,6 +27,12 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
     private static readonly long PieceBytes = MemoryBudget.ArrayBytes<byte>(PieceSize);
 
+    // The list of the pieces takes room for four at its first growth (MemoryBudget.EnsureCapacity).
+    private const int FirstListCapacity = 4;
+
+    // The bytes of the first piece and of the list that holds it: NextPieceBytes of an empty buffer.
+    public static readonly long FirstPieceBytes = PieceBytes + MemoryBudget.ArrayBytes<TransferPiece>(FirstListCapacity);
+
     private readonly List<TransferPiece> _pieces = [];
 
     // For the tests of the engine: the pieces the buffer holds, in their order.
@@ -79,6 +85,34 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
         }
     }
 
+    // The bytes the next piece takes: the piece, and the larger list when the list is full.
+    public long NextPieceBytes =>
+        PieceBytes + (_pieces.Count == _pieces.Capacity ? MemoryBudget.ArrayBytes<TransferPiece>(NextListCapacity) : 0);
+
+    // The capacity of the list after its next growth, as MemoryBudget.EnsureCapacity grows it.
+    private int NextListCapacity => _pieces.Capacity == 0 ? FirstListCapacity : 2 * _pieces.Capacity;
+
+    // Takes the next piece, whose bytes the caller has reserved (NextPieceBytes); the buffer holds that charge
+    // from now on and charges what it takes beyond. When an allocation fails, the buffer is as it was and holds
+    // none of the bytes.
+    public void TakeReservedPiece()
+    {
+        var piece = new TransferPiece();
+        var previous = _pieces.Capacity;
+
+        if (_pieces.Count == previous)
+        {
+            _pieces.Capacity = NextListCapacity;
+
+            if (previous != 0)
+            {
+                budget.Release(MemoryBudget.ArrayBytes<TransferPiece>(previous));
+            }
+        }
+
+        _pieces.Add(piece);
+    }
+
     // Empties the buffer and keeps its pieces for the next root.
     public void Clear()
     {
@@ -89,6 +123,28 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
 
         _current = -1;
         Length = 0;
+    }
+
+    // Lets go of the pieces beyond the number given that hold no byte written, and of the room of the list beyond
+    // those kept, with their charge; the bytes written stay.
+    public void LetGoBeyond(int keptPieces)
+    {
+        var kept = Math.Max(keptPieces, _current + 1);
+        if (_pieces.Count <= kept)
+        {
+            return;
+        }
+
+        budget.Release((_pieces.Count - kept) * PieceBytes);
+        _pieces.RemoveRange(kept, _pieces.Count - kept);
+
+        var listBytes = MemoryBudget.ArrayBytes<TransferPiece>(_pieces.Capacity);
+        _pieces.Capacity = kept;
+        budget.Release(listBytes - (kept == 0 ? 0 : MemoryBudget.ArrayBytes<TransferPiece>(kept)));
+        if (kept != 0)
+        {
+            _pieces[kept - 1].Unlink();
+        }
     }
 
     // Appends the bytes, across as many pieces as they need.

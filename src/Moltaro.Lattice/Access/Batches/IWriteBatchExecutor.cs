@@ -36,8 +36,9 @@ internal interface IWriteBatchExecutor
     // depends on, if one is given, and moves the session to its position: the outcome of
     // ILatticeWriteBatch.CommitAsync. Everything the database decides comes through the task, its close
     // included. It reads the operations before it returns, and keeps nothing of the array. The charge of
-    // the input may be returned before the outcome, once nothing of the input is needed any more; the
-    // batch returns it at the outcome in any case.
+    // the input may be returned before the outcome, once nothing of the input is needed any more, or taken in
+    // part (BatchInputCharge.Take) by what still needs that part after the outcome, which returns it then; the
+    // batch returns at the outcome what is left.
     ValueTask<LatticeWriteResult> ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge, LatticeSession? session,
         CancellationToken cancellationToken);
 }

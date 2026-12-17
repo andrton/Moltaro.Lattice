@@ -211,14 +211,16 @@ internal static class ForwardingCostsScenario
         return $"min {Milliseconds(sorted[0])}, median {Milliseconds(sorted[sorted.Length / 2])}, max {Milliseconds(sorted[^1])}";
     }
 
-    internal static EngineDatabase OpenMaster()
+    // With the inputs of the engine given (exception X3), or none.
+    internal static EngineDatabase OpenMaster(EngineTestInputs? inputs = null)
     {
-        var master = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
+        var options = new LatticeDatabaseOptions
         {
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LargeWritesScenario.Schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
-        });
+        };
+        var master = inputs is null ? (EngineDatabase)LatticeDatabase.Create(options) : EngineDatabase.Create(options, inputs);
 
         master.OpenAsync().AsTask().GetAwaiter().GetResult();
 

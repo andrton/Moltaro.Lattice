@@ -52,6 +52,7 @@ public sealed class ForwardingApplicationTests
                 suspension.Dispose();
                 await Eventually.AtAsync(child, master.Position);
                 Assert.Equal(0, local.ArmedTimers);
+                await ReplicationNodes.WaitForAcknowledgementAsync(master);
             }
             else
             {

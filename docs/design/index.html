@@ -380,8 +380,12 @@ A <code>SynchronizationTimeout</code> with <code>CommittedPosition</code> alread
 proves commit. Wait for the position before a dependent read.</p>
 <h2 id="replica-lifecycle">Replica lifecycle</h2>
 <p>Initial loading and live updates come from master memory over the internal connection.
-Children that start together load in parallel; the configurable limit of loads at once
-is planned and not built yet.
+Children that start together load in parallel, at most <code>ConcurrentChildLoadLimit</code> at once,
+10 by default. A child beyond it waits for a turn, in the order it came, holding only the
+buffers of its handshake; each turn that frees for another tells it to wait on, and the
+<code>OpenTimeout</code> of both nodes counts again from there. At its turn the master reserves the
+memory of the load and, when the budget cannot hold it, waits for memory to be released
+within the same <code>OpenTimeout</code>.
 A new child receives the whole database, builds local indexes and catches up through a
 fixed published position before opening reads. The stream carries the effective fields
 and collection edits of a partial update and identifies the root version they extend.
@@ -440,7 +444,10 @@ one <code>SlowPeerTimeout</code> from queuing through a validated answer, 30 sec
 by default. Expiry removes a queued write or ends the connection if the
 sender has taken it. Possible delivery without a definitive answer gives
 <code>IndeterminateOutcome</code>. With proof the write could not run, the child
-reports <code>Unavailable</code>.</p>
+reports <code>Unavailable</code>. Every send of a Ready child, an acknowledgement on
+its own included, has the same <code>SlowPeerTimeout</code>, started again by each part
+the socket takes; when it passes, the child reports <code>Disconnected</code> with
+<code>ConnectionLost</code> and keeps serving its reads.</p>
 <p>After a confirmed commit the child waits separately for local application.
 The next request carries its history and position to any child. That child waits for
 at least the supplied position, with a timeout, then executes the request. If the

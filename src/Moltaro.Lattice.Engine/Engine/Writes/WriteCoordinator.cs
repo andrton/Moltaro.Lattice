@@ -99,6 +99,13 @@ internal sealed partial class WriteCoordinator
 
     private readonly MemoryRefusal _memory;
 
+    // The one wait for the reads of the pieces that wait in the line of memory (FreeRetired): the epochs asked for
+    // and not served yet, the pieces that wait, and what cancels the wait, null while none runs. Under the lock of
+    // the writes.
+    private readonly SortedSet<long> _readsEpochs = [];
+    private int _piecesWaiting;
+    private CancellationTokenSource? _readsWait;
+
     // The budget of the instance, which the estimates of ordinary writes are reserved in.
     private readonly MemoryBudget _budget;
 
@@ -198,6 +205,9 @@ internal sealed partial class WriteCoordinator
     }
 
     public LatticeFingerprint SchemaFingerprint { get; }
+
+    // The clock of admissions and of the deadlines of forwarded writes.
+    public TimeProvider OperationTime => _operationTime;
 
     public long Generation => _store?.Generation ?? _receipts!.Generation;
 
@@ -307,6 +317,125 @@ internal sealed partial class WriteCoordinator
     // for one forwarded write, with the refusals of SubmitBatchAsync.
     public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
         SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
+
+    // For a batch builder whose addition the budget refused: frees what is retired and no read can reach, as a write
+    // refused for memory does first (docs/design/write-path.md, "The refusal"). Nothing once the master closes or
+    // faults.
+    public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
+
+    // For a connection whose piece the budget refused, while it waits in the line of memory: frees what is retired now
+    // and, by the one wait of the pieces (WaitForReadsOfPieces), what reads hold once they have left; the token ends
+    // the wait of this piece. That free wakes the line; a read that leaves frees nothing itself.
+    public void FreeRetired(CancellationToken cancellationToken)
+    {
+        var epoch = FreeRetiredNow(readsToWaitFor: true);
+
+        if (epoch == 0)
+        {
+            return;
+        }
+
+        bool start;
+        lock (_writes)
+        {
+            _readsEpochs.Add(epoch);
+            _piecesWaiting++;
+            start = _readsWait is null;
+            if (start)
+            {
+                _readsWait = new CancellationTokenSource();
+            }
+        }
+
+        cancellationToken.UnsafeRegister(static coordinator => ((WriteCoordinator)coordinator!).StopWaitingForReads(), this);
+        if (start)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static coordinator => coordinator.WaitForReadsOfPieces(), this, preferLocal: false);
+        }
+    }
+
+    // On the thread pool: for the oldest epoch asked for first, waits until the reads before it have left, frees what
+    // they held and goes on to the next. It ends once none is left, or once no piece waits, which cancels it.
+    private void WaitForReadsOfPieces()
+    {
+        while (true)
+        {
+            long epoch;
+            CancellationToken stop;
+            lock (_writes)
+            {
+                epoch = _readsEpochs.Min;
+                stop = _readsWait!.Token;
+            }
+
+            try
+            {
+                _memory.WaitForReads(epoch, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                // No piece waits.
+            }
+
+            FreeRetiredNow(readsToWaitFor: false);
+
+            lock (_writes)
+            {
+                if (!stop.IsCancellationRequested)
+                {
+                    _readsEpochs.Remove(epoch);
+                }
+
+                if (_piecesWaiting == 0 || _readsEpochs.Count == 0)
+                {
+                    _readsEpochs.Clear();
+                    _readsWait!.Dispose();
+                    _readsWait = null;
+                    return;
+                }
+
+                // A piece came after the last one had cancelled the wait.
+                if (stop.IsCancellationRequested)
+                {
+                    _readsWait!.Dispose();
+                    _readsWait = new CancellationTokenSource();
+                }
+            }
+        }
+    }
+
+    // Under no lock, from the token of a piece that no longer waits: the last such piece cancels the wait for reads.
+    // Nothing is registered on the token of that wait, so its cancel runs nothing under the lock.
+    private void StopWaitingForReads()
+    {
+        lock (_writes)
+        {
+            _piecesWaiting--;
+            if (_piecesWaiting == 0)
+            {
+                _readsWait?.Cancel();
+            }
+        }
+    }
+
+    // Inside the barrier of the close and under the lock: frees what is retired and no read can reach, and returns
+    // the epoch before which reads still hold retired memory when asked for it, 0 otherwise, when none does or once
+    // the master closes or faults.
+    private long FreeRetiredNow(bool readsToWaitFor)
+    {
+        if (!_barrier.TryEnter(out var scope))
+        {
+            return 0;
+        }
+
+        using (scope)
+        {
+            lock (_writes)
+            {
+                return _lifecycle.Read().IsFaulted ? 0 : _memory.FreeRetired(readsToWaitFor);
+            }
+        }
+    }
 
     // A forwarded write or batch enters the barrier of the close and is admitted, once the position of its
     // session is published when it has one; a refusal before its admission is its reply at once.
@@ -551,7 +680,7 @@ internal sealed partial class WriteCoordinator
             }
             else if (submission.IsDelete)
             {
-                var room = _receipts!.ReserveDeleteAsync(id, started, cancellationToken);
+                var room = _receipts!.ReserveDeleteAsync(id, started, submission.Forwarded?.Deadline, cancellationToken);
                 if (!room.IsCompletedSuccessfully)
                 {
                     return AdmitAfterRoomAsync(room, submission, id, started, session, scope, cancellationToken);
@@ -774,10 +903,18 @@ internal sealed partial class WriteCoordinator
                 failure = write.Failure;
                 large = write.Prepared?.EncodedSize > CommitGroup.MaxEncodedSize;
 
-                // No task or registration escaped. The call still owns the barrier scope,
-                // so the next caller can reuse this record as soon as the lock is free.
-                write.ResetAfterItsCall();
-                _spare = write;
+                // No task or registration escaped, so the next caller can reuse this record as soon as the lock is
+                // free; the call still owns the barrier scope. A forwarded write whose deadline was armed is let go
+                // instead: its withdrawal may already be queued.
+                if (forwarded is { DeadlineArmed: true })
+                {
+                    write.Registration.Unregister();
+                }
+                else
+                {
+                    write.ResetAfterItsCall();
+                    _spare = write;
+                }
             }
         }
 
@@ -810,7 +947,8 @@ internal sealed partial class WriteCoordinator
             return own;
         }
 
-        if (write.Token.CanBeCanceled)
+        // A forwarded write registered its deadline when it began to wait (PendingWrite.ArmDeadline).
+        if (write.Forwarded is null && write.Token.CanBeCanceled)
         {
             Register(write);
         }
@@ -849,7 +987,7 @@ internal sealed partial class WriteCoordinator
     // write, which unregisters it, finds it, or the write has ended before and it is unregistered here.
     private void Register(PendingWrite write)
     {
-        var registration = write.Token.UnsafeRegister(static state => ThreadPool.UnsafeQueueUserWorkItem((PendingWrite)state!, preferLocal: false), write);
+        var registration = write.RegisterWithdrawal();
         bool ended;
 
         lock (_writes)
@@ -872,12 +1010,12 @@ internal sealed partial class WriteCoordinator
     // before it in its chain, or at the end of a resolution that deferred it. The decision of a write
     // inside the barrier before its dispatch (docs/design/milestone-1-engine-contract.md, "The lifecycle of
     // an instance"): the token is read, then the word, and a fault outranks the token. So after a fault a
-    // write ends here, before it enters a list the fault has ended. A write whose token was cancelled
-    // while it waited ends here, before anything is prepared for it, whether or not the thread of the pool
-    // its cancellation went to has run.
+    // write ends here, before it enters a list the fault has ended. A write withdrawn while it waited ends
+    // here, before anything is prepared for it, whether or not the thread of the pool its cancellation went
+    // to, or the timer of its deadline, has run (PendingWrite.IsWithdrawn).
     private void Start(PendingWrite write, ref Hold hold)
     {
-        var cancelled = write.Token.IsCancellationRequested;
+        var cancelled = write.IsWithdrawn(_operationTime);
 
         if (_lifecycle.Read().IsFaulted)
         {
@@ -1034,7 +1172,7 @@ internal sealed partial class WriteCoordinator
         if (write.Estimate == 0 && !TryReserveEstimate(write))
         {
             prepared = null;
-            refusal = RootWriter.RefusalForMemory(write.Table.Layout);
+            refusal = write.Members is null ? RootWriter.RefusalForMemory(write.Table.Layout) : WriteRejection.Of(LatticeLimitEnum.Memory);
             return PreparationEnum.RefusedForMemory;
         }
 
@@ -1050,26 +1188,57 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock: reserves the ordinary estimate, the retained composite key and, for
-    // a partial update, the encoded length of its commands (docs/design/storage-and-maintenance.md,
-    // "The memory budget"). The members of a batch are charged by its builder and a forwarded write by its
-    // request (ForwardedOrigin), so they reserve nothing here. False when the budget cannot hold it.
+    // Under the lock: reserves the estimate of a write at its first try (docs/design/storage-and-maintenance.md,
+    // "The memory budget"): for a single write made here the ordinary estimate, the retained composite key and,
+    // for a partial update, the encoded length of its commands; for a forwarded write the estimate its request
+    // gave (ForwardedOrigin.Estimate). The members of a batch made here are charged by its builder, so it reserves
+    // nothing. The record of the outcomes of the commands of an update is made here, after its admission, on
+    // either kind of master (TryMakeUpdates). False when the budget cannot hold them.
     private bool TryReserveEstimate(PendingWrite write)
     {
-        if (write.Members is not null || write.Forwarded is not null)
+        if (write.Updates is { Count: not 0, Bits: null } && !TryMakeUpdates(write))
+        {
+            return false;
+        }
+
+        long estimate;
+        if (write.Forwarded is { } forwarded)
+        {
+            estimate = forwarded.Estimate;
+        }
+        else if (write.Members is not null)
         {
             return true;
         }
+        else
+        {
+            var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
+            var key = write.Key.LocalBytes(write.Kind, write.Table.EntityType);
+            estimate = BatchInputCharge.WriteBytes(checked(commands + key));
+        }
 
-        var commands = write.Update is { } update ? UpdateCommands.Length(write.Table.Layout.Structure, update.Commands) : 0;
-        var key = write.Key.LocalBytes(write.Kind, write.Table.EntityType);
-        var estimate = BatchInputCharge.WriteBytes(checked(commands + key));
         if (!_budget.TryReserve(estimate))
         {
             return false;
         }
 
         write.Estimate = estimate;
+        return true;
+    }
+
+    // Under the lock, at the first try of an update: the record of the outcomes of its commands, which the write
+    // shares with its receipt on a MemoryOnly master and with its attempt on a durable one (DurableAdmissions);
+    // false when the budget cannot hold it.
+    private bool TryMakeUpdates(PendingWrite write)
+    {
+        var length = UpdateOutcome.BitmapLength(write.Updates.Count);
+        if (!_budget.TryReserve(MemoryBudget.ArrayBytes<byte>(length)))
+        {
+            return false;
+        }
+
+        write.Updates = write.Updates with { Bits = new byte[length] };
+        _receipts?.ShareUpdates(write);
         return true;
     }
 

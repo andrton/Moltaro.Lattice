@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 2;
+    public const ushort Version = 3;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;
@@ -110,7 +110,7 @@ internal static class Protocol
         FrameKindEnum.Refuse => RefusePayloadSize + CheckSize,
         FrameKindEnum.Generation => sizeof(long) + CheckSize,
         FrameKindEnum.Applied => AppliedPayloadSize + CheckSize,
-        FrameKindEnum.Closed or FrameKindEnum.Heartbeat => CheckSize,
+        FrameKindEnum.Closed or FrameKindEnum.Heartbeat or FrameKindEnum.Waiting => CheckSize,
         _ => 0,
     };
 

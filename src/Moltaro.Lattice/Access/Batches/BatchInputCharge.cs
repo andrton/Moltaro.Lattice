@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Moltaro.Lattice.Access.Batches;
@@ -123,6 +124,14 @@ internal sealed class BatchInputCharge : IDisposable
 
         _bytes += bytes;
         return true;
+    }
+
+    // Takes bytes of the charge, which the executor returns itself once it no longer needs the part of the input
+    // they charge; Dispose and the finalizer return the rest (IWriteBatchExecutor.ExecuteAsync).
+    public void Take(long bytes)
+    {
+        Debug.Assert(bytes >= 0 && bytes <= _bytes, "The bytes taken are part of the charge.");
+        Interlocked.Add(ref _bytes, -bytes);
     }
 
     public void Dispose()

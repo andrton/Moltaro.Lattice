@@ -6,6 +6,7 @@ using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -119,12 +120,32 @@ public sealed class ChildOpenBudgetTests
         Assert.Equal(large.Data, witness.Set<PieceSchema.Piece>().Get(2L)?.Data);
     }
 
+    // The frame payload and the first piece of the copy buffer are part of the bytes a load reserves at its
+    // turn (Turns.LoadMemoryWaitTests), so a load short of either waits for memory without a capture, and the
+    // master ends it at its OpenTimeout on its clock of delivery. A peer sends the Hello of a real child.
     [Fact]
-    public async Task A_load_refused_because_the_frame_payload_leaves_no_room_for_the_copy_buffer_leaves_nothing_charged()
+    public async Task A_load_whose_frame_payload_leaves_no_room_for_the_copy_buffer_waits_without_a_capture_and_leaves_nothing_charged()
     {
         var allocator = new CountingNativeAllocator();
-        await using var master = await OpenAsync(64L * Segment, allocator, listen: true);
+        var time = new ControlledTime();
+        var openTimeout = TimeSpan.FromMinutes(10);
+        await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            Schema = PieceSchema.Schema,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            ListenUri = MasterAndChild.Loopback,
+            MemoryLimit = 64L * Segment,
+            OpenTimeout = openTimeout,
+        }, new EngineTestInputs
+        {
+            Allocator = allocator,
+            DeliveryTime = time,
+            DisableBackgroundMaintenance = true,
+            IndexSeed = 0,
+        });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        var handshake = await Handshake.RecordSettledAsync(master);
         var before = ExpectAtRest(master, allocator);
 
         // What a loaded child holds on the master: the buffers of its connection and its receiver of requests.
@@ -139,21 +160,25 @@ public sealed class ChildOpenBudgetTests
 
         // Room for that and the copy buffer of the one small root, its list included, with half a payload
         // to spare: a load that charged only the copy buffer fits, one that charges the payload as well does not.
-        // The refusal lands at the copy buffer: the framer takes the payload first, and it fits, and the piece of
-        // the copy buffer after it does not.
         var payload = MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload);
         var copyBuffer = MemoryBudget.ArrayBytes<byte>(TransferBuffer.PieceSize) + MemoryBudget.ArrayBytes<TransferPiece>(4);
         using (LeaveAbout(master, connected + copyBuffer + payload / 2, out _))
         {
             var holding = master.InspectHeld().Charged;
-            await using var child = EngineDatabase.Create(
-                ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, 64L * Segment),
-                new EngineTestInputs());
+            var arms = time.ArmCount;
+            using var peer = await Peer.ConnectAsync(master.ListenUri!);
+            await peer.SendAsync(handshake.Hello);
+            await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+                "The connection did not take its turn and wait for the memory of its load.");
+            Assert.Equal(holding, master.Budget.Charged);
+            Assert.Equal(0, master.Counters.ActiveCaptures);
 
-            var refused = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
-            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-            await Eventually.HoldsAsync(() => master.InspectHeld().Charged == holding,
-                "The master still holds a charge of the load it ended.");
+            time.Advance(openTimeout);
+            time.DeliverDueTimers();
+            Assert.Empty(await peer.ReceiveUntilTheEndAsync());
+            await Eventually.HoldsAsync(() => master.InspectHeld().Charged == holding && master.LoadTurns!.Held == 0,
+                "The master still holds a charge or the turn of the load it ended.");
+            Assert.Equal(0, master.Counters.ActiveCaptures);
         }
 
         Assert.Equal(before.Charged, ExpectAtRest(master, allocator).Charged);

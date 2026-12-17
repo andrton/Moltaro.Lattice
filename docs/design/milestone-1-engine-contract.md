@@ -620,7 +620,7 @@ Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility and role. Reject unsupported formats before allocation.
-The frame protocol version is 2. A different version is a malformed frame.
+The frame protocol version is 3. A different version is a malformed frame.
 Hello and HelloReply each carry 76 payload bytes. After the role comes the
 heartbeat interval in milliseconds as a little-endian Int32. A child requests
 one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
@@ -832,14 +832,28 @@ at its other end, from its Hello to the end of the connection. In its order:
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
    registered for it.
-3. The registration of its capture (Capture.Register), under the lock of the writes: its
+3. The turn (LoadTurns): at most `ConcurrentChildLoadLimit` loads run at once, and the
+   others wait in the order they came, with the buffers of the handshake only. Each turn
+   that frees for another sends a waiting connection one `Waiting`; the master's OpenTimeout,
+   counted from the later of its arrival in the line and the last turn that freed, ends it
+   by reset. At its turn the connection reserves the memory of its load in one piece and
+   gives it to its buffers; while the budget cannot hold it, the oldest such load waits for
+   released memory, within the same OpenTimeout, and the others wait behind it. A child
+   sends nothing until its HelloReply, so a receive kept pending from the Hello sees a child
+   that leaves, and the connection gives up its place or its turn. The turn frees once its
+   capture has ended (Capture.End); a connection that ends before then frees it last, once
+   its registration has ended and its buffers are released, so that the next load never
+   starts beside a capture or memory still held for this one.
+4. The registration of its capture (Capture.Register), under the lock of the writes: its
    start S, its fence and its cursor in the tail. The master goes on writing.
-4. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
+5. The load: the HelloReply, the Schema frames, the roots in Blocks frames, and LoadEnd
    with S, R and the number of roots sent (Capture.End gives R). The capture copies one
    root at a time under the protection of reads into the buffer of the connection and the
    frames are sent after it has left the protection; no lock and no slot of the epoch
-   table is held while bytes are sent.
-5. The stream, as long as the child is connected (DeliverAsync): every transaction of the
+   table is held while bytes are sent. A root the buffer cannot grow for within the budget
+   is copied again once the load has waited for that memory outside the protection, as it
+   waits at its turn but ahead of the loads waiting there, with the child watched as there.
+6. The stream, as long as the child is connected (DeliverAsync): every transaction of the
    tail after S, in their order, the first ones those the child applies before it is
    Ready, cut into Transaction frames, and the replies to the writes the child forwards;
    and, beside it, what the child sends (ReceiveAsync): what it has applied, which lets
@@ -886,7 +900,8 @@ failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-an
 the master ends replication without sending Closed. The child cannot infer
 nonexecution from the absence of a reply.
 
-**The waits.** OpenTimeout bounds the Hello. SlowPeerTimeout bounds a
+**The waits.** OpenTimeout bounds the Hello, the wait for a turn and the wait for the memory
+of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
 It cannot extend the time to confirm application. An idle child owes
@@ -926,8 +941,9 @@ frames, checks it and submits it to the write path.
 **What is checked, before anything of a request is used.** The correlation id of each request
 is the one after the id of the request before, from 1: 0 stays the load and the stream,
 and an id given again would be one still in flight. The frames of a request
-(MessageAssembler). Its body (ForwardEncoding): a kind of write, no expected revision for
-an insert, an entity type the engine stores, a key of that type, and for an insert, a
+(MessageAssembler). Its body (ForwardEncoding): a time left that is positive and at most a
+day, as a child's `SlowPeerTimeout` is, a kind of write, no expected revision for an insert,
+an entity type the engine stores, a key of that type, and for an insert, a
 replace or an upsert a root of its entity type and a last mutation of 0, which passes the
 check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and
 whose key is the key of the request, the text of a String key code unit for code unit. A
@@ -947,6 +963,23 @@ limit of the master is refused at its first frame with WriteRejected and Limit M
 other frames are dropped as they come, and the connection goes on. For every other request
 the bytes taken grow with the bytes received, never with the length announced.
 
+**A piece the master cannot hold.** When the budget refuses the piece of a frame, the
+receiver keeps the frame and reads nothing more from the connection. It asks the write path
+to free what is retired and no read can reach, and what the reads in progress hold once they
+have left, which is what wakes the piece when only they hold its memory. One wait of the write
+path on the thread pool does that for every piece that waits, oldest retirement first, so that
+what a read that leaves early held is freed then, though a later read still holds what was
+retired after it; the wait ends once the reads have left or no piece waits. The receiver
+waits for the
+bytes of the piece in the line of memory of the master, behind the loads already running
+and ahead of the loads that wait for their first reservation ([the memory
+budget](storage-and-maintenance.md#the-memory-budget)). Once they are reserved, the same
+frame is taken. The wait ends at its bound (see a pause of the reading), which gives the
+request up: its reply is Unavailable, it is not executed, its other frames are dropped and
+the connection goes on. A status request or a single delete received whole in
+that one frame needs no piece: it is read where it lies, and nothing of its body is kept
+once it is submitted.
+
 **The answers.** The write path records the outcome of every forwarded write as its reply
 before the write leaves the barrier of the close ([write
 path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
@@ -958,24 +991,56 @@ request is dropped.
 
 One thread at a time uses a receiver: the task that receives on the connection. The submit
 holds the lock of the writes for as long as one write takes in memory, and waits for
-nothing else, except on one path: a forwarded write the arena refused twice with nothing
-admitted before it to wait for is resolved on the thread of its call, the receiving task
-([write path](write-path.md#the-refusal), step 3), which waits there without a token for
-the reads that hold retired memory; a read leaves within one step (exception X6). Until
-then the Applied and the later requests of that child wait as well. So they wait while a
-batch is checked, every root of it on the receiving task, and prepared and published in
-one hold of the lock of the writes.
+nothing else: a forwarded write is never resolved on the receiving task ([write
+path](write-path.md#the-refusal), step 3), so its wait for memory runs off it, and the
+Applied and the later requests of that child go on meanwhile. They wait while a batch is
+checked, every root of it on the receiving task, and prepared and published in one hold of
+the lock of the writes, and while a piece waits for memory.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
-Replication.Load.BlockImport). A whole request reserves its estimate when its handling
-starts, before its roots are checked: PerUnitBytes, the base of a write unit,
-PerMemberBytes for each member and the encoded length of the commands of each update. A
-request the budget cannot hold, its estimate or anything its check takes, is refused with
-WriteRejected and Memory as its reply, or as the write path would refuse it when the master
-is Closed or Faulted (RequestReceiver.Refuse), and the connection goes on. The charge of its
-pieces and its estimate pass to its record (Writes.ForwardedOrigin), which releases them
-when the write ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
+Replication.Load.BlockImport). The receiver computes the estimate of a whole request and
+reserves nothing: PerUnitBytes, the base of a write unit, PerMemberBytes for each member
+and the encoded length of the commands of each update. The write path reserves it at the
+first try of the write, as for a write made on the master, and a refusal goes through the
+same resolution and, for a single delete, the reserve for one delete ([write
+path](write-path.md#the-refusal)); its end releases it. A write refused for memory has
+WriteRejected and Memory as its reply, and the connection goes on. The charge of the pieces
+passes to the record of the write (Writes.ForwardedOrigin), which releases it when the write
+ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
+
+**The time left.** A forwarded write that waits on the master for memory — in the
+resolution of a refusal, or deferred behind one — for a place to record the result of a
+delete, on a durable master for a place of admission or for the reserve for one delete, or
+for a piece of its request, waits until half of the time its call had left when
+the child took it, counted from the arrival of the first frame of its request on the
+operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
+request, which a child sends in its first frame; a piece whose request has not brought its
+head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
+the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
+master. The clock is read before each try to prepare the write and before each attempt of a
+piece, so memory freed at the instant of the deadline is not taken. A write already
+dispatched is not withdrawn.
+
+**A pause of the reading.** While a piece waits, the connection reads no frame after it, so the
+Applied frames and the later requests of that child wait behind it. The pause lasts
+from the start of its first wait until the reading has caught up with what arrived during
+it: a request whose first frame arrived in that time counts its arrival from the start of
+the pause. Under steady pressure the next piece may wait before the reading has caught up, so
+the pause goes on unbroken, and a later request may be given up, Unavailable, well before
+half of its own time left. A piece waits no longer than half of the master's own
+SlowPeerTimeout from the start of the pause either, whichever comes first, so that the pause
+alone never lasts as long as its SlowPeerTimeout. The tail of the children still applies:
+the Applied frames of the child are not read during the pause, and once the transactions that
+child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
+SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
+tail of the children](#the-tail-of-the-children)). A change the child had not acknowledged
+when the pause began may so reach that age within the pause. A piece waits behind those
+ahead of it in the line of memory, as long as the one at the head waits, up to that one's bound. While it waits the
+connection is watched: what the child sends meanwhile is received into the room the buffer of
+the connection has, and the end of the child's stream or a reset of the connection ends the
+wait and the connection at once. An end behind more than that room holds is found once the
+reading goes on, at the bound of the wait at the latest.
 
 ### The tail of the children
 
@@ -1010,6 +1075,15 @@ its lengths leave the FIFO. Advance any cursor at an exhausted block's
 end when the next block appears. Unlink the block and keep at most one
 empty spare. Removal clears a cursor's block immediately. The last
 removal gives up all blocks and history metadata.
+
+**Acknowledgements.** The receiver of a connection checks each Applied when
+it arrives, against the one before it (R before the first) and against what
+was sent, and gives the tail only the newest of those received together:
+before the next request, and whenever the next frame has to be read from
+the socket. Each acknowledgement takes the writes lock, so one hold serves
+every Applied received together: with 16 writers a hold waits 74 to 93 µs
+against 3 to 4 µs with one writer, longer than a child that keeps up takes
+to send its next Applied.
 
 **Limits.** PendingDeliveryBytes counts the unconfirmed encoded suffix,
 including transaction headers and excluding network frames. Removing a
@@ -1104,8 +1178,26 @@ A call, in its order:
 2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
    expected revision, the position of the session, the key, and for an insert, a replace
    or an upsert the root of the entity in the load format, which the root writer writes
-   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). No
-   timeout travels.
+   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). At
+   take the sender adds the time the call has left under `SlowPeerTimeout`, a duration;
+   a master that has to wait for memory or for a slot to record the outcome ends that
+   wait at half of it with `Unavailable`, not executed. The child reserves the estimate
+   of the write before it encodes the request, and the request once it is encoded. A
+   single delete is never refused for the memory of the child: when the budget refuses
+   either, a delete whose request is one frame takes the reserve for one delete that the
+   child keeps in its headroom, the estimate of one write and the payload of one frame
+   (Child.Forwarding.DeleteReserve). One delete holds it, from those reservations until
+   its request is released; another waits for it until `SlowPeerTimeout` has passed since
+   its call, on the clock of delivery, then ends `Unavailable`, not executed; it ends by its
+   token too, and at once when the child closes or loses its master, as a call decided then
+   ends. A delete whose request takes more than one frame, a key of about 64 KB or
+   longer, is outside that guarantee ([Q70, bounded to one
+   frame](../decisions/write-admission.md)): on a full child it is refused with
+   WriteRejected and Memory, saying so, and on a full master it waits as a piece and ends
+   `Unavailable` at its bound. A delete that waited keeps that one deadline through the
+   queue: it is queued with the time of its call, so its wait counts in the time it has left at take,
+   and the queue ends it at that deadline even behind older calls. The reserve does not
+   cover the application of the delete: the call waits for it as for any write (step 4).
 3. Admission to the sender's queue (ChildSender). The child looks up the sender before
    encoding the request. After reserving the request, it registers for cancellation
    outside the queue lock. A callback that runs before admission finds no queued call.
@@ -1132,10 +1224,11 @@ A call, in its order:
 
 A write batch is one call (WriteBatchAsync): its request carries its members in their
 order, each with the root the batch of the core encoded when it was added, after the head
-that carries the operation ID and session position (Replication.Forwarding.ForwardEncoding); the
-rest of the call is that of one write. The child applies the transaction of the batch at
-its one position (Loading.ReceivedChanges), so once its clock has that position every
-member is visible, and it acknowledges no part of it.
+that carries the operation ID, the time left and the session position
+(Replication.Forwarding.ForwardEncoding); the rest of the call is that of one write. The
+child applies the transaction of the batch at its one position (Loading.ReceivedChanges),
+so once its clock has that position every member is visible, and it acknowledges no part
+of it.
 
 On a unique violation the master identifies the index and, for a
 batch, the operation. There is no separate reply field for the key.
@@ -1164,6 +1257,14 @@ with `Unavailable` unless a higher-priority condition decides it. Expiry
 after take ends the link. Further sends stop, even retries after a short
 send. Ending the link also interrupts the follower's waits for capacity
 and permission to apply.
+
+**The send deadline.** Every send of a Ready child, a standalone Applied
+included, has the child's `SlowPeerTimeout` from the start of each part
+the socket is given, so each part the socket takes starts it again. When
+it passes, the link ends with `ConnectionLost`, or `WriteTimeout` when a
+taken call has expired too. A call admitted before the part began expires
+no later, so the part arms no timer of its own while such a call heads the
+list. A child with nothing to send waits for no deadline.
 
 **Delivery evidence.** Admitting a send that includes the final byte makes
 delivery possible. Only a short count returned before the terminal decision
@@ -1221,6 +1322,26 @@ transaction is refused whole. Before Ready this fails the open with Unavailable.
 Ready a malformed stream ends following at the prior position. A fully checked Update that
 contradicts the live predecessor faults the child at that position.
 
+**Assembly.** The child puts the transactions together from their Transaction frames, one
+at a time (TransactionAssembler), and checks each frame before any of it is used. While
+no transaction is in progress, a frame begins one: the sequence that comes next, the
+length of its effects, at least one byte, no more effects than that length can carry and
+no more bytes than it announces. While one is in progress, a frame holds only its next
+bytes, no more than it still announces. A frame carries EndsABody exactly when it
+completes the transaction, and each failure is ValidationFailed. Whether the effects are
+valid, and as many as stated, is checked when they are applied. A transaction of one frame
+is handed out where it lies, in the payload of its frame, and is valid until the next
+frame is received. One of several frames is collected in a TransferBuffer charged to the
+child. An idle connection keeps four pieces of 64 KiB: once a transaction is applied and
+nothing more has arrived on the connection, the buffer returns the rest with their charge.
+While transactions arrive back to back the pieces stay charged, so that they reuse them,
+except that before the child waits for memory (Capacity, below) it returns every piece
+beyond four that no transaction holds. The end of the connection releases them all. The
+pieces a frame needs are taken before any of its bytes is accepted, and the state of the
+assembly changes only after them, so a frame the budget cannot hold, or a transaction
+announced larger than the limit of the child, is refused with the limit that refused it
+and changes nothing: the follower keeps the frame and tries it again (Capacity, below).
+
 **Capacity.** Before Ready, a controlled refusal to hold a frame or apply a transaction fails
 the open with Unavailable. Once Ready, the follower keeps the refused frame or complete
 transaction on the live connection and pauses at it: it marks itself as the waiter of the
@@ -1257,6 +1378,10 @@ applied, until no suspension is left. The lock that guards the suspensions is ta
 for a few instructions.
 
 **Waiting.** Before Ready, OpenTimeout bounds receipt of each frame.
+Before its HelloReply a child accepts the frame `Waiting`, empty, with no flags and
+no correlation id: no turn to load has come yet, and its OpenTimeout starts again. After one,
+an open that times out says that no turn freed, names `ConcurrentChildLoadLimit` and points
+to the replication guide. A `Waiting` after the HelloReply is a malformed frame.
 After Ready, `MasterSilenceTimeout` bounds one wait for the next complete
 frame. A whole buffered frame needs no wait. A partial frame gets one
 monotonic interval across all socket reads. Each complete valid frame,
@@ -1619,10 +1744,10 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. The planned per-peer I/O allowance is 256 KiB. Each connection uses fixed frame buffers |
-| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write on a child. |
+| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps four pieces of the buffer of transactions of several frames, about 262 KB with their headers and list, charged to the child (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
-| Concurrent captures | Up to 10 captures at once, configurable. A child beyond the capture limit will wait before registration. Capture admission remains planned for S33 |
+| Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
 
 An internal group or a batch of base application takes a transaction
@@ -1643,7 +1768,16 @@ set — is charged by the bytes of its backing array when it grows: the new arra
 when it is dropped or, for a generation a reader may still hold — the replaced table of a
 primary index, a replaced directory, a leaf of the text locator that a change replaced or
 dropped and a branch of its pages that a change dropped —, once the reads that could hold
-it have left, so a replacement is charged while its predecessor is held. Small fixed bookkeeping — the owner objects of the
+it have left, so a replacement is charged while its predecessor is held. The buffers of a
+connection on the master are charged from the turn of its child: before it, the connection
+holds only the buffers of one frame of the handshake, which are not charged, and at its turn
+the load reserves its frame buffers, the scratch of its receiver of requests with the starts
+of as many descriptors as the largest root of the schema has, so that the check of a root
+takes no memory afterwards, the payload of its framer and the first piece of its copy buffer
+together. A master also holds from its open, charged, the import that checks and places the
+roots its children forward and the members of its batches, with the starts of the same
+descriptors ([storage and maintenance](storage-and-maintenance.md#the-memory-budget), "The
+import of a master", gives its bytes). Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
 index — is not charged object by object: a headroom computed from the schema, the options
 and the read slots of the host when the instance opens covers it and is reported as its
@@ -1655,7 +1789,9 @@ holds of its input, including independently retained keys. The input
 of a batch is charged at addition. Count the encoded length, retained key
 and the member constant, and with the first member also the base and a constant for the
 builder; the reservation comes after every check of the addition and after the snapshot
-it builds. An ordinary write, a child transaction and a forwarded request reserve their
+it builds. A refused addition on a master first frees what is retired and no read holds, and
+tries once more; unlike a forwarded write, it does not wait for reads to leave. An ordinary
+write, a child transaction and a forwarded request reserve their
 estimate when they start — the base, the member constant for each member and the encoded
 commands of a partial update — and release it when they end; a write a child forwards, and a
 batch committed on a child, also reserve the encoded length of the request once it is encoded and

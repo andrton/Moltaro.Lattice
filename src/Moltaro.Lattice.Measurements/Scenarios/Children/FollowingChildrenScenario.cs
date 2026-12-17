@@ -25,12 +25,21 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // write is reported, and the peak of PendingDeliveryBytes during it,
 // sampled every 5 ms. Children in the process of the master take its processors as well, an upper bound
 // of what a child costs it; children in processes of their own (RemoteChild) take processors of the same
-// machine, but no thread, lock or heap of the master's process.
+// machine, but no thread, lock or heap of the master's process, and report after each series what they
+// applied, allocated and spent of processor time, apart from the master's process.
+//
+// following-children-default runs the same rounds at the default PendingDeliveryByteLimit, under which
+// a burst can make a child lose its claim on delivery. There a lost claim is a recorded line that ends its
+// round, not a failure: when it was seen, the sampled peak of the pending history before it, the last
+// sample before it and what the lost child had applied. The age of the oldest pending write at the removal
+// has no reading outside the tail; a diagnostic build of the engine takes it.
 //
 // A run takes about five minutes on the development machine.
 internal static class FollowingChildrenScenario
 {
     public const string Name = "following-children";
+
+    public const string DefaultLimitName = "following-children-default";
 
     private const int Readers = 16;
 
@@ -47,20 +56,26 @@ internal static class FollowingChildrenScenario
         (0, false), (1, false), (2, false), (1, true), (2, true),
     ];
 
-    private static readonly int[] Callers = [1, 16];
+    // The series of a round: what its line says, its readers and its callers.
+    private static readonly (string Label, int Readers, int Callers)[] Series =
+    [
+        ("1 caller that replace", 0, 1),
+        ("16 callers that replace", 0, 16),
+        ($"{Readers} readers beside 16 callers that replace", Readers, 16),
+    ];
 
     private static readonly TimeSpan Sampling = TimeSpan.FromMilliseconds(5);
 
-    public static IReadOnlyList<string> Run()
+    public static IReadOnlyList<string> Run(bool defaultLimit)
     {
         using var users = UserDatabase.Load(listenUri: new Uri("lattice://127.0.0.1:0"),
-            pendingDeliveryByteLimit: PendingDeliveryByteLimit);
+            pendingDeliveryByteLimit: defaultLimit ? null : PendingDeliveryByteLimit);
 
         var keys = users.Keys(ReadByKeyScenario.KeySeed, ReadSeries.Reads);
         var lines = new List<string>
         {
             users.Fixture,
-            $"{users.Loaded}; listening at {users.ListenUri}; PendingDeliveryByteLimit {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes",
+            $"{users.Loaded}; listening at {users.ListenUri}; PendingDeliveryByteLimit {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes{(defaultLimit ? ", the default; a lost claim ends its round" : "")}",
             "Series as in write-callers: callers that each await every write before the next, replacing users of their own; 16 readers through the class",
             "",
         };
@@ -76,12 +91,17 @@ internal static class FollowingChildrenScenario
 
             try
             {
-                foreach (var callers in Callers)
+                foreach (var (label, readers, callers) in Series)
                 {
-                    lines.Add($"{of}, {CallersOf(callers)} that replace: {Measured(users, children, () => WriteCallersScenario.Series(users, users, keys, readers: 0, callers, (caller, all) => WriteCallersScenario.Replacer(users, caller, all)))}");
-                }
+                    var (line, lost) = Measured(users, instances, defaultLimit, () => WriteCallersScenario.Series(users, users, keys, readers, callers, (caller, all) => WriteCallersScenario.Replacer(users, caller, all)));
 
-                lines.Add($"{of}, {Readers} readers beside 16 callers that replace: {Measured(users, children, () => WriteCallersScenario.Series(users, users, keys, Readers, 16, (caller, all) => WriteCallersScenario.Replacer(users, caller, all)))}");
+                    lines.Add($"{of}, {label}: {line}");
+
+                    if (lost)
+                    {
+                        break;
+                    }
+                }
             }
             finally
             {
@@ -98,51 +118,75 @@ internal static class FollowingChildrenScenario
     }
 
     // One series, with the peak of what the master held for its children during it and the time it took
-    // afterwards until it held nothing for them: every child had applied every write of the series.
-    private static string Measured(UserDatabase users, int children, Func<string> series)
+    // afterwards until it held nothing for them: every child had applied every write of the series; or,
+    // when a loss is recorded, the line of the loss and true.
+    private static (string Line, bool Lost) Measured(UserDatabase users, List<IDisposable> instances, bool recordLoss, Func<string> series)
     {
-        var peak = 0L;
-        var stopping = false;
-        var sampler = new Thread(() =>
-        {
-            while (!Volatile.Read(ref stopping))
-            {
-                peak = Math.Max(peak, users.Counters.PendingDeliveryBytes);
-                Thread.Sleep(Sampling);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "Sampler",
-        };
-
-        sampler.Start();
-
+        var children = instances.Count;
+        var before = instances.OfType<RemoteChild>().Select(child => child.Report()).ToArray();
+        var samples = new TailSamples(users);
         string line;
+        var drained = true;
+        var waited = new Stopwatch();
+
         try
         {
             line = series();
+            waited.Start();
+
+            if (children > 0 && recordLoss)
+            {
+                drained = DeliveryChecks.WaitForDrainOrLoss(users.Database, children);
+            }
+            else if (children > 0)
+            {
+                DeliveryChecks.WaitForDrain(users.Database, children);
+            }
+
+            waited.Stop();
         }
         finally
         {
-            Volatile.Write(ref stopping, true);
-            if (!sampler.Join(DeliveryChecks.Bound))
-            {
-                throw new TimeoutException("The pending delivery sampler did not stop.");
-            }
+            samples.Stop();
+        }
+
+        var remote = string.Concat(instances.OfType<RemoteChild>().Select((child, index) => Spent(index, before[index], child.Report())));
+
+        if (!drained)
+        {
+            return ($"{line}; {samples.Loss(children, LostApplied(instances))}{remote}", true);
         }
 
         if (children == 0)
         {
-            return $"{line}; PendingDeliveryBytes peak {ReadSeries.Number(peak)}";
+            return ($"{line}; PendingDeliveryBytes peak {ReadSeries.Number(samples.Peak)}", false);
         }
 
-        var waited = Stopwatch.StartNew();
-
-        DeliveryChecks.WaitForDrain(users.Database, children);
-
-        return $"{line}; PendingDeliveryBytes peak {ReadSeries.Number(peak)}; the children had applied everything {waited.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms after the series";
+        return ($"{line}; PendingDeliveryBytes peak {ReadSeries.Number(samples.Peak)}; the children had applied everything {Milliseconds(waited.Elapsed)} ms after the series{remote}", false);
     }
+
+    // The lowest sequence a child that is no longer connected has applied; null when none is seen yet.
+    private static long? LostApplied(List<IDisposable> instances)
+    {
+        var lost = new List<long>();
+
+        foreach (var instance in instances)
+        {
+            if (instance is EngineDatabase child && child.GetLocalStatus().Connection != LatticeConnectionStateEnum.Connected)
+            {
+                lost.Add(child.Counters.PublishedSequence);
+            }
+            else if (instance is RemoteChild remote && remote.Report() is { Connected: false } report)
+            {
+                lost.Add(report.Applied);
+            }
+        }
+
+        return lost.Count == 0 ? null : lost.Min();
+    }
+
+    private static string Spent(int index, RemoteChildReport before, RemoteChildReport after) =>
+        $"; child {index + 1} in its process applied through {after.Applied}, allocated {ReadSeries.Number(after.Allocated - before.Allocated)} bytes and used {Milliseconds(after.Processor - before.Processor)} ms of processor time";
 
     private static EngineDatabase OpenChild(Uri masterUri)
     {
@@ -165,5 +209,83 @@ internal static class FollowingChildrenScenario
         _ => $"{children} children following",
     };
 
-    private static string CallersOf(int callers) => $"{callers} {(callers == 1 ? "caller" : "callers")}";
+    private static string Milliseconds(TimeSpan elapsed) => elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture);
+
+    // The tail of the master sampled every 5 ms on a thread of its own, from its making to Stop, which takes
+    // one more sample: the cursors and the pending bytes in one hold, and the sequence published then.
+    private sealed class TailSamples
+    {
+        private readonly List<(long At, int Cursors, long Pending, long Published)> _samples = [];
+
+        private readonly UserDatabase _users;
+
+        private readonly Thread _thread;
+
+        private volatile bool _stopping;
+
+        public TailSamples(UserDatabase users)
+        {
+            _users = users;
+            _thread = new Thread(() =>
+            {
+                while (!_stopping)
+                {
+                    Take();
+                    Thread.Sleep(Sampling);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Sampler",
+            };
+
+            _thread.Start();
+        }
+
+        public long Peak => _samples.Max(sample => sample.Pending);
+
+        public void Stop()
+        {
+            _stopping = true;
+            if (!_thread.Join(DeliveryChecks.Bound))
+            {
+                throw new TimeoutException("The pending delivery sampler did not stop.");
+            }
+
+            Take();
+        }
+
+        // The line of a loss: the first sample with fewer cursors than children, and the samples before it.
+        public string Loss(int children, long? applied)
+        {
+            var lost = _samples.FindIndex(sample => sample.Cursors < children);
+            if (lost < 1)
+            {
+                return "a child had lost its claim on delivery before the first sample; the round ends here";
+            }
+
+            var last = _samples[lost - 1];
+            var peak = _samples.Take(lost).Max(sample => sample.Pending);
+            var through = applied is { } sequence ? sequence.ToString(CultureInfo.InvariantCulture) : "a position not read yet";
+
+            return $"a child lost its claim on delivery {Milliseconds(Stopwatch.GetElapsedTime(_samples[0].At, _samples[lost].At))} ms into the series, and the round ends here; " +
+                $"the pending history peaked at {ReadSeries.Number(peak)} bytes before it and held {ReadSeries.Number(last.Pending)} at the last sample before it, " +
+                $"when the master had published through {last.Published}; the lost child had applied through {through} when asked after the series";
+        }
+
+        private void Take()
+        {
+            var tail = _users.Database.Parts!.Delivery;
+            int cursors;
+            long pending;
+
+            lock (tail.Writes)
+            {
+                cursors = tail.CursorCount;
+                pending = tail.PendingBytes;
+            }
+
+            _samples.Add((Stopwatch.GetTimestamp(), cursors, pending, (long)Positions.SequenceOf(_users.Position)));
+        }
+    }
 }

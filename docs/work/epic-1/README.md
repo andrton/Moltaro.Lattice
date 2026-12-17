@@ -21,7 +21,10 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
 - **Done · [S29](sprints/s29.md#record).** Fast start of a master and a child, one
   durable transaction per commit group, a saved base written from the arena and
   journal partitions, then failure handling. Later sprint IDs stay unchanged.
-- **Next · [S33](sprints/s33.md).** Bounded delivery and slow children.
+- **Done · [S33](sprints/s33.md#record).** Turns for loading children, a forwarded write
+  that waits for memory within its time, fewer copies of a forwarded write, and a master
+  that keeps a healthy child's claim under 16 writers at the default limit.
+- **Next · [S33F](sprints/s33f.md),** after the owner's word.
 
 ## Goal
 
@@ -280,7 +283,7 @@ Why this order:
 | [S28](sprints/s28.md) | Save, restart and replicate | Full | Done on 14 December 2026. [Results](sprints/s28.md#restart-results) |
 | [S29](sprints/s29.md) | Fast start, one durable transaction per group, saved base from the arena, recovery under failure | Full | Done on 15 December 2026. [Record](sprints/s29.md#record) and [measurements](sprints/s29.md#measured-on-arm64) |
 | [S29R](sprints/s29r.md) | Journal format in one place, short heads, provider connect | Refactoring | Done on 15 December 2026. [Record](sprints/s29r.md#record) |
-| [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Not started |
+| [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |

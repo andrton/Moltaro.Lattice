@@ -21,7 +21,24 @@ internal static class DeliveryChecks
         }
     }
 
-    public static void WaitForDrain(EngineDatabase master, int children, bool spin = false)
+    // The children that hold a claim on delivery now, loading or following.
+    public static int Claims(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery;
+        lock (tail.Writes)
+        {
+            return tail.CursorCount;
+        }
+    }
+
+    public static void WaitForDrain(EngineDatabase master, int children, bool spin = false) =>
+        Drain(master, children, spin, failOnLoss: true);
+
+    // For a run that records a lost claim instead of failing: false as soon as fewer children follow.
+    public static bool WaitForDrainOrLoss(EngineDatabase master, int children) =>
+        Drain(master, children, spin: false, failOnLoss: false);
+
+    private static bool Drain(EngineDatabase master, int children, bool spin, bool failOnLoss)
     {
         var tail = master.Parts!.Delivery;
         var started = Stopwatch.GetTimestamp();
@@ -32,12 +49,17 @@ internal static class DeliveryChecks
             {
                 if (children > 0)
                 {
+                    if (!failOnLoss && tail.CursorCount < children)
+                    {
+                        return false;
+                    }
+
                     RequireFollowing(tail, children);
                 }
 
                 if (tail.CursorCount == children && tail.PendingBytes == 0)
                 {
-                    return;
+                    return true;
                 }
 
                 if (Stopwatch.GetElapsedTime(started) >= Bound)

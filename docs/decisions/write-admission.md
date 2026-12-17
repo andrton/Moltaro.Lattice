@@ -227,6 +227,15 @@ key is a result, never a refusal. A refusal that remains names what was refused.
 engine has always needed memory for a delete, as said above; the reserve is what pays
 for it when nothing else can.
 
+**Bounded by the owner on 16 December 2026: up to one frame.** On a child, and for a delete a
+child forwards, the guarantee covers a delete whose request fits one frame of the connection,
+about 64 KB, which is any delete except one with a key of nearly that length or longer. A
+child's reserve holds the request of one frame. A delete with a longer key on a full child is
+refused with `WriteRejected` and `Memory`, and the refusal says that its request takes more
+than one frame. On a full master such a request waits for memory as any request whose body
+the master cannot hold and ends `Unavailable` at its deadline, not executed. A delete made
+on the master itself is not bounded by this.
+
 What a delete frees is not bytes of the budget. The slots it frees inside segments are
 reused by later writes of their size class; the budget gets bytes back only when
 maintenance empties a segment beyond the one it keeps

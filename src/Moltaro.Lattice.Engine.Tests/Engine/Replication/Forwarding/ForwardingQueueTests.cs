@@ -133,6 +133,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
             var result = await next.WaitAsync(Bound);
             Assert.Equal(result.Position, master.Position);
             Assert.Equal(0, sender.QueuedCount);
+            await ReplicationNodes.WaitForAcknowledgementAsync(master);
             await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "A completed write still has a deadline.");
             time.Advance(2 * Interval);
             stale();

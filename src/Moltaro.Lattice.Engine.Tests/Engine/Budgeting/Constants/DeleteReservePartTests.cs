@@ -14,8 +14,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 
 // The bytes part of the reserve for one delete (DeleteReserve) is computed from the schema and held in the
 // headroom of a master, beside its measured parts and the slots of the protection of reads (HeadroomParts,
-// Headroom.ReadSlotArrayBytes). A child admits no write and holds no part, only ChildBytes beside the
-// measured parts. The figures:
+// Headroom.ReadSlotArrayBytes). A child admits no write and holds no part: beside ChildBytes and the measured
+// parts it holds the reserve for one delete it forwards, the estimate of one write and one frame of its request,
+// 69,244 bytes (Headroom.ChildDeleteReserveBytes). The figures:
 // - The reference fixture: User has three secondary indexes, 1 + 3 x 67 = 202 places; the estimate of a
 //   delete, 3,712 bytes, a ring of 402 places, 19,320 bytes, and one of 201, 9,672 bytes: 32,704 bytes.
 // - TreeSchema, without a secondary index: one place; 3,712 bytes and a ring of 4 places, 216 bytes: 3,928
@@ -54,13 +55,14 @@ public sealed class DeleteReservePartTests
     }
 
     [Fact]
-    public async Task Headroom_of_a_child_holds_no_part_for_one_delete()
+    public async Task Headroom_of_a_child_holds_no_part_for_one_delete_but_the_reserve_for_one_delete_it_forwards()
     {
         await using var master = await OpenAsync(Limit, new CountingNativeAllocator(), listen: true, schema: Fixture);
         await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, Limit),
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
 
-        Assert.Equal(HeadroomParts(Fixture, LatticeRoleEnum.Child) + Headroom.ReadSlotArrayBytes(), child.InspectHeld().Headroom);
+        Assert.Equal(HeadroomParts(Fixture, LatticeRoleEnum.Child) + Headroom.ChildDeleteReserveBytes + Headroom.ReadSlotArrayBytes(),
+            child.InspectHeld().Headroom);
     }
 
     [Fact]

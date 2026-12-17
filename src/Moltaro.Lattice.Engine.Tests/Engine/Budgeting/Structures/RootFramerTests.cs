@@ -7,8 +7,9 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 
 // The framer of a load holds the payload of one frame outside the arena, a buffer of a load in transfer
-// (docs/design/storage-and-maintenance.md, "The memory budget"): it is charged by the bytes of its array and
-// reported while the framer is alive, and its disposal releases both.
+// (docs/design/storage-and-maintenance.md, "The memory budget"): it is charged by the bytes of its array, which
+// its caller reserves before the framer exists, and reported while the framer is alive, and its disposal
+// releases both.
 public sealed class RootFramerTests
 {
     [Fact]
@@ -19,6 +20,7 @@ public sealed class RootFramerTests
         var connection = new FrameConnection(socket, new MemoryBudget());
         try
         {
+            budget.Reserve(RootFramer.PayloadBytes);
             var framer = new RootFramer(connection, budget);
             var held = new List<HeldArray>();
             framer.ReportHeld(held);
@@ -32,23 +34,6 @@ public sealed class RootFramerTests
             framer.ReportHeld(released);
 
             Assert.Empty(released);
-            Assert.Equal(0, budget.Charged);
-        }
-        finally
-        {
-            connection.ReleaseBacking();
-        }
-    }
-
-    [Fact]
-    public void A_framer_whose_payload_the_budget_cannot_hold_is_refused_and_charges_nothing()
-    {
-        var budget = new MemoryBudget(MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload) - 8);
-        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        var connection = new FrameConnection(socket, new MemoryBudget());
-        try
-        {
-            Assert.Throws<BudgetRefusedException>(() => new RootFramer(connection, budget));
             Assert.Equal(0, budget.Charged);
         }
         finally

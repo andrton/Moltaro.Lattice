@@ -29,8 +29,8 @@ namespace Moltaro.Lattice.Replication.Load;
 // transfer."
 //
 // Its scratch arrays are charged to the budget of the arena from its construction until Dispose, and
-// the starts of the descriptors when they grow (docs/design/storage-and-maintenance.md,
-// "The memory budget").
+// the starts of the descriptors from its construction when it is given their most, else when they grow
+// (docs/design/storage-and-maintenance.md, "The memory budget").
 internal sealed class BlockImport : IDisposable
 {
     private const int PayloadLength = Arena.MaxBlockSize - BlockHeader.Size;
@@ -60,29 +60,46 @@ internal sealed class BlockImport : IDisposable
     // by the index of the descriptor; as long as the most descriptors a root checked had.
     private long[] _starts = [];
 
-    public BlockImport(Arena arena)
+    // Reserved: the caller has reserved ScratchBytes and StartsBytes of the descriptors given, and the import
+    // holds that charge from now on. Descriptors: the most a root it checks has, so that a check takes no memory;
+    // 0 lets the starts grow with the roots.
+    public BlockImport(Arena arena, bool reserved = false, int descriptors = 0)
     {
         ArgumentNullException.ThrowIfNull(arena);
 
         _arena = arena;
-        var bytes = ScratchBytes;
-        arena.Budget.Reserve(bytes);
+        var bytes = ScratchBytes + StartsBytes(descriptors);
+
+        if (!reserved)
+        {
+            arena.Budget.Reserve(bytes);
+        }
+
         try
         {
             _payload = new byte[PayloadLength];
             _record = new byte[ValueBlocks.ChunkPayload];
             _inline = new uint[InlineLength];
+            _starts = descriptors == 0 ? [] : new long[descriptors];
         }
         catch
         {
-            arena.Budget.Release(bytes);
+            if (!reserved)
+            {
+                arena.Budget.Release(bytes);
+            }
+
             throw;
         }
     }
 
-    private static long ScratchBytes =>
+    // The bytes of the scratch arrays, which the budget charges from the construction.
+    public static long ScratchBytes =>
         MemoryBudget.ArrayBytes<byte>(PayloadLength) + MemoryBudget.ArrayBytes<byte>(ValueBlocks.ChunkPayload) +
         MemoryBudget.ArrayBytes<uint>(InlineLength);
+
+    // The bytes of the starts of that many descriptors, which the budget charges as their array (Dispose).
+    public static long StartsBytes(int descriptors) => descriptors == 0 ? 0 : MemoryBudget.ArrayBytes<long>(descriptors);
 
     // Releases the scratch arrays; the import is not used afterwards. A second call does nothing.
     public void Dispose()
@@ -100,19 +117,20 @@ internal sealed class BlockImport : IDisposable
         _starts = [];
     }
 
-    // Adds the scratch arrays and the starts of the descriptors, until Dispose.
-    public void ReportHeld(List<HeldArray> held)
+    // Adds the scratch arrays and the starts of the descriptors, until Dispose. The write executor gives its own
+    // name as their owner, since its import belongs to no connection.
+    public void ReportHeld(List<HeldArray> held, string owner = nameof(BlockImport))
     {
         if (_payload.Length != 0)
         {
-            held.Add(new HeldArray(nameof(BlockImport), typeof(byte), _payload.Length));
-            held.Add(new HeldArray(nameof(BlockImport), typeof(byte), _record.Length));
-            held.Add(new HeldArray(nameof(BlockImport), typeof(uint), _inline.Length));
+            held.Add(new HeldArray(owner, typeof(byte), _payload.Length));
+            held.Add(new HeldArray(owner, typeof(byte), _record.Length));
+            held.Add(new HeldArray(owner, typeof(uint), _inline.Length));
         }
 
         if (_starts.Length != 0)
         {
-            held.Add(new HeldArray(nameof(BlockImport), typeof(long), _starts.Length));
+            held.Add(new HeldArray(owner, typeof(long), _starts.Length));
         }
     }
 

@@ -1,3 +1,5 @@
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
 // The entities most tests of replication store: pieces of PieceSchema, inserted on the master before a
@@ -29,23 +31,28 @@ internal static class Pieces
     private const int LargeData = 1024 * 1024;
 
     // Inserts the given number of pieces with the identities from first, each with a Binary value of the
-    // given size.
-    public static async Task InsertAsync(EngineDatabase master, long first, int count, int dataBytes)
+    // given size. A follower, if given, is waited for after each insert, so that it never lags by more than one.
+    public static async Task InsertAsync(EngineDatabase master, long first, int count, int dataBytes, EngineDatabase? follower = null)
     {
         var pieces = master.Set<PieceSchema.Piece>();
 
         for (var id = first; id < first + count; id++)
         {
-            await pieces.InsertAsync(PieceSchema.Of(id, name: 8, data: dataBytes));
+            var inserted = await pieces.InsertAsync(PieceSchema.Of(id, name: 8, data: dataBytes));
+
+            if (follower is not null)
+            {
+                await follower.WaitForPositionAsync(inserted.Position, Bound);
+            }
         }
     }
 
     // Inserts pieces 1 to 24, of 8 MiB in all: a child that loads them through a HeldLink is still
-    // loading when the link holds.
-    public static async Task InsertBeyondALinkAsync(EngineDatabase master)
+    // loading when the link holds. A follower, if given, is kept in step (InsertAsync).
+    public static async Task InsertBeyondALinkAsync(EngineDatabase master, EngineDatabase? follower = null)
     {
-        await InsertAsync(master, 1, Small, dataBytes: 16);
-        await InsertAsync(master, 1 + Small, Large, LargeData);
+        await InsertAsync(master, 1, Small, dataBytes: 16, follower);
+        await InsertAsync(master, 1 + Small, Large, LargeData, follower);
     }
 
     // The child holds the pieces the master holds, with the same values.

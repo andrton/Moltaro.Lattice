@@ -395,8 +395,25 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // The input of a batch builder in the budget of the instance (Access.Batches.BatchInputCharge): false,
-    // with nothing reserved, when the instance cannot hold it, its close included.
-    bool IWriteBatchExecutor.TryReserveInput(long bytes) => _budget.TryReserve(bytes);
+    // with nothing reserved, when the instance cannot hold it, its close included. A refusal first frees what is
+    // retired and no read can reach, then tries once more. It does not wait for the reads that hold the rest: a
+    // builder adds on the caller's thread, with no token, and that thread may itself be inside a read.
+    bool IWriteBatchExecutor.TryReserveInput(long bytes)
+    {
+        if (_budget.TryReserve(bytes))
+        {
+            return true;
+        }
+
+        if (_parts is not { } parts)
+        {
+            return false;
+        }
+
+        parts.Coordinator.FreeRetired();
+
+        return _budget.TryReserve(bytes);
+    }
 
     void IWriteBatchExecutor.ReleaseInput(long bytes) => _budget.Release(bytes);
 
@@ -414,8 +431,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.KeyArgument), go on a master to the write coordinator as one write
     // (Writes.WriteCoordinator.SubmitBatchAsync), and on a child to its master as one request
     // (Child.Forwarding.Forwarder.WriteBatchAsync), which returns the charge of the input at the reply of
-    // the master. The close, and every refusal, come through the task. A batch whose parts the close has let
-    // go of is refused at the call: its token, then Closed.
+    // the master, but that of its roots, which its request refers to and releases with itself. The close, and
+    // every refusal, come through the task. A batch whose parts the close has let go of is refused at the call:
+    // its token, then Closed.
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
         LatticeSession? session, CancellationToken cancellationToken)
     {
@@ -863,7 +881,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         try
         {
-            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _testInputs);
+            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
+                _testInputs);
         }
         catch (SocketException exception)
         {
@@ -920,7 +939,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // fingerprint (Replication.HelloBody).
             var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
             var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat);
-            var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget, token).ConfigureAwait(false);
+            var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
+                _testInputs?.DeliveryTime ?? TimeProvider.System, token).ConfigureAwait(false);
 
             lock (_stateLock)
             {
@@ -1068,8 +1088,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
         // The small fixed bookkeeping of the parts, reserved once, before anything is made for them, with the
-        // bytes of the reserve for one delete on a master; a child, which admits no write, holds none.
-        var deleteReserve = child ? 0 : Headroom.DeleteReserveBytes(schema);
+        // bytes of the reserve for one delete: of a master, or of a child for the single delete it forwards.
+        var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
         _budget.ReserveHeadroom(Headroom.For(schema, _options), deleteReserve);
         var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, writes,
             _testInputs?.MaintenanceTimeProvider, _budget);
@@ -1096,7 +1116,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 Headroom.HoldDeleteNodeBlocks(arena, tables);
             }
 
-            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery);
+            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery,
+                child ? null : new BlockImport(arena, descriptors: tables.MostDescriptors));
             var coordinator = new WriteCoordinator(
                 writes,
                 executor,
@@ -1111,7 +1132,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _options,
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 Fault);
-            var forwarder = child ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _budget, _testInputs) : null;
+            var forwarder = child
+                ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
+                : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
             var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();

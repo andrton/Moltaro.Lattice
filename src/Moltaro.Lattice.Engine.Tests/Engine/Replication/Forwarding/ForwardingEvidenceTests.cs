@@ -150,6 +150,7 @@ public sealed class ForwardingEvidenceTests
     {
         var time = new ControlledTime();
         using var decision = new HeldEngineCallback();
+        using var completion = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var omitted = 0UL;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
@@ -172,6 +173,18 @@ public sealed class ForwardingEvidenceTests
                     decision.Hold();
                 }
             },
+            // The sender checks the deadline again when a send completes, and that check may end the link
+            // first. Hold the completion of the second send so that only the decision sees the moved clock.
+            ChildSocketSend = async (socket, bytes, cancellationToken) =>
+            {
+                await LoopbackLink.SendAsync(socket, bytes, cancellationToken);
+                if (WireFrame.TakeAll(bytes.Span).Any(frame => frame.Kind == FrameKindEnum.WriteRequest && frame.CorrelationId == 2))
+                {
+                    await completion.HoldAsync();
+                }
+
+                return bytes.Length;
+            },
         });
         var sequence = master.Position.Sequence + 1;
         var pieces = child.Set<PieceSchema.Piece>();
@@ -187,26 +200,31 @@ public sealed class ForwardingEvidenceTests
         var update = pieces.CreateUpdate(2L);
         update.Assign("Name", "missing");
         var second = update.CommitAsync().AsTask();
-        using (decision)
+        using (completion)
         {
-            await decision.ReachedAsync(second);
-            time.Advance(firstExpired ? Interval / 2 : (Interval / 2) - Tick);
+            using (decision)
+            {
+                await completion.ReachedAsync(second);
+                await decision.ReachedAsync(second);
+                time.Advance(firstExpired ? Interval / 2 : (Interval / 2) - Tick);
+            }
+
+            await ExpectFailureAsync(second, LatticeErrorEnum.NotFound);
+            if (firstExpired)
+            {
+                time.DeliverDueTimers();
+            }
+            else
+            {
+                Assert.False(first.IsCompleted);
+                Assert.Equal(0, time.DeliverDueTimers());
+                time.Advance(Tick);
+                Assert.Equal(1, time.DeliverDueTimers());
+            }
+
+            await ExpectFailureAsync(first, LatticeErrorEnum.IndeterminateOutcome);
         }
 
-        await ExpectFailureAsync(second, LatticeErrorEnum.NotFound);
-        if (firstExpired)
-        {
-            time.DeliverDueTimers();
-        }
-        else
-        {
-            Assert.False(first.IsCompleted);
-            Assert.Equal(0, time.DeliverDueTimers());
-            time.Advance(Tick);
-            Assert.Equal(1, time.DeliverDueTimers());
-        }
-
-        await ExpectFailureAsync(first, LatticeErrorEnum.IndeterminateOutcome);
         await child.FollowingTask!.WaitAsync(Bound);
         Assert.Equal(0, time.LiveTimers);
         Assert.Equal(unrelated.Position, master.Position);

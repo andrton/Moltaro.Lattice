@@ -20,4 +20,7 @@ internal sealed class TransferPiece : ReadOnlySequenceSegment<byte>
     }
 
     public void LinkNext(TransferPiece next) => Next = next;
+
+    // Ends the sequence at this piece, so that it leads to no piece the buffer let go of.
+    public void Unlink() => Next = null;
 }
