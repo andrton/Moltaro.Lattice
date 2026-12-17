@@ -5,8 +5,8 @@ using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Replication.Load;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 

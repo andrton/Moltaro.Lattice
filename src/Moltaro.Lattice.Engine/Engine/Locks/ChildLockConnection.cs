@@ -52,7 +52,10 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
                 if (!budget.TryReserveWithinLimit(bytes))
                 {
                     return ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
-                        "The child cannot hold this advisory lock request within its memory limit.") { Limit = LatticeLimitEnum.Memory });
+                        "The child cannot hold this advisory lock request within its memory limit.")
+                    {
+                        Limit = LatticeLimitEnum.Memory
+                    });
                 }
 
                 _charges.Add(_last + 1, bytes);
