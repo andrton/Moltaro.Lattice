@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
@@ -11,6 +12,20 @@ internal static class LockWire
     public const FrameKindEnum Reply = (FrameKindEnum)17;
     public const string Team = "department:42";
     public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+
+    // Applied can precede a lock request in the same send. Consume one
+    // complete frame per hook call so that the next frame is inspected too.
+    public static WireFrame FirstFrame(ReadOnlyMemory<byte> bytes)
+    {
+        Assert.True(WireFrame.TryTake(bytes.Span, out var frame));
+        return frame;
+    }
+
+    public static async ValueTask<int> SendFrameAsync(Socket socket, WireFrame frame, CancellationToken token)
+    {
+        await LoopbackLink.SendAsync(socket, frame.Bytes, token);
+        return frame.Bytes.Length;
+    }
 
     public static async Task ErrorAsync(Task task, LatticeErrorEnum code)
     {

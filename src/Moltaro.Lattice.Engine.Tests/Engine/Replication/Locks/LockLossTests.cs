@@ -71,7 +71,8 @@ public sealed class LockLossTests
 
         ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
         {
-            if (loseRequest && WireFrame.TryTake(bytes.Span, out var frame) && frame.Kind == Request
+            var frame = FirstFrame(bytes);
+            if (loseRequest && frame.Kind == Request
                 && LockCodec.ReadRequest(frame.Payload).Kind == LockRequestKindEnum.Release)
             {
                 Assert.Equal(bytes.Length, frame.Bytes.Length);
@@ -79,7 +80,7 @@ public sealed class LockLossTests
                 return ValueTask.FromResult(bytes.Length);
             }
 
-            return socket.SendAsync(bytes, SocketFlags.None, token);
+            return SendFrameAsync(socket, frame, token);
         }
 
         IEnumerable<WireFrame> DropAcknowledgement(WireFrame frame)

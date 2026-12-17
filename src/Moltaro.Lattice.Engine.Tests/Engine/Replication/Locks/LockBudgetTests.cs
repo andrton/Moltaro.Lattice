@@ -100,7 +100,7 @@ public sealed class LockBudgetTests
             OperationTime = clock,
             BeforeMasterSend = async (bytes, _) =>
             {
-                if (WireFrame.TryTake(bytes.Span, out var frame) && IsReply(frame, LockReplyKindEnum.Busy))
+                if (WireFrame.TakeAll(bytes.Span).Any(frame => IsReply(frame, LockReplyKindEnum.Busy)))
                 {
                     await held.HoldAsync();
                 }

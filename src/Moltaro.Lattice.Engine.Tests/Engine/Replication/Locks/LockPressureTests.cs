@@ -213,13 +213,14 @@ public sealed class LockPressureTests
 
         async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
         {
-            if (WireFrame.TryTake(bytes.Span, out var frame) && frame.Kind == Request)
+            var frame = FirstFrame(bytes);
+            if (frame.Kind == Request)
             {
                 await held.HoldAsync();
                 return bytes.Length;
             }
 
-            return await socket.SendAsync(bytes, SocketFlags.None, token);
+            return await SendFrameAsync(socket, frame, token);
         }
     }
 }

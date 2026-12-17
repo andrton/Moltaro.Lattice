@@ -125,16 +125,15 @@ public sealed class LockFrameTests
         await using var next = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         await holder.DisposeAsync();
 
-        async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
+        ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
         {
-            if (Volatile.Read(ref damaged) && WireFrame.TryTake(bytes.Span, out var frame) && frame.Kind == Request)
+            var frame = FirstFrame(bytes);
+            if (Volatile.Read(ref damaged) && frame.Kind == Request)
             {
-                var invalid = flags ? frame.WithFlags(1) : frame.WithCorrelationId(1);
-                await LoopbackLink.SendAsync(socket, invalid.Bytes, token);
-                return frame.Bytes.Length;
+                frame = flags ? frame.WithFlags(1) : frame.WithCorrelationId(1);
             }
 
-            return await socket.SendAsync(bytes, SocketFlags.None, token);
+            return SendFrameAsync(socket, frame, token);
         }
     }
 
