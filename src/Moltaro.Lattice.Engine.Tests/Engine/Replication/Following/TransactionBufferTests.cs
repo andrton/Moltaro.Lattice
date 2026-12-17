@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
@@ -254,16 +255,21 @@ public sealed class TransactionBufferTests
     }
 
     // The allocation of the whole process for each of Small inserts of one-frame transactions, each applied and
-    // acknowledged by the child before the next.
+    // acknowledged by the child before the next, less the arrays the shared pools allocate to keep meanwhile
+    // (SharedPoolArrays): a write on a thread of the pool whose slot is empty, new or trimmed, has the pool allocate
+    // the array it then keeps there, 65,536 bytes for the hash of the request.
     private async Task<double> OneFrameAllocationAsync(EngineDatabase master, EngineDatabase child)
     {
+        using var pools = new SharedPoolArrays();
         var before = GC.GetTotalAllocatedBytes(precise: true);
         for (var insert = 0; insert < Small; insert++)
         {
             await InsertAsync(master, child, 1_000);
         }
 
-        return (GC.GetTotalAllocatedBytes(precise: true) - before) / (double)Small;
+        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+
+        return (allocated - pools.Restocked) / (double)Small;
     }
 
     // The connection holds the pieces it kept, the same arrays, and nothing more, and the charge of the child is its
