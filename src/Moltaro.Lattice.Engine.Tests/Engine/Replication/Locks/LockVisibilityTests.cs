@@ -77,6 +77,53 @@ public sealed class LockVisibilityTests
         }
     }
 
+    [Fact(Skip = Planned)]
+    public async Task The_first_owner_returns_with_the_batch_and_its_index_at_105_before_any_later_publication()
+    {
+        await using var master = await OpenMasterAsync(BatchSchema.Schema);
+        var source = master.Set<Item>();
+        await InsertBeforeAsync(source);
+        for (var index = 7; index < 104; index++)
+        {
+            await source.DeleteAsync(900L + index);
+        }
+
+        var delay = new DelayedTransactions();
+        await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
+        var time = new ControlledTime();
+        await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
+        var items = child.Set<Item>();
+        await using (await master.Locks.AcquireExclusiveAsync(Team))
+        {
+            using var batch = Members(master);
+            await batch.CommitAsync();
+        }
+
+        var target = master.Position;
+        Assert.Equal(105UL, target.Sequence);
+        var arms = time.ArmCount;
+        var pending = child.Locks.AcquireSharedAsync(Team).AsTask();
+        await Eventually.HoldsAsync(() => time.ArmCount > arms, "The child never began its position wait.");
+        var grant = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Granted));
+        Assert.Equal(target, LockCodec.ReadReply(grant.Payload).Position);
+        Assert.Equal(104UL, child.Position.Sequence);
+        Assert.False(pending.IsCompleted);
+
+        delay.Release();
+        // Wake the relay, but do not use another completed call to establish visibility.
+        var wake = child.Locks.AcquireSharedAsync("other").AsTask();
+        await using var read = await pending.WaitAsync(Bound);
+        Assert.Equal(target, child.Position);
+        Assert.Equal("new", items.Get(1L)!.Tag);
+        Assert.Equal("new", items.Get(2L)!.Tag);
+        Assert.Null(items.Get(3L));
+        Assert.Null(items.Get(4L));
+        Assert.Equal("new", items.Get(11L)!.Tag);
+        Assert.Equal("new", items.Get(12L)!.Tag);
+        Assert.Equal(InNewTag, items.Index("ByTag").Find(IndexKey.Equal("new")).Select(item => item.Id));
+        await using var other = await wake.WaitAsync(Bound);
+    }
+
     [Theory(Skip = Planned)]
     [InlineData("cancel")]
     [InlineData("timeout")]

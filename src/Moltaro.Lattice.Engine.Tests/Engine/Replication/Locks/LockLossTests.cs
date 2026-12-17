@@ -209,6 +209,40 @@ public sealed class LockLossTests
         await owner.DisposeAsync();
     }
 
+    [Theory(Skip = Planned)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_missing_busy_reply_fails_try_and_its_cleanup_keeps_the_link_usable(bool shared)
+    {
+        var time = new ControlledTime();
+        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
+            IsReply(frame, LockReplyKindEnum.Busy) ? [Heartbeat(frame)] : [frame]);
+        var options = ChildOptions(relay.Address);
+        await using var child = await OpenChildAsync(options, new EngineTestInputs { OperationTime = time });
+        await using (await master.Locks.AcquireExclusiveAsync(Team))
+        {
+            var pending = shared
+                ? child.Locks.TryAcquireSharedAsync(Team).AsTask()
+                : child.Locks.TryAcquireExclusiveAsync(Team).AsTask();
+            await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => IsReply(frame, LockReplyKindEnum.Busy)),
+                "The master never refused the incompatible request.");
+            Advance(time, options.SlowPeerTimeout - Tick);
+            Assert.False(pending.IsCompleted);
+            Advance(time, Tick);
+            await ErrorAsync(pending, LatticeErrorEnum.Unavailable);
+            Assert.DoesNotContain(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Busy));
+            var cancel = Assert.Single(relay.FromChild, frame => frame.Kind == Request
+                && LockCodec.ReadRequest(frame.Payload).Kind == LockRequestKindEnum.Cancel);
+            var retired = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Retired));
+            Assert.Equal(LockCodec.ReadRequest(cancel.Payload).Id, LockCodec.ReadReply(retired.Payload).Id);
+        }
+
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+        await using var next = await child.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero).AsTask().WaitAsync(Bound);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync(Team));
+    }
+
     // Keep the stream sequence complete while withholding just the lock response.
     private static WireFrame Heartbeat(WireFrame frame) =>
         WireFrame.Make(FrameKindEnum.Heartbeat, 0, 0, frame.StreamSequence, []);

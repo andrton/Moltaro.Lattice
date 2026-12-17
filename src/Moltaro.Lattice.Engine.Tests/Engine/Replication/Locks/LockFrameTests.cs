@@ -15,6 +15,42 @@ public sealed class LockFrameTests
     [Theory(Skip = Planned)]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task Acquire_without_a_deadline_sends_the_childs_default_and_expires_on_the_masters_clock(bool shared)
+    {
+        var clock = new ControlledTime();
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = clock });
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        var timeout = TimeSpan.FromSeconds(3);
+        Assert.NotEqual(MasterOptions(PieceSchema.Schema, master.ListenUri!).LockAcquisitionTimeout, timeout);
+        await using var child = await OpenChildAsync(new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            MasterUri = relay.Address,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            LockAcquisitionTimeout = timeout,
+        }, new EngineTestInputs { OperationTime = new ControlledTime() });
+        await using var owner = await master.Locks.AcquireExclusiveAsync(Team);
+        var before = clock.ArmCount;
+        var pending = shared
+            ? child.Locks.AcquireSharedAsync(Team).AsTask()
+            : child.Locks.AcquireExclusiveAsync(Team).AsTask();
+        await Eventually.HoldsAsync(() => clock.ArmCount > before, "The master did not begin its contention wait.");
+        var request = LockCodec.ReadRequest(Assert.Single(relay.FromChild, frame => frame.Kind == Request).Payload);
+        Assert.Equal(shared ? LatticeLockModeEnum.Shared : LatticeLockModeEnum.Exclusive, request.Mode);
+        Assert.Equal(timeout, request.Timeout);
+
+        Advance(clock, timeout - Tick);
+        Assert.False(pending.IsCompleted);
+        Assert.DoesNotContain(relay.FromMaster, frame => frame.Kind == Reply);
+        Advance(clock, Tick);
+        await ErrorAsync(pending, LatticeErrorEnum.LockAcquisitionTimeout);
+        var response = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Busy));
+        Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload).Id);
+    }
+
+    [Theory(Skip = Planned)]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task One_maximum_size_request_fits_a_frame_and_write_ids_stay_contiguous(bool supplementary)
     {
         await using var master = await OpenMasterAsync(PieceSchema.Schema);
