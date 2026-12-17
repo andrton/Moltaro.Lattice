@@ -92,6 +92,11 @@ public sealed class LineOfMemoryTests
         await Pieces.InsertBeyondALinkAsync(master, nodes.Child);
         var larger = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Larger, name: 8, data: LargerData));
         await nodes.Child.WaitForPositionAsync(larger.Position, Bound);
+
+        // Nothing retired is left to be freed into the room released for the running load. Drained before the load
+        // begins: until a drain moves the epoch on, a copy of the load reads under the epoch of what the inserts
+        // retired, and a drain while a copy reads leaves that retired (RetiredMemory).
+        master.DrainRetired();
         var filler = 0L;
         IDisposable? full = null;
 
@@ -100,8 +105,6 @@ public sealed class LineOfMemoryTests
             await using var running = TurnChild.Start(master);
             await running.LoadingAsync();
 
-            // Nothing retired is left to be freed into the room released for the running load.
-            master.DrainRetired();
             Assert.True(master.Budget.TryReserveWithinLimit(PieceBytes), "No room for the piece released later.");
             filler = PieceBytes;
             full = LeaveAbout(master, 0, out var left);
