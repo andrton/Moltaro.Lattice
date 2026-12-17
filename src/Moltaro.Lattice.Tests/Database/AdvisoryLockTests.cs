@@ -4,7 +4,6 @@ namespace Moltaro.Lattice.Tests.Database;
 
 public sealed class AdvisoryLockTests
 {
-    private const string Planned = AdvisoryLocks.Planned;
     private const string Team = "department:42";
 
     [Fact]
@@ -33,7 +32,7 @@ public sealed class AdvisoryLockTests
         Assert.Throws<ArgumentOutOfRangeException>("timeout", () => { _ = locks.TryAcquireExclusiveAsync(Team, TimeSpan.MaxValue); });
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Each_reader_must_release_its_own_handle_before_a_writer_can_enter()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
@@ -204,7 +203,7 @@ public sealed class AdvisoryLockTests
         await Assert.ThrowsAsync<ObjectDisposedException>(() => attempted.AsTask());
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task An_immediate_try_on_a_child_waits_for_the_previous_holders_batch_and_indexes()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);

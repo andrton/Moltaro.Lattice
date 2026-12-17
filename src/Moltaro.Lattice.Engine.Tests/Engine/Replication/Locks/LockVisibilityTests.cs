@@ -5,14 +5,13 @@ using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockVisibilityTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -77,7 +76,7 @@ public sealed class LockVisibilityTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task The_first_owner_returns_with_the_batch_and_its_index_at_105_before_any_later_publication()
     {
         await using var master = await OpenMasterAsync(BatchSchema.Schema);
@@ -124,7 +123,7 @@ public sealed class LockVisibilityTests
         await using var other = await wake.WaitAsync(Bound);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData("cancel")]
     [InlineData("timeout")]
     [InlineData("cut")]

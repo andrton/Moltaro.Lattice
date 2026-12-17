@@ -7,14 +7,13 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
 using static Moltaro.Lattice.Engine.Tests.Replication.Locks.LockCodecTests;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockBudgetTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Both_ends_charge_large_names_until_a_reset_before_or_after_delivery(bool cutBeforeDelivery)
@@ -91,7 +90,7 @@ public sealed class LockBudgetTests
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "FrameConnection");
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_stopped_master_send_charges_the_queue_of_busy_replies_until_they_leave()
     {
         var clock = new ControlledTime();
@@ -149,7 +148,7 @@ public sealed class LockBudgetTests
         await Eventually.HoldsAsync(() => master.Budget.Charged == idle, "The drained reply queue kept its budget.");
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_finished_retry_still_charges_its_registration_until_the_original_settles()
     {
         var timeout = TimeSpan.FromSeconds(2);

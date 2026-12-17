@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -196,6 +197,7 @@ internal sealed class Follower
 
             // Mark the loss before ending our side, so a master waiting for
             // this child to disconnect finds it marked.
+            _pending.Locks!.End();
             _forwarder.LoseMaster();
             _inputs?.AfterMasterLost?.Invoke();
             _pending.End();
@@ -291,6 +293,17 @@ internal sealed class Follower
                 }
 
                 _forwarder.Generation = generation;
+                continue;
+            }
+
+            if (frame.Kind == FrameKindEnum.LockReply)
+            {
+                if (!acknowledges || _replies.ReplyInProgress)
+                {
+                    throw Protocol.Invalid("A lock reply must follow readiness and cannot split a write reply.");
+                }
+
+                _pending.Locks!.Receive(LockCodec.ReadReply(frame.Payload.Span));
                 continue;
             }
 

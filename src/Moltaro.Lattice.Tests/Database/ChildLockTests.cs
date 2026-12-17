@@ -1,11 +1,10 @@
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Tests.Database;
 
 public sealed class ChildLockTests
 {
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_departing_child_loses_its_grant_and_its_old_handle_cannot_release_a_new_holder()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);

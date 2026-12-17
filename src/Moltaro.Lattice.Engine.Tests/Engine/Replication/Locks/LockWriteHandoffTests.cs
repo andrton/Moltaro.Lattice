@@ -5,14 +5,13 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockWriteHandoffTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -94,7 +93,7 @@ public sealed class LockWriteHandoffTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_durable_batch_on_a_lost_connection_blocks_handoff_until_publication_or_rollback(bool rollback)
@@ -138,7 +137,7 @@ public sealed class LockWriteHandoffTests
         await edit.DisposeAsync();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Losing_the_write_reply_after_publication_retains_the_effects_for_the_next_child(bool batch)
@@ -178,7 +177,7 @@ public sealed class LockWriteHandoffTests
         await edit.DisposeAsync();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -252,7 +251,7 @@ public sealed class LockWriteHandoffTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_later_write_on_the_live_owner_does_not_extend_the_earlier_release()
     {
         var storage = new HeldPersistence();

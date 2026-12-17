@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
@@ -25,6 +26,11 @@ internal sealed class RequestReceiver : IDisposable
     private readonly RecordedReplies _replies;
 
     private readonly MessageAssembler _requests;
+    private readonly MasterLockConnection _locks;
+    private readonly Action _reset;
+    private readonly EngineTestInputs? _inputs;
+
+    public bool InProgress => _requests.InProgress;
 
     // The checker of received roots: its own buffer, used by this task alone, and never to place a root, which
     // only the write path does under the lock of the writes (Writes.WriteExecutor).
@@ -57,7 +63,7 @@ internal sealed class RequestReceiver : IDisposable
 
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
-        FrameConnection connection, TimeSpan peerTimeout, Action<RequestReceiver>? observeFrame = null)
+        FrameConnection connection, TimeSpan peerTimeout, MasterLockConnection locks, Action reset, EngineTestInputs? inputs)
     {
         _writes = writes;
         _import = import;
@@ -65,7 +71,10 @@ internal sealed class RequestReceiver : IDisposable
         _line = line;
         _connection = connection;
         _peerTimeout = peerTimeout;
-        _observeFrame = observeFrame;
+        _observeFrame = inputs?.ObserveMasterRequestFrame;
+        _locks = locks;
+        _reset = reset;
+        _inputs = inputs;
         _requests = new MessageAssembler(writes.Budget);
     }
 
@@ -112,6 +121,13 @@ internal sealed class RequestReceiver : IDisposable
         var memoryLimit = _writes.MemoryLimit;
 
         var pieceBytes = _requests.PieceBytesOf(frame, memoryLimit, out var whole);
+        // A complete write also keeps one registration until settlement. Charge
+        // it with the last piece, without changing the cost of partial messages.
+        if (pieceBytes != 0 && frame.EndsABody)
+        {
+            pieceBytes += LockBudget.RegistrationBytes;
+        }
+
         var reserved = pieceBytes;
         var gaveUp = false;
         if (pieceBytes != 0 && !_writes.Budget.TryReserve(pieceBytes))
@@ -165,7 +181,7 @@ internal sealed class RequestReceiver : IDisposable
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
     // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
     // that is not the whole request.
-    private static bool ReadsInPlace(ReadOnlySequence<byte> body)
+    private bool ReadsInPlace(ReadOnlySequence<byte> body)
     {
         if (body.IsEmpty)
         {
@@ -175,7 +191,8 @@ internal sealed class RequestReceiver : IDisposable
         var reader = new SequenceReader<byte>(body);
         var head = ForwardEncoding.ReadRequestHead(ref reader);
 
-        return head.Status || (!ForwardEncoding.IsBatch(reader) && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
+        return head.Status || (_locks.DeleteSlotFree && !ForwardEncoding.IsBatch(reader)
+            && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
     }
 
     // The time the call of a request had left, from the part of its body received; zero while that part does not
@@ -300,9 +317,28 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, estimate, operation, deadline);
-        charged = 0;
-        _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
+        var origin = Register(correlationId, root, ref charged, estimate, operation, deadline);
+        if (origin is not null)
+        {
+            _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
+        }
+    }
+
+    private ForwardedOrigin? Register(ulong correlationId, ReadOnlySequence<byte> root, ref long charged,
+        long estimate, OperationIdentity operation, ForwardedDeadline deadline)
+    {
+        var inPlace = charged == 0;
+        var input = inPlace ? 0 : charged - LockBudget.RegistrationBytes;
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, input, estimate, operation, deadline);
+        _inputs?.BeforeForwardedRegistration?.Invoke(_reset);
+        var accepted = _locks.TryRegister(origin, inPlace);
+        if (accepted)
+        {
+            charged = 0;
+        }
+
+        _inputs?.AfterForwardedRegistration?.Invoke(accepted, _reset);
+        return accepted ? origin : null;
     }
 
     // The decoded key and commands live beside the encoded body until the write ends.
@@ -363,9 +399,11 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, estimate, operation, deadline);
-        charged = 0;
-        _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
+        var origin = Register(correlationId, default, ref charged, estimate, operation, deadline);
+        if (origin is not null)
+        {
+            _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
+        }
     }
 
     private static UpdateInput? UpdateOf(EntityTable table, WriteKindEnum kind, ref SequenceReader<byte> reader)

@@ -2,7 +2,6 @@ namespace Moltaro.Lattice;
 
 /// <summary>
 /// Cooperative shared and exclusive locks within one database.
-/// A child currently throws <see cref="NotSupportedException"/> after argument validation.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,6 +33,9 @@ namespace Moltaro.Lattice;
 /// Cancelling later does not release a grant. A closed instance gives
 /// <see cref="ObjectDisposedException"/>. A lost connection or missing reply gives
 /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>.
+/// A request that cannot fit in a node's memory budget also gives
+/// <see cref="LatticeErrorEnum.Unavailable"/>. A refusal by this child reports
+/// <see cref="LatticeLimitEnum.Memory"/> in <see cref="LatticeException.Limit"/>.
 /// A child failing to catch up in time gives <see cref="LatticeErrorEnum.SynchronizationTimeout"/>.
 /// These outcomes arrive through the returned task. Dispose every successful grant.
 /// </para>

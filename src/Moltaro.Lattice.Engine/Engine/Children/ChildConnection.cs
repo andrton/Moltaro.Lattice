@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Delivery;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -39,6 +41,9 @@ internal sealed class ChildConnection
 
     // The replies owed to the child, which the sender sends.
     private readonly RecordedReplies _replies;
+    private readonly MasterLockConnection _locks;
+    private readonly LockReplies _lockReplies;
+    private readonly EngineTestInputs? _inputs;
 
     // Cancelled when the master closes (Finish): the steps before the stream end at once, and the sender of
     // the stream finishes its work.
@@ -56,10 +61,7 @@ internal sealed class ChildConnection
     // Set by the sender when it adds the frame Closed; the receiver drops every request from then on.
     private volatile bool _closed;
 
-    // The hooks of the tests of the engine (EngineTestInputs): the observation of each request frame, the
-    // step before the replies are drained and the one before an acknowledgement; null for every other instance.
-    private readonly Action<RequestReceiver>? _observeRequestFrame;
-
+    // Test hooks run outside the locks of the connection.
     private readonly Func<CancellationToken, ValueTask>? _beforeReplyDrain;
 
     private readonly Action<ulong>? _beforeAcknowledgement;
@@ -74,12 +76,14 @@ internal sealed class ChildConnection
         _turns = turns;
         _helloTimeout = helloTimeout;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
-        _observeRequestFrame = testInputs?.ObserveMasterRequestFrame;
+        _inputs = testInputs;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
         _beforeAcknowledgement = testInputs?.BeforeMasterAcknowledgement;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
         _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
-        _replies = new RecordedReplies(capture.Tail);
+        _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
+        _lockReplies = new LockReplies(capture.Tail, writes.Budget);
+        _replies = new RecordedReplies(capture.Tail) { Locks = _lockReplies };
     }
 
     // The place of the connection among the turns, from its Hello until its capture or the connection ends, and in
@@ -108,6 +112,9 @@ internal sealed class ChildConnection
                 return;
             }
 
+            // End and registration share the lock connection gate. The order
+            // here is writes, connection, name segment, never the reverse.
+            _locks.End();
             _ended = true;
             if (_cursor is not null)
             {
@@ -115,6 +122,7 @@ internal sealed class ChildConnection
             }
         }
 
+        _lockReplies.End();
         if (inOrder)
         {
             _connection.Dispose();
@@ -276,7 +284,7 @@ internal sealed class ChildConnection
             left -= FrameConnection.FullBufferBytes;
             var descriptors = _writes.Tables.MostDescriptors;
             _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _connection,
-                _capture.Tail.PeerTimeout, _observeRequestFrame);
+                _capture.Tail.PeerTimeout, _locks, Reset, _inputs);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
@@ -583,6 +591,15 @@ internal sealed class ChildConnection
             await beforeDrain(cancellationToken).ConfigureAwait(false);
         }
 
+        // Take only this snapshot. New lock traffic must not postpone a
+        // transaction or a write reply already promised to this child.
+        var count = _lockReplies.Count;
+        for (var index = 0; index < count && _lockReplies.TryTake(out var answer); index++)
+        {
+            await MakeRoomAsync(LockCodec.MaxReplyBytes, cancellationToken).ConfigureAwait(false);
+            LockCodec.AddReply(_connection, answer);
+        }
+
         while (_replies.TryTake(out var reply))
         {
             if (reply.Refusal is null && !reply.StatusId.IsValid && !reply.Replay && reply.Updates.Count == 0)
@@ -724,8 +741,28 @@ internal sealed class ChildConnection
 
                     break;
 
+                case FrameKindEnum.LockRequest:
+                    Acknowledge(cursor, applied, ref unacknowledged);
+                    if (!_closed)
+                    {
+                        if (requests.InProgress)
+                        {
+                            throw Protocol.Invalid("A lock request cannot split a forwarded write.");
+                        }
+
+                        var request = LockCodec.ReadRequest(frame.Payload.Span);
+                        var answer = _locks.AcceptAsync(request, out var credited);
+                        var recording = _lockReplies.RecordAsync(answer, credited);
+                        if (!credited)
+                        {
+                            await recording.WaitAsync(_capture.Tail.PeerTimeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
+                        }
+                    }
+
+                    break;
+
                 default:
-                    throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"A child sent a {frame.Kind} frame where only Applied and WriteRequest come.");
+                    throw Protocol.Invalid($"A child sent a {frame.Kind} frame where an acknowledgement or a request belongs.");
             }
 
             if (!_connection.HoldsFrame)

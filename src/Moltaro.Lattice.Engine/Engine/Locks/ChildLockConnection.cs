@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication.Locks;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
@@ -7,20 +8,31 @@ namespace Moltaro.Lattice.Engine.Locks;
 // The gate orders delivery, cancellation and end. Waiting for the position
 // and notifying the transport both happen outside it.
 internal sealed class ChildLockConnection(LatticeDatabaseOptions options, PositionClock clock, TimeProvider time,
-    Action notifySender, Action retire)
+    Action notifySender, Action retire, MemoryBudget? budget = null)
 {
     private readonly Lock _gate = new();
     private readonly Queue<LockRequest> _outgoing = [];
     private readonly Dictionary<ulong, LockExchange> _waiting = [];
     private readonly Dictionary<ulong, ChildLockHandle> _held = [];
+    private readonly Dictionary<ulong, long> _charges = [];
     private readonly CancellationTokenSource _disconnected = new();
     private ulong _last;
-    private bool _ended;
+    private long _enqueued;
+    private long _taken;
+    private volatile bool _ended;
+
+    public long Enqueued => Volatile.Read(ref _enqueued);
 
     public ValueTask<ILatticeLockHandle?> AcquireAsync(string name, LatticeLockModeEnum mode,
         TimeSpan timeout, bool tryOnly, CancellationToken cancellationToken = default)
     {
         LockCodec.Validate(name, timeout);
+        return AcquireValidatedAsync(name, mode, timeout, tryOnly, cancellationToken);
+    }
+
+    internal ValueTask<ILatticeLockHandle?> AcquireValidatedAsync(string name, LatticeLockModeEnum mode,
+        TimeSpan timeout, bool tryOnly, CancellationToken cancellationToken)
+    {
         if (cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<ILatticeLockHandle?>(cancellationToken);
@@ -32,6 +44,18 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             if (_ended || _last == ulong.MaxValue)
             {
                 return ValueTask.FromException<ILatticeLockHandle?>(Unavailable());
+            }
+
+            if (budget is not null)
+            {
+                var bytes = LockBudget.ClaimBytes(name);
+                if (!budget.TryReserveWithinLimit(bytes))
+                {
+                    return ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
+                        "The child cannot hold this advisory lock request within its memory limit.") { Limit = LatticeLimitEnum.Memory });
+                }
+
+                _charges.Add(_last + 1, bytes);
             }
 
             exchange = Enqueue(new LockRequest(LockRequestKindEnum.Acquire, ++_last, name, mode, timeout));
@@ -84,6 +108,13 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
                 return handle;
             }
         }
+        catch (LatticeException error) when (error.Error == LatticeErrorEnum.SynchronizationTimeout && _ended)
+        {
+            // The position clock can observe a lost master before the linked
+            // cancellation reaches this waiter.
+            cancellationToken.ThrowIfCancellationRequested();
+            throw Unavailable();
+        }
         catch (OperationCanceledException)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -132,14 +163,22 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
         var exchange = new LockExchange(request, time, options.SlowPeerTimeout);
         _waiting.Add(request.Id, exchange);
         _outgoing.Enqueue(request);
+        Volatile.Write(ref _enqueued, _enqueued + 1);
         return exchange;
     }
 
-    public bool TryDequeue(out LockRequest request)
+    public bool TryDequeue(out LockRequest request, long beforeWrite = long.MaxValue)
     {
         lock (_gate)
         {
-            return _outgoing.TryDequeue(out request);
+            if (_taken == beforeWrite || !_outgoing.TryDequeue(out request))
+            {
+                request = default;
+                return false;
+            }
+
+            _taken++;
+            return true;
         }
     }
 
@@ -157,6 +196,11 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             if (exchange.Reply is { Kind: LockReplyKindEnum.Retired })
             {
                 _held.Remove(reply.Id, out released);
+            }
+
+            if (exchange.Reply is { Kind: not LockReplyKindEnum.Granted } && _charges.Remove(reply.Id, out var bytes))
+            {
+                budget!.Release(bytes);
             }
         }
 
@@ -240,6 +284,12 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             _held.Clear();
             _waiting.Clear();
             _outgoing.Clear();
+            foreach (var bytes in _charges.Values)
+            {
+                budget!.Release(bytes);
+            }
+
+            _charges.Clear();
         }
 
         foreach (var handle in handles)

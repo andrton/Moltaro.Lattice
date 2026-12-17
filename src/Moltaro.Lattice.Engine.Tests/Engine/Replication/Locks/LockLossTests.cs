@@ -4,14 +4,13 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockLossTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_unconfirmed_release_retires_just_that_link_and_preserves_the_body_error(bool loseRequest)
@@ -95,7 +94,7 @@ public sealed class LockLossTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData("cancel")]
     [InlineData("timeout")]
     [InlineData("disconnect")]
@@ -143,7 +142,7 @@ public sealed class LockLossTests
         await using var next = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Evicting_a_child_that_cannot_apply_invalidates_both_its_owner_and_its_waiter()
     {
         var delivery = new ControlledTime();
@@ -178,7 +177,7 @@ public sealed class LockLossTests
         Assert.Null(await master.Locks.TryAcquireSharedAsync(Team));
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_missing_cancellation_confirmation_invalidates_other_grants_on_that_link()
     {
         var time = new ControlledTime();
@@ -209,7 +208,7 @@ public sealed class LockLossTests
         await owner.DisposeAsync();
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_missing_busy_reply_fails_try_and_its_cleanup_keeps_the_link_usable(bool shared)

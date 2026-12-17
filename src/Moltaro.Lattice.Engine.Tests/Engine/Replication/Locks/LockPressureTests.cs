@@ -8,14 +8,13 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockPressureTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_full_budget_refuses_only_new_requests_and_still_allows_cancel_and_release(bool childFull)
@@ -51,7 +50,7 @@ public sealed class LockPressureTests
         await nodes.ExpectTheChildKeptItsMasterAsync(1);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_release_cannot_pass_a_forwarded_write_waiting_for_memory_or_its_publication()
     {
         var storage = new HeldPersistence();
@@ -94,7 +93,7 @@ public sealed class LockPressureTests
         }
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_queued_writer_cannot_block_applied_positions_write_replies_or_unrelated_lock_traffic()
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
@@ -127,7 +126,7 @@ public sealed class LockPressureTests
         Assert.Null(await nodes.Master.Locks.TryAcquireSharedAsync(Team));
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Release_behind_a_stalled_send_keeps_previously_queued_writes_in_front_of_it()
     {
         using var firstSend = new HeldEngineCallback();
@@ -179,7 +178,7 @@ public sealed class LockPressureTests
         await WaitForAcknowledgementAsync(master);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_stalled_lock_frame_uses_the_same_send_deadline_as_forwarded_writes()
     {
         var delivery = new ControlledTime();

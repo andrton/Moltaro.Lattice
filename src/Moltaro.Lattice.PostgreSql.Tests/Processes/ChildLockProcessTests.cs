@@ -1,12 +1,11 @@
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Processes;
 
 public sealed class ChildLockProcessTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_second_child_process_reads_the_batch_after_the_owner_releases_or_dies(bool kill)

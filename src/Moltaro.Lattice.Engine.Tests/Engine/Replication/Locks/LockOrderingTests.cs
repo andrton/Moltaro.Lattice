@@ -1,13 +1,12 @@
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockOrderingTests
 {
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task A_child_and_its_peer_share_the_master_queue_and_advance_a_whole_reader_group()
     {
         var time = new ControlledTime();
@@ -44,7 +43,7 @@ public sealed class LockOrderingTests
         Assert.False(final.LockLostToken.IsCancellationRequested);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
     public async Task A_writer_leaving_the_front_or_middle_does_not_hold_back_eligible_readers(bool cancelFront, bool cancelMiddle)
@@ -89,7 +88,7 @@ public sealed class LockOrderingTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_blocked_try_uses_the_master_clock_and_expires_before_a_late_timer(bool shared)
@@ -112,7 +111,7 @@ public sealed class LockOrderingTests
         await using var next = await child.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero);
     }
 
-    [Fact(Skip = Planned)]
+    [Fact]
     public async Task Closing_a_master_invalidates_a_holder_and_its_pending_request_on_the_same_child()
     {
         var time = new ControlledTime();

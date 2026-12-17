@@ -15,6 +15,9 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     private readonly Lock _uncertainGate = new();
     private volatile bool _hasUncertain;
     private readonly HashSet<Task> _uncertain = [];
+    private volatile ChildLockConnection? _child;
+
+    public void Attach(ChildLockConnection connection) => _child = connection;
 
     private static LockSegment[] CreateSegments()
     {
@@ -73,7 +76,17 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
         if (options.Role == LatticeRoleEnum.Child)
         {
-            throw new NotSupportedException("Advisory locks on a child are not implemented yet.");
+            var child = _child;
+            if (lifecycle.Read().RefusalIfNotReady() is { } refusal)
+            {
+                return ValueTask.FromException<ILatticeLockHandle?>(refusal);
+            }
+
+            // RequireAsync distinguishes a confirmed Busy from a missing reply.
+            return child is null
+                ? ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
+                    "This child has no connection to its master."))
+                : child.AcquireValidatedAsync(name, mode, timeout, tryOnly: true, token);
         }
 
         var segment = Segment(name);
@@ -309,6 +322,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
     public void Stop()
     {
+        Interlocked.Exchange(ref _child, null)?.End();
         foreach (var segment in _segments)
         {
             Stop(segment);

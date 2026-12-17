@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
@@ -55,7 +56,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             while (!token.IsCancellationRequested)
             {
                 var signal = Signal();
-                if (pending.TakeNext() is { } call)
+                if (pending.TakeNext(out var request) is { } call)
                 {
                     try
                     {
@@ -65,6 +66,12 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                     {
                         pending.FinishSend();
                     }
+                }
+                else if (request is { } message)
+                {
+                    AddApplied();
+                    LockCodec.AddRequest(link.Connection, message);
+                    await FlushAsync(final: false, token).ConfigureAwait(false);
                 }
                 else if (AddApplied())
                 {
@@ -152,5 +159,5 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
         return signal;
     }
 
-    private void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
+    public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
 }

@@ -5,14 +5,13 @@ using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
 using static Moltaro.Lattice.Engine.Tests.Replication.Locks.LockCodecTests;
-using static Moltaro.Lattice.TestSupport.Concurrency.AdvisoryLocks;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 public sealed class LockFrameTests
 {
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Acquire_without_a_deadline_sends_the_childs_default_and_expires_on_the_masters_clock(bool shared)
@@ -48,7 +47,7 @@ public sealed class LockFrameTests
         Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload).Id);
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task One_maximum_size_request_fits_a_frame_and_write_ids_stay_contiguous(bool supplementary)
@@ -108,7 +107,7 @@ public sealed class LockFrameTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task The_master_ends_the_link_on_a_lock_request_with_write_framing(bool flags)
@@ -139,7 +138,7 @@ public sealed class LockFrameTests
         }
     }
 
-    [Theory(Skip = Planned)]
+    [Theory]
     [InlineData("previous version")]
     [InlineData("nonzero flags")]
     [InlineData("write correlation")]

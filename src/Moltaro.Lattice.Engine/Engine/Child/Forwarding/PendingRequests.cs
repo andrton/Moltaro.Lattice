@@ -1,7 +1,9 @@
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
@@ -53,7 +55,38 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     // only queued calls can expire, and they never cancel the connection.
     private CancellationTokenSource? _ending;
 
-    public void Start(CancellationTokenSource ending) => _ending = ending;
+    public ChildLockConnection? Locks { get; set; }
+
+    public void Start(CancellationTokenSource ending)
+    {
+        lock (_lock)
+        {
+            _ending = ending;
+        }
+
+        if (_ended)
+        {
+            ending.Cancel();
+        }
+    }
+
+    public void LoseLocks()
+    {
+        ForwardedCall? failed;
+        lock (_lock)
+        {
+            if (_ended)
+            {
+                return;
+            }
+
+            failed = StopTaken(TakenExpired(_time.GetTimestamp())
+                ? LatticeStatusReasonEnum.WriteTimeout
+                : LatticeStatusReasonEnum.ConnectionLost);
+        }
+
+        StopExpired(failed);
+    }
 
     // Membership changes under the lock. Inspection sees only the count.
     private int _queuedCount;
@@ -203,6 +236,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                     _last.Next = call;
                 }
 
+                call.PrecedingLocks = Locks?.Enqueued ?? 0;
                 _last = call;
                 _queued ??= call;
                 _queuedCount++;
@@ -243,8 +277,11 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         call.Fail(refusal!);
     }
 
-    public ForwardedCall? TakeNext()
+    public ForwardedCall? TakeNext() => TakeNext(out _);
+
+    public ForwardedCall? TakeNext(out LockRequest? request)
     {
+        request = null;
         ForwardedCall? failed;
         while (true)
         {
@@ -252,7 +289,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             Exception? refusal;
             lock (_lock)
             {
-                if (_ended || _queued is null)
+                if (_ended)
                 {
                     return null;
                 }
@@ -262,6 +299,19 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 {
                     failed = StopTaken(LatticeStatusReasonEnum.WriteTimeout);
                     break;
+                }
+
+                // This gate may enter the lock outbox. The outbox only notifies
+                // the sender or tears down the link after dropping its own gate.
+                if (Locks is { } locks && locks.TryDequeue(out var next, _queued?.PrecedingLocks ?? long.MaxValue))
+                {
+                    request = next;
+                    return null;
+                }
+
+                if (_queued is null)
+                {
+                    return null;
                 }
 
                 call = _queued;
@@ -449,6 +499,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.MasterClosed, _time.GetTimestamp());
         }
 
+        Locks?.End();
         FailTaken(failed);
     }
 
@@ -460,6 +511,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.Unknown);
         }
 
+        Locks?.End();
         FailTaken(failed);
         DrainQueue();
     }
@@ -549,9 +601,10 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     private void StopExpired(ForwardedCall? failed)
     {
+        Locks?.End();
         FailTaken(failed);
         DrainQueue();
-        _ending!.Cancel();
+        _ending?.Cancel();
     }
 
     // Under the lock, freeze delivery evidence before any late send result.

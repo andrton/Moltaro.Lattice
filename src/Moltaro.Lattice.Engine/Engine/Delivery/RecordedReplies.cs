@@ -33,7 +33,9 @@ internal sealed class RecordedReplies
     }
 
     // Whether a reply waits to be sent.
-    public bool HasReplies => !_replies.IsEmpty;
+    public bool HasReplies => !_replies.IsEmpty || Locks?.Count > 0;
+
+    public LockReplies? Locks { get; init; }
 
     // In the hold of the lock of the writes that publishes the write, before its transaction is appended
     // to the tail: the write of the correlation id succeeded with the result. The publication wakes the

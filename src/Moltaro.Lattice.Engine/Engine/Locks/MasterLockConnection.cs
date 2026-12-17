@@ -2,21 +2,27 @@ using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
 // A connection ends once. Its gate orders registration, release and end.
 // Publication may enter the gate under the writes lock. The gate can enter
 // a name segment, never the writes lock. No segment calls back into this gate.
-internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock)
+internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock, MemoryBudget? budget = null)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ulong, MasterClaim> _claims = [];
     private readonly HashSet<Task> _attempts = [];
     private ulong _last;
     private Task? _ended;
+    private Task? _inPlaceDelete;
 
-    public bool TryRegister(ForwardedOrigin origin)
+    // One receiver fills this fixed slot for a single-frame delete when
+    // even its input cannot be charged. Only settlement frees the slot.
+    public bool DeleteSlotFree => Volatile.Read(ref _inPlaceDelete) is null;
+
+    public bool TryRegister(ForwardedOrigin origin, bool inPlace = false)
     {
         lock (_gate)
         {
@@ -27,6 +33,11 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
 
             var attempt = new ForwardedAttempt(Settled);
             _attempts.Add(attempt.Settlement);
+            if (inPlace)
+            {
+                Volatile.Write(ref _inPlaceDelete, attempt.Settlement);
+            }
+
             origin.Attempt = attempt;
             return true;
         }
@@ -37,11 +48,24 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         lock (_gate)
         {
             _attempts.Remove(attempt);
+            if (attempt == _inPlaceDelete)
+            {
+                Volatile.Write(ref _inPlaceDelete, null);
+            }
+            else
+            {
+                budget?.Release(LockBudget.RegistrationBytes);
+            }
         }
     }
 
-    public ValueTask<LockReply> AcceptAsync(LockRequest request)
+    public ValueTask<LockReply> AcceptAsync(LockRequest request) => AcceptAsync(request, out _);
+
+    // Reserve both replies at admission so that a full budget cannot prevent
+    // the sender confirming a release. The caller takes one credit at a time.
+    public ValueTask<LockReply> AcceptAsync(LockRequest request, out bool credited)
     {
+        credited = false;
         lock (_gate)
         {
             var id = request.Id;
@@ -58,7 +82,14 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 }
 
                 _last = id;
-                var claim = new MasterClaim(locks, clock, request);
+                var bytes = LockBudget.ClaimBytes(request.Name!) + 2 * LockBudget.ReplyBytes;
+                if (budget is not null && !budget.TryReserveWithinLimit(bytes))
+                {
+                    return ValueTask.FromResult(new LockReply(LockReplyKindEnum.Unavailable, id));
+                }
+
+                var claim = new MasterClaim(locks, clock, request) { Charged = bytes - LockBudget.ReplyBytes };
+                credited = true;
                 _claims.Add(id, claim);
                 return ReplyAsync(id, claim);
             }
@@ -68,7 +99,21 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 return ValueTask.FromResult(new LockReply(LockReplyKindEnum.Retired, id));
             }
 
+            if (existing.Retirement is null)
+            {
+                existing.Charged -= LockBudget.ReplyBytes;
+                credited = true;
+            }
+
             return new ValueTask<LockReply>(RetireAsync(id, existing));
+        }
+    }
+
+    private void Remove(ulong id)
+    {
+        if (_claims.Remove(id, out var claim))
+        {
+            budget?.Release(claim.Charged);
         }
     }
 
@@ -91,7 +136,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                     return new LockReply(LockReplyKindEnum.Granted, id, claim.Position);
                 }
 
-                _claims.Remove(id);
+                Remove(id);
                 var busy = claim.Outcome.IsCompletedSuccessfully && claim.Outcome.Result is null;
                 return new LockReply(busy ? LockReplyKindEnum.Busy : LockReplyKindEnum.Unavailable, id);
             }
@@ -134,7 +179,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                     if (_ended is null || _ended.IsCompleted)
                     {
                         _ = locks.Release(held, remote: true);
-                        _claims.Remove(id);
+                        Remove(id);
                         break;
                     }
 
@@ -148,7 +193,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         {
             lock (_gate)
             {
-                _claims.Remove(id);
+                Remove(id);
             }
         }
 

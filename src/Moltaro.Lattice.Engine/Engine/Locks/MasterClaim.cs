@@ -19,6 +19,7 @@ internal sealed class MasterClaim
     public Task<ILatticeLockHandle?> Outcome { get; }
     public LatticePosition Position { get; private set; }
     public Task<LockReply>? Retirement { get; set; }
+    public long Charged { get; set; }
 
     public void Granted() => Position = _clock.Position;
 }
