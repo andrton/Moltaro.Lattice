@@ -63,6 +63,8 @@ internal sealed class LockReplies(DeliveryTail tail, MemoryBudget budget)
                 reply = default;
                 return false;
             }
+
+            LockBudget.Trim(_queue);
         }
 
         reply = entry.Reply;

@@ -178,6 +178,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             }
 
             _taken++;
+            LockBudget.Trim(_outgoing);
             return true;
         }
     }
@@ -195,11 +196,16 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
             if (exchange.Reply is { Kind: LockReplyKindEnum.Retired })
             {
+                // Disposal can complete before the cleanup task resumes.
+                // Return its queue position before publishing that completion.
+                RemoveWaiting(reply.Id);
                 _held.Remove(reply.Id, out released);
+                LockBudget.Trim(_held);
             }
 
             if (exchange.Reply is { Kind: not LockReplyKindEnum.Granted } && _charges.Remove(reply.Id, out var bytes))
             {
+                LockBudget.Trim(_charges);
                 budget!.Release(bytes);
             }
         }
@@ -239,8 +245,16 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
         {
             lock (_gate)
             {
-                _waiting.Remove(exchange.Id);
+                RemoveWaiting(exchange.Id);
             }
+        }
+    }
+
+    private void RemoveWaiting(ulong id)
+    {
+        if (_waiting.Remove(id))
+        {
+            LockBudget.Trim(_waiting);
         }
     }
 
@@ -290,6 +304,10 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             }
 
             _charges.Clear();
+            _held.TrimExcess();
+            _waiting.TrimExcess();
+            _outgoing.TrimExcess();
+            _charges.TrimExcess();
         }
 
         foreach (var handle in handles)

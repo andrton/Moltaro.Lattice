@@ -136,6 +136,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
     {
         if (_claims.Remove(id, out var claim))
         {
+            LockBudget.Trim(_claims);
             budget?.Release(claim.Charged);
         }
     }

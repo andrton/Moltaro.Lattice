@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Replication.Locks;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
@@ -222,6 +223,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         lock (_uncertainGate)
         {
             _uncertain.Remove(original);
+            LockBudget.Trim(_uncertain);
             _hasUncertain = _uncertain.Count != 0;
         }
     }
@@ -317,6 +319,11 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         if (queue.Holders.Count == 0)
         {
             segment.Names.Remove(handle.Name);
+            LockBudget.Trim(segment.Names);
+        }
+        else
+        {
+            LockBudget.Trim(queue.Holders);
         }
     }
 
@@ -331,6 +338,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         lock (_uncertainGate)
         {
             _uncertain.Clear();
+            LockBudget.Trim(_uncertain);
             _hasUncertain = false;
         }
     }
@@ -357,6 +365,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
             }
 
             segment.Names.Clear();
+            LockBudget.Trim(segment.Names);
         }
     }
 
