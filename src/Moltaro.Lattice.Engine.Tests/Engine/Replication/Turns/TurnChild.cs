@@ -42,8 +42,13 @@ internal sealed class TurnChild : IAsyncDisposable
         return new TurnChild(link, relay, EngineDatabase.Create(options, inputs ?? new EngineTestInputs()));
     }
 
-    // Completes once the link holds the load of the child in its middle.
-    public Task LoadingAsync() => _link.HeldAsync();
+    // Completes once the link holds the load of the child in its middle and the relay has recorded the HelloReply that
+    // passed the link before it: the relay reads what the link passed on its own thread.
+    public async Task LoadingAsync()
+    {
+        await _link.HeldAsync();
+        await Eventually.HoldsAsync(() => Replied, "The relay did not record the HelloReply of a load the link holds.");
+    }
 
     // Ends the connection of the child with a reset on both sides, as the network does when it fails.
     public void Cut() => _link.Cut();
