@@ -11,6 +11,78 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 public sealed class ForwardedLockSettlementTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_finished_later_write_cannot_hide_an_earlier_active_write_at_release_or_disconnect(bool end)
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var owner = await OwnerAsync(master);
+        Assert.Equal(LockReplyKindEnum.Granted, (await owner.AcceptAsync(Acquire(2, "other"))).Kind);
+        var first = new ForwardedDelete(master).Origin;
+        Assert.True(owner.TryRegister(first));
+        var release = owner.AcceptAsync(Release(1)).AsTask();
+
+        var later = new ForwardedDelete(master, key: 2).Origin;
+        Assert.True(owner.TryRegister(later));
+        later.ReleaseInput();
+        Task<LockReply>? second = null;
+        if (end)
+        {
+            owner.End();
+        }
+        else
+        {
+            second = owner.AcceptAsync(Release(2)).AsTask();
+            Assert.False(second.IsCompleted);
+        }
+
+        Assert.False(release.IsCompleted);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("other"));
+        first.ReleaseInput();
+        Assert.Equal(Retired(1), await release.WaitAsync(Bound));
+        if (second is not null)
+        {
+            Assert.Equal(Retired(2), await second.WaitAsync(Bound));
+        }
+
+        await using var granted = await master.Locks.AcquireExclusiveAsync("other", Bound).AsTask().WaitAsync(Bound);
+        owner.End();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Releasing_after_all_writes_settle_is_immediate_and_new_writes_delay_only_the_next_release(bool observe)
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var owner = await OwnerAsync(master);
+        var done = new ForwardedDelete(master).Origin;
+        Assert.True(owner.TryRegister(done));
+        var settlement = observe ? done.Attempt!.Settlement : null;
+        done.ReleaseInput();
+        var release = owner.AcceptAsync(Release(1)).AsTask();
+        await using (var next = await master.Locks.AcquireExclusiveAsync("team", TimeSpan.Zero))
+        {
+            Assert.Equal(Retired(1), await release.WaitAsync(Bound));
+        }
+
+        Assert.Equal(LockReplyKindEnum.Granted, (await owner.AcceptAsync(Acquire(2))).Kind);
+        var later = new ForwardedDelete(master, key: 2).Origin;
+        Assert.True(owner.TryRegister(later));
+        var second = owner.AcceptAsync(Release(2)).AsTask();
+        if (settlement is not null)
+        {
+            Assert.True(settlement.IsCompletedSuccessfully);
+        }
+
+        Assert.False(second.IsCompleted);
+        Assert.Null(await master.Locks.TryAcquireSharedAsync("team"));
+        later.ReleaseInput();
+        Assert.Equal(Retired(2), await second.WaitAsync(Bound));
+        owner.End();
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]

@@ -8,6 +8,36 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 [Collection<ManagedAllocationCollection>]
 public sealed class ForwardedRegistrationCostTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task Sequential_forwarded_writes_allocate_nothing_for_registration_after_warmup()
+    {
+        await using var master = await OpenAsync(new ControlledTime());
+        var connection = Connect(master);
+        const int Count = 2_048;
+        Measure();
+        var bytes = Measure();
+        connection.End();
+        output.WriteLine($"For {Count} sequential registrations and releases, {bytes} bytes allocated.");
+        Assert.Equal(0, bytes);
+
+        long Measure()
+        {
+            var requests = Enumerable.Range(1, Count).Select(key => new ForwardedDelete(master, key)).ToArray();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            foreach (var request in requests)
+            {
+                if (!connection.TryRegister(request.Origin))
+                {
+                    Assert.Fail("A live connection refused a complete write.");
+                }
+
+                request.Origin.ReleaseInput();
+            }
+
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
