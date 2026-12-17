@@ -175,8 +175,8 @@ S01 ground
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
-                                                     └─ S33 bounded delivery ── S33F review fixes, receipt cleanup, simpler contract
-                                                         └─ S34 reconnect ── S25Q several values and indexes ── S34A advisory locks ── S35 cluster
+                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33F review fixes, receipt cleanup, simpler contract
+                                                         └─ S34 reconnect ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
@@ -284,10 +284,10 @@ Why this order:
 | [S29](sprints/s29.md) | Fast start, one durable transaction per group, saved base from the arena, recovery under failure | Full | Done on 15 December 2026. [Record](sprints/s29.md#record) and [measurements](sprints/s29.md#measured-on-arm64) |
 | [S29R](sprints/s29r.md) | Journal format in one place, short heads, provider connect | Refactoring | Done on 15 December 2026. [Record](sprints/s29r.md#record) |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
+| [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
-| [S34A](sprints/s34a.md) | Advisory locks | Full | TCP handoff between children on the S34A branch. Recheck integration after S33F and reconnect after S34 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
 | [S37](sprints/s37.md) | Schema migration by an offline tool | Full | Not started. S38 folded in by the owner's decision of 15 December 2026 |

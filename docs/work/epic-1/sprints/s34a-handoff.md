@@ -3,8 +3,8 @@
 **Joint review completed on 15 December 2026.** The S34 developer confirmed
 parallel development and recorded four integration requirements in the S34 brief
 on `epic-1/sprint-33-bounded-delivery` at `f97add6b`, extended at `f9c679c0`.
-S34A now connects the [lock endpoints](#using-the-connection-endpoints)
-to the S33 transport on its own branch. Keep these boundaries when
+S34A connects the [lock endpoints](#using-the-connection-endpoints)
+to the S33 transport. Keep these boundaries when
 S33F changes request encoding and S34 adds reconnection.
 
 | S34 evidence to record | S34A cases | Current boundary |
@@ -24,9 +24,8 @@ and cleanup. S34 does not need to introduce a lock API or placeholders.
   when S34 changes connection teardown. See `LockWriteHandoffTests` for the
   races on both sides of registration.
 - Recheck the request format when S33F removes the session position.
-  Keep the lock kinds distinct and choose the next common protocol version
-  if both branches change the wire format. Rerun the frame, replay, memory
-  pressure and handoff tests on the integrated branch.
+  Keep the lock kinds distinct and advance the common protocol version.
+  Rerun the frame, replay, memory pressure and handoff tests in S33F.
 
 ## Why the order matters
 
