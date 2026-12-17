@@ -20,7 +20,13 @@ public sealed class LockConnectionLifetimeTests
         var peer = new LockPeer(master.Position.History);
         var connection = Connect(master);
         var baseline = time.LiveTimers;
-        var watched = await ObserveAsync(connection, peer, caller.Token);
+        // Drain the producer's scheduler before collecting. Otherwise this
+        // continuation can run inline on the last release's call stack.
+        var producer = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default);
+        var watched = await Task.Factory.StartNew(() => ObserveAsync(connection, peer, caller.Token),
+            CancellationToken.None, TaskCreationOptions.None, producer.ExclusiveScheduler).Unwrap().WaitAsync(Bound);
+        producer.Complete();
+        await producer.Completion.WaitAsync(Bound);
         Assert.False(peer.Client.TryDequeue(out _));
         await Eventually.HoldsAsync(() => time.LiveTimers == baseline && peer.Time.LiveTimers == 0,
             "The live pair kept a timer for a completed message.");
