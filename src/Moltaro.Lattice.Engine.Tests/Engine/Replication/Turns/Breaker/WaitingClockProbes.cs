@@ -123,20 +123,33 @@ public sealed class WaitingClockProbes
 
         replies.Hold();
 
-        for (var index = 0; index < count; index++)
+        try
         {
-            var peer = await Peer.ConnectAsync(master.ListenUri!);
-            peers.Add(peer);
-            await peer.SendAsync(handshake.Hello);
+            for (var index = 0; index < count; index++)
+            {
+                var peer = await Peer.ConnectAsync(master.ListenUri!);
+                peers.Add(peer);
+                await peer.SendAsync(handshake.Hello);
 
-            if (index == 0)
-            {
-                await replies.EnteredAsync(1);
+                if (index == 0)
+                {
+                    await replies.EnteredAsync(1);
+                }
+                else
+                {
+                    await TurnMaster.WaitingAsync(master, index);
+                }
             }
-            else
+        }
+        catch
+        {
+            // The caller gets no peer to end: the peers connected so far end with the failure.
+            foreach (var peer in peers)
             {
-                await TurnMaster.WaitingAsync(master, index);
+                peer.Dispose();
             }
+
+            throw;
         }
 
         return peers;
