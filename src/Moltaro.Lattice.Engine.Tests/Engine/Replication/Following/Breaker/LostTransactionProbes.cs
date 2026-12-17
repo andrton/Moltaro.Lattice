@@ -9,9 +9,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.Breaker;
 
 // Probes of the breaker, target 3. The connection of a child ends with a reset while the child has put together the
 // first frames of a transaction of 1 or 4 MiB, from a new connection and from one that kept the pieces of a large
-// transaction (TransactionAssembler.KeptPieces). Nothing of the transaction is applied, the child returns to rest with
-// no piece of a transfer charged or reachable, and a child that loads the master afterwards receives the transaction
-// and the next large one whole, byte for byte.
+// transaction (TransactionAssembler.KeptPieces); the link stops the stream there before the cut (StoppingLink.Cut).
+// Nothing of the transaction is applied, the child returns to rest with no piece of a transfer charged or reachable,
+// and a child that loads the master afterwards receives the transaction and the next large one whole, byte for byte.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LostTransactionProbes
 {
@@ -21,12 +21,6 @@ public sealed class LostTransactionProbes
     private const int CutAt = 3;
 
     private readonly List<WeakReference> _pieces = [];
-
-    private EngineDatabase? _child;
-
-    private HeldChildLink? _link;
-
-    private ulong _lostSequence = ulong.MaxValue;
 
     private long _ids;
 
@@ -39,12 +33,11 @@ public sealed class LostTransactionProbes
         int mebibytes, bool keptPieces)
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
-        await using var link = HeldChildLink.Start(master.ListenUri!);
-        _link = link;
+        await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address,
-            new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true, BeforeChildTransactionFrame = CutMidway });
-        _child = child;
+            new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
+        var buffer = child.Follower!.Assembler.Large;
         if (keptPieces)
         {
             await InsertAsync(master, child, 2 * Mebibyte);
@@ -54,10 +47,16 @@ public sealed class LostTransactionProbes
         }
 
         var applied = child.Position;
-        _lostSequence = master.Position.Sequence + 1;
+        var lostSequence = master.Position.Sequence + 1;
+        link.Arm(lostSequence, CutAt, bytes: 0);
         var lost = Patterned(++_ids, mebibytes * Mebibyte);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(lost).AsTask().WaitAsync(Bound);
-        Assert.Equal(_lostSequence, written.Position.Sequence);
+        Assert.Equal(lostSequence, written.Position.Sequence);
+        await link.StoppedAsync();
+        await Eventually.HoldsAsync(() => buffer.Length == link.EffectsBeforeStop,
+            $"The child did not put together the {CutAt} frames of the transaction before the stop.");
+        Watch(buffer.Pieces);
+        link.Cut();
         await child.FollowingTask!.WaitAsync(Bound);
 
         Assert.Equal(applied, child.Position);
@@ -72,19 +71,6 @@ public sealed class LostTransactionProbes
         ExpectSame(lost, reloaded);
         await InsertAsync(master, reloaded, (mebibytes * Mebibyte) + 1);
         Assert.Equal(TransactionAssembler.KeptPieces, reloaded.Follower!.Assembler.Large.Pieces.Count);
-    }
-
-    // On the thread of the child that receives: at the frame CutAt of the transaction to lose, watches the pieces the
-    // child holds and cuts the connection.
-    private void CutMidway(ulong sequence, int received)
-    {
-        if (sequence != _lostSequence || received != CutAt)
-        {
-            return;
-        }
-
-        Watch(_child!.Follower!.Assembler.Large.Pieces);
-        _link!.Cut();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

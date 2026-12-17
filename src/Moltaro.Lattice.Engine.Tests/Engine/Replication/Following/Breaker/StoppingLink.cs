@@ -67,6 +67,10 @@ internal sealed class StoppingLink : IAsyncDisposable
     // Passes the rest, and from then on everything as it comes.
     public void Release() => _released.TrySetResult();
 
+    // Ends both connections with a reset. A reset on Linux leaves the child the bytes that reached it before, so a
+    // test that cuts inside a transaction cuts once the link has stopped the stream there.
+    public void Cut() => _link.Cut();
+
     public ValueTask DisposeAsync() => _link.DisposeAsync();
 
     private async Task CopyToChildAsync(Socket master, Socket child, CancellationToken cancellationToken)

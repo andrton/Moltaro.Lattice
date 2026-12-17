@@ -188,33 +188,24 @@ public sealed class PieceReuseProbes
     }
 
     // Two transactions of 1 MiB arrive back to back, so that the second reuses the pieces of the first, and the
-    // connection is cut inside the second: the second is not applied, and no piece of either stays charged or reachable.
+    // connection is cut inside the second, where the link stops the stream (StoppingLink.Cut): the second is not applied,
+    // and no piece of either stays charged or reachable.
     [Fact]
     public async Task A_connection_cut_inside_the_second_of_two_transactions_arriving_back_to_back_returns_every_piece()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
-        await using var link = HeldChildLink.Start(master.ListenUri!);
+        await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var second = ulong.MaxValue;
-        TransferBuffer? buffer = null;
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             AfterChildApplicationSuspended = () => suspended.TrySetResult(),
-            BeforeChildTransactionFrame = (sequence, received) =>
-            {
-                if (sequence == Volatile.Read(ref second) && received == CutAt)
-                {
-                    Watch(buffer!.Pieces);
-                    link.Cut();
-                }
-            },
         });
-        buffer = child.Follower!.Assembler.Large;
+        var buffer = child.Follower!.Assembler.Large;
         var connection = child.Follower!.Link.Connection;
-        Volatile.Write(ref second, master.Position.Sequence + 2);
+        link.Arm(master.Position.Sequence + 2, CutAt, bytes: 0);
 
         Written first;
         using (child.SuspendApplying())
@@ -225,6 +216,12 @@ public sealed class PieceReuseProbes
             await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
                 "No byte of the second transaction arrived while the first waited to be applied.");
         }
+
+        await link.StoppedAsync();
+        await Eventually.HoldsAsync(() => child.Position == first.Position && buffer.Length == link.EffectsBeforeStop,
+            $"The child did not apply the first transaction and put together the {CutAt} frames of the second before the stop.");
+        Watch(buffer.Pieces);
+        link.Cut();
 
         await child.FollowingTask!.WaitAsync(Bound);
 
