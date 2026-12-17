@@ -95,9 +95,10 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
     // Either loop can end the link. A later cancellation or socket error during
     // teardown cannot replace the decision that caused it.
-    private volatile LatticeStatusReasonEnum _endReason;
+    private LatticeStatusReasonEnum _endReason;
+    private volatile LatticeStatusReasonEnum _reported;
 
-    public LatticeStatusReasonEnum EndReason => _endReason;
+    public LatticeStatusReasonEnum EndReason => _reported;
 
     public void RecordLoss(Exception failure)
     {
@@ -105,6 +106,8 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         {
             RecordEnd(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
         }
+
+        PublishEnd();
     }
 
     private void RecordEnd(LatticeStatusReasonEnum reason)
@@ -113,6 +116,14 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         {
             _endReason = reason;
         }
+    }
+
+    // The first cause is frozen under the request lock. Publish it only
+    // after invalidating every grant and closing lock admission outside it.
+    private void PublishEnd()
+    {
+        Locks?.End();
+        _reported = _endReason;
     }
 
     // Called only for an unbuffered frame after the child becomes ready.
@@ -142,7 +153,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.MasterTimeout);
         }
 
-        StopReceive(failed);
+        StopExpired(failed, receive: true);
         throw new OperationCanceledException("The connection to the master has ended.");
     }
 
@@ -186,14 +197,8 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.MasterTimeout);
         }
 
-        StopReceive(failed);
+        StopExpired(failed, receive: true);
         return false;
-    }
-
-    private void StopReceive(ForwardedCall? failed)
-    {
-        _afterMasterTimeout?.Invoke(_ending!.Token);
-        StopExpired(failed);
     }
 
     // System timers truncate sub-millisecond delays to zero. An early
@@ -499,7 +504,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.MasterClosed, _time.GetTimestamp());
         }
 
-        Locks?.End();
+        PublishEnd();
         FailTaken(failed);
     }
 
@@ -511,7 +516,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             failed = StopTaken(LatticeStatusReasonEnum.Unknown);
         }
 
-        Locks?.End();
+        PublishEnd();
         FailTaken(failed);
         DrainQueue();
     }
@@ -599,9 +604,14 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         StopExpired(failed);
     }
 
-    private void StopExpired(ForwardedCall? failed)
+    private void StopExpired(ForwardedCall? failed, bool receive = false)
     {
-        Locks?.End();
+        PublishEnd();
+        if (receive)
+        {
+            _afterMasterTimeout?.Invoke(_ending!.Token);
+        }
+
         FailTaken(failed);
         DrainQueue();
         _ending?.Cancel();
@@ -636,8 +646,6 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             }
         }
 
-        // The local status reader sees the reason without taking this lock.
-        // Publish it only after admission has stopped and evidence is frozen.
         RecordEnd(reason);
         return failed;
     }

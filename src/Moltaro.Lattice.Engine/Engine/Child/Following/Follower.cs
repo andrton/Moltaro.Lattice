@@ -197,7 +197,6 @@ internal sealed class Follower
 
             // Mark the loss before ending our side, so a master waiting for
             // this child to disconnect finds it marked.
-            _pending.Locks!.End();
             _forwarder.LoseMaster();
             _inputs?.AfterMasterLost?.Invoke();
             _pending.End();
