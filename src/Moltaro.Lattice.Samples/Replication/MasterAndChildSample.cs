@@ -140,6 +140,7 @@ internal static class MasterAndChildSample
 
         Console.WriteLine();
         ShowDeliveryOptions(schema);
+        ShowLoadTurnOptions(schema);
     }
 
     private static void ShowDeliveryOptions(LatticeSchema schema)
@@ -161,6 +162,48 @@ internal static class MasterAndChildSample
         options.Validate();
         Console.WriteLine("The master allows 48 MiB beyond the largest pending write and one minute to confirm it.");
         Console.WriteLine("If the child falls behind and disconnects, reopen it to resume replication.");
+        Console.WriteLine();
+    }
+
+    private static void ShowLoadTurnOptions(LatticeSchema schema)
+    {
+        Console.WriteLine("== Optional settings for many children starting together ==");
+
+        // Suppose 15 children start together after a deployment, and one load takes about a
+        // minute over a slow link. The master loads 10 children at a time by default. The other
+        // five wait for a turn, and no turn frees for about a minute, longer than the default
+        // OpenTimeout of 30 seconds. Both ends stop a wait at their own OpenTimeout: the child
+        // gives up its open, and the master ends the waiting connection.
+        // Either give the waiting children more time on both ends...
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = new Uri("lattice://127.0.0.1:7400"),
+            OpenTimeout = TimeSpan.FromMinutes(2),
+        };
+        var patientMasterOptions = new LatticeDatabaseOptions
+        {
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = schema,
+            ListenUri = new Uri("lattice://127.0.0.1:0"),
+            OpenTimeout = TimeSpan.FromMinutes(2),
+        };
+
+        // ...or let the master load all of them at once. It holds more memory while they load,
+        // and its reads may be slower meanwhile.
+        var largerLimitOptions = new LatticeDatabaseOptions
+        {
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = schema,
+            ListenUri = new Uri("lattice://127.0.0.1:0"),
+            ConcurrentChildLoadLimit = 15,
+        };
+
+        childOptions.Validate();
+        patientMasterOptions.Validate();
+        largerLimitOptions.Validate();
+        Console.WriteLine("A waiting child and its master allow two minutes for a turn to free, or the master loads 15 children at once.");
         Console.WriteLine();
     }
 }

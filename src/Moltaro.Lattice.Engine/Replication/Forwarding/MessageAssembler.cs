@@ -23,9 +23,11 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // for the bytes received only (docs/design/storage-and-maintenance.md, "The memory budget"). The caller
 // takes the charge of a whole body with TakeCharge and releases it once done with the body.
 //
-// The master can refuse an oversized request or one whose next piece it cannot hold, then check and drop
-// its remaining frames. A child cannot discard the outcome of a submitted write. A refused reply frame
-// changes nothing so the follower can retry that frame with every earlier piece still in place.
+// The caller reserves the piece of a frame (PieceBytesOf) before Accept takes the frame. The master refuses an
+// oversized request, then checks and drops its remaining frames. A request frame whose piece it could not
+// reserve is read in place when it is a whole request, or gives its request up, which is dropped the same way.
+// A child cannot discard the outcome of a submitted write: a reply frame whose piece it cannot reserve is not
+// accepted, and the follower retries that frame with every earlier piece still in place.
 //
 // One thread at a time uses an assembler: the task that receives on the connection.
 internal sealed class MessageAssembler(MemoryBudget budget)
@@ -72,80 +74,120 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
     }
 
-    // Checks the frame against a copy of the progress until the budget has accepted its piece.
-    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, out ulong correlationId, out ReadOnlySequence<byte> body)
+    // The body of the message in progress, as far as its pieces hold it.
+    public ReadOnlySequence<byte> Received => TakeBody();
+
+    // The bytes of the piece Accept takes for the frame, which the caller reserves first; 0 for a frame that takes
+    // none: a frame of a request being dropped, a first frame that announces more than the largest body or is too
+    // short to announce one, a reply of one frame, read in place, a frame of another message, and one with no byte
+    // of the body. Whole is the body of a frame that is a whole message by itself, in place, and empty for any
+    // other. Nothing is checked or changed: Accept checks the frame.
+    public long PieceBytesOf(in ReceivedFrame frame, long largest, out ReadOnlySequence<byte> whole)
     {
         var payload = frame.Payload;
-        var progress = _message;
+        whole = default;
+
+        if (_message.InProgress)
+        {
+            return _dropping || frame.CorrelationId != _correlationId ? 0 : PieceBytes(payload.Length);
+        }
+
+        if (payload.Length < sizeof(ulong))
+        {
+            return 0;
+        }
+
+        var announced = BinaryPrimitives.ReadUInt64LittleEndian(payload.Span);
+        payload = payload[sizeof(ulong)..];
+        if (announced > (ulong)largest)
+        {
+            return 0;
+        }
+
+        if ((ulong)payload.Length == announced)
+        {
+            whole = new ReadOnlySequence<byte>(payload);
+            if (frame.Kind == FrameKindEnum.WriteReply)
+            {
+                return 0;
+            }
+        }
+
+        return PieceBytes(payload.Length);
+    }
+
+    // Checks the frame and takes it, its piece with the bytes the caller reserved for it (PieceBytesOf), which are
+    // the assembler's from the call and released when the frame is not valid. With none reserved for a frame that
+    // takes a piece, a frame that is a whole message by itself is returned in place with nothing taken, and any other
+    // frame gives its request up: Refused, its pieces released and its later frames dropped.
+    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, long reserved, out ulong correlationId, out ReadOnlySequence<byte> body)
+    {
+        var payload = frame.Payload;
+        var begins = !_message.InProgress;
         var tooLarge = false;
         bool complete;
         correlationId = frame.CorrelationId;
         body = default;
 
-        if (progress.InProgress)
+        try
         {
-            if (correlationId != _correlationId)
+            if (!begins)
             {
-                throw Protocol.Invalid($"A {frame.Kind} frame of the message {correlationId} arrived in the middle of the message {_correlationId}.");
+                if (correlationId != _correlationId)
+                {
+                    throw Protocol.Invalid($"A {frame.Kind} frame of the message {correlationId} arrived in the middle of the message {_correlationId}.");
+                }
+
+                complete = _message.Continue(frame, payload.Length, "message", correlationId);
             }
-
-            complete = progress.Continue(frame, payload.Length, "message", correlationId);
-        }
-        else
-        {
-            Debug.Assert(_charged == 0, "The charge of the last whole body was taken before the next message.");
-            if (payload.Length < sizeof(ulong))
+            else
             {
-                throw Protocol.Invalid($"The first {frame.Kind} frame of a message has {payload.Length} bytes, fewer than its announced length takes.");
-            }
+                Debug.Assert(_charged == 0, "The charge of the last whole body was taken before the next message.");
+                if (payload.Length < sizeof(ulong))
+                {
+                    throw Protocol.Invalid($"The first {frame.Kind} frame of a message has {payload.Length} bytes, fewer than its announced length takes.");
+                }
 
-            var announced = BinaryPrimitives.ReadUInt64LittleEndian(payload.Span);
-            payload = payload[sizeof(ulong)..];
-            complete = progress.Begin(frame, announced, (ulong)payload.Length, "message", correlationId);
-            tooLarge = announced > (ulong)largest;
+                var announced = BinaryPrimitives.ReadUInt64LittleEndian(payload.Span);
+                payload = payload[sizeof(ulong)..];
+                complete = _message.Begin(frame, announced, (ulong)payload.Length, "message", correlationId);
+                _correlationId = correlationId;
+                tooLarge = announced > (ulong)largest;
 
-            if (frame.Kind == FrameKindEnum.WriteReply)
-            {
                 // A reply must fit a ReadOnlySequence. No release of memory can change that bound.
-                if (tooLarge)
+                if (frame.Kind == FrameKindEnum.WriteReply && tooLarge)
                 {
                     throw Protocol.Invalid($"The reply of request {correlationId} announces {announced} bytes, more than a reply can hold.");
                 }
-
-                if (complete)
-                {
-                    body = new ReadOnlySequence<byte>(payload);
-                    return MessageStepEnum.Whole;
-                }
             }
+        }
+        catch
+        {
+            budget.Release(reserved);
+            throw;
         }
 
         if (_dropping)
         {
-            _message = progress;
             _dropping = !complete;
             return complete ? MessageStepEnum.Dropped : MessageStepEnum.Partial;
         }
 
-        var refused = tooLarge || !TryTake(payload.Span);
-        if (refused && frame.Kind == FrameKindEnum.WriteReply)
+        var notReserved = reserved == 0 && !payload.IsEmpty;
+        if (begins && complete && notReserved && !tooLarge)
         {
-            return MessageStepEnum.Refused;
+            body = new ReadOnlySequence<byte>(payload);
+            return MessageStepEnum.Whole;
         }
 
-        _message = progress;
-        _correlationId = correlationId;
-        if (refused)
+        if (tooLarge || notReserved)
         {
-            if (_charged != 0)
-            {
-                budget.Release(TakeCharge());
-            }
-
+            budget.Release(TakeCharge());
             _dropping = !complete;
             return MessageStepEnum.Refused;
         }
 
+        Take(payload.Span, reserved);
         if (!complete)
         {
             return MessageStepEnum.Partial;
@@ -164,18 +206,16 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         budget.Release(TakeCharge());
     }
 
-    // Copies the bytes into a piece charged before it is made. A refusal keeps the earlier pieces.
-    private bool TryTake(ReadOnlySpan<byte> bytes)
+    // The bytes of the piece of a frame that holds the length given of the body: none when it holds no byte.
+    private static long PieceBytes(int length) => length == 0 ? 0 : MemoryBudget.ArrayBytes<byte>(length);
+
+    // Copies the bytes into a piece made with the bytes the caller reserved for it, which its charge holds from
+    // now on; nothing for no bytes.
+    private void Take(ReadOnlySpan<byte> bytes, long reserved)
     {
         if (bytes.IsEmpty)
         {
-            return true;
-        }
-
-        var bytesOfPiece = MemoryBudget.ArrayBytes<byte>(bytes.Length);
-        if (!budget.TryReserve(bytesOfPiece))
-        {
-            return false;
+            return;
         }
 
         MessagePiece piece;
@@ -185,20 +225,20 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
         catch
         {
-            budget.Release(bytesOfPiece);
+            budget.Release(reserved);
             throw;
         }
 
-        _charged += bytesOfPiece;
+        _charged += reserved;
         _last?.Append(piece);
         _first ??= piece;
         _last = piece;
         _held += bytes.Length;
-        return true;
     }
 
     // The body of the message that is whole. Its pieces and their charge stay with the assembler until the
     // caller takes them (TakeCharge).
     private ReadOnlySequence<byte> TakeBody() =>
         _first is null ? ReadOnlySequence<byte>.Empty : new ReadOnlySequence<byte>(_first, 0, _last!, _last!.Memory.Length);
+
 }

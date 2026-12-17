@@ -22,5 +22,10 @@
     <Using Include="Moltaro.Lattice.TestSupport.Dependencies" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- A thread of the pool that retires lets go, with no event, of the arrays it kept in its own slots of the
+         shared array pools; the probes that measure what the whole process frees would count them. -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.ThreadsToKeepAlive" Value="-1" />
+  </ItemGroup>
   <Import Project="../Moltaro.Lattice.Generators/UseGenerator.targets" />
 </Project>

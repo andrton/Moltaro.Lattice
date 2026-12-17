@@ -112,8 +112,27 @@ enumeration workspace and the master's delivery history for children are outside
 
 A write that cannot fit fails with `WriteRejected` and `Limit` set to `Memory`. A master keeps
 a small reserve for a single delete of one entity, so that you can free memory by deleting; a
-batch never takes it. When every root slot is in use or worn out and no new one can be
-addressed, `Limit` is `RootSlots`.
+batch never takes it. A child keeps one too, for a single delete it forwards to its master,
+unless the key is about 64 KB or longer: such a delete is refused for memory on a full child.
+When every root slot is in use or worn out and no new one can be addressed, `Limit` is
+`RootSlots`.
+
+On a master, a write that a child forwards gets the outcome it would get there: one that
+cannot fit beside the stored data fails with `WriteRejected` and `Memory`. While it waits on
+the master, for reads to release memory, for room to record its outcome or for the rest of
+its body, it waits at most half of the time its call had left under the child's
+`SlowPeerTimeout`. After that it fails with `Unavailable`, it is not executed, and the child
+stays connected. Send it again once memory is free.
+
+If the master cannot hold the rest of a request's body as it arrives, it stops reading from
+that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
+acknowledgements of applied changes wait behind that request. Such a pause lasts at most half
+of the master's `SlowPeerTimeout`, so a write held behind it may fail with `Unavailable`
+sooner than half of its own time. The master still disconnects a child that falls behind:
+when, during the pause, the changes the child has not acknowledged pass the master's
+`PendingDeliveryByteLimit`, or the oldest of them becomes `SlowPeerTimeout` old. Reopen the
+child to resume.
+
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
 ## Closing

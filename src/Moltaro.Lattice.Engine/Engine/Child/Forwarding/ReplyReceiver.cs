@@ -24,12 +24,13 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
     // the next receive because a reply of one frame borrows the connection buffer.
     public LatticeLimitEnum? Receive(in ReceivedFrame frame, ulong applied)
     {
-        var step = _replies.Accept(frame, long.MaxValue, out var correlationId, out var body);
-        if (step == MessageStepEnum.Refused)
+        var pieceBytes = _replies.PieceBytesOf(frame, long.MaxValue, out _);
+        if (pieceBytes != 0 && !budget.TryReserve(pieceBytes))
         {
             return LatticeLimitEnum.Memory;
         }
 
+        var step = _replies.Accept(frame, long.MaxValue, pieceBytes, out var correlationId, out var body);
         if (step == MessageStepEnum.Partial)
         {
             return null;

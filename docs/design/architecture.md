@@ -280,8 +280,12 @@ proves commit. Wait for the position before a dependent read.
 ## Replica lifecycle
 
 Initial loading and live updates come from master memory over the internal connection.
-Children that start together load in parallel; the configurable limit of loads at once
-is planned and not built yet.
+Children that start together load in parallel, at most `ConcurrentChildLoadLimit` at once,
+10 by default. A child beyond it waits for a turn, in the order it came, holding only the
+buffers of its handshake; each turn that frees for another tells it to wait on, and the
+`OpenTimeout` of both nodes counts again from there. At its turn the master reserves the
+memory of the load and, when the budget cannot hold it, waits for memory to be released
+within the same `OpenTimeout`.
 A new child receives the whole database, builds local indexes and catches up through a
 fixed published position before opening reads. The stream carries the effective fields
 and collection edits of a partial update and identifies the root version they extend.
@@ -312,7 +316,10 @@ one `SlowPeerTimeout` from queuing through a validated answer, 30 seconds
 by default. Expiry removes a queued write or ends the connection if the
 sender has taken it. Possible delivery without a definitive answer gives
 `IndeterminateOutcome`. With proof the write could not run, the child
-reports `Unavailable`.
+reports `Unavailable`. Every send of a Ready child, an acknowledgement on
+its own included, has the same `SlowPeerTimeout`, started again by each part
+the socket takes; when it passes, the child reports `Disconnected` with
+`ConnectionLost` and keeps serving its reads.
 
 After a confirmed commit the child waits separately for local application.
 The next request carries its history and position to any child. That child waits for

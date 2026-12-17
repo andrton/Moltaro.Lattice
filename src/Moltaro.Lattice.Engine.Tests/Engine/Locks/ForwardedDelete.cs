@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
@@ -34,9 +35,11 @@ internal sealed class ForwardedDelete
             id = new LatticeOperationId(_parts.Clock.History, coordinator.Generation, Guid.NewGuid());
         }
 
+        var estimate = batch ? BatchInputCharge.UnitBytes(_members.Length) : BatchInputCharge.WriteBytes(0);
+        var deadline = new ForwardedDeadline(coordinator.OperationTime.GetTimestamp(), TimeSpan.FromHours(1));
         _inputs.Reserve(128);
-        Origin = new ForwardedOrigin(new RecordedReplies(_parts.Delivery), 1, default, _inputs, 128,
-            new OperationIdentity(id, fingerprint));
+        Origin = new ForwardedOrigin(new RecordedReplies(_parts.Delivery), 1, default, _inputs, 128, estimate,
+            new OperationIdentity(id, fingerprint), deadline);
     }
 
     public ForwardedOrigin Origin { get; }

@@ -219,9 +219,9 @@ the data and by fixed estimates elsewhere.
 
 The budget is one counter of charged bytes (`Storage/Budgeting/MemoryBudget` in the
 engine). A reservation is a compare-and-swap that never passes the limit, a release an
-interlocked subtraction; neither takes a lock, except a child that waits for memory and a
-release that has such a waiter to wake. Every instance has one; a structure made alone in
-a test has an unlimited one.
+interlocked subtraction; neither takes a lock, except a waiter for memory — a child, or on a
+master the oldest load that waits — and a release that has such a waiter to wake. Every
+instance has one; a structure made alone in a test has an unlimited one.
 
 **What is charged, and when.**
 
@@ -245,11 +245,15 @@ a test has an unlimited one.
   the text table, the trim of the retirement queue, of a map of the collection tails and
   of the store of the arrays released after the reads once it is empty again, or, for the
   publication scratch and a child's key set above `ChangePublisher.KeptRoom`, the next
-  publication on a master and the end of the attempt on a child. A structure with no such
+  publication on a master and the end of the attempt on a child, or, for the buffer in which
+  a child collects a transaction of several frames, the rule of Assembly in
+  [the engine contract](milestone-1-engine-contract.md). A structure with no such
   rule, such as the table of a primary index or the pages of the root table, keeps it.
   The two buffers of a connection, the bytes it receives and the frames it sends, are
-  charged by their arrays in the same way, but once, when the connection is made, and
-  they never grow; a frame that would not fit is refused as a defect of its sender, and
+  charged by their arrays in the same way, but once, and they never grow: a child's when
+  it connects, and a master's at the turn of its child, which reserves them with the rest
+  of its load; until then a connection on a master holds buffers of one frame of the
+  handshake, not charged. A frame that would not fit is refused as a defect of its sender, and
   nothing of it is charged. The frames a connection sends at once are at most an Applied
   and the largest frame, which a child's sender adds before one send, and a sender that
   collects frames, the delivery of a master and its load, sends what waits before it adds
@@ -265,6 +269,11 @@ a test has an unlimited one.
   builds and the separator of a split, charged when the index opens and kept while it is
   open. Their length follows the schema, up to the widest entry a node holds, so no fixed
   part of the headroom covers them.
+- *The import of a master*: the scratch that checks and places the roots a child forwards
+  and the members of a batch, charged when the master opens and kept while it is open, so
+  that placing a root takes no memory for it: 147,456 bytes, and, when the largest root of
+  the schema has descriptors, 24 bytes and 8 for each of them. A child, which places no such
+  root, holds none.
 - *The index of waiting writes*: the hash set of active entity keys is charged
   by its allocated array. It holds a write reference and member number for
   each distinct key. The last departure releases the array. The coordinator
@@ -307,22 +316,29 @@ a test has an unlimited one.
     abandons the batch without disposal, the finalizer of `BatchInputCharge` returns it.
     After submission only the write returns the charge, once, at the end of execution.
     On a child this happens at the reply or forwarding failure, before any wait for
-    local application. A snapshot longer than one piece of a
-    transfer (64 KiB) is held in pieces, which keep it off the large object heap and charge
-    nothing of their own: its encoded length is charged here. A batch committed on a child
-    also reserves the encoded length of its request once it is encoded and before it is
-    sent, since the request copies the roots of its members once more. This
+    local application, but for the encoded roots: the request refers to them and does not
+    copy them, so their charge passes to the request and is returned when the request is
+    released, once both its send and its reply have ended. A snapshot longer than one piece of a transfer
+    (64 KiB) is held in pieces, which keep it off the large object heap and charge nothing
+    of their own: its encoded length is charged here. A batch committed on a child also
+    reserves the rest of its request, the encoded body beside the roots, once it is encoded
+    and before it is sent, with the arrays the request keeps for each member until it is
+    released: its references to the roots, 40 bytes each in chunks of 2,048 that keep them
+    off the large object heap, and the entity types of the members, 8 bytes each. This
     charge follows the encoded body as for a single write. If any
     member can claim a unique value, the child also reserves one
     array of attempted keys, 24 bytes plus 8 per operation. It
     reuses the normalized keys charged to the builder. For scalar
     String keys that remain until reply, add their text here, since
     the builder has no separate charge for them.
-  - an ordinary write, at its first preparation inside the coordinator, until it ends;
+  - an ordinary write, at its first preparation inside the coordinator, until it ends; the
+    record of the outcomes of the commands of an update, which its receipt or, on a
+    durable master, its attempt keeps, is made then too, after its admission;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
-  - a forwarded request on the master, when its handling starts, before its roots are
-    checked, until the write ends;
+  - a forwarded request on the master, as an ordinary write: its receiver computes the
+    estimate and reserves nothing, and the coordinator reserves it at the first
+    preparation, until the write ends;
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
     a write able to claim a unique value also keeps one attempted
@@ -408,6 +424,7 @@ schema and the options (`Engine/Headroom`):
 | The advisory lock directory on a master | 6,168 |
 | A master that listens for children | 3,584 |
 | The reserve for one delete, on a master | computed from the schema (below) |
+| The reserve for one delete, on a child | 69,244 |
 
 Only a master holds the 32 advisory lock segments. Their reference array takes
 24 + 32 × 8 = 280 bytes. An empty segment with its gate and dictionary allocated
@@ -432,7 +449,7 @@ state each figure. A child retains more for each type and index than a master, a
 parts of a type and of an index follow the child. For the schema of the reference fixture,
 four entity types and six secondary indexes, the headroom with 128 slots is 79,984 bytes
 on a master, of which 32,704 are the reserve for one delete, 83,568 on a master that
-listens and 60,568 on a child.
+listens and 129,812 on a child, of which 69,244 are its reserve for one delete.
 
 **The reserve for one delete.** A single delete, one entity in one call, is not refused for
 memory, so that an application can free memory by deleting
@@ -450,9 +467,9 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   levels an index can have, 66: an inner node is never merged and splits only after c + 1
   separators arrived, its credit c at least 1, and fewer than 2^64 entries are ever inserted
   into one index. The reserve is 32,704 bytes for the reference fixture, whose User has
-  three secondary indexes, and 3,928 bytes for a schema without a secondary index. A child,
-  which admits no write, holds none. The budget lends these bytes beyond its limit only to
-  the publishing thread, only while that try runs (`MemoryBudget.OpenReserve`), so the
+  three secondary indexes, and 3,928 bytes for a schema without a secondary index. The
+  budget lends these bytes beyond its limit only to the publishing thread, only while that
+  try runs (`MemoryBudget.OpenReserve`), so the
   charge and its peak may read above the limit by the reserve at most, while what the
   structures hold stays within the limit. The bytes count no segment, so the budget lends
   nothing to one or to the growth of the table of segments
@@ -497,6 +514,14 @@ queue of what is retired that grew while the reserve was open goes back to the l
 before once a drain empties the queue, so the bytes the reserve lent to it are free again
 (`RetiredQueue.ReturnLentGrowth`).
 
+A child keeps a reserve of its own for the single delete it forwards
+(`Headroom.ChildDeleteReserveBytes`): the estimate of one write and the payload of one
+frame of request, 69,244 bytes, which hold what a delete sent in one frame reserves on the
+child. The budget lends them beyond its limit to that delete's reservations alone, in the
+same way, and one delete holds them at a time until its request is released
+(`Child.Forwarding.DeleteReserve`; [a write through a
+child](milestone-1-engine-contract.md#a-write-through-a-child)).
+
 **The balance.** At a point of rest — no write, no child transaction, no forwarded request
 and no batch holding a reservation — the charge equals the native grants with their metadata, the arrays the
 structures hold, those waiting for the reads and their store among them, and the headroom;
@@ -534,6 +559,23 @@ attempt that follows it, and memory freed after it moves the count past the tick
 attempt's own rollback is not counted as a free, so the child does not wake itself. Close
 and cancellation end the wait. Before Ready, a child that cannot hold its initial state
 ends its open with `Unavailable`.
+
+On a master the load at the head of the line of memory that cannot reserve its memory at
+its turn waits in the same way, with the same two marks, but with no retry pause: only a free
+counted after its ticket wakes it, until the master's `OpenTimeout` from its turn, and memory
+freed at that instant is not given to it. It records the bytes it needs with its mark, and a
+release counts a free for it only when they then fit under the limit; a slot made reusable
+counts none (`MemoryBudget.BeginRetry`). The child's wait to apply keeps every free. A load
+whose copy buffer needs another piece for a large root, and is refused it under the
+protection of reads, leaves the protection and waits in the same line for that piece, for an
+`OpenTimeout` from the start of that wait, then copies the root again. Such a running load goes ahead of every load still waiting for the memory of
+its turn, so that the loads already running go on. A piece of a request that a Ready child
+forwards, which the budget refused, waits in the same line behind the running loads and
+ahead of the loads waiting for their turn's memory, until its bound
+([the requests of a child on the
+master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)). The loads
+and pieces behind the head wait for it to leave, so that one waiter at a time tries: the head
+reads its lead and makes its attempt under the lock of the turns.
 
 <a id="backup-and-restore-q09.4"></a>
 

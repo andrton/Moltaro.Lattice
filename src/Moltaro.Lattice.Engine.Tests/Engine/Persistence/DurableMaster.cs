@@ -8,7 +8,8 @@ internal static class DurableMaster
 {
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         ControlledTime? time = null, Action<LatticeOperationId>? capture = null, TimeSpan? retention = null,
-        TimeSpan? attempt = null, ControlledTime? leadership = null, TimeSpan? recovery = null, TimeSpan? interval = null)
+        TimeSpan? attempt = null, ControlledTime? leadership = null, TimeSpan? recovery = null, TimeSpan? interval = null,
+        long? limit = null)
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -19,6 +20,7 @@ internal static class DurableMaster
             PersistenceAttemptTimeout = attempt ?? Bound,
             PersistenceRecoveryTimeout = recovery ?? TimeSpan.FromSeconds(30),
             LeadershipCheckInterval = interval ?? TimeSpan.FromSeconds(5),
+            MemoryLimit = limit,
         }, new EngineTestInputs
         {
             OperationTime = time,

@@ -13,28 +13,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Children;
 
-// What a master does with the writes one child forwards: it puts each request together from its frames,
-// checks it, and submits it to its write path, in the order the requests arrive and without awaiting one
-// before it submits the next (docs/design/write-path.md, "Forwarded writes"). Every frame of the child goes
-// through the receiver of its connection (ChildConnection), and so do the requests, one at a time.
-// docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is checked,
-// how a request is answered and what it charges.
-//
-// One thread at a time uses a receiver: the task that receives on the connection. The submit holds the lock
-// of the writes for as long as one write takes in memory and waits for nothing else, except a forwarded write
-// the arena refused twice with nothing admitted before it, whose wait for the reads that hold retired memory
-// runs on this task without a token (docs/design/write-path.md, "The refusal", step 3; exception X6); the
-// later frames of that child wait meanwhile.
-//
-// What it guarantees. Nothing of a request is used before it is checked, and a request that fails a check is
-// a defect of the peer: nothing of it is executed, and the connection ends (ValidationFailed). The values of a
-// root are not validated again (docs/decisions/replication-and-hosting.md, "Trust between the nodes of one
-// database"). The bytes taken for a request grow with the bytes received, never with the length announced. A
-// request received whole is a submitted write: it runs although the connection ends. Its pieces and its
-// estimate are charged as docs/design/storage-and-maintenance.md, "The memory budget", says, and their charge
-// passes to its record (Writes.ForwardedOrigin), which releases it when the write ends; a request the budget
-// cannot hold is refused with WriteRejected and Memory as its reply, or as the write path would refuse it
-// when the master is Closed or Faulted (Refuse), and the connection goes on.
+// What a master does with the writes one child forwards: it puts each request together from its frames, checks it
+// and submits it to its write path, in the order the requests arrive (docs/design/write-path.md, "Forwarded
+// writes"). Only the task that receives on the connection uses it, and it holds no lock while a piece waits for
+// memory. docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is
+// checked, how a request is answered and what it charges.
 internal sealed class RequestReceiver : IDisposable
 {
     private readonly ForwardedWrites _writes;
@@ -43,21 +26,47 @@ internal sealed class RequestReceiver : IDisposable
 
     private readonly MessageAssembler _requests;
 
+    // The checker of received roots: its own buffer, used by this task alone, and never to place a root, which
+    // only the write path does under the lock of the writes (Writes.WriteExecutor).
     private readonly BlockImport _import;
+
+    // The place of the connection in the line of memory of the master, where a piece waits.
+    private readonly LoadTurn _line;
 
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
     private readonly Action<RequestReceiver>? _observeFrame;
 
-    // The correlation id of the last request of the connection.
+    // The connection the requests arrive on, watched while a piece waits, and the master's own SlowPeerTimeout,
+    // half of which bounds a pause of its reading.
+    private readonly FrameConnection _connection;
+
+    private readonly TimeSpan _peerTimeout;
+
+    // The correlation id of the last request of the connection, and when its first frame arrived on the
+    // operation clock (Writes.ForwardedDeadline).
     private ulong _lastId;
 
-    public RequestReceiver(ForwardedWrites writes, RecordedReplies replies, Action<RequestReceiver>? observeFrame = null)
+    private long _arrival;
+
+    // The pause of the reading: when its first piece began to wait on the operation clock, null while the reading
+    // does not pause, and how far the stream of the child had arrived when its last wait ended. A frame that begins
+    // before that point arrived during the pause.
+    private long? _pausedSince;
+
+    private long _pauseEnds;
+
+    // Takes the import, which the receiver disposes.
+    public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
+        FrameConnection connection, TimeSpan peerTimeout, Action<RequestReceiver>? observeFrame = null)
     {
         _writes = writes;
+        _import = import;
         _replies = replies;
+        _line = line;
+        _connection = connection;
+        _peerTimeout = peerTimeout;
         _observeFrame = observeFrame;
         _requests = new MessageAssembler(writes.Budget);
-        _import = writes.NewImport();
     }
 
     // Adds the pieces of the request being received and the arrays of the import.
@@ -75,23 +84,57 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
-    // master"). ValidationFailed for a request that is not valid.
-    public void Accept(in ReceivedFrame frame)
+    // master"). A piece the budget cannot hold is waited for before the next frame is read, until its bound
+    // (WaitForPieceAsync) or the close of the master (finishing), which give the request up; a status request or a
+    // single delete received whole in that frame is read in place instead. ValidationFailed for a request that is not
+    // valid; OperationCanceledException once the connection ends (ending) or the child departs while a piece waits.
+    public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
-        if (!_requests.InProgress)
+        // The pause ends once what arrived during it is read.
+        if (_pausedSince is not null && _connection.FrameStart >= _pauseEnds)
+        {
+            _pausedSince = null;
+        }
+
+        var begins = !_requests.InProgress;
+        if (begins)
         {
             if (frame.CorrelationId != _lastId + 1)
             {
                 throw Protocol.Invalid($"A forwarded write has the correlation id {frame.CorrelationId}, where {_lastId + 1} comes next.");
             }
 
+            // A request that arrived during a pause counts its arrival from the start of the pause.
             _lastId = frame.CorrelationId;
+            _arrival = _pausedSince ?? _writes.OperationTime.GetTimestamp();
         }
 
         var memoryLimit = _writes.MemoryLimit;
 
-        var step = _requests.Accept(frame, memoryLimit, out var correlationId, out var body);
+        var pieceBytes = _requests.PieceBytesOf(frame, memoryLimit, out var whole);
+        var reserved = pieceBytes;
+        var gaveUp = false;
+        if (pieceBytes != 0 && !_writes.Budget.TryReserve(pieceBytes))
+        {
+            reserved = 0;
+            if (!ReadsInPlace(whole))
+            {
+                // The head of the request is in the first frame, or among the pieces taken before this one.
+                var received = begins ? new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]) : _requests.Received;
+
+                gaveUp = !await WaitForPieceAsync(pieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false);
+                reserved = gaveUp ? 0 : pieceBytes;
+            }
+        }
+
+        var step = _requests.Accept(frame, memoryLimit, reserved, out var correlationId, out var body);
         _observeFrame?.Invoke(this);
+        if (gaveUp)
+        {
+            Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
+            return;
+        }
+
         switch (step)
         {
             case MessageStepEnum.Refused:
@@ -109,12 +152,6 @@ internal sealed class RequestReceiver : IDisposable
                 {
                     Submit(correlationId, body, ref charged);
                 }
-                catch (BudgetRefusedException exception)
-                {
-                    // The catch covers the whole of Submit, in which only the checks of a root (RootOf) refuse
-                    // by memory: a root of the request that the budget cannot hold.
-                    Refuse(correlationId, WriteRejection.Of(exception.Limit));
-                }
                 finally
                 {
                     // A request that did not reach its record, refused or not valid, keeps no charge.
@@ -125,13 +162,118 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
+    // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
+    // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
+    // that is not the whole request.
+    private static bool ReadsInPlace(ReadOnlySequence<byte> body)
+    {
+        if (body.IsEmpty)
+        {
+            return false;
+        }
+
+        var reader = new SequenceReader<byte>(body);
+        var head = ForwardEncoding.ReadRequestHead(ref reader);
+
+        return head.Status || (!ForwardEncoding.IsBatch(reader) && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
+    }
+
+    // The time the call of a request had left, from the part of its body received; zero while that part does not
+    // hold the head, which a child always sends in the first frame, so that a piece of such a request does not wait.
+    private static TimeSpan TimeLeftIn(ReadOnlySequence<byte> received) =>
+        received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
+
+    // Waits in the line of memory for the bytes of a piece while the reading pauses: true once they are reserved,
+    // false at the close of the master or at the bound (docs/design/milestone-1-engine-contract.md, "A pause of the
+    // reading"). OperationCanceledException once the connection ends or the child departs.
+    private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
+    {
+        var time = _writes.OperationTime;
+        _pausedSince ??= time.GetTimestamp();
+
+        var bound = new ForwardedDeadline(_arrival, timeLeft);
+        var pause = new ForwardedDeadline(_pausedSince.Value, _peerTimeout);
+        if (pause.Left(time) < bound.Left(time))
+        {
+            bound = pause;
+        }
+
+        using var departed = new CancellationTokenSource();
+        // Ends what runs beside the wait: the wait for the reads that hold retired memory and the watch.
+        using var watching = new CancellationTokenSource();
+        _writes.Coordinator.FreeRetired(watching.Token);
+        var watch = WatchAsync(departed, watching.Token);
+        var reserved = false;
+
+        try
+        {
+            try
+            {
+                // Armed right before the piece joins the line, which an armed deadline then shows.
+                using var deadline = bound.Arm(time);
+                using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
+                await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
+                reserved = true;
+            }
+            catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
+            {
+                // The bound passed or the master closes: the request is given up.
+            }
+            finally
+            {
+                await watching.CancelAsync().ConfigureAwait(false);
+                await watch.ConfigureAwait(false);
+            }
+
+            // A reset of the connection may dispose its socket before it ends the reading.
+            _pauseEnds = _connection.ArrivedBytes;
+        }
+        catch when (reserved)
+        {
+            // Nothing takes the piece now: its bytes go back.
+            _writes.Budget.Release(bytes);
+            throw;
+        }
+
+        return reserved;
+    }
+
+    // While a piece waits, the connection is watched: what the child sends meanwhile is received into the room of
+    // its buffer, unread, and the end of the child's stream or a reset of the connection cancels departed. An end
+    // behind more than that room holds is found once the reading goes on, at the bound of the wait at the latest.
+    private async Task WatchAsync(CancellationTokenSource departed, CancellationToken stop)
+    {
+        try
+        {
+            if (!await _connection.ReceiveAheadAsync(stop).ConfigureAwait(false))
+            {
+                await _connection.WaitForPeerAsync(stop).ConfigureAwait(false);
+
+                if (_connection.HoldsUnreceived)
+                {
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // A reset: the child has gone.
+        }
+
+        await departed.CancelAsync().ConfigureAwait(false);
+    }
+
     // Checks the request and submits it (docs/design/milestone-1-engine-contract.md, "The requests of a child
     // on the master"). The charge given passes to the record of the write, and is 0 then.
     private void Submit(ulong correlationId, ReadOnlySequence<byte> body, ref long charged)
     {
         var reader = new SequenceReader<byte>(body);
 
-        var (id, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
+        var (id, timeLeft, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
         if (status)
         {
             _replies.Observe(correlationId, id);
@@ -140,9 +282,10 @@ internal sealed class RequestReceiver : IDisposable
 
         var fingerprint = RequestEncoding.Fingerprint(_writes.Coordinator.SchemaFingerprint, reader.UnreadSequence);
         var operation = new OperationIdentity(id, fingerprint);
+        var deadline = new ForwardedDeadline(_arrival, timeLeft);
         if (ForwardEncoding.IsBatch(reader))
         {
-            SubmitBatch(correlationId, operation, minimum, ref reader, ref charged);
+            SubmitBatch(correlationId, operation, deadline, minimum, ref reader, ref charged);
 
             return;
         }
@@ -153,16 +296,11 @@ internal sealed class RequestReceiver : IDisposable
         var update = UpdateOf(table, request.Kind, ref reader);
 
         var estimate = BatchInputCharge.WriteBytes(InputBytes(table, key, update));
-        if (!TryReserve(correlationId, estimate, ref charged))
-        {
-            return;
-        }
-
         var root = update is null ? RootOf(table, request, key, ref reader) : default;
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, operation);
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, charged, estimate, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
     }
@@ -172,20 +310,6 @@ internal sealed class RequestReceiver : IDisposable
     {
         var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
         return checked(commands + key.CompositeBytes());
-    }
-
-    // Reserves the estimate of a whole request beside the charge of its pieces, or refuses the request with
-    // WriteRejected and Memory as its reply.
-    private bool TryReserve(ulong correlationId, long estimate, ref long charged)
-    {
-        if (!_writes.Budget.TryReserve(estimate))
-        {
-            Refuse(correlationId, WriteRejection.Of(LatticeLimitEnum.Memory));
-            return false;
-        }
-
-        charged += estimate;
-        return true;
     }
 
     // The reply of a request the budget of the master cannot hold. That refusal is the lowest condition of
@@ -202,18 +326,13 @@ internal sealed class RequestReceiver : IDisposable
 
     // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
     // class). The members' roots are slices of the body of the request.
-    private void SubmitBatch(ulong correlationId, OperationIdentity operation, LatticePosition? minimumPosition,
+    private void SubmitBatch(ulong correlationId, OperationIdentity operation, ForwardedDeadline deadline, LatticePosition? minimumPosition,
         ref SequenceReader<byte> reader, ref long charged)
     {
         var count = ForwardEncoding.ReadBatchHead(ref reader);
 
-        // Reserve the fixed estimate before reading the members. Add the composite keys
-        // and encoded commands as each member is read, before checking its root.
-        if (!TryReserve(correlationId, BatchInputCharge.UnitBytes(count), ref charged))
-        {
-            return;
-        }
-
+        // The estimate of a batch of that many members, and the composite keys and encoded commands of each.
+        var estimate = BatchInputCharge.UnitBytes(count);
         var members = new BatchMember[count];
         var keys = new BatchEntities(count);
         var commands = 0L;
@@ -224,11 +343,7 @@ internal sealed class RequestReceiver : IDisposable
             var table = TableOf(member.TypeId);
             var key = RequestEncoding.ReadKey(table, member.Kind, ref reader);
             var update = UpdateOf(table, member.Kind, ref reader);
-            var extra = InputBytes(table, key, update);
-            if (extra != 0 && !TryReserve(correlationId, extra, ref charged))
-            {
-                return;
-            }
+            estimate = checked(estimate + InputBytes(table, key, update));
 
             var root = update is null ? RootOf(table, member, key, ref reader) : default;
 
@@ -248,7 +363,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, operation);
+        var origin = new ForwardedOrigin(_replies, correlationId, default, _writes.Budget, charged, estimate, operation, deadline);
         charged = 0;
         _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
     }

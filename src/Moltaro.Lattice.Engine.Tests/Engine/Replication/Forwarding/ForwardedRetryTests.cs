@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
@@ -45,9 +46,12 @@ public sealed class ForwardedRetryTests
         var frame = Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
         var request = ForwardPayload.BodyOf([frame]);
         const int Identity = 32;
+        const int TimeLeft = sizeof(long);
         const int MinimumPosition = 1 + (2 * sizeof(ulong));
-        Assert.Equal(1, request[Identity]);
-        Assert.Equal(body, request[(Identity + MinimumPosition)..]);
+        var timeLeft = TimeSpan.FromTicks(BinaryPrimitives.ReadInt64LittleEndian(request.AsSpan(Identity)));
+        Assert.InRange(timeLeft, TimeSpan.FromTicks(1), new LatticeDatabaseOptions().SlowPeerTimeout);
+        Assert.Equal(1, request[Identity + TimeLeft]);
+        Assert.Equal(body, request[(Identity + TimeLeft + MinimumPosition)..]);
 
         var schema = PieceSchema.Schema.Fingerprint;
         byte[] expected = [1, .. Convert.FromHexString(schema.ToString()), .. body];

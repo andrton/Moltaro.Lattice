@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -37,7 +38,8 @@ namespace Moltaro.Lattice.Engine;
 // structure takes: they are computed from the schema, not measured, and the budget lends them only to the
 // one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve). The other
 // part of that reserve is not bytes but blocks: the type also makes the arena of a master hold the blocks of
-// the index nodes one delete needs (HoldDeleteNodeBlocks).
+// the index nodes one delete needs (HoldDeleteNodeBlocks). A child holds a reserve of its own for the single
+// delete it forwards (ChildDeleteReserveBytes).
 internal static class Headroom
 {
     // The common fixed part, excluding read slots and the master's lock segments. Beside its type and
@@ -94,6 +96,11 @@ internal static class Headroom
         return DeleteReserveBytes(secondaryIndexes);
     }
 
+    // The bytes of the reserve for one delete of a child (Child.Forwarding.DeleteReserve): the estimate of a
+    // write and the payload of one frame of request, which holds the request of a delete sent in one frame.
+    // The child takes nothing else for a write it forwards; 69,244 bytes.
+    public static long ChildDeleteReserveBytes => BatchInputCharge.WriteBytes(0) + Protocol.MaxDataPayload;
+
     // The reserve for the entity type with the most secondary indexes. Only the estimate of the ring
     // is bounded by the largest possible array. An actual request still has to fit.
     internal static long DeleteReserveBytes(int secondaryIndexes)
@@ -119,8 +126,8 @@ internal static class Headroom
     }
 
     // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
-    // each entity type and each secondary index. A child adds ChildBytes. A master adds the advisory
-    // lock directory, the delete reserve and, when listening, ListenerBytes.
+    // each entity type and each secondary index. Both roles reserve one delete. A child adds
+    // ChildBytes. A master adds the advisory lock directory and, when listening, ListenerBytes.
     public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
     {
         var types = schema.EntityTypes.Count;
@@ -133,7 +140,7 @@ internal static class Headroom
         var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes;
         if (options.Role == LatticeRoleEnum.Child)
         {
-            return headroom + ChildBytes;
+            return headroom + ChildBytes + ChildDeleteReserveBytes;
         }
 
         headroom += MemoryBudget.ArrayBytes<LockSegment>(AdvisoryLocks.SegmentCount)

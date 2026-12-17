@@ -89,9 +89,8 @@ internal static class ReplicationNodes
     }
 
     // The options of a child of the master at the address, with the default open timeout. Its waits for a
-    // position, the wait of a write it forwards for its application among them, have the patience of a test
-    // (TestWait): a test expects them to end, and a busy machine can hold a child behind for longer than the
-    // default of the options. A test that states what such a timeout does gives its own value.
+    // position have the patience of a test (TestWait); a write it forwards still ends at the default
+    // SlowPeerTimeout, 30 s. A test that states what such a timeout does gives its own value.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         Role = LatticeRoleEnum.Child,
@@ -123,19 +122,25 @@ internal static class ReplicationNodes
         SynchronizationTimeout = Bound,
     };
 
-    // For one child, after a transaction. The child can apply a forwarded
-    // write while the sender still owns its request. That sender can only
-    // acknowledge the transaction after releasing the request. Require a
-    // live cursor because disconnecting also releases the pending bytes.
-    public static Task WaitForAcknowledgementAsync(EngineDatabase master)
+    // For one child, before a check of its memory or of its clock of delivery after a write: waits until the master
+    // has the Applied of everything, which the sender sends only after it has released the requests before it, and,
+    // given that clock, until the send of the Applied has ended and disarmed its deadline. A live cursor is required
+    // because disconnecting also releases the pending bytes.
+    public static async Task WaitForAcknowledgementAsync(EngineDatabase master, ControlledTime? childDelivery = null)
     {
         var delivery = master.Parts!.Delivery;
-        return Eventually.HoldsAsync(() =>
+        await Eventually.HoldsAsync(() =>
         {
             lock (delivery.Writes)
             {
                 return delivery.CursorCount == 1 && delivery.PendingBytes == 0;
             }
         }, "The master did not receive the acknowledgement from its one child.");
+
+        if (childDelivery is not null)
+        {
+            await Eventually.HoldsAsync(() => childDelivery.ArmedTimers == 0,
+                "A timer of the child's clock of delivery is still armed after the master received its acknowledgement.");
+        }
     }
 }

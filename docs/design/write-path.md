@@ -59,14 +59,20 @@ Nothing is handed to another thread, and nothing waits.
 The master serializes access to the provider session. At most 32
 durable operations are active from admission to commit. With no room,
 the submitting call waits outside admission using the admission
-deadline and the caller's cancellation token. A retry can join its
-active operation. An outstanding caller still retains its submission.
+deadline and the caller's cancellation token; a forwarded request waits
+no longer than its own deadline
+([the time left](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)).
+A retry can join its active operation. An outstanding caller still retains its submission.
 A forwarded request that the master has already decoded still counts
 against the memory budget while waiting.
 
 A write with a fresh operation ID is prepared at once under the write
 lock. A retry or a forwarded request first looks up its receipt in a
-session turn and replays a stored result without executing. A group of
+session turn and replays a stored result without executing. Either one
+reserves its estimate at its first try, and a refusal goes through the
+[resolution](#the-refusal), as on a MemoryOnly master. Only a single
+delete whose estimate does not fit when it arrives waits for the
+reserve for one delete in place of its place of admission. A group of
 prepared writes is then committed in one transaction: the admission
 state, a receipt for every operation, the journal entry of every
 success and the counters. There is no separate admission transaction;
@@ -493,8 +499,9 @@ notification that captures the hold and runs after the caller unlocks.
    waits for them to finish. `StartReadyAndCommit` checks after dispatch.
 3. In `WaitingForReads`, only `MemoryRefusal.Resolve` may clear the active
    write, even on cancellation or fault. The submitting thread can finish
-   this step directly if it still owns the call and no read holds retired
-   memory. Otherwise a thread pool worker waits outside the lock for
+   this step directly if it still owns the call, no read holds retired
+   memory and the write was not forwarded: the receiver of a child's
+   connection never resolves. Otherwise a thread pool worker waits outside the lock for
    those readers to leave. Under the lock, the resolver frees retired
    memory and tries again. Every index gives back its standing reserve.
    The write reserves only what publication can take, without a top-up.
@@ -654,8 +661,15 @@ there: it forwards its writes to its master (`Child.Forwarding.Forwarder`).
 The receiver of a child's connection submits each write the child forwarded, in the order it
 received them, without awaiting one before it submits the next
 (`Children.ChildConnection`, `Forward`), so a forwarded write takes its place among the
-writes of its entity as any write does. It has no token: a request received whole is a
-submitted write and runs although its child's connection ends. It brings the root the child
+writes of its entity as any write does. A request received whole is a submitted write and
+runs although its child's connection ends. It has no token until it begins to wait for
+memory, in a resolution or deferred behind one: then its deadline, half of the time its call
+had left, becomes its token (`PendingWrite.ArmDeadline`), and ends it as a token ends a
+write made here, with `Unavailable` as its reply. Before it is submitted, a piece of its
+request that the budget refused waits on the receiver under the same deadline ([the requests
+of a child on the
+master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)). It is never
+resolved on the thread that submitted it, the receiver of its connection. It brings the root the child
 sent instead of values (`ForwardedOrigin`), which the executor places when it prepares the
 write. It has no caller: its outcome is its reply, recorded for the child before the write
 leaves the barrier of the close, whatever the outcome — a success in the hold that

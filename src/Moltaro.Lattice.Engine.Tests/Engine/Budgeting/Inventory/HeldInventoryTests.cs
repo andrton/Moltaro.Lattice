@@ -7,9 +7,11 @@ using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Primary;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Measurements;
 using Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -117,26 +119,47 @@ public sealed class HeldInventoryTests
         Assert.Equal([64L], UniqueSchema.OwnersOf(child.Set<UniqueSchema.Account>(), "renamed 64"));
     }
 
+    // The master accepts its connections one at a time, so a second peer whose Hello it refuses shows that it
+    // has accepted the first, which has sent nothing and has no turn.
     [Fact]
-    public async Task A_connected_peer_is_charged_its_frame_buffers_before_it_sends_hello_until_its_connection_ends()
+    public async Task A_connected_peer_is_charged_its_frame_buffers_from_its_turn_and_not_before_until_its_connection_ends()
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(Limit, allocator, listen: true);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        var handshake = await Handshake.RecordSettledAsync(master);
+        await Eventually.HoldsAsync(() => Settled(master.InspectHeld()),
+            "The master reports arrays it does not charge.");
         var before = ExpectAtRest(master, allocator);
-        using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        using (var peer = await Peer.ConnectAsync(master.ListenUri!))
         {
-            await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, master.ListenUri!.Port)).WaitAsync(Bound);
-            await Eventually.HoldsAsync(() => Buffers(master.InspectHeld()) > Buffers(before), "The master did not charge the buffers of the silent peer.");
+            using (var refused = await Peer.ConnectAsync(master.ListenUri!))
+            {
+                await refused.SendAsync(handshake.HelloWith(handshake.Child with { Role = LatticeRoleEnum.Master }));
+                Assert.Equal(FrameKindEnum.Refuse, Assert.Single(await refused.ReceiveUntilTheEndAsync()).Kind);
+            }
+
+            var silent = master.InspectHeld();
+            Assert.Equal(before.Charged, silent.Charged);
+            Assert.Equal(Buffers(before), Buffers(silent));
+
+            await peer.SendAsync(handshake.Hello);
+            await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
+            await Eventually.HoldsAsync(() => Settled(master.InspectHeld()), "The master reports arrays it does not charge.");
             var connected = ExpectAtRest(master, allocator);
+            Assert.True(Buffers(connected) > Buffers(before), "The master did not charge the buffers of the peer at its turn.");
             Assert.InRange(connected.Charged - before.Charged, 192 * 1024, long.MaxValue);
         }
 
-        await Eventually.HoldsAsync(() => Buffers(master.InspectHeld()) == Buffers(before), "The closed peer still holds its buffers.");
+        await Eventually.HoldsAsync(() => Buffers(master.InspectHeld()) == Buffers(before) && Settled(master.InspectHeld()),
+            "The closed peer still holds its buffers.");
         Assert.Equal(before.Charged, ExpectAtRest(master, allocator).Charged);
 
         // The receive and send buffers of a connection are arrays of bytes of 64 KiB or more.
         static int Buffers(HeldMemory held) => held.Arrays.Count(array => array.ElementType == typeof(byte) && array.Length >= 64 * 1024);
+
+        // The arrays the master reports are what it charges (ExpectAtRest).
+        static bool Settled(HeldMemory held) => HeldInventory.Inventory(held) + held.Headroom == held.Charged;
     }
 
     [Fact]

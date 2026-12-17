@@ -60,7 +60,7 @@ internal sealed class ChildListener
 
     private Task _accepting = Task.CompletedTask;
 
-    private ChildListener(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout, Uri address,
+    private ChildListener(Socket socket, Capture capture, ForwardedWrites writes, TimeSpan helloTimeout, int loadLimit, Uri address,
         EngineTestInputs? testInputs)
     {
         _socket = socket;
@@ -69,17 +69,22 @@ internal sealed class ChildListener
         _helloTimeout = helloTimeout;
         _testInputs = testInputs;
         Address = address;
+        Turns = new LoadTurns(loadLimit, helloTimeout, capture.Tail.Time, writes.Budget, testInputs?.BeforeChildLoadReservation,
+            testInputs?.BeforeForwardedPieceReservation);
     }
 
     // The address children are given: the host of ListenUri with the port the socket listens at.
     public Uri Address { get; }
+
+    // The turns of the children to load.
+    public LoadTurns Turns { get; }
 
     // Listens at the address and starts to accept. The host names the network interface: an IP address,
     // or a name that the system resolves, whose first address is taken. A failure to listen, a port in
     // use for one or a name that resolves to no address, is the SocketException the system reports, and
     // nothing is left open.
     public static ChildListener Start(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites writes,
-        TimeSpan helloTimeout, EngineTestInputs? testInputs)
+        TimeSpan helloTimeout, int loadLimit, EngineTestInputs? testInputs)
     {
         var socket = testInputs?.Listener ?? Bind(listenUri, resolved);
         ChildListener listener;
@@ -90,7 +95,7 @@ internal sealed class ChildListener
 
             var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
 
-            listener = new ChildListener(socket, capture, writes, helloTimeout,
+            listener = new ChildListener(socket, capture, writes, helloTimeout, loadLimit,
                 new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, testInputs);
 
             // Even a connection already waiting in the backlog must start outside the opening context.
@@ -250,7 +255,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, _helloTimeout, GraceExpired, _testInputs);
+            connection = new ChildConnection(accepted, _capture, _writes, Turns, _helloTimeout, GraceExpired, _testInputs);
         }
         catch (Exception)
         {

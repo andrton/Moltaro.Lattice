@@ -9,8 +9,8 @@ internal enum MessageStepEnum
     // The frame completed the message, whose body is whole.
     Whole = 2,
 
-    // The announced length or the next piece did not fit. The master drops the request and its
-    // remaining frames. The child keeps its reply prefix and retries this frame.
+    // The announced length did not fit, or the master gave the request up at a piece it could not reserve: it
+    // drops the request and its remaining frames.
     Refused = 3,
 
     // The frame was the last of a request refused at an earlier frame.

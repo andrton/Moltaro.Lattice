@@ -151,7 +151,7 @@ public sealed class FrameCodecTests
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x02, 0x00,                                             // the protocol version, 2
+            0x03, 0x00,                                             // the protocol version, 3
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check

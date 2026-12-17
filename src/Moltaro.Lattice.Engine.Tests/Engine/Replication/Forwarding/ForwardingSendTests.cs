@@ -227,14 +227,15 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         });
 
         var idle = ExpectAtRest(child, allocator).Charged;
-        using var full = LeaveAbout(master, 0, out _);
         var pieces = child.Set<PieceSchema.Piece>();
-        var writing = pieces.InsertAsync(PieceSchema.Of(1, 8, data: 150_000), token.Token).AsTask();
+
+        // A body announced above the MemoryLimit of the master is refused at its first frame.
+        var writing = pieces.InsertAsync(PieceSchema.Of(1, 8, data: (int)(4L * Segment)), token.Token).AsTask();
         using (held)
         {
             await held.ReachedAsync();
             await RefusedAsync(writing, LatticeLimitEnum.Memory);
-            full.Dispose();
+            Assert.True(body > 4L * Segment);
             output.WriteLine($"Child charge in bytes, idle {idle}, after refusal {child.Budget.Charged}, encoded body {body}.");
             Assert.Equal(1, time.ArmedTimers);
             if (!lateCompletion)

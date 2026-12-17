@@ -19,9 +19,10 @@ namespace Moltaro.Lattice.Replication.Load;
 // frame is sent before the next is made, so the sender holds one root and one frame at a time outside
 // the arena. The frame being filled is sent when the next root does not fit it, and by FlushAsync.
 //
-// The payload of the frame is charged to the budget given, by the bytes of its array, from before it is
-// allocated until the framer is disposed (docs/design/storage-and-maintenance.md, "The memory budget").
-// One thread at a time uses a framer: the task of the connection that sends the load.
+// The payload of the frame is charged to the budget given, by the bytes of its array, which its caller
+// reserves with the rest of the load before the framer exists (Engine.Children.ChildConnection), until the
+// framer is disposed (docs/design/storage-and-maintenance.md, "The memory budget"). One thread at a time
+// uses a framer: the task of the connection that sends the load.
 internal sealed class RootFramer : IDisposable
 {
     private const int CountSize = sizeof(uint);
@@ -40,12 +41,15 @@ internal sealed class RootFramer : IDisposable
 
     private uint _count;
 
-    // Refused with BudgetRefusedException when the budget cannot hold the payload.
+    // The bytes of the payload, which the budget charges.
+    public static readonly long PayloadBytes = MemoryBudget.ArrayBytes<byte>(Protocol.MaxDataPayload);
+
+    // The caller has reserved PayloadBytes, and the framer holds that charge from now on.
     public RootFramer(FrameConnection connection, MemoryBudget budget)
     {
         _connection = connection;
         _budget = budget;
-        _payload = budget.Allocate<byte>(Protocol.MaxDataPayload);
+        _payload = new byte[Protocol.MaxDataPayload];
     }
 
     // The roots added so far: the count LoadEnd announces.

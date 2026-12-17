@@ -43,9 +43,12 @@ internal sealed class LoadedPeer : IDisposable
     }
 
     // A connect that fails closes the peer it opened before the exception leaves.
-    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master)
+    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master) =>
+        await ConnectAsync(master, await Handshake.RecordAsync(master));
+
+    // With the Hello of a handshake the test recorded before.
+    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master, Handshake handshake)
     {
-        var handshake = await Handshake.RecordAsync(master);
         var peer = await Peer.ConnectAsync(master.ListenUri!);
 
         try
@@ -79,16 +82,18 @@ internal sealed class LoadedPeer : IDisposable
         }
     }
 
-    // The frames of such a request, numbered from the next stream sequence of the peer, for a test that
-    // sends only some of them.
-    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    // The frames of such a request, numbered from the stream sequence given or the next of the peer, for a test that
+    // sends only some of them. Every request has an hour left, more than any test waits.
+    public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
+        ulong? firstSequence = null)
     {
-        var request = new byte[ForwardPayload.OperationIdLength + body.Length];
+        var request = new byte[ForwardPayload.HeadLength + body.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
         BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(8), _generation);
         Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
-        body.CopyTo(request, ForwardPayload.OperationIdLength);
-        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, Peer.NextStreamSequence, request, announcedLength, framePayload);
+        BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), TimeSpan.FromHours(1).Ticks);
+        body.CopyTo(request, ForwardPayload.HeadLength);
+        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength, framePayload);
     }
 
     // The reply to the request of the id, put together from its frames; the transactions of the stream

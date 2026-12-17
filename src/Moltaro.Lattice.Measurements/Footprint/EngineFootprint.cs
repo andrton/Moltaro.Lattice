@@ -23,14 +23,15 @@ internal static class EngineFootprint
     // that a new structure of the engine is never counted where it does not belong.
     // The owners are the structures that report their arrays to InspectHeld: the arena's segments, the
     // root table, the change publisher, the retired queue and retired memory, the collection tails, the
-    // engine's hash set, and those of a child and of replication, which a MemoryOnly master does not hold.
+    // engine's hash set, the import of the write executor, and those of a child and of replication, which a
+    // MemoryOnly master does not hold.
     public static FootprintComponentEnum ComponentOf(string owner) => owner switch
     {
         "TextTable" => FootprintComponentEnum.TextTables,
         "PrimaryIndex" or "SecondaryIndex" or "OrderedTree" => FootprintComponentEnum.Indexes,
         "Arena" or "RootTable" or "ChangePublisher" or "RetiredQueue" or "RetiredMemory" or "CollectionTails" or "ChargedSet"
             or "HeldBudgetBacking" or "ReceivedChanges" or "BlockImport" or "TransferBuffer" or "RootFramer" or "FrameConnection"
-            or "MessageAssembler"
+            or "MessageAssembler" or "WriteExecutor"
             => FootprintComponentEnum.ControlAndGateMetadata,
         _ => throw new InvalidOperationException($"The engine charges arrays to the owner {owner}, which the footprint does not know."),
     };

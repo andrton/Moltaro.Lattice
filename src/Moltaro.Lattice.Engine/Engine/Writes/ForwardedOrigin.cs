@@ -4,9 +4,9 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// One forwarded request owns its input charge until publication, refusal or replay.
-// It records the reply on its original connection, even after that connection ends
-// (docs/design/write-path.md). A joined attempt can outlive the input.
+// A forwarded request owns its input charge and memory deadline until publication,
+// refusal or replay. It records the reply on its original connection even after loss.
+// A joined attempt can outlive the input (docs/design/write-path.md).
 internal sealed class ForwardedOrigin
 {
     // What the request charged to the budget, 0 once it is released.
@@ -14,15 +14,20 @@ internal sealed class ForwardedOrigin
 
     private long _charged;
 
+    // The timer of the deadline, from the first wait of the write for memory until the write ends; null before.
+    private CancellationTokenSource? _deadline;
+
     public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root,
-        MemoryBudget budget, long charged, OperationIdentity operation)
+        MemoryBudget budget, long charged, long estimate, OperationIdentity operation, ForwardedDeadline deadline)
     {
         Replies = replies;
         CorrelationId = correlationId;
         Root = root;
         _budget = budget;
         _charged = charged;
+        Estimate = estimate;
         Operation = operation;
+        Deadline = deadline;
     }
 
     public int? IndexId { get; set; }
@@ -30,6 +35,12 @@ internal sealed class ForwardedOrigin
     public OperationIdentity Operation { get; }
 
     public ForwardedAttempt? Attempt { get; set; }
+
+    public long Estimate { get; }
+
+    public ForwardedDeadline Deadline { get; }
+
+    public bool DeadlineArmed => _deadline is not null;
 
     public RecordedReplies Replies { get; }
 
@@ -39,11 +50,20 @@ internal sealed class ForwardedOrigin
     // (Replication.Load.BlockImport); empty for a delete and for a batch.
     public ReadOnlySequence<byte> Root { get; private set; }
 
+    // Under the lock of the writes, once, when the write begins to wait for memory: the token its deadline
+    // cancels.
+    public CancellationToken ArmDeadline(TimeProvider time)
+    {
+        _deadline = Deadline.Arm(time);
+        return _deadline.Token;
+    }
+
     // Outside the lock of the writes, before the write leaves the barrier of the close: records the
     // refusal of the write as its reply (docs/design/write-path.md, "Forwarded writes"). A LatticeException as it
     // is; the close of the master, which refused the write before it was executed, as Unavailable, not
-    // executed; and any other exception, thrown before the dispatch for a defect of the child's
-    // validation, as Unavailable with its message.
+    // executed; its deadline, the only token a forwarded write has, as Unavailable, not executed; and any other
+    // exception, thrown before the dispatch for a defect of the child's validation, as Unavailable with its
+    // message.
     public void Refuse(Exception exception)
     {
         var refusal = RefusalOf(exception);
@@ -58,13 +78,14 @@ internal sealed class ForwardedOrigin
         }
     }
 
-    // The write has ended: what the request charged is released, once.
+    // The write has ended: what the request charged is released, once, and its deadline runs no more.
     public void ReleaseInput()
     {
         Root = default;
         var charged = _charged;
         _charged = 0;
         _budget.Release(charged);
+        _deadline?.Dispose();
         Attempt?.ReleaseInput();
         Attempt = null;
     }
@@ -74,6 +95,11 @@ internal sealed class ForwardedOrigin
     {
         LatticeException refusal => refusal,
         ObjectDisposedException => new LatticeException(LatticeErrorEnum.Unavailable, "The master was closing and did not execute the write."),
+        OperationCanceledException => DeadlinePassed(),
         _ => new LatticeException(LatticeErrorEnum.Unavailable, exception.Message),
     };
+
+    // The refusal of a write the master waited for until half of the time its call had left.
+    public static LatticeException DeadlinePassed() => new(LatticeErrorEnum.Unavailable,
+        "The master could not start the write within half of the time its call had left, and did not execute it.");
 }

@@ -298,6 +298,52 @@ public sealed class LatticeDatabaseOptionsTests
         };
     }
 
+    // The number of children a listening master loads at once (LatticeDatabaseOptions.ConcurrentChildLoadLimit):
+    // 10 by default, any positive value up to Int32.MaxValue, on either role, whether or not it listens.
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public void Concurrent_child_load_limit_is_ten_by_default_and_any_positive_value_is_valid_on_both_roles(LatticeRoleEnum role, bool listening)
+    {
+        Assert.Equal(10, new LatticeDatabaseOptions().ConcurrentChildLoadLimit);
+
+        LoadLimitOptions(role, listening, 1).Validate();
+        LoadLimitOptions(role, listening, 10).Validate();
+        LoadLimitOptions(role, listening, int.MaxValue).Validate();
+    }
+
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public async Task Concurrent_child_load_limit_of_zero_or_less_is_refused_at_validation_and_at_open_on_both_roles(LatticeRoleEnum role, bool listening)
+    {
+        foreach (var limit in new[] { 0, -1, int.MinValue })
+        {
+            var options = LoadLimitOptions(role, listening, limit);
+
+            ExpectInvalid(Assert.Throws<LatticeException>(options.Validate));
+            ExpectInvalid(await Assert.ThrowsAsync<LatticeException>(() => LatticeDatabase.OpenAsync(options).AsTask().WaitAsync(TestWait.Bound)));
+        }
+
+        static void ExpectInvalid(LatticeException failure)
+        {
+            Assert.Equal(LatticeErrorEnum.InvalidConfiguration, failure.Error);
+            Assert.Contains(nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit), failure.Message);
+        }
+    }
+
+    private static LatticeDatabaseOptions LoadLimitOptions(LatticeRoleEnum role, bool listening, int limit) => new()
+    {
+        Role = role,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        Schema = role == LatticeRoleEnum.Master ? Schema : null,
+        ListenUri = listening ? Master : null,
+        MasterUri = role == LatticeRoleEnum.Child ? Master : null,
+        ConcurrentChildLoadLimit = limit,
+    };
+
     // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
     // checked by Validate for every role: a child waits for its master by it, and a master gives a
     // connecting node the same time to introduce itself.

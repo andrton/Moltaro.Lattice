@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -28,6 +29,25 @@ internal static class OperationMaster
 
         await node.OpenAsync().AsTask().WaitAsync(Bound);
         return node;
+    }
+
+    // Deletes the absent key 1 until a delete waits for a place for its result, and returns that delete. Nothing
+    // else writes on the master, so every absent delete completes at once until the last charged place for a
+    // retained result is taken.
+    public static async Task<Task<LatticeWriteResult>> FillUntilWaitingAsync(ILatticeSet<PieceSchema.Piece> items, CancellationToken token)
+    {
+        for (var call = 0; call < 4096; call++)
+        {
+            var attempt = items.DeleteAsync(1L, token);
+            if (!attempt.IsCompleted)
+            {
+                return attempt.AsTask();
+            }
+
+            Assert.False((await attempt).Changed);
+        }
+
+        throw new InvalidOperationException("The repeatable absent deletes never reached the full receipt budget.");
     }
 
     public static async Task ExpectExpiredAsync(EngineDatabase node, LatticeOperationId id, long key)

@@ -42,6 +42,20 @@ internal sealed partial class WriteCoordinator
             return preparation;
         }
 
+        // Under the lock: frees what is retired and no read can reach (WriteCoordinator.FreeRetired), and returns
+        // the epoch before which reads still hold retired memory when asked for it, 0 otherwise or when none does.
+        public long FreeRetired(bool readsToWaitFor)
+        {
+            retired.Drain();
+
+            return readsToWaitFor ? retired.ReadsToWaitFor() : 0;
+        }
+
+        // Outside the lock: returns once no read that entered before the epoch is inside, or the master faults; the
+        // token ends the wait with OperationCanceledException.
+        public void WaitForReads(long epoch, CancellationToken cancellationToken) =>
+            epochs.WaitForReadsBefore(epoch, stopOnFault: true, cancellationToken);
+
         private bool CanRetry(LatticeException refusal)
         {
             if (refusal.Limit != LatticeLimitEnum.RootSlots || retired.HasReusableRootSlot())
@@ -73,6 +87,7 @@ internal sealed partial class WriteCoordinator
             }
 
             coordinator.AddWaiter(write);
+            write.ArmDeadline(coordinator._operationTime);
             if (write.Older is not null)
             {
                 write.State = PendingWriteStateEnum.WaitingForEarlier;
@@ -107,6 +122,7 @@ internal sealed partial class WriteCoordinator
 
             write.State = PendingWriteStateEnum.Deferred;
             _deferred.Append(write);
+            write.ArmDeadline(coordinator._operationTime);
             return true;
         }
 
@@ -152,10 +168,11 @@ internal sealed partial class WriteCoordinator
             }
         }
 
+        // A forwarded write is never resolved on the thread that submitted it, the receiver of its connection.
         private void BeginWaitForReads(PendingWrite write, ref Hold hold)
         {
             write.State = PendingWriteStateEnum.WaitingForReads;
-            if (ReferenceEquals(write, hold.Own) && retired.ReadsToWaitFor() == 0)
+            if (ReferenceEquals(write, hold.Own) && write.Forwarded is null && retired.ReadsToWaitFor() == 0)
             {
                 hold.ResolveHere = true;
             }
@@ -240,11 +257,12 @@ internal sealed partial class WriteCoordinator
                 coordinator._changes.GiveBackReserves();
                 coordinator._waitingEntities.Release(coordinator._newestWaiter!);
 
+                ThrowIfWithdrawn(write);
                 var preparation = coordinator.TryPrepare(write, ref hold, out var prepared, out var refusal);
 
                 if (preparation == PreparationEnum.RefusedForMemory && write.Kind == WriteKindEnum.Delete && write.Members is null)
                 {
-                    write.Token.ThrowIfCancellationRequested();
+                    ThrowIfWithdrawn(write);
                     preparation = TryPrepareReserved(write, ref hold, out prepared, out refusal);
                 }
 
@@ -275,6 +293,15 @@ internal sealed partial class WriteCoordinator
             catch (Exception exception)
             {
                 coordinator.DecideFailure(write, exception, ref hold);
+            }
+        }
+
+        // Under the lock, before a try of the write: it ends as withdrawn (PendingWrite.IsWithdrawn).
+        private void ThrowIfWithdrawn(PendingWrite write)
+        {
+            if (write.IsWithdrawn(coordinator._operationTime))
+            {
+                throw new OperationCanceledException(write.Token);
             }
         }
 

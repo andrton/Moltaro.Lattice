@@ -74,9 +74,13 @@ public sealed class HeadroomTests
         var headroom = 0L;
         for (var open = 0; open < MeasuredOpens; open++)
         {
-            // The master ends the connection of a closed child when it reads its end, on its own task.
-            await Eventually.HoldsAsync(() => master.InspectHeld().Arrays.All(array => array.Owner != "FrameConnection"),
-                "The master still holds the buffers of the connection of the closed child.");
+            // The master ends the connection of a closed child when it reads its end, on its own task: it lets go
+            // of the buffers of the connection, and after them of the child's claim on delivery and its blocks.
+            await Eventually.HoldsAsync(() =>
+            {
+                var left = master.InspectHeld();
+                return left.DeliveryCapacityBytes == 0 && left.Arrays.All(array => array.Owner != "FrameConnection");
+            }, "The master still holds the buffers of the connection of the closed child or its blocks of delivery.");
             var masterBefore = master.InspectHeld();
             var heap = await StillAsync();
             var child = await OpenChildAsync(master);
@@ -150,11 +154,11 @@ public sealed class HeadroomTests
     // The heap once two readings in a row agree.
     private static async Task<long> StillAsync()
     {
-        var last = Retained();
+        var last = RetainedBytes.Measure();
         var still = last;
         await Eventually.HoldsAsync(() =>
         {
-            still = Retained();
+            still = RetainedBytes.Measure();
             var agrees = still == last;
             last = still;
             return agrees;
@@ -167,21 +171,4 @@ public sealed class HeadroomTests
     private static Task<EngineDatabase> OpenChildAsync(EngineDatabase master) =>
         ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, Limit),
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
-
-    // The bytes a forced, blocking and compacting full collection found live, once the finalizers that the
-    // collection before it queued have run; that collection is the last full blocking one, which
-    // GC.GetGCMemoryInfo reports. GC.GetTotalMemory is not read, because it also counts what the layout of
-    // the heap leaves: the runtime, left to choose, may alternate between sweeping and compacting full
-    // collections, and with a pinned object holding a gap it read up to about 210 KB less after a compacting
-    // one than after a sweeping one, with the same live bytes and nothing allocated, so that two readings in
-    // a row did not agree for as long as the alternation went on; and even after a compacting one it counted,
-    // in some readings, the allocation context of about 8 KiB of a thread, which moved the median of a figure
-    // past its headroom.
-    private static long Retained()
-    {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-        return GC.GetGCMemoryInfo(GCKind.FullBlocking).PromotedBytes;
-    }
 }

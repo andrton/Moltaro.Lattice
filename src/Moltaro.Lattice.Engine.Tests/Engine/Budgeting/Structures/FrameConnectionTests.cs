@@ -6,7 +6,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Structures;
 
-// The buffers of a connection are charged once, when it is made (docs/design/storage-and-maintenance.md,
+// The buffers of a child's connection are charged once, when it is made (docs/design/storage-and-maintenance.md,
 // "The memory budget"). Before one send, a child's sender adds an Applied and then a whole frame of a
 // forwarded write (Engine.Child.Forwarding.ChildSender): the buffer of the frames to send holds both, so
 // a send never asks the budget for more, and a full budget cannot end the connection of a ready child.

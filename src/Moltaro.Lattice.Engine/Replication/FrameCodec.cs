@@ -33,9 +33,19 @@ internal static class FrameCodec
     // ArgumentOutOfRangeException, with nothing written.
     public static void Write(IBufferWriter<byte> output, FrameKindEnum kind, uint flags, ulong correlationId, ulong streamSequence, ReadOnlySpan<byte> payload)
     {
+        var frame = Open(output, kind, flags, correlationId, streamSequence, payload.Length);
+
+        payload.CopyTo(frame[Protocol.HeaderSize..]);
+        Seal(output, frame);
+    }
+
+    // Begins a frame as Write does, for a payload of the length given that the caller copies in after the header
+    // of the frame returned, then ends with Seal; nothing is written into the output until then.
+    public static Span<byte> Open(IBufferWriter<byte> output, FrameKindEnum kind, uint flags, ulong correlationId, ulong streamSequence, int payloadLength)
+    {
         ArgumentNullException.ThrowIfNull(output);
 
-        var bodyLength = payload.Length + Protocol.CheckSize;
+        var bodyLength = payloadLength + Protocol.CheckSize;
         var maxBody = Protocol.MaxBodyOf(kind);
 
         if (maxBody == 0)
@@ -45,7 +55,7 @@ internal static class FrameCodec
 
         if (bodyLength > maxBody)
         {
-            throw new ArgumentOutOfRangeException(nameof(payload), payload.Length, $"A {kind} frame holds at most {maxBody - Protocol.CheckSize} bytes of payload.");
+            throw new ArgumentOutOfRangeException(nameof(payloadLength), payloadLength, $"A {kind} frame holds at most {maxBody - Protocol.CheckSize} bytes of payload.");
         }
 
         var length = Protocol.HeaderSize + bodyLength;
@@ -58,10 +68,14 @@ internal static class FrameCodec
         BinaryPrimitives.WriteUInt32LittleEndian(frame[12..], (uint)bodyLength);
         BinaryPrimitives.WriteUInt64LittleEndian(frame[16..], correlationId);
         BinaryPrimitives.WriteUInt64LittleEndian(frame[24..], streamSequence);
-        payload.CopyTo(frame[Protocol.HeaderSize..]);
-        BinaryPrimitives.WriteUInt32LittleEndian(frame[^Protocol.CheckSize..], FrameCheck.Of(frame[..^Protocol.CheckSize]));
+        return frame;
+    }
 
-        output.Advance(length);
+    // Ends a frame Open began, its payload copied in: writes its check and adds it to the output.
+    public static void Seal(IBufferWriter<byte> output, Span<byte> frame)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(frame[^Protocol.CheckSize..], FrameCheck.Of(frame[..^Protocol.CheckSize]));
+        output.Advance(frame.Length);
     }
 
     // Reads the frame at the position of the input: true with its header and its payload, the input
@@ -219,9 +233,9 @@ internal static class FrameCodec
             throw Protocol.Invalid($"A {header.Kind} frame has the flags 0x{header.Flags:X8}; only bit 0 is defined.");
         }
 
-        if (header.Kind == FrameKindEnum.Heartbeat && (header.Flags != 0 || header.CorrelationId != 0))
+        if (header.Kind is FrameKindEnum.Heartbeat or FrameKindEnum.Waiting && (header.Flags != 0 || header.CorrelationId != 0))
         {
-            throw Protocol.Invalid("A heartbeat carries neither flags nor a correlation id.");
+            throw Protocol.Invalid($"A {header.Kind} frame carries neither flags nor a correlation id.");
         }
 
         return header;

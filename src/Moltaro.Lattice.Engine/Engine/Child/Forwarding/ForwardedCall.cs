@@ -31,6 +31,8 @@ internal sealed class ForwardedCall
     // Resolve can validate a reply even if the connection ends concurrently.
     private readonly object? _types;
 
+    private readonly long _typeBytes;
+
     // Only the terminal owner reads and clears these keys. A sender can hold
     // the call after it has an outcome, but needs only its request then.
     private object? _attempted;
@@ -49,6 +51,7 @@ internal sealed class ForwardedCall
     {
         Request = request;
         _types = memberTypes;
+        _typeBytes = MemoryBudget.ArrayBytes<LatticeEntityType?>(memberTypes.Length);
         _attempted = attempted;
         Sender = sender;
         CommandCount = updates?.Count ?? 0;
@@ -70,18 +73,64 @@ internal sealed class ForwardedCall
     // has settled. Drop it then, even if a loop still holds the call on its stack.
     public OutgoingMessage Request { get; private set; }
 
+    // Where the deadline of the call starts on the clock of delivery: its queue, or the time of its call when it
+    // waited before its queue (WaitedFrom).
     public long QueuedAt { get; set; }
+
+    // For a delete that waited for the reserve of its child: the time of its call, so that its one deadline covers
+    // that wait and its queue (PendingRequests.TryQueue); null for a call that waited for nothing.
+    public long? WaitedFrom { get; set; }
+
     public bool MayHaveArrived { get; set; }
 
-    // A status request has no write estimate held by its caller. The
+    // A single delete that holds the reserve for one delete of its child, which it gives back with its request.
+    public DeleteReserve? Reserve { get; set; }
+
+    // What the request holds until it is released: the whole body, the bytes it holds and the roots of a batch it refers
+    // to, whose charge it took from the builder of the batch (Forwarder.WriteBatchAsync), and for a batch the arrays of
+    // those references and of the member types.
+    public long RequestBytes => Request.BodyLength + Request.ReferenceBytes + _typeBytes;
+
+    public long RequestCharge => RequestBytes + HeldEstimate;
+
+    // For the inspection of the tests: the arrays charged beside the body, while the request is not released.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        if (Request is not { } request)
+        {
+            return;
+        }
+
+        request.ReportReferences(held);
+        if (_types is LatticeEntityType?[] types)
+        {
+            held.Add(new HeldArray(nameof(ForwardedCall), typeof(LatticeEntityType), types.Length));
+        }
+    }
+
+    // A status request has no write estimate held by its caller, nor has a delete that holds the reserve. The
     // pending call itself keeps that charge through cancellation after take.
-    public long RequestCharge => Request.BodyLength + (IsStatus ? BatchInputCharge.PerUnitBytes : 0);
+    private long HeldEstimate
+    {
+        get
+        {
+            if (IsStatus)
+            {
+                return BatchInputCharge.PerUnitBytes;
+            }
+
+            return Reserve is null ? 0 : BatchInputCharge.WriteBytes(0);
+        }
+    }
 
     public void ReleaseRequest(MemoryBudget budget)
     {
         var length = RequestCharge;
+        var reserve = Reserve;
         Request = null!;
+        Reserve = null;
         budget.Release(length);
+        reserve?.Return();
     }
 
     // Reply validation needs only these two values. An UpdateReplies would

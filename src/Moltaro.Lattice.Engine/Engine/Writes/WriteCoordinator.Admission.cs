@@ -117,11 +117,13 @@ internal sealed partial class WriteCoordinator
 
         if (write.Updates.Count != 0)
         {
-            answer.Updates.Bits!.CopyTo(write.Updates.Bits!, 0);
+            // A replay never reaches the first try, which makes and charges a record; the write keeps the decoded
+            // one, which the budget does not hold, and answers the writes that join it from it (DurableAttempt).
+            write.Updates = answer.Updates;
             if (write.Forwarded is null)
             {
                 var updates = write.Members is { } members ? UpdateReplies.Of(members) : UpdateReplies.Of(write.Update);
-                updates!.Apply(write.Updates.Bits);
+                updates!.Apply(answer.Updates.Bits);
             }
         }
 

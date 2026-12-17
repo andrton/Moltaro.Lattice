@@ -33,6 +33,13 @@ internal static class HeldInventory
         "RetiredQueue", "RetiredMemory", "OperationReceipts",
         "ChangePublisher", "FrameConnection", "TransferBuffer", "RootFramer", "BlockImport", "ReceivedChanges", "MessageAssembler",
 
+        // The arrays a request a child forwards and its call hold beside its body, while it is not released.
+        "OutgoingMessage", "ForwardedCall",
+
+        // The import a master holds from its open: memory of the master, not of a connection, whose import
+        // reports as BlockImport.
+        "WriteExecutor",
+
         // The array a test holds through EngineDatabase.HoldBudgetBacking.
         "HeldBudgetBacking",
     ];
@@ -82,7 +89,8 @@ internal static class HeldInventory
 
     // The headroom of a node that does not listen, beside the array of the slots of the protection of reads:
     // its measured parts, and for a master the part for one delete (DeleteReserve), for a child ChildBytes,
-    // since a child admits no write.
+    // since a child admits no write. A child holds beside them the reserve for one delete it forwards
+    // (Headroom.ChildDeleteReserveBytes), which a test names on its own.
     public static long HeadroomParts(LatticeSchema schema, LatticeRoleEnum role) =>
         role == LatticeRoleEnum.Child
             ? CommonParts(schema) + Headroom.ChildBytes
@@ -144,6 +152,10 @@ internal static class HeldInventory
         Assert.All(owners, owner => Assert.Contains(owner, Structures));
         Assert.All(exercised, structure => Assert.Contains(structure, owners));
     }
+
+    // The starts of the descriptors of a root that the import of a connection uses when it checks the root; the
+    // starts of the import of the write executor are the master's, reported as WriteExecutor.
+    public static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
 
     // The estimate of an addition of the entity to a batch: its encoded root and PerMemberBytes.
     public static long MemberEstimate<TEntity>(EngineDatabase node, TEntity entity)

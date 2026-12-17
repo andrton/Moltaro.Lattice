@@ -12,6 +12,52 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S33 turns for loading children
+
+On 15 December 2026 the owner approved the
+[public contract of S33](sprints/s33.md#public-contract-for-review) as reviewed at
+`3ced6204`: `ConcurrentChildLoadLimit`, 10 by default; a child beyond it waits for a turn
+before its load, with a progress frame each time a turn frees; a load short of memory
+keeps its turn and waits for memory; both sides end the wait at their `OpenTimeout`.
+[Q86](../open-questions.md#q86-how-much-may-connections-awaiting-hello-hold) is answered
+without a new public limit. This approves the first sprint of stage 7; the contracts of
+its later sprints are approved before each starts.
+
+## S33 buffers of a connection before its turn
+
+A connection charged its fixed frame buffers, 196,800 B, to the instance budget at
+accept, the budget that admits writes: 30 children waiting for a turn would take about
+6 MiB from writes and 1,000 stalled handshakes about 188 MiB, so a write that fits beside
+the stored data could be refused. On 15 December 2026 the owner chose: until its turn a
+connection holds only buffers the size of a handshake, about 272 B, not charged; it
+reserves its full buffers with its load when its turn comes. A waiting or stalled
+connection then cannot make a write fail. The uncharged bytes are bounded in time by
+the master's Hello wait and `OpenTimeout`, and in number only by the trusted network the
+[replication guide](../../guide/replication.md#security-of-the-replication-port) requires.
+
+## S33 the time a forwarded write has left
+
+A write a child forwards could wait on the master for memory or for a slot to record its
+outcome far longer than the child allows it, up to 20 minutes for a slot, while the child
+ends its link at its `SlowPeerTimeout`, 30 seconds by default: the call ended
+`IndeterminateOutcome`, the child lost its master, and the master could still execute the
+write later. On 15 December 2026 the owner allowed the time a call has left, a duration,
+not an instant of a clock, to travel with a forwarded request. A master that has to wait
+for memory or for a slot ends that wait at half of that time and replies `Unavailable`:
+the write was not executed, and the child keeps its master. Nothing changes on a path
+that does not wait. This replaces "No timeout travels over the wire" of
+[S25T](sprints/s25t.md#goal-and-public-contract); the caller's cancellation after the
+sender took the write still does not reach the master.
+
+Read with it by the coordinator on 16 December 2026, for the owner to read. A piece of a
+request that the master cannot hold pauses the reading of that child's connection, and
+the master's own `SlowPeerTimeout` would end that connection; so the pause also ends at
+half of the master's `SlowPeerTimeout` from its start, and a request behind it may end
+`Unavailable` before half of its own time. That is the same rule applied to a wait the
+master made, so that the master never costs a child its connection by waiting. It also
+bounds the answer of Q67, that a piece is refused only when it cannot fit beside the stored
+data: a piece that would fit later but not within its bound ends `Unavailable`.
+
 ## S33F fixes from the independent review
 
 On 15 December 2026 an independent review of `b0ab94cf` found four
@@ -26,13 +72,21 @@ The same day the owner decided to remove `LatticeSession` and the
 expected-revision parameters from every public data operation. An
 application waits for a position once per request and then reads and
 writes as usual. Optimistic concurrency moves to the model: a version
-property marked with an attribute, filled on read and checked by a
-replace. A partial update keeps its explicit expected revision, by
+field filled on read and checked by a replace. On 16 December he kept
+the revision check in the engine, because only the master can compare
+atomically and a check costs less than a lock per edit. He placed the
+version in the schema only: an entity type names an `Int64` or `String`
+field as its version, with no attribute. A partial update keeps its explicit expected revision, by
 the owner's word. A repeat after a lost reply keeps an explicit path with its
 operation ID. He placed it in S33F as part 5. Its contract and the
 amended decision records come to him before its tests. Since S34
 designs reconnect after this change, a wait that succeeded has to stay
 meaningful for the reads after it, across a disconnect and a reload.
+
+On 17 December, after S33, the owner decided that a child keeps the
+pieces of its transaction buffer through a pause between large
+transactions. They stay charged and are returned before the child waits
+for memory. This is S33F part 6.
 
 ## S37 schema migration by an offline tool
 

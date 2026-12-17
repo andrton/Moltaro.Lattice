@@ -154,15 +154,6 @@ in the meantime.
 | **Until answered** | Four leading equalities and an optional range on the next field. Equal inclusive bounds cannot stand for a null. This concerns secondary indexes, independent of composite primary keys. |
 | **Decides** | The owner with the public search contract of [S25Q](epic-1/sprints/s25q.md). |
 
-### Q86. How much may connections awaiting Hello hold?
-
-| | |
-| --- | --- |
-| **Found** | 12 December 2026, review of `ChildListener.Serve` and `ChildConnection` at `97cbaeb8`. |
-| **Question** | The master reserves connection buffers before Hello and before capture admission. Measure peak and released charges while many handshakes are pending. Compare delaying large reservations until Hello with limiting concurrent handshakes. Check cancellation, refusal, close and a healthy child alongside stalled handshakes. |
-| **Until answered** | The instance budget and opening deadline apply. Neither a capture limit nor the retained history limit bounds the number of handshakes. Use a trusted network. |
-| **Decides** | The planner before [S33](epic-1/sprints/s33.md). A new public limit needs the owner's approval. |
-
 ### Q87. Can a failure while notifying writers strand a close?
 
 | | |
@@ -192,6 +183,15 @@ in the meantime.
 
 ## Answered
 
+### Q86. How much may connections awaiting Hello hold?
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of `ChildListener.Serve` and `ChildConnection` at `97cbaeb8`. |
+| **Question** | The master reserves connection buffers before Hello and before capture admission. Measure peak and released charges while many handshakes are pending. Compare delaying large reservations until Hello with limiting concurrent handshakes. Check cancellation, refusal, close and a healthy child alongside stalled handshakes. |
+| **Answered** | In [S33](epic-1/sprints/s33.md#public-contract-for-review), without a new public limit; the owner [chose](epic-1/decisions.md#s33-buffers-of-a-connection-before-its-turn) on 15 December 2026 how a connection waits. Until its turn a connection holds only buffers the size of a handshake, about 272 B, not charged; it reserves its full buffers with its load when its turn comes. Each handshake is bounded by the master's Hello wait, each waiting connection by the master's `OpenTimeout`, and their number only by the trusted network the [replication guide](../guide/replication.md#security-of-the-replication-port) requires. |
+| **Check** | `StalledHandshakeTests` (1,000 stalled handshakes beside a healthy child, nothing charged), `LoadTurnLineTests`, `MasterTurnTimeoutTests`, `CloseDuringTurnWaitTests` and `IncompleteRequestChargeTests`. |
+
 ### Q89. Can a single delete always retain its receipt?
 
 | | |
@@ -200,7 +200,7 @@ in the meantime.
 | **Question** | [Q70](#q70-a-delete-refused-for-memory-when-the-budget-is-nearly-full) protects a single delete when ordinary memory is full. A delete of an absent key retains a receipt without freeing any entity. Temporary workspace alone cannot cover all those receipts. |
 | **Direction** | On 14 December the owner rejected a separate operation-creation step and directed [S26](epic-1/sprints/s26.md) to proceed under the existing guarantees. |
 | **Implementation** | All writes get automatic IDs. Charge an initial page at master open and reserve the last slot for one delete. A new direct delete without a slot waits outside the write lock before acquiring its ID. Cancellation or the admission deadline ends the wait without effects. A repeat with a receipt needs no new slot. Reclaim settled receipts after expiry and generation close. Never reuse an outstanding ID or evict promised evidence. See [the retry protocol](../design/operation-retry-protocol.md#identity-and-ownership). |
-| **Check** | `OperationPressureTests`, `OperationRecoveryTests` and `DeleteWhenTheBudgetIsFullTests`. [S33](epic-1/sprints/s33.md) still checks forwarding limits. |
+| **Check** | `OperationPressureTests`, `OperationRecoveryTests` and `DeleteWhenTheBudgetIsFullTests`; for a delete a child forwards, `ForwardedReceiptSlotTests` and `ForwardedDeleteTests` ([S33](epic-1/sprints/s33.md)). |
 
 ### Q83. What ends a failed maintenance turn?
 
@@ -254,7 +254,7 @@ in the meantime.
 | **Found** | 5 December 2026, the independent review of the fix of Q73, Epic 1, after S25 |
 | **Question** | `RootFramer._payload` (`Replication/Load/RootFramer.cs:29`) is a managed array of `Protocol.MaxDataPayload` bytes, 65,560 B as the budget sizes an array, made for every load a master sends. It is neither charged nor reported. [The memory budget](../design/storage-and-maintenance.md#the-memory-budget) lists the buffers of a load in transfer among the managed structures that are charged. The balance at rest holds, since the array is left out of both the charge and the inventory, but the code and the design document disagree. Is the payload charged and reported like the other buffers of a load, or does the document name it as not charged, with the reason? |
 | **Answer** | The planner, 5 December 2026: the payload is charged and reported like the other buffers of a load, and the design document stays as it is. |
-| **What the code does** | Since the fix on `fix/q74-load-framer-charge`: a framer charges its payload before it allocates it and releases the charge when it is disposed (`Replication/Load/RootFramer.cs`). The master's connection disposes it with the copy buffer after the last frame of roots is flushed and before LoadEnd is sent, and on every failure (`Engine/Children/ChildConnection.cs`, `LoadAsync`). While it lives, the payload is reported under the owner `RootFramer`, which the memory gate counts as control and gate metadata (`EngineFootprint`). A framer whose payload the budget cannot hold is refused and charges nothing, and the load ends like any other refused load. One existing test, `CompoundCollectionRelocationTests`, had set its limit without room for the payload; the limit now includes it, and no assertion changed. |
+| **What the code does** | Since the fix on `fix/q74-load-framer-charge`, and since S33 as part of the bytes a load reserves when its turn comes: a framer takes a payload its caller has reserved and releases the charge when it is disposed (`Replication/Load/RootFramer.cs`). The master's connection disposes it with the copy buffer after the last frame of roots is flushed and before LoadEnd is sent, and on every failure (`Engine/Children/ChildConnection.cs`, `LoadAsync`). While it lives, the payload is reported under the owner `RootFramer`, which the memory gate counts as control and gate metadata (`EngineFootprint`). A load whose bytes the budget cannot hold waits for memory with its turn, as [S33](epic-1/sprints/s33.md) states. One existing test, `CompoundCollectionRelocationTests`, had set its limit without room for the payload; the limit now includes it, and no assertion changed. |
 
 ### Q73. Memory held at rest after a refused forwarded batch, once on the windows check
 
@@ -271,8 +271,8 @@ in the meantime.
 | --- | --- |
 | **Found** | 4 December 2026, the investigation of an intermittent test, Epic 1, sprint S25 |
 | **Question** | Every ordinary write reserves its estimate before anything else, a delete too: `PerUnitBytes` and `PerMemberBytes`, 3,328 B for one (`Engine/Writes/WriteCoordinator.cs:810`, `:842`). With less free room than that, a delete is refused with `WriteRejected` and `Memory` after the resolution of Q14, also the delete of a present key that would free memory, and the message names the entity as if it had to be held. Reproduced with 3,320 B free, for an absent and for a present key; with 3,328 B free the delete commits. Can an application still delete when the budget is full, and which reading of O20 decides it? |
-| **Answer** | The owner, 4 December 2026, on the planner's proposal (option A, in S25): a single delete, one entity in one call, is never refused for memory. When ordinary admission refuses it after the resolution of Q14, it takes a reserve the engine keeps for one delete, and while another delete holds it, it waits, bounded and cancellable. The reserve is a part of the headroom computed from the schema: the estimate of one delete of the largest entity type, its index nodes in every index and the growth of the retired list, measured like the other parts. It is whole again once what the delete freed is released after the reads. An insert or an update never takes it, a batch of deletes follows ordinary admission, and a delete of an absent key is a result. A refusal that remains names what was refused; that part is the planner's, whatever the answer. What a delete frees is not bytes of the budget: the slots it frees are reused by later writes of their size class, and the budget gets bytes back only when maintenance empties a segment beyond the one it keeps (automatic incremental compaction), so an insert refused at a full budget can still be refused right after deletes, until compaction has emptied a segment; whether it should wait for that is Q71 |
-| **What the code does** | Until the item of S25 is merged, as at `0928393b`: such a delete is refused with `WriteRejected` and `Memory`, and the message says the entity cannot be held |
+| **Answer** | The owner, 4 December 2026, on the planner's proposal (option A, in S25): a single delete, one entity in one call, is never refused for memory. When ordinary admission refuses it after the resolution of Q14, it takes a reserve the engine keeps for one delete, and while another delete holds it, it waits, bounded and cancellable. The reserve is a part of the headroom computed from the schema: the estimate of one delete of the largest entity type, its index nodes in every index and the growth of the retired list, measured like the other parts. It is whole again once what the delete freed is released after the reads. An insert or an update never takes it, a batch of deletes follows ordinary admission, and a delete of an absent key is a result. A refusal that remains names what was refused; that part is the planner's, whatever the answer. What a delete frees is not bytes of the budget: the slots it frees are reused by later writes of their size class, and the budget gets bytes back only when maintenance empties a segment beyond the one it keeps (automatic incremental compaction), so an insert refused at a full budget can still be refused right after deletes, until compaction has emptied a segment; whether it should wait for that is Q71. Bounded by the owner, 16 December 2026, "up to one frame": on a child and for a delete a child forwards, the guarantee covers a delete whose request fits one frame, about 64 KB; a longer one is refused with `WriteRejected` and `Memory` on a full child, saying that its request takes more than one frame, and on a full master it waits as a piece and ends `Unavailable` at its deadline |
+| **What the code does** | Since S25 a single delete on the master takes the reserve; since S33 a delete a child forwards gets the same outcome on the master, and a child keeps a reserve of its own for a delete of one frame |
 | **Where the rule lives** | [Write admission](../decisions/write-admission.md), the amendment of 4 December 2026, and the record of [S25](epic-1/sprints/s25.md); a delete a child forwards gets the same outcome on the master with [S33](epic-1/sprints/s33.md) |
 
 ### Q67. A forwarded request refused for memory before the resolution
@@ -282,8 +282,8 @@ in the meantime.
 | **Found** | 27 November 2026, review of the estimates of the write units, Epic 1, sprint S24B |
 | **Question** | A write a child forwards is refused on the master, before it is admitted, at three places: when a piece of its body cannot be held in the connection's buffers, when its estimate is reserved as the master starts to handle the request — `PerUnitBytes` and `PerMemberBytes` for each member, 3,328 B for one — and when the import grows to check its root. Each refusal is replied at once with `WriteRejected` and `Memory`, without the resolution of Q14 (free what is retired, wait for the reads that hold it, try once more alone), which the same write submitted on the master goes through. Should the refusals of the receiver go through the resolution? |
 | **Answer** | Taken by the planner, 30 November 2026, for the owner to read: yes. A write a child forwards is a write of the master, and an application meets it through the same interface as a write submitted there (principle 4). By O20, read with Q14 as amended on 16 November 2026, a write is refused only when it does not fit beside the stored data. Its estimate and the growth of its root check go through the resolution a write submitted on the master goes through, bounded as that wait is. A piece its connection's buffers cannot hold slows the reading of that connection instead of refusing the request, and is refused only when it cannot fit beside the stored data. The wait does not run in the loop that receives the child's requests: handled there, a refusal ended the child's connection in S24B, and that one connection carries every request of the child |
-| **What the code does** | Until S33, as S24B left it: the three refusals are replied at once with `WriteRejected` and `Memory`, and the connection stays open |
-| **Where the rule lives** | The brief of [S33](epic-1/sprints/s33.md), which owns the receiving of a child's requests |
+| **What the code does** | Since S33: the receiver computes the estimate and reserves nothing; the write path reserves it at the first try, and a refusal goes through the resolution, never on the receiving task. The master holds the import of its root check from open. A piece the budget refuses pauses the reading of its connection. Each wait ends at half of the time the call had left with `Unavailable`, not executed (`ForwardedEstimateTests`, `RootCheckTests`, `PieceWaitTests`, `TimeLeftTests`) |
+| **Where the rule lives** | The [engine contract](../design/milestone-1-engine-contract.md), the requests of a child on the master, and the owner's decision on [the time a forwarded write has left](epic-1/decisions.md) |
 
 ### Q68. A growth refused while a child loads, before the drain
 

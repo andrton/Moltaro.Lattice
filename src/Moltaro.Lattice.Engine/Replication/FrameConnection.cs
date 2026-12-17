@@ -1,60 +1,41 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net.Sockets;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Replication;
 
-// One connection of the replication transport over a connected TCP socket: the frames a node sends and
-// the frames it receives, whole (FrameCodec), numbered in their order on each side (milestone contract,
-// "Replication transport and initial loading"). The connection owns its
-// socket and closes it when it is disposed.
-//
-// Sending. Add writes a frame, with the next stream sequence of this side, into the buffer of the frames
-// waiting to be sent, and SendAsync sends them all. The buffer has the capacity of an Applied and the
-// largest frame (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and it never
-// grows (FixedByteWriter): a caller that adds several frames before a send asks Fits before each and sends
-// what waits when the next one does not fit. A frame that does not fit is a defect of its caller, refused
-// with InvalidOperationException, and nothing of it is added. So once the connection is made, a full budget
-// never refuses a frame, and never ends a live connection (docs/design/storage-and-maintenance.md, "The
-// memory budget").
-//
-// Receiving. The connection reads from the socket into one buffer of two of the largest frames and
-// takes whole frames from it. A frame is used before the next is received, so one frame and the start of
-// the next always fit; the payload a receive returns lies in that buffer and is valid only until the next
-// receive. The stream sequence of every frame received has to be the one after the last: the transport
-// is ordered, so another one is a defect of the sender, and the frame is refused as one whose check
-// fails is.
-//
-// Who calls what. The sending side (Add, SendAsync, PendingBytes) and the receiving side (ReceiveAsync,
-// HoldsFrame) share no state but the socket, which carries both directions at once: one task at a time
-// uses each side, and the two sides may be used by two tasks at once, as a master sends a child its
-// stream while it receives what the child has applied (Engine.Children.ChildConnection). Dispose and
-// Reset may come from another thread to end it, and the calls in progress then fail. No lock is held
-// across I/O. Before each socket send a master checks its delivery claim (taking the writes lock
-// only for possible expiry), then the send and shutdown deadlines under the send timer's lock.
-//
-// The waits. The master bounds each pending send by SlowPeerTimeout. A following
-// child cancels the link on expiry of a taken request or a whole-frame wait. A receive waits for
-// the next whole frame at most for the time given, and fails with TimeoutException when it passes; null
-// waits until the peer sends, ends the connection, or the token ends the wait.
-//
-// Memory. The buffer of the received bytes and that of the frames to send are charged to the budget of
-// the node from the moment the connection is made until its owner releases them (ReleaseBacking), once
-// both loops are done with their memory (docs/design/storage-and-maintenance.md, "The memory budget").
+// One connection of the replication transport over a connected TCP socket, which it owns: the frames a
+// node sends and receives, whole (FrameCodec), numbered in their order on each side (milestone contract,
+// "Replication transport and initial loading"; its buffers, docs/design/storage-and-maintenance.md, "The
+// memory budget"). One task at a time uses each side, and the two may run at once; Dispose and Reset may
+// come from any thread, and the calls in progress then fail. No lock is held across I/O.
 internal sealed class FrameConnection : IDisposable
 {
+    // The bytes of the full buffers: the received bytes and the frames to send.
+    public static readonly long FullBufferBytes =
+        MemoryBudget.ArrayBytes<byte>(2 * Protocol.MaxFrame) + MemoryBudget.ArrayBytes<byte>(Protocol.AppliedAndMaxFrame);
+
+    // The largest frame of the handshake: a Hello or its reply. Waiting and Refuse are smaller.
+    private const int HandshakeFrame = Protocol.HeaderSize + Protocol.HelloPayloadSize + Protocol.CheckSize;
+
     private readonly Socket _socket;
 
     private readonly MemoryBudget _budget;
 
+    // For a master: the deadline of each pending send, its SlowPeerTimeout, and the check of its delivery
+    // claim before each socket send (milestone contract, "A connection on the master").
     private readonly PeerDeadline? _sendDeadline;
-
-    private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
 
     private readonly Action? _checkDelivery;
 
-    // Received bytes: the unread ones lie from _start to _end.
+    private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
+
+    // Received bytes: the unread ones lie from _start to _end. The full buffer holds two of the largest
+    // frames: a frame is used before the next is received, so one frame and the start of the next always
+    // fit, and the payload a receive returns lies here until the next ReceiveAsync; ReceiveAheadAsync leaves it
+    // in place.
     private byte[] _received;
 
     // For the tests of the engine: the array the bytes are received into.
@@ -64,19 +45,50 @@ internal sealed class FrameConnection : IDisposable
 
     private int _end;
 
-    // The frames added and not sent yet.
-    private readonly FixedByteWriter _outgoing;
+    // The bytes of the frames taken so far, and where the last of them begins, in the stream of the peer.
+    private long _taken;
 
-    // The stream sequence of the last frame added, and of the next frame expected.
+    public long FrameStart { get; private set; }
+
+    // The frames added and not sent yet. The full buffer holds an Applied and the largest frame
+    // (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and never grows: a caller
+    // that adds several frames asks Fits before each and sends what waits, so a full budget never refuses a
+    // frame of a live connection.
+    private FixedByteWriter _outgoing;
+
+    // Whether the buffers are the full ones, which the budget charges.
+    private bool _full;
+
+    // The stream sequence of the last frame added, and of the next frame expected. The transport is ordered,
+    // so a frame received out of order is a defect of the sender, refused as one whose check fails.
     private ulong _added;
 
     private ulong _expected = 1;
 
-    // Takes the socket, which is connected. The frames of the transport are written whole and the
-    // handshake waits for the reply to a small frame, so the socket sends at once, without the delay
+    // A connection of a child: takes the socket, which is connected, and its full buffers at once.
+    // BudgetRefusedException when the budget cannot hold them.
+    public FrameConnection(Socket socket, MemoryBudget budget)
+        : this(socket, budget, sendDeadline: null, beforeMasterSend: null, checkDelivery: null)
+    {
+        budget.Reserve(FullBufferBytes);
+
+        try
+        {
+            TakeFullBuffers();
+        }
+        catch
+        {
+            budget.Release(FullBufferBytes);
+            throw;
+        }
+    }
+
+    // A connection a master accepted: takes the socket, which is connected, with the buffers of the
+    // handshake until the turn of its child (TakeFullBuffers). The frames of the transport are written whole
+    // and the handshake waits for the reply to a small frame, so the socket sends at once, without the delay
     // that holds back a small segment.
-    public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline = null,
-        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend = null, Action? checkDelivery = null)
+    public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend, Action? checkDelivery)
     {
         _sendDeadline = sendDeadline;
         _beforeMasterSend = beforeMasterSend;
@@ -84,25 +96,35 @@ internal sealed class FrameConnection : IDisposable
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
-        _received = budget.Allocate<byte>(2 * Protocol.MaxFrame);
-        try
-        {
-            _outgoing = new FixedByteWriter(budget, Protocol.AppliedAndMaxFrame);
-        }
-        catch
-        {
-            budget.Release(_received);
-            throw;
-        }
+        _received = new byte[HandshakeFrame];
+        _outgoing = new FixedByteWriter(HandshakeFrame);
     }
 
-    // Whether a frame of the payload length fits beside the frames waiting to be sent (see the class).
+    // Replaces the buffers of the handshake by the full ones, with the bytes received and not
+    // taken yet; no frame waits to be sent. The caller has reserved FullBufferBytes, and the connection holds
+    // that charge from now on.
+    public void TakeFullBuffers()
+    {
+        Debug.Assert(!_full && _outgoing.WrittenCount == 0, "The buffers of the handshake hold no frame to send.");
+
+        var received = new byte[2 * Protocol.MaxFrame];
+        var outgoing = new FixedByteWriter(Protocol.AppliedAndMaxFrame);
+
+        _received.AsSpan(_start, _end - _start).CopyTo(received);
+        _end -= _start;
+        _start = 0;
+        _received = received;
+        _outgoing = outgoing;
+        _full = true;
+    }
+
+    // Whether a frame of the payload length fits beside the frames waiting to be sent (_outgoing).
     public bool Fits(int payloadLength) =>
         _outgoing.WrittenCount + Protocol.HeaderSize + payloadLength + Protocol.CheckSize <= _outgoing.Capacity;
 
     // Writes a frame of the kind, with the flags and the payload, into the frames waiting to be sent; its
     // correlation id is 0, as in every frame of the load and of the stream. InvalidOperationException when
-    // the frame does not fit (see the class); the frame then takes no stream sequence.
+    // the frame does not fit (Fits), a defect of the caller; the frame then takes no stream sequence.
     public void Add(FrameKindEnum kind, uint flags, ReadOnlySpan<byte> payload) =>
         Add(kind, flags, correlationId: 0, payload);
 
@@ -110,6 +132,17 @@ internal sealed class FrameConnection : IDisposable
     public void Add(FrameKindEnum kind, uint flags, ulong correlationId, ReadOnlySpan<byte> payload)
     {
         FrameCodec.Write(_outgoing, kind, flags, correlationId, _added + 1, payload);
+        _added++;
+    }
+
+    // The same, for a payload not held in one span (Forwarding.OutgoingMessage): the caller copies it in after the
+    // header of the frame returned, then ends the frame with SealFrame.
+    public Span<byte> OpenFrame(FrameKindEnum kind, uint flags, ulong correlationId, int payloadLength) =>
+        FrameCodec.Open(_outgoing, kind, flags, correlationId, _added + 1, payloadLength);
+
+    public void SealFrame(Span<byte> frame)
+    {
+        FrameCodec.Seal(_outgoing, frame);
         _added++;
     }
 
@@ -130,6 +163,49 @@ internal sealed class FrameConnection : IDisposable
         FrameCodec.WriteRefuseBody(body, reason);
         Add(FrameKindEnum.Refuse, 0, body.WrittenSpan);
     }
+
+    // Completes when the peer sends a byte or ends the connection, and takes nothing it sent. A receive of no bytes
+    // is only a hint: on Linux it also completes with nothing to read, so the wait goes on until the socket can be
+    // read, which a byte, the end or a reset makes it. The token ends the wait.
+    public async Task WaitForPeerAsync(CancellationToken cancellationToken)
+    {
+        do
+        {
+            await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+        }
+        while (!_socket.Poll(0, SelectMode.SelectRead));
+    }
+
+    // While the reading pauses with the frame it took last not used yet: receives what the peer sends into the
+    // room after the unread bytes, which stay where they are, as the next ReceiveAsync would. True once the peer
+    // has ended the connection, false once the room is full; the token ends the wait, and a reset passes through.
+    public async Task<bool> ReceiveAheadAsync(CancellationToken cancellationToken)
+    {
+        while (_end < _received.Length)
+        {
+            var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return true;
+            }
+
+            _end += read;
+        }
+
+        return false;
+    }
+
+    // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
+    // and those the system holds for the next receive. ObjectDisposedException once the connection has ended.
+    public long ArrivedBytes => _taken + (_end - _start) + _socket.Available;
+
+    // Whether the system holds bytes of the peer for the next receive: once WaitForPeerAsync has completed, bytes
+    // rather than the end of the stream.
+    public bool HoldsUnreceived => _socket.Available > 0;
+
+    // Whether bytes of the peer have arrived that no ReceiveAsync has taken: in the receive buffer, a frame or a
+    // part of one, or held by the system for the next receive.
+    public bool HoldsUnread => _end > _start || _socket.Available > 0;
 
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;
@@ -194,10 +270,11 @@ internal sealed class FrameConnection : IDisposable
         _outgoing.ResetWrittenCount();
     }
 
-    // Receives the next frame (see the class). IOException when the peer ended the connection before a
-    // whole frame came; LatticeException with ValidationFailed for a frame that is not valid
-    // (FrameCodec.TryRead) or out of its order; TimeoutException when no whole frame came within the
-    // timeout; OperationCanceledException for the token; a failure of the socket as the socket reports it.
+    // Receives the next frame, waiting at most the timeout, or with none until the peer sends or ends the
+    // connection. IOException when the peer ended the connection before a whole frame came; LatticeException
+    // with ValidationFailed for a frame that is not valid (FrameCodec.TryRead) or out of its order;
+    // TimeoutException when no whole frame came within the timeout; OperationCanceledException for the token;
+    // a failure of the socket as the socket reports it.
     public ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken) =>
         ReceiveAsync(timeout, null, null, cancellationToken);
 
@@ -223,6 +300,11 @@ internal sealed class FrameConnection : IDisposable
             while (true)
             {
                 MakeRoom();
+
+                if (_end == _received.Length)
+                {
+                    throw Protocol.Invalid("A frame larger than those of the handshake came before the connection took its full buffers.");
+                }
 
                 var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, deadline?.Token ?? cancellationToken).ConfigureAwait(false);
 
@@ -311,26 +393,34 @@ internal sealed class FrameConnection : IDisposable
         _socket.Dispose();
     }
 
-    // Releases the two buffers. Socket shutdown can race with the send and receive loops, so their
-    // owner calls this only once both loops are done with their memory; a second call does nothing.
+    // Releases the two buffers, and their charge when they are the full ones. Socket shutdown can race with
+    // the send and receive loops, so their owner calls this only once both loops are done with their memory;
+    // a second call does nothing.
     public void ReleaseBacking()
     {
         var received = Interlocked.Exchange(ref _received, []);
         if (received.Length != 0)
         {
             _sendDeadline?.Dispose();
-            _outgoing.Dispose();
-            _budget.Release(received);
+
+            if (_full)
+            {
+                _budget.Release(FullBufferBytes);
+            }
         }
     }
 
-    // Adds the buffer of the received bytes and that of the frames to send, until they are released.
+    // Adds the buffer of the received bytes and that of the frames to send, until they are released; the
+    // buffers of the handshake are reported too, though the budget does not charge them.
     public void ReportHeld(List<HeldArray> held)
     {
-        if (_received.Length != 0)
+        var received = _received;
+        var outgoing = _outgoing;
+
+        if (received.Length != 0)
         {
-            held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), _received.Length));
-            held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), _outgoing.Capacity));
+            held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), received.Length));
+            held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), outgoing.Capacity));
         }
     }
 
@@ -354,6 +444,8 @@ internal sealed class FrameConnection : IDisposable
         _expected++;
         frame = new ReceivedFrame(header, _received.AsMemory(_start + Protocol.HeaderSize, (int)payload.Length));
         _start += (int)reader.Consumed;
+        FrameStart = _taken;
+        _taken += reader.Consumed;
 
         return true;
     }
