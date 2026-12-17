@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Roots.Edits;
@@ -9,7 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 // What the shared array pools do on their own while this listens (ArrayPoolEventSource): the arrays they let go of
 // (BufferTrimmed), as a full collection makes them do with arrays idle for a while, and the arrays they allocate for a
 // rent they have none to give (BufferAllocated, PoolExhausted), as for a thread whose slot is empty, and keep once
-// returned. Neither is what a measured operation holds or allocates for itself.
+// returned: one array per thread, pool and size, so that a rent never returned still shows. Neither is what a measured
+// operation holds or allocates for itself.
 internal sealed class SharedPoolArrays : EventListener
 {
     // ArrayPoolEventSource.BufferAllocatedReason.PoolExhausted; an array over the largest size a pool keeps is
@@ -34,6 +36,8 @@ internal sealed class SharedPoolArrays : EventListener
     private long _unsizedTrims;
 
     private long _restocked;
+
+    private readonly ConcurrentDictionary<(long Thread, int Pool, int Size), bool> _restockedSlots = new();
 
     // The bytes of the arrays the pools let go of.
     public long Trimmed => Interlocked.Read(ref _trimmed);
@@ -67,7 +71,8 @@ internal sealed class SharedPoolArrays : EventListener
         }
         else if (eventData.EventName == "BufferAllocated"
             && Convert.ToInt32(Payload(eventData, "reason")) == PoolExhausted
-            && Bytes(eventData) is { } restocked)
+            && Bytes(eventData) is { } restocked
+            && _restockedSlots.TryAdd((eventData.OSThreadId, (int)Payload(eventData, "poolId"), (int)Payload(eventData, "bufferSize")), true))
         {
             Interlocked.Add(ref _restocked, restocked);
         }
