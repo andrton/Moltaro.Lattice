@@ -13,16 +13,12 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ulong, MasterClaim> _claims = [];
-    private readonly HashSet<Task> _attempts = [];
+    private ForwardedAttemptGroup? _firstGroup;
+    private ForwardedAttemptGroup? _lastGroup;
     private ulong _last;
     private Task? _ended;
-    private Task? _inPlaceDelete;
 
-    // One receiver fills this fixed slot for a single-frame delete when
-    // even its input cannot be charged. Only settlement frees the slot.
-    public bool DeleteSlotFree => Volatile.Read(ref _inPlaceDelete) is null;
-
-    public bool TryRegister(ForwardedOrigin origin, bool inPlace = false)
+    public bool TryRegister(ForwardedOrigin origin)
     {
         lock (_gate)
         {
@@ -31,30 +27,57 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 return false;
             }
 
-            var attempt = new ForwardedAttempt(Settled);
-            _attempts.Add(attempt.Settlement);
-            if (inPlace)
+            if (_lastGroup is null)
             {
-                Volatile.Write(ref _inPlaceDelete, attempt.Settlement);
+                _firstGroup = new ForwardedAttemptGroup(Settled);
+                _lastGroup = _firstGroup;
+            }
+            else if (_lastGroup.Sealed)
+            {
+                var group = new ForwardedAttemptGroup(Settled);
+                _lastGroup.Next = group;
+                _lastGroup = group;
             }
 
-            origin.Attempt = attempt;
+            _lastGroup.Pending++;
+            origin.Attempt = _lastGroup;
             return true;
         }
     }
 
-    private void Settled(Task attempt)
+    // Consecutive releases share one signal until another write arrives.
+    // A group completed out of order cannot signal past an earlier write.
+    private Task ThroughNow()
+    {
+        if (_lastGroup is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        _lastGroup.Sealed = true;
+        return _lastGroup.Settlement;
+    }
+
+    private void Settled(ForwardedAttemptGroup group, bool charged)
     {
         lock (_gate)
         {
-            _attempts.Remove(attempt);
-            if (attempt == _inPlaceDelete)
-            {
-                Volatile.Write(ref _inPlaceDelete, null);
-            }
-            else
+            if (charged)
             {
                 budget?.Release(LockBudget.RegistrationBytes);
+            }
+
+            group.Pending--;
+            while (_firstGroup is { Pending: 0 } ready)
+            {
+                _firstGroup = ready.Next;
+                ready.Next = null;
+                ready.Complete();
+            }
+
+            if (_firstGroup is null)
+            {
+                _lastGroup = null;
             }
         }
     }
@@ -157,7 +180,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
             // If a grant can still win, snapshot here before later registrations.
             var outcome = claim.Outcome;
             var noGrant = outcome.IsCompleted && (!outcome.IsCompletedSuccessfully || outcome.Result is null);
-            var earlier = noGrant ? Task.CompletedTask : _ended ?? Task.WhenAll(_attempts);
+            var earlier = noGrant ? Task.CompletedTask : _ended ?? ThroughNow();
             claim.Retirement = FinishAsync(id, claim, earlier);
         }
 
@@ -209,7 +232,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
                 return;
             }
 
-            _ended = Task.WhenAll(_attempts);
+            _ended = ThroughNow();
             foreach (var (id, claim) in _claims.ToArray())
             {
                 _ = RetireAsync(id, claim);

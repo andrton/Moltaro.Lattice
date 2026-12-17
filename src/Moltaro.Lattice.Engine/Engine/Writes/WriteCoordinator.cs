@@ -803,7 +803,7 @@ internal sealed partial class WriteCoordinator
             return _uncertainJoin;
         }
 
-        return forwarded.Attempt is { } attempt ? attempt.Observe : null;
+        return forwarded.Attempt is not null ? forwarded.Observe : null;
     }
 
     private async ValueTask<LatticeWriteResult> ReplayAsync(ValueTask<OperationAnswer> duplicate, WriteSubmission submission,

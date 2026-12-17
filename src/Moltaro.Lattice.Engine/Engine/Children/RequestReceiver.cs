@@ -181,7 +181,7 @@ internal sealed class RequestReceiver : IDisposable
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
     // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
     // that is not the whole request.
-    private bool ReadsInPlace(ReadOnlySequence<byte> body)
+    private static bool ReadsInPlace(ReadOnlySequence<byte> body)
     {
         if (body.IsEmpty)
         {
@@ -191,8 +191,7 @@ internal sealed class RequestReceiver : IDisposable
         var reader = new SequenceReader<byte>(body);
         var head = ForwardEncoding.ReadRequestHead(ref reader);
 
-        return head.Status || (_locks.DeleteSlotFree && !ForwardEncoding.IsBatch(reader)
-            && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
+        return head.Status || (!ForwardEncoding.IsBatch(reader) && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
     }
 
     // The time the call of a request had left, from the part of its body received; zero while that part does not
@@ -331,7 +330,7 @@ internal sealed class RequestReceiver : IDisposable
         var input = inPlace ? 0 : charged - LockBudget.RegistrationBytes;
         var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, input, estimate, operation, deadline);
         _inputs?.BeforeForwardedRegistration?.Invoke(_reset);
-        var accepted = _locks.TryRegister(origin, inPlace);
+        var accepted = _locks.TryRegister(origin);
         if (accepted)
         {
             charged = 0;

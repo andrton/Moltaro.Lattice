@@ -39,7 +39,7 @@ public sealed class ForwardedRegistrationCostTests(ITestOutputHelper output)
                 settlements[index] = origin.Attempt!.Settlement;
                 if (joined)
                 {
-                    origin.Attempt.Observe(original.Task);
+                    origin.Observe(original.Task);
                 }
             }
 

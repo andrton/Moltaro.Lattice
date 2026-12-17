@@ -34,7 +34,11 @@ internal sealed class ForwardedOrigin
 
     public OperationIdentity Operation { get; }
 
-    public ForwardedAttempt? Attempt { get; set; }
+    public ForwardedAttemptGroup? Attempt { get; set; }
+
+    private Task? _original;
+
+    public void Observe(Task original) => _original = original;
 
     public long Estimate { get; }
 
@@ -86,7 +90,10 @@ internal sealed class ForwardedOrigin
         _charged = 0;
         _budget.Release(charged);
         _deadline?.Dispose();
-        Attempt?.ReleaseInput();
+        // An in-place delete has no input charge. Its registration is just
+        // the reference on this origin and a count in the current group.
+        Attempt?.ReleaseInput(_original, charged != 0);
+        _original = null;
         Attempt = null;
     }
 
