@@ -53,4 +53,8 @@ internal enum FrameKindEnum : ushort
     // another child (Engine.Children.LoadTurns). It counts as progress of the child's open. It has no
     // payload and no flags, and its correlation id is 0.
     Waiting = 15,
+
+    // One lock message per frame, with its own acquisition ID in the payload.
+    LockRequest = 16,
+    LockReply = 17,
 }

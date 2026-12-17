@@ -10,7 +10,22 @@ internal static class LockCodec
     private const int Header = 1 + sizeof(ulong);
     private const int Acquisition = Header + 1 + sizeof(long) + sizeof(ushort);
     private const int MaxNameBytes = Protocol.MaxDataPayload - Acquisition;
-    private const int Grant = Header + 2 * sizeof(ulong);
+    public const int MaxReplyBytes = Header + 2 * sizeof(ulong);
+
+    public static void AddRequest(FrameConnection connection, in LockRequest request)
+    {
+        var length = request.Name is null ? Header : Acquisition + Protocol.StrictUtf8.GetByteCount(request.Name);
+        var frame = connection.OpenFrame(FrameKindEnum.LockRequest, 0, 0, length);
+        Write(frame[Protocol.HeaderSize..], request);
+        connection.SealFrame(frame);
+    }
+
+    public static void AddReply(FrameConnection connection, in LockReply reply)
+    {
+        Span<byte> payload = stackalloc byte[MaxReplyBytes];
+        var length = Write(payload, reply);
+        connection.Add(FrameKindEnum.LockReply, 0, payload[..length]);
+    }
 
     public static int Validate(string name, TimeSpan timeout)
     {
@@ -80,7 +95,7 @@ internal static class LockCodec
 
         BinaryPrimitives.WriteUInt64LittleEndian(destination[Header..], reply.Position.History);
         BinaryPrimitives.WriteUInt64LittleEndian(destination[(Header + sizeof(ulong))..], reply.Position.Sequence);
-        return Grant;
+        return MaxReplyBytes;
     }
 
     public static LockRequest ReadRequest(ReadOnlySpan<byte> payload)
@@ -128,7 +143,7 @@ internal static class LockCodec
             return Enum.IsDefined(kind) && payload.Length == Header ? new LockReply(kind, id) : throw Invalid();
         }
 
-        if (payload.Length != Grant)
+        if (payload.Length != MaxReplyBytes)
         {
             throw Invalid();
         }
