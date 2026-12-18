@@ -38,7 +38,7 @@ and the two durable transitions of the
   then moves the checkpoint position. Recovery loads the saved images and replays the
   journal after the position; an entry older than the image it would change is skipped.
   After the replay each entity type holds its count at the position plus the inserts and
-  less the deletes of the journal, or recovery fails: a base that lost a row never opens.
+  less the deletes of the journal, or recovery fails: a base that lost a row, and gained none in its place, never opens.
   Nothing is read back from PostgreSQL to build the base. Implemented.
 - **One durable transaction per group.** Admission, effects and receipts of a commit
   group go to PostgreSQL in one transaction and one round trip. Implemented.
