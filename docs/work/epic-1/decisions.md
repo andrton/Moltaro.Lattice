@@ -106,6 +106,31 @@ decided the same day:
 - The architect's review runs once per stage instead of after every sprint
   ([development process](../process.md#the-architects-review)).
 
+## S33F part 5: versions on the entity
+
+On 18 December 2026 the owner answered the questions of part 5. Each answer is shown here
+in the application's terms:
+
+- After a successful write, the database writes the new version into the object.
+- A delete given the object checks its version; a delete by key does not.
+- An upsert stays unconditional.
+- A class whose settable property has no field is refused, unless the property is marked
+  `[LatticeNotStored]`. Computed get-only properties need no mark.
+
+The planner settled the rest from accepted decisions:
+
+- **Repeat.** A repeat is a write overload with the operation ID it repeats.
+- **Search.** A search with Limit, Offset or reverse order becomes the synchronous
+  `Find(key, options)`.
+- **Revision text.** A `String` version is the revision's text, and `LatticeRevision.Parse`
+  reads it back. An `Int64` version holds 64 of the 128 bits.
+- **Batch delete.** A batch deletes by key without boxing, as `Delete<TEntity, TKey>`.
+
+In part 4 the planner made `LatticeOperationId.Generation` public and read-only. A provider
+keys a receipt by generation, so it must be able to read it. The
+[contract of part 5](sprints/s33f.md#contract-of-part-5) waits for the owner's approval
+before its tests.
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a
