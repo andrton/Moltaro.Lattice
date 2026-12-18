@@ -40,18 +40,22 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
   bodies stay identical. After S33F, whose part 5 removes the session from admission and
   whose part 4 changes the durable receipts. Classes per stage or an interface over the
   two modes are refused: they would share the same lock and state, and an interface puts
-  a virtual call on the MemoryOnly path.
+  a virtual call on the MemoryOnly path. With it, `MemoryOnlyPersistence` takes its
+  sequence from the clock, as the durable commit does: its own counter `_next` always
+  equals the clock's sequence plus one, since one group is in flight under the lock
+  ([Q90](open-questions.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam)).
 - **B2, joined to [S25Q](epic-1/sprints/s25q.md).** How an enumeration returns each
   entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
   extends that guarantee; it moves the text into the
   [ordered index](../design/ordered-index.md) and cuts the heads it touches.
-- **B3, taken (S33R).** `Locks/ChildLockConnection` and `Locks/MasterLockConnection` take
+- **B3, done in [S33R](epic-1/sprints/s33r.md#record), `23383bb3`.** `Locks/ChildLockConnection` and `Locks/MasterLockConnection` take
   a nullable budget, which S24B removed from the engine; four cost tests of locks build
   the master connection without one, a path the product never runs. The budget becomes
   a required argument; the test helper `LockPeer` passes the master's budget, and a
   child peer a new `MemoryBudget`. The lock suites, those four tests included, pass
-  without change.
-- **B4, taken (S33R).** The rounding of a remaining time up to whole milliseconds for a
+  with their assertions unchanged; `LockCapacityTests` now builds and drives the exchange
+  as the product does ([record](epic-1/sprints/s33r.md#record)).
+- **B4, done in S33R, `a0052326`.** The rounding of a remaining time up to whole milliseconds for a
   timer is written eight times (`AdvisoryLocks`, `ChildLockConnection`, `LockWaiter`,
   `ChildConnection`, `PositionClock`, `OperationReceipts`, `DurableAdmissions`,
   `ForwardedDeadline`) and its reason three times. One static member with the reason
@@ -63,7 +67,7 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
   `tryOnly: false` is used only by tests. S34 rewrites this construction: it builds the
   endpoint in `Follower` as a required argument, fresh for each connection, and drops the
   path only tests use.
-- **B6, taken (S33R).** `src/Prototypes/PostgresRestart` references the engine and the
+- **B6, done in S33R, `16f239a2`.** `src/Prototypes/PostgresRestart` references the engine and the
   provider, and the epic plan sends readers to it, but no check builds it. CI builds it,
   so that a change of the contract cannot break it unnoticed.
 - **Refused: a sweep of long type heads.** 148 of 340 engine types have a head over five
@@ -79,14 +83,16 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
   placement walks that copy through `IList` and `KeyValuePair<object?, object?>`
   (`NestedValues`). The copy is also what detaches a write from the caller's object;
   removing it is a design of the write path that needs a study and a measurement, not a
-  move of code. Its place is a question for the planner.
+  move of code. By the planner on 18 December 2026 the write gates of
+  [S40](epic-1/sprints/s40.md) name its figure. If a write gate is missed, the cost becomes
+  a performance sprint that starts with a study, before S41; otherwise it stays recorded
+  with its figure.
 - **Refused: removing prototypes now.** Twelve are cited by a decision record or by the
   [prototype evidence](../design/prototype-evidence.md); `PostgresJournal`, cited only by
   the record of S28, goes with the working documents of Epic 1.
-- **To the planner.** For [Q90](open-questions.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam):
-  `MemoryOnlyPersistence._next` always equals `_clock.Sequence + 1`, since one group is
-  in flight under the lock; if the seam goes, `IPersistence`, `MemoryOnlyPersistence` and
-  `CompletePersistenceAsync` go with it.
+- **[Q90](open-questions.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam), answered.**
+  The held MemoryOnly completion stays as the seam that holds a commit; its redundant
+  counter goes with B1.
 
 ## After S29
 

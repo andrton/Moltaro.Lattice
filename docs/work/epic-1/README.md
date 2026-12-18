@@ -24,7 +24,9 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
 - **Done · [S33](sprints/s33.md#record).** Turns for loading children, a forwarded write
   that waits for memory within its time, fewer copies of a forwarded write, and a master
   that keeps a healthy child's claim under 16 writers at the default limit.
-- **Next · [S33R](sprints/s33r.md), then [S33F](sprints/s33f.md) and S33FR.**
+- **Done · [S33R](sprints/s33r.md#record).** Lock connections take a required budget, one
+  rounding of a timer delay, CI builds the restart prototype.
+- **Next · [S33F](sprints/s33f.md), then S33FR,** after the owner's word.
 
 ## Goal
 
@@ -285,7 +287,7 @@ Why this order:
 | [S29R](sprints/s29r.md) | Journal format in one place, short heads, provider connect | Refactoring | Done on 15 December 2026. [Record](sprints/s29r.md#record) |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
-| [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | In progress. [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
+| [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
 | S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)) | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
