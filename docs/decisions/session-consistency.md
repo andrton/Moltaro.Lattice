@@ -19,7 +19,7 @@ behavior or a completed replication test.
 
 The owner decided on 15 December 2026 to remove the session from the public contract. On
 18 December 2026 the contract of [S33F part 5](../work/epic-1/sprints/s33f.md#contract-of-part-5)
-was written for his approval. The guarantee stays the same; only its form changes.
+was written and he approved it. The guarantee stays the same; only its form changes.
 
 - **One wait per request.** The application carries one position between related
   requests, the `Position` of its last write. It waits for that position once on the

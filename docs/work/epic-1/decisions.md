@@ -128,7 +128,7 @@ The planner settled the rest from accepted decisions:
 
 In part 4 the planner made `LatticeOperationId.Generation` public and read-only. A provider
 keys a receipt by generation, so it must be able to read it. The
-[contract of part 5](sprints/s33f.md#contract-of-part-5) waits for the owner's approval
+[contract of part 5](sprints/s33f.md#contract-of-part-5) was approved by the owner the same day,
 before its tests.
 
 ## S37 schema migration by an offline tool
