@@ -1,6 +1,6 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** the contract of the package exists; the stores are not implemented · 14 November 2026 · follows [Epic 1](epic-1/README.md)
+**Status:** the core delivers what the stores need; the package is a contract and its stores are not implemented · 18 December 2026 · follows [Epic 1](epic-1/README.md)
 
 ## Goal
 
@@ -57,7 +57,7 @@ The contract of the package, in `src/Moltaro.Lattice.AspNet.Identity`:
 | `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Works: refuses a schema that lacks an entity type, a field or an index, and lists everything it found |
 | `AddLatticeStores(databaseName)` on the Identity builder | Works: the stores are registered and resolved, for the default or a named database; the schema of that database is checked when a store is created |
 | `LatticeUserStore`, `LatticeRoleStore` | Declared on the base classes; every operation throws `NotSupportedException` and names, in a comment, what it will do in the database |
-| Tests | 10 run and pass; 15 scenarios through `UserManager` and `RoleManager` are written and skipped |
+| Tests | 15 run and pass; 15 scenarios through `UserManager` and `RoleManager` are written and skipped |
 | Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, connected to the Lattice stores by `LatticeSpecificationTests` and skipped |
 | Sample | Written; stops at the first store operation |
 
@@ -103,12 +103,14 @@ claims is one batch. By decision O18 of Epic 1 a batch has no limit of its own, 
 is deleted in one step however many belongings it has; a batch that the master cannot
 hold is refused as a whole, and the store reports that and does not delete in parts.
 
-**Concurrency.** The schema declares `ConcurrencyStamp` as the version of users and roles,
-a `String` that the database fills with the revision on read. Saving a user replaces the
-entity, and the master compares the stamp in the copy with the current revision in the
-same write. A stale stamp fails with `RevisionConflict`, which the store reports as the
-concurrency error; on success the copy carries the new stamp. `SecurityStamp` stays an
-ordinary field. This follows the versions of S33F part 5.
+**Concurrency.** Planned with the versions of [S33F part 5](epic-1/sprints/s33f.md); a
+schema cannot declare a version yet, and `identity.schema.json` declares
+`ConcurrencyStamp` as an ordinary field. The plan: the schema declares `ConcurrencyStamp`
+as the version of users and roles, a `String` that the database fills with the revision
+on read. Saving a user replaces the entity, and the master compares the stamp in the copy
+with the current revision in the same write. A stale stamp fails with `RevisionConflict`,
+which the store reports as the concurrency error; on success the copy carries the new
+stamp. `SecurityStamp` stays an ordinary field.
 
 **Decided on 14 November 2026: separate entity types, not one entity per user with
 collections inside.** Each role, claim, login and token of a user is found and made unique
@@ -147,23 +149,23 @@ Making them configurable is not planned until an application needs it.
 
 | # | Requirement | Needed for | State in the core |
 | --- | --- | --- | --- |
-| R1 | A unique index, on one field or several, enforced by the master on every write | User names, role names, external logins, memberships, token names; one user per name under concurrent registration | Declared in the schema and reported as `UniqueConstraintViolation` in the contract; **not implemented** — an entity type with a unique index cannot be written yet |
-| R2 | Search through a declared index, by equality on all or on the leading fields | Every lookup that is not by primary key | In the contract; **not implemented** |
+| R1 | A unique index, on one field or several, enforced by the master on every write | User names, role names, external logins, memberships, token names; one user per name under concurrent registration | **Works**: declared in the schema, enforced by the master on every write and reported as `UniqueConstraintViolation` |
+| R2 | Search through a declared index, by equality on all or on the leading fields | Every lookup that is not by primary key | **Works**: `Index(name)` with `Find` or `FindAsync`, by equality on up to four leading fields |
 | R3 | Fields that hold collections | — | Not used by this package. Part of the engine scope regardless |
 | R4 | Find entities by a value inside one of their collections | — | Not used by this package. Outside the first engine milestone |
 | R5 | A .NET class bound to an entity type may take its properties from a base class in another assembly and add its own | The application's user class derives from `IdentityUser<string>` | **Works**; covered by tests |
 | R6 | The application supplies one complete schema; the package provides a default and validates what it is given | A custom user class; Identity data next to the application's own | **Works**, in the package: see [above](#the-schema-belongs-to-the-application). The core needs nothing for it |
-| R7 | Durable persistence | Users and roles survive a restart | Not implemented |
+| R7 | Durable persistence | Users and roles survive a restart | **Works**: a durable master in PostgreSQL survives a restart |
 | R8 | A write that succeeds only if the entity still has the revision that was read | Optimistic concurrency | **Works** |
 | R9 | Keys of type String and Guid. Fields of type String, Boolean, Int32, nullable DateTimeOffset | The fields of the Identity data classes | **Works** |
 | R10 | Several databases in one application, each obtainable by name from dependency injection | Identity data in a database of its own | **Works** |
-| R11 | Enumerating all entities of a type, within a budget | `IQueryable` over users and roles, for administrative lists | Works in the placeholder; cost to be measured at 100,000 users |
-| R12 | A write submitted through a child completes when that child has applied it, and related operations can require a position | An application on a replica creates a user and reads it back | In the contract; works in the placeholder |
-| R13 | A write batch: several inserts, replaces and deletes, also of different entity types, with their conditions, applied atomically at one position | Deleting a user or a role with what belongs to it; several claims at once | In the contract (`ILatticeWriteBatch`); **not implemented** |
+| R11 | Enumerating all entities of a type, within a budget | `IQueryable` over users and roles, for administrative lists | **Works**: `Enumerate` and `EnumerateAsync`, within the read limits of the options; cost to be measured at 100,000 users |
+| R12 | A write submitted through a child completes when that child has applied it, and related operations can require a position | An application on a replica creates a user and reads it back | **Works**: a write through a child returns once the child has applied it; a session or `WaitForPositionAsync` carries the position to another node |
+| R13 | A write batch: several inserts, replaces and deletes, also of different entity types, with their conditions, applied atomically at one position | Deleting a user or a role with what belongs to it; several claims at once | **Works**: `ILatticeWriteBatch` |
 
-R1, R2 and R13 stand between the present contract and working stores. All three are in
-the accepted scope of [Epic 1](epic-1/README.md), and each has its tests written and skipped
-in `Moltaro.Lattice.Tests`.
+R1, R2, R7 and R13 are delivered by [Epic 1](epic-1/README.md), and their tests run in
+`Moltaro.Lattice.Tests` and `Moltaro.Lattice.PostgreSql.Tests`. What stands between the
+package and working stores is the stores themselves.
 
 **Not required by this epic:** a query language, joins, sorting or paging inside the
 database; referential integrity between entities; notifications about changes;
@@ -204,20 +206,21 @@ requirement of [Epic 3](epic-3-after-the-first-milestone.md).
    The options are a session held by the store for its lifetime (one web request), or one
    taken from the application's request context. The host has to carry the position from a
    response to the next request either way.
-4. **What does deleting a user with more belongings than one batch holds do?** Refuse, and
-   let the administrator remove claims or tokens first, or raise the limit of the
-   database. Not: delete in several acknowledged steps.
+4. **What does deleting a user with many belongings do?** Answered by decision O18 of
+   Epic 1: a batch has no limit of its own, so the user and all it owns are one batch. A
+   batch the master cannot hold is refused as a whole and the store reports that; it never
+   deletes in several acknowledged steps.
 5. **How does the default declaration reach an application that installs the package?**
    Today it is a file in the sources and a method that returns its text. It can also be
    shipped as a content file of the package.
 
 ## Stages
 
-1. The core delivers the index search (R2), unique indexes (R1) and the write batch (R13);
-   see [Epic 1](epic-1/README.md).
+1. Done: the core delivers the index search (R2), unique indexes (R1) and the write batch
+   (R13); see [Epic 1](epic-1/README.md).
 2. The user by itself: create, read, update with the concurrency check, delete; passwords,
    lockout, stamps.
 3. Everything that belongs to a user: roles, claims, logins, tokens, the authenticator key
    and recovery codes. The role store with role claims.
 4. The specification tests pass. Measure R11.
-5. Durable persistence from Epic 1 (R7), then release.
+5. Release. Durable persistence (R7) is delivered by Epic 1.
