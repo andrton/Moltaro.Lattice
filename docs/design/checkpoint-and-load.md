@@ -96,8 +96,9 @@ and the root count of each entity type at P: a base saved for another catalog or
 another layout fails recovery too, and the counts size the primary tables before the
 first image is placed. After the replay each entity type must hold its count at P plus
 the inserts and less the deletes of the journal replayed, those skipped for a newer row
-included, so a base that lost a row, and gained none in its place, fails recovery. Only a count after the replay holds
-for a fuzzy base, whose newer rows the skip rule accounts for.
+included, so a base that lost or gained a row that changes the count of its entity type
+never opens. A substitution that keeps every count is not detected yet. Only a count after
+the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
 
 ## Base in PostgreSQL
 
