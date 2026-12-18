@@ -897,6 +897,41 @@ commit outcomes still follow Q09.1; even a later conflict cannot identify which 
 changed the root. The milestone contract fixes revision binding and no-op accounting; exact facade types
 and serialization must implement it.
 
+<a id="versions-on-the-entity-accepted-on-18-december-2026"></a>
+
+### Versions on the entity — accepted on 18 December 2026
+
+The owner decided on 15 December 2026 to move the expected revision of a whole-object
+write into the model. On 16 December he kept the check in the engine and placed the
+version in the schema only. On 18 December he answered the open questions of the
+[contract of S33F part 5](../work/epic-1/sprints/s33f.md#contract-of-part-5), which holds
+the signatures. This amends option A above for Replace and Delete. Partial updates keep
+their explicit expected revision.
+
+- **Declaring.** An entity type may name one top-level `Int64` or `String` field as its
+  version. That field is not a key, not indexed and not owned. The database fills it on
+  every read and ignores it on insert and upsert. A partial update may not assign it.
+- **Form.** The `String` form is the whole revision as text, so it never matches by
+  accident. The `Int64` form holds 64 of the revision's 128 bits. It still differs between
+  any two states of one entity in one history, is never 0, and matches a value from another
+  history or entity only by chance. Both keep the requirement above that a token from a
+  prior incarnation or another history does not match by design.
+- **Replace and Delete.** A replace of a versioned entity, and a delete given the
+  entity, check the version in ordered execution. A stale, unset or foreign value, or a
+  missing root, is a conflict and changes nothing. A delete by key stays unconditional, and
+  so does an upsert. An entity type without a version replaces and deletes
+  unconditionally.
+- **Write-back.** On success of an insert, replace or upsert, the database writes the new
+  version into the object that was passed, before the call completes. In a batch it does
+  this for each such member after the commit. On failure the object is unchanged. This is
+  consistent with [stable write inputs](#stable-write-inputs-until-completion-accepted-for-v1):
+  the caller does not touch the object until completion, and completion includes the
+  write-back.
+- **Settable properties are stored or marked.** A whole-object write must not drop a value
+  quietly. A class therefore binds only if each public settable property either has a
+  field or carries `[LatticeNotStored]`. Get-only properties are skipped. The schema stays
+  the only source of stored fields.
+
 <a id="immutable-primary-keys-accepted-for-v1"></a>
 
 ## Immutable primary keys — accepted for v1
