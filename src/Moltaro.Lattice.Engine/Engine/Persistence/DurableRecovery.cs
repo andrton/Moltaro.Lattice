@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Sets;
@@ -50,6 +51,9 @@ internal sealed class DurableRecovery
     private readonly long _baseLastRootId;
 
     private long _lastRootId;
+
+    // By entity type, the inserts less the deletes of the journal replayed, those the rule skipped included.
+    private readonly Dictionary<uint, long> _journalCounts = [];
 
     private long _baseRoots;
 
@@ -149,7 +153,8 @@ internal sealed class DurableRecovery
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (parts.Clock.Sequence != head.Sequence || recovery._lastRootId != head.LastRootId || recovery._missing.Count != 0)
+            if (parts.Clock.Sequence != head.Sequence || recovery._lastRootId != head.LastRootId || recovery._missing.Count != 0 ||
+                !recovery.HasEveryRoot(state))
             {
                 throw Damaged();
             }
@@ -184,6 +189,23 @@ internal sealed class DurableRecovery
             parts.Arena.Budget.Release(recovery._runStamps);
             recovery._runKeys.Release();
         }
+    }
+
+    // Each entity type holds the roots the base held at its position, plus the inserts and less the deletes of the
+    // journal after it: a base that lost a row has fewer. Only a count after the replay holds for a fuzzy base.
+    private bool HasEveryRoot(BaseState? state)
+    {
+        var tables = _parts.Tables.InSchemaOrder;
+        for (var index = 0; index < tables.Count; index++)
+        {
+            var atBase = state?.Counts[index] ?? 0;
+            if (tables[index].Count != atBase + _journalCounts.GetValueOrDefault((uint)tables[index].EntityType.Id))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal static LatticeException Damaged(Exception? cause = null) =>
@@ -326,6 +348,11 @@ internal sealed class DurableRecovery
         member = effect.Member;
         change = default;
         var kind = effect.Kind;
+        if (kind != ChangeKindEnum.Replace)
+        {
+            CollectionsMarshal.GetValueRefOrAddDefault(_journalCounts, effect.TypeId, out _) += kind == ChangeKindEnum.Insert ? 1 : -1;
+        }
+
         var id = effect.RootId;
         var mutation = effect.LastMutation;
         var body = effect.Body;
