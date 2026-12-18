@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -143,19 +144,29 @@ public sealed class TransactionBufferTests
     // The allocation of the whole process for each of Small inserts of one-frame transactions, each applied and
     // acknowledged by the child before the next, less the arrays the shared pools allocate to keep meanwhile
     // (SharedPoolArrays): a write on a thread of the pool whose slot is empty, new or trimmed, has the pool allocate
-    // the array it then keeps there, 65,536 bytes for the hash of the request.
+    // the array it then keeps there, 65,536 bytes for the hash of the request. A window in which the pools let go of
+    // arrays, as a full collection under a high memory load makes them do, measures their restocking: it is measured
+    // again.
     private async Task<double> OneFrameAllocationAsync(EngineDatabase master, EngineDatabase child)
     {
-        using var pools = new SharedPoolArrays();
-        var before = GC.GetTotalAllocatedBytes(precise: true);
-        for (var insert = 0; insert < Small; insert++)
+        var waited = Stopwatch.StartNew();
+        while (true)
         {
-            await _inserts.InsertAsync(master, child, 1_000);
+            using var pools = new SharedPoolArrays();
+            var before = GC.GetTotalAllocatedBytes(precise: true);
+            for (var insert = 0; insert < Small; insert++)
+            {
+                await _inserts.InsertAsync(master, child, 1_000);
+            }
+
+            var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+            if (pools.Trimmed == 0 && pools.UnsizedTrims == 0)
+            {
+                return (allocated - pools.Restocked) / (double)Small;
+            }
+
+            Assert.True(waited.Elapsed < Bound, "The shared pools let go of arrays in every window measured within the bound.");
         }
-
-        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
-
-        return (allocated - pools.Restocked) / (double)Small;
     }
 
     // The connection holds the pieces kept first, the same arrays, and the count given in all; the charge of the child
