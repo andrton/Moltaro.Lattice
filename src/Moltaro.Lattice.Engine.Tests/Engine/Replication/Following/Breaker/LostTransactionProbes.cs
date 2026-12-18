@@ -49,7 +49,7 @@ public sealed class LostTransactionProbes
         var applied = child.Position;
         var lostSequence = master.Position.Sequence + 1;
         link.Arm(lostSequence, CutAt, bytes: 0);
-        var lost = Patterned(++_ids, mebibytes * Mebibyte);
+        var lost = PieceSchema.Patterned(++_ids, mebibytes * Mebibyte);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(lost).AsTask().WaitAsync(Bound);
         Assert.Equal(lostSequence, written.Position.Sequence);
         await link.StoppedAsync();
@@ -85,7 +85,7 @@ public sealed class LostTransactionProbes
 
     private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
     {
-        var piece = Patterned(++_ids, data);
+        var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(written.Position, Bound);
         ExpectSame(piece, child);
@@ -101,16 +101,5 @@ public sealed class LostTransactionProbes
         GC.Collect();
 
         return watched.Count(reference => reference.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

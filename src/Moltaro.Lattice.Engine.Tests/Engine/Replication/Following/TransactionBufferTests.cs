@@ -175,8 +175,8 @@ public sealed class TransactionBufferTests
             LatticeWriteResult small;
             using (child.SuspendApplying())
             {
-                await pieces.InsertAsync(Patterned(++_ids, Large)).AsTask().WaitAsync(Bound);
-                small = await pieces.InsertAsync(Patterned(++_ids, 1_000)).AsTask().WaitAsync(Bound);
+                await pieces.InsertAsync(PieceSchema.Patterned(++_ids, Large)).AsTask().WaitAsync(Bound);
+                small = await pieces.InsertAsync(PieceSchema.Patterned(++_ids, 1_000)).AsTask().WaitAsync(Bound);
                 Volatile.Write(ref second, small.Position.Sequence);
                 await suspended.Task.WaitAsync(Bound);
                 await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
@@ -184,7 +184,7 @@ public sealed class TransactionBufferTests
             }
 
             await child.WaitForPositionAsync(small.Position, Bound);
-            var forwarded = Patterned(++_ids, 1_000);
+            var forwarded = PieceSchema.Patterned(++_ids, 1_000);
             var written = await child.Set<PieceSchema.Piece>().InsertAsync(forwarded).AsTask().WaitAsync(Bound);
             await child.WaitForPositionAsync(written.Position, Bound);
 
@@ -219,7 +219,7 @@ public sealed class TransactionBufferTests
     // transaction, and checks every byte of it on the child.
     private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
     {
-        var piece = Patterned(++_ids, data);
+        var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(written.Position, Bound);
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
@@ -300,16 +300,5 @@ public sealed class TransactionBufferTests
         GC.Collect();
 
         return watched.Count(reference => reference.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

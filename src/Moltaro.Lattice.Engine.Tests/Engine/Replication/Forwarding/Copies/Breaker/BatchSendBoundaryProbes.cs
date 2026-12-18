@@ -96,7 +96,7 @@ public sealed class BatchSendBoundaryProbes
         var allocator = new CountingNativeAllocator();
         await using var child = await OpenChildAsync(link.Address, allocator);
         var idle = ExpectAtRest(child, allocator).Charged;
-        PieceSchema.Piece[] members = [Patterned(2, Small), Patterned(3, Large)];
+        PieceSchema.Piece[] members = [PieceSchema.Patterned(2, Small), PieceSchema.Patterned(3, Large)];
         using var token = new CancellationTokenSource();
         var batch = Build(child, members);
         var roots = Watch(batch);
@@ -183,7 +183,7 @@ public sealed class BatchSendBoundaryProbes
         var allocator = new CountingNativeAllocator();
         await using var child = await OpenChildAsync(master.ListenUri!, allocator);
         var idle = ExpectAtRest(child, allocator).Charged;
-        PieceSchema.Piece[] members = [Patterned(2, Small), Patterned(3, Large)];
+        PieceSchema.Piece[] members = [PieceSchema.Patterned(2, Small), PieceSchema.Patterned(3, Large)];
         var batch = Build(child, members);
         var roots = Watch(batch);
         var builder = child.Budget.Charged - idle;
@@ -196,7 +196,7 @@ public sealed class BatchSendBoundaryProbes
             await ReachedAsync(writing, child, builder);
 
             Assert.Throws<InvalidOperationException>(() => batch.CommitAsync());
-            Assert.Throws<InvalidOperationException>(() => batch.Insert(Patterned(4, Large)));
+            Assert.Throws<InvalidOperationException>(() => batch.Insert(PieceSchema.Patterned(4, Large)));
             batch.Dispose();
 
             // What the application gave the batch changes after its Add: the export is what is sent.
@@ -208,7 +208,7 @@ public sealed class BatchSendBoundaryProbes
 
         await writing.WaitAsync(Bound);
         await ReplicationNodes.WaitForAcknowledgementAsync(master, _time);
-        PieceSchema.Piece[] sent = [Patterned(2, Small), Patterned(3, Large)];
+        PieceSchema.Piece[] sent = [PieceSchema.Patterned(2, Small), PieceSchema.Patterned(3, Large)];
         ExpectWhole(master, sent);
         ExpectWhole(child, sent);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(4L));
@@ -283,7 +283,7 @@ public sealed class BatchSendBoundaryProbes
         var before = child.Budget.Charged;
         using var later = new CancellationTokenSource();
         var batch = child.CreateWriteBatch();
-        batch.Insert(Patterned(5, Large));
+        batch.Insert(PieceSchema.Patterned(5, Large));
         var roots = Watch(batch);
         var withdrawn = batch.CommitAsync(later.Token).AsTask();
         await later.CancelAsync();
@@ -298,7 +298,7 @@ public sealed class BatchSendBoundaryProbes
     private static Task<LatticeWriteResult> QueueLaterBatch(EngineDatabase child, List<WeakReference> roots)
     {
         var batch = child.CreateWriteBatch();
-        batch.Insert(Patterned(6, Large));
+        batch.Insert(PieceSchema.Patterned(6, Large));
         roots.AddRange(Watch(batch));
         return batch.CommitAsync().AsTask();
     }
@@ -404,16 +404,5 @@ public sealed class BatchSendBoundaryProbes
         GC.Collect();
 
         return arrays.Count(array => array.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

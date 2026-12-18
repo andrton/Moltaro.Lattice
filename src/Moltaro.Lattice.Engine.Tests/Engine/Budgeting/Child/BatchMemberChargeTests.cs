@@ -60,7 +60,7 @@ public sealed class BatchMemberChargeTests
         });
         await child.WaitForPositionAsync(ready.Position, Bound);
         var idle = ExpectAtRest(child, allocator).Charged;
-        PieceSchema.Piece[] members = [Patterned(2, First), Patterned(3, Second)];
+        PieceSchema.Piece[] members = [PieceSchema.Patterned(2, First), PieceSchema.Patterned(3, Second)];
         var batch = child.CreateWriteBatch();
         foreach (var member in members)
         {
@@ -197,8 +197,8 @@ public sealed class BatchMemberChargeTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static List<WeakReference> AddAndWatch(ILatticeWriteBatch batch)
     {
-        batch.Insert(Patterned(2, 1_000));
-        batch.Insert(Patterned(3, Second));
+        batch.Insert(PieceSchema.Patterned(2, 1_000));
+        batch.Insert(PieceSchema.Patterned(3, Second));
         var watched = new List<WeakReference>();
         foreach (var operation in ((WriteBatch)batch).OperationArray)
         {
@@ -220,16 +220,5 @@ public sealed class BatchMemberChargeTests
         GC.Collect();
 
         return arrays.Count(array => array.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

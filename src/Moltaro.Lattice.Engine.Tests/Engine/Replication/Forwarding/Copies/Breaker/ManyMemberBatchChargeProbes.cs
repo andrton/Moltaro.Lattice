@@ -63,7 +63,7 @@ public sealed class ManyMemberBatchChargeProbes
             ChildSocketSend = SendAsync,
         });
         var idle = ExpectAtRest(child, allocator).Charged;
-        var members = Enumerable.Range(2, Members).Select(id => Patterned(id, refused ? 6_000 : 100)).ToArray();
+        var members = Enumerable.Range(2, Members).Select(id => PieceSchema.Patterned(id, refused ? 6_000 : 100)).ToArray();
         var batch = child.CreateWriteBatch();
         foreach (var member in members)
         {
@@ -207,16 +207,5 @@ public sealed class ManyMemberBatchChargeProbes
         GC.Collect();
 
         return arrays.Count(array => array.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

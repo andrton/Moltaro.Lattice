@@ -244,7 +244,7 @@ public sealed class PieceReuseProbes
     // Inserts a piece of patterned data of the length given on the master, without waiting for the child.
     private async Task<Written> InsertAsync(EngineDatabase master, int data)
     {
-        var piece = Patterned(++_ids, data);
+        var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
 
         return new Written(piece, written.Position);
@@ -291,16 +291,5 @@ public sealed class PieceReuseProbes
         while (watched.Any(reference => reference.IsAlive) && DateTime.UtcNow < deadline);
 
         return watched.Count(reference => reference.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }
