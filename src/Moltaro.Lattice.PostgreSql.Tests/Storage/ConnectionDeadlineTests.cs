@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using Moltaro.Lattice.TestSupport;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -17,7 +16,7 @@ public sealed class ConnectionDeadlineTests
     }
 
     // A command without a deadline would hold the maintenance of the base for as long as the network is silent.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public void Every_command_must_have_a_finite_deadline()
     {
         var error = Assert.Throws<ArgumentException>(() =>

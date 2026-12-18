@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.PostgreSql;
 // a failure of the store ends", says.
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
-    LatticePersistenceHead head, HashSet<ulong> partitions) : ILatticePersistenceSession
+    LatticePersistenceHead head, long commits, HashSet<ulong> partitions) : ILatticePersistenceSession
 {
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
     internal const int LockNamespace = 0x4C415454;
@@ -26,13 +26,14 @@ internal sealed partial class PostgreSqlSession(
     private const int FragmentBytes = 64 * 1024;
     private const int GroupBytes = RowsPerStatement * FragmentBytes;
 
-    // The counters of the control row as this session last saw them committed. Used, as the connection, only
-    // under the engine's use of the session.
-    private (ulong Sequence, long LastRootId) _stored = (head.Sequence, head.LastRootId);
+    // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
+    // the number of commits, which every commit advances, also one that changes only the admission state. Used, as
+    // the connection, only under the engine's use of the session.
+    private (ulong Sequence, long LastRootId, long Commits) _stored = (head.Sequence, head.LastRootId, commits);
 
     // The counters the control row holds if the commit whose outcome is unknown committed; null when no
     // outcome is unknown.
-    private (ulong Sequence, long LastRootId)? _sent;
+    private (ulong Sequence, long LastRootId, long Commits)? _sent;
 
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
@@ -62,15 +63,16 @@ internal sealed partial class PostgreSqlSession(
         // A missing, duplicate or superseded leader cannot authorize the transition.
         var control = Checked("control", 1, $"""
             UPDATE ONLY {schema}.control
-            SET sequence = sequence + $2, last_root_id = $3, admission_state = $4
+            SET sequence = sequence + $2, last_root_id = $3, admission_state = $4, commits = commits + 1
             WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1
-                AND sequence = $5 AND last_root_id <= $3 AND ($2 <> 0 OR last_root_id = $3)
+                AND sequence = $5 AND commits = $6 AND last_root_id <= $3 AND ($2 <> 0 OR last_root_id = $3)
             """);
         control.Parameters.AddWithValue(leadershipNumber);
         control.Parameters.AddWithValue(successes);
         control.Parameters.AddWithValue(lastRootId);
         control.Parameters.AddWithValue(admissionState);
         control.Parameters.AddWithValue((decimal)expectedSequence);
+        control.Parameters.AddWithValue(_stored.Commits);
         batch.BatchCommands.Add(control);
 
         var remaining = successes;
@@ -93,8 +95,9 @@ internal sealed partial class PostgreSqlSession(
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
         var committed = expectedSequence + (uint)successes;
-        await ExecuteAsync(batch, control, (committed, lastRootId), cancellationToken).ConfigureAwait(false);
-        _stored = (committed, lastRootId);
+        var target = (committed, lastRootId, _stored.Commits + 1);
+        await ExecuteAsync(batch, control, target, cancellationToken).ConfigureAwait(false);
+        _stored = target;
         _sent = null;
         AfterCommit(committed);
         return committed;
@@ -131,6 +134,7 @@ internal sealed partial class PostgreSqlSession(
     {
         var count = group.Length;
         var ids = new string[count];
+        var generations = new long[count];
         var fingerprints = new ReadOnlyMemory<byte>[count];
         var admitted = new long[count];
         var expires = new long[count];
@@ -140,6 +144,7 @@ internal sealed partial class PostgreSqlSession(
         {
             var decision = group[index];
             ids[index] = decision.Admission.OperationId.ToString();
+            generations[index] = decision.Admission.OperationId.Generation;
             fingerprints[index] = decision.Admission.Fingerprint;
             admitted[index] = decision.Admission.AdmittedAt.UtcTicks;
             expires[index] = decision.Admission.ExpiresAt.UtcTicks;
@@ -153,12 +158,12 @@ internal sealed partial class PostgreSqlSession(
         // A large outcome travels alone as a scalar. Array framing must not
         // reduce the maximum size of a stored outcome.
         var source = count == 1
-            ? "(VALUES ($1::text, $2::bytea, $3::bigint, $4::bigint, $5::integer, $6::bytea))"
-            : "unnest($1::text[], $2::bytea[], $3::bigint[], $4::bigint[], $5::integer[], $6::bytea[])";
+            ? "(VALUES ($1::text, $2::bytea, $3::bigint, $4::bigint, $5::integer, $6::bytea, $7::bigint))"
+            : "unnest($1::text[], $2::bytea[], $3::bigint[], $4::bigint[], $5::integer[], $6::bytea[], $7::bigint[])";
         var insert = Checked("receipts", count, $"""
-            INSERT INTO {schema}.receipts (operation_id, fingerprint, admitted_at, expires_at, sequence, outcome)
-            SELECT d.id, d.fingerprint, d.admitted, d.expires, c.sequence - d.remaining, d.result
-            FROM {source} AS d(id, fingerprint, admitted, expires, remaining, result) CROSS JOIN ONLY {schema}.control c
+            INSERT INTO {schema}.receipts (operation_id, generation, fingerprint, admitted_at, expires_at, sequence, outcome)
+            SELECT d.id, d.generation, d.fingerprint, d.admitted, d.expires, c.sequence - d.remaining, d.result
+            FROM {source} AS d(id, fingerprint, admitted, expires, remaining, result, generation) CROSS JOIN ONLY {schema}.control c
             """);
         if (count == 1)
         {
@@ -168,6 +173,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(expires[0]);
             insert.Parameters.AddWithValue(NpgsqlDbType.Integer, (object?)offsets[0] ?? DBNull.Value);
             insert.Parameters.AddWithValue(outcomes[0]);
+            insert.Parameters.AddWithValue(generations[0]);
         }
         else
         {
@@ -177,6 +183,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(expires);
             insert.Parameters.AddWithValue(offsets);
             insert.Parameters.AddWithValue(outcomes);
+            insert.Parameters.AddWithValue(generations);
         }
 
         batch.BatchCommands.Add(insert);
@@ -265,7 +272,7 @@ internal sealed partial class PostgreSqlSession(
 
     // Sends a group; target is what the control row holds once it committed.
     private async ValueTask ExecuteAsync(NpgsqlBatch batch, NpgsqlBatchCommand control,
-        (ulong Sequence, long LastRootId) target, CancellationToken token)
+        (ulong Sequence, long LastRootId, long Commits) target, CancellationToken token)
     {
         try
         {
@@ -315,7 +322,7 @@ internal sealed partial class PostgreSqlSession(
         try
         {
             var held = await ReadHeldAsync(connection, token).ConfigureAwait(false);
-            return held.Number == leadershipNumber && (held.Sequence, held.LastRootId) == _stored;
+            return held.Number == leadershipNumber && (held.Sequence, held.LastRootId, held.Commits) == _stored;
         }
         catch (Exception)
         {
@@ -330,8 +337,52 @@ internal sealed partial class PostgreSqlSession(
     private static LatticeException LeadershipLost(Exception? error = null) =>
         new(LatticeErrorEnum.LeadershipLost, "This session no longer leads the PostgreSQL store.", error);
 
-    public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("The removal of expired receipts is not implemented yet.");
+    // One statement, so one transaction: the shared leadership lock is taken before any receipt goes, and a
+    // superseded leader removes none. The receipts are found by the index on their generation and deleted by
+    // their place in the table.
+    public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (connection.FullState != ConnectionState.Open)
+        {
+            throw LeadershipLost();
+        }
+
+        await using var remove = new NpgsqlCommand($"""
+            WITH leader AS (SELECT FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE),
+            removed AS (
+                DELETE FROM ONLY {schema}.receipts
+                WHERE EXISTS (SELECT FROM leader) AND ctid = ANY(ARRAY(
+                    SELECT ctid FROM ONLY {schema}.receipts WHERE generation <= $2 LIMIT $3))
+                RETURNING 1)
+            SELECT (SELECT count(*) FROM leader), (SELECT count(*) FROM removed)
+            """, connection);
+        remove.Parameters.AddWithValue(leadershipNumber);
+        remove.Parameters.AddWithValue(throughGeneration);
+        remove.Parameters.AddWithValue((long)limit);
+        try
+        {
+            await using var reader = await remove.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            if (reader.GetInt64(0) == 0)
+            {
+                throw LeadershipLost();
+            }
+
+            return (int)reader.GetInt64(1);
+        }
+        catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
+        {
+            throw Unavailable("PostgreSQL refused the removal of receipts.", error);
+        }
+        catch (Exception error) when (error is not LatticeException)
+        {
+            // The statement may have committed; removing again removes the same receipts or none.
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The removal of receipts was not confirmed.", error);
+        }
+    }
 
     // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock,
     // since the lock lasts as long as its backend. A new connection takes the lock back only while the number
@@ -406,10 +457,12 @@ internal sealed partial class PostgreSqlSession(
     // Whether the session leads the store it committed to: its number, and the counters of the last commit it
     // saw confirmed or of the one whose outcome it does not know, which the engine then settles by its
     // operation ID. Other counters mean that the store lost a commit the session saw confirmed, as after a
-    // failover to a standby that had not received it: the session can never lead that store again.
-    private bool Holds((long Number, ulong Sequence, long LastRootId) held)
+    // failover to a standby that had not received it: the session can never lead that store again. The count of
+    // commits finds a lost commit that changed neither the sequence nor the last root ID, such as one of refusals
+    // or of the admission state alone.
+    private bool Holds((long Number, ulong Sequence, long LastRootId, long Commits) held)
     {
-        var counters = (held.Sequence, held.LastRootId);
+        var counters = (held.Sequence, held.LastRootId, held.Commits);
         if (held.Number != leadershipNumber || (counters != _stored && counters != _sent))
         {
             return false;
@@ -422,21 +475,21 @@ internal sealed partial class PostgreSqlSession(
 
     // The leadership number and the counters of the control row. A missing row reads as the number 0, which no
     // session holds: such a store is not the one the session led.
-    private async ValueTask<(long Number, ulong Sequence, long LastRootId)> ReadHeldAsync(
+    private async ValueTask<(long Number, ulong Sequence, long LastRootId, long Commits)> ReadHeldAsync(
         NpgsqlConnection target, CancellationToken cancellationToken)
     {
         await using var read = new NpgsqlCommand($"""
             SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
-                (SELECT last_root_id FROM ONLY {schema}.control)
+                (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control)
             """, target);
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2))
+        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
         {
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
         }
 
-        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2));
+        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3));
     }
 
     // A connection whose first command, setup, holds Settings, in one round trip. Npgsql can wait for an

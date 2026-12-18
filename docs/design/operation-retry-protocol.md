@@ -93,7 +93,7 @@ names are internal and are not public SDK signatures.
 
 | Owner | Required fields / constraints |
 | --- | --- |
-| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position |
+| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position, count of commits |
 | Admission generation | Monotonic Int64 ID, admission-close time, configured window captured at creation, maximum promised expiry |
 | Operation receipt | Unique `(generation, operation UUID)`; fingerprint; first-admitted UTC; expiry UTC; Committed/Rejected state; compact outcome; committed position for a success |
 | Mutation journal | Whole transaction boundary, position, versioned effects and integrity information; independent of receipt cleanup |
@@ -250,6 +250,10 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.R
   admission state and the retention of the journal: after an open the first retirement
   removes through the retired boundary, which is what a crash between the mark and the
   removal left behind.
+- The PostgreSQL provider stores the generation of each receipt with an index on it,
+  and removes at most the limit given in one statement that takes the shared lock of the
+  leadership first. Its control row counts the commits, so that the check of the
+  leadership also finds a lost commit that changed only the admission state.
 
 Authoritative time comes from the master/provider UTC clock with a persisted
 nondecreasing floor. Backward adjustment delays expiry; it must not revive expired

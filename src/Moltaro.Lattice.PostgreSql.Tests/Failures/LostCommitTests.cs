@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
@@ -53,7 +52,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     // The lost commit holds only a refusal: the receipt of a duplicate insert and the admission state, with the
     // sequence and the last root ID as they were. Without the check the refusal disappears and a repeat of its
     // ID could execute.
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_master_whose_store_lost_a_commit_of_only_its_admission_state_faults_at_its_next_check()
     {
         const string store = "lost_state_commit";

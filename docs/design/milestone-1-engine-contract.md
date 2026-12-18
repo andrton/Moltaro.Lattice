@@ -1940,7 +1940,9 @@ write.
   `IndeterminateOutcome` by its operation ID after a reopen.
 - The master leads only a store that holds what it committed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
-  master saw confirmed, or of the one whose outcome is unknown. Other counters mean that
+  master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
+  ID and the count of commits, which every commit advances, also one of refusals or of the
+  admission state alone. Other counters mean that
   the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
   asynchronous standby that had not received it: the master becomes Faulted at its next
   write or its next check, and commits nothing on that store.
