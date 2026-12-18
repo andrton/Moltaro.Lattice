@@ -2,12 +2,12 @@ using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
-namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // A store that lost the commit an open made of the admission state alone, as after a failover to a standby that had
 // not received it: no receipt, no journal entry and no root ID changed, only the admission state and the count of
 // commits. The master that saw it confirmed no longer leads that store, and faults at its next check.
-public sealed class LostStateCommitTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
+public sealed class LostStateCommitProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
     public async Task A_master_whose_store_lost_the_commit_of_its_open_faults_at_its_next_check()
@@ -33,11 +33,8 @@ public sealed class LostStateCommitTests(PostgreSqlDatabase database) : IClassFi
                 COMMIT
                 """);
 
-            using var limit = new CancellationTokenSource(TestWait.Bound);
-            while (master.State != LatticeDatabaseStateEnum.Faulted)
-            {
-                await Task.Delay(10, limit.Token);
-            }
+            await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted,
+                "The master did not fault at its next check.");
         }
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, store));

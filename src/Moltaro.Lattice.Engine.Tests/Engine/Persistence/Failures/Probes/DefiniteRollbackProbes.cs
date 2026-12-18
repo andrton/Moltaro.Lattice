@@ -30,7 +30,7 @@ public sealed class DefiniteRollbackProbes
         var dependent = upsert
             ? pieces.UpsertAsync(PieceSchema.Of(2, 7)).AsTask()
             : pieces.ReplaceAsync(PieceSchema.Of(2, 7)).AsTask();
-        await Replication.Eventually.HoldsAsync(() => master.GetLocalStatus().QueuedWrites == 2,
+        await Eventually.HoldsAsync(() => master.GetLocalStatus().QueuedWrites == 2,
             "The write of the same entity did not wait behind the group.");
         dependentQueued.SetResult();
 

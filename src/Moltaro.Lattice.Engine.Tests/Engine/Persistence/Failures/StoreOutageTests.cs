@@ -105,7 +105,7 @@ public sealed class StoreOutageTests
 
             var arms = leadership.ArmCount;
             var uncertain = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();
-            await Replication.Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not try to reach its store.");
+            await Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not try to reach its store.");
             var queued = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
             using var caller = new CancellationTokenSource();
             var cancelled = pieces.InsertAsync(PieceSchema.Of(3, 4), caller.Token).AsTask();

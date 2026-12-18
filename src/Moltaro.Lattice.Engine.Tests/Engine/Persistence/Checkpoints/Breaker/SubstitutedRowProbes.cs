@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 // A base that lost the row of an entity and still holds the row of one deleted before its position, which the store
 // should have removed: the count of the entity type is what the position saved, so the check of the counts after
 // recovery (docs/decisions/checkpoint-and-journal.md) does not see it; open question Q91 in docs/work/open-questions.md.
-public sealed class SubstitutedRowTests
+public sealed class SubstitutedRowProbes
 {
     private const string NotDetected = "A substitution that keeps every count is not detected yet: open question Q91.";
 

@@ -32,25 +32,25 @@ public sealed class CheckpointFailureTests
 
         var arms = time.ArmCount;
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
-        await Replication.Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 1,
+        await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 1,
             "The failed checkpoint did not show in the status.");
 
         // The pause before the next attempt is armed; a write meanwhile commits as usual.
-        await Replication.Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
+        await Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
         arms = time.ArmCount;
         Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
         time.Advance(TimeSpan.FromMilliseconds(100));
         time.DeliverDueTimers();
-        await Replication.Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 2,
+        await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 2,
             "The second failed checkpoint did not show in the status.");
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Empty(provider.Moves);
 
-        await Replication.Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
+        await Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
         Volatile.Write(ref failing, false);
         time.Advance(TimeSpan.FromMilliseconds(200));
         time.DeliverDueTimers();
-        await Replication.Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 0,
+        await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 0,
             "A checkpoint that succeeded did not clear the count.");
         Assert.Equal([2UL], provider.Moves);
         Assert.Equal(2, provider.Base.Count);

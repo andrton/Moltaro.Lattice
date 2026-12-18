@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Retirement.Breaker;
 // its reply lost, between two removals and after a removal whose reply is lost. A crash only leaves receipts behind,
 // a repeat of an ID of a retired generation fails as expired and executes nothing, and every removal finds what
 // RemovalGuard checks (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
-public sealed class RetirementCrashTests
+public sealed class RetirementCrashProbes
 {
     private static readonly TimeSpan Retention = TimeSpan.FromMinutes(1);
 

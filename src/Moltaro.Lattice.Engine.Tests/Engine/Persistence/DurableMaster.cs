@@ -78,7 +78,7 @@ internal static class DurableMaster
         var moved = TimeSpan.Zero;
         while (true)
         {
-            await Replication.Eventually.HoldsAsync(() => until.IsCompleted || leadership.ArmCount > arms,
+            await Eventually.HoldsAsync(() => until.IsCompleted || leadership.ArmCount > arms,
                 "The master armed no timer for its next attempt.");
             if (until.IsCompleted)
             {

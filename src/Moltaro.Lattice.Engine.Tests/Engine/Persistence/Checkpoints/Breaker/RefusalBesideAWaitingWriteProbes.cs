@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 // all it charged, and the write either completes once the read has left or is WriteRejected with Limit Memory, as
 // docs/design/write-path.md, "The refusal", says; it is never left waiting. The read holds the first state of a piece
 // of 3 MiB, which a replace retired, and the test holds the budget but for less than the first array of a batch.
-public sealed class RefusalBesideAWaitingWriteTests
+public sealed class RefusalBesideAWaitingWriteProbes
 {
     private const int Large = 3 * 1024 * 1024;
 

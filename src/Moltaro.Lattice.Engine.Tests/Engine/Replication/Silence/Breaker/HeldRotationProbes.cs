@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // the turn of the store is held through the rotation. Delivery and the load of a child read only the generation
 // confirmed last (docs/design/operation-retry-protocol.md), so a new child loads, a following child stays connected,
 // and both receive the write once the store answers.
-public sealed class HeldRotationTests
+public sealed class HeldRotationProbes
 {
     [Fact]
     public async Task A_rotation_held_inside_the_store_neither_delays_the_load_of_a_new_child_nor_ends_a_following_one()

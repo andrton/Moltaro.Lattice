@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding.Breaker;
 // The check of forwarded values refuses only what no write could store: a value at a bound of its type, written on
 // a real child, is executed by a durable master on a field under an ordered index and on one under none, and the
 // master reopens with it (ValuedRoot).
-public sealed class BoundaryValueTests
+public sealed class BoundaryValueProbes
 {
     private static IEnumerable<(string Case, string Type, object Value)> Cases()
     {

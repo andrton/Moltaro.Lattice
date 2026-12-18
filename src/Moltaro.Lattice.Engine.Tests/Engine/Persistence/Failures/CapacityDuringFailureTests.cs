@@ -35,7 +35,7 @@ public sealed class CapacityDuringFailureTests
         var later = master.Set("Piece").DeleteAsync(100L).AsTask();
         var arms = leadership.ArmCount;
         held.Release();
-        await Replication.Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not try to reach its store.");
+        await Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not try to reach its store.");
 
         time.Advance(AdmissionTimeout);
         time.DeliverDueTimers();

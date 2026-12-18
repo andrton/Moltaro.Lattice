@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding.Breaker;
 // (NestedRoot), is not valid as one with a refused value of its own: the connection ends with no reply, nothing is
 // executed, and a durable master stays Ready and reopens Ready. The root unchanged is executed, so the value is what
 // the master refuses.
-public sealed class NestedValueTests
+public sealed class NestedValueProbes
 {
     private static readonly string[] Kinds = ["replace", "upsert", "batch member", "insert"];
 

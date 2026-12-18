@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding.Breaker;
 // the largest positive Int32, and counts that read as negative. The batch is not valid, so the connection ends with
 // no reply and nothing is executed, and the master gives back all it charged for the request. The count it holds is
 // executed.
-public sealed class BatchCountBoundaryTests
+public sealed class BatchCountBoundaryProbes
 {
     [Theory]
     [InlineData(0u)]
