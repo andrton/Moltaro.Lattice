@@ -134,7 +134,7 @@ public sealed class LockPressureTests
         Assert.Null(await nodes.Master.Locks.TryAcquireSharedAsync(Team));
 
         // The master answers a cancelled acquisition and its cancellation, and the child's call ends at the first
-        // answer. The second is held until the test lets it go, so that the master sends it late.
+        // answer. Holding the second makes every run need the wait for the master's answers before the figures are read.
         ValueTask HoldTheSecondAnswer(LockReply reply) =>
             reply.Kind == LockReplyKindEnum.Retired && !answered.TryAdd(reply.Id, true) ? new ValueTask(late.Task) : ValueTask.CompletedTask;
     }
