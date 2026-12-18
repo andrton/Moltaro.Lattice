@@ -26,4 +26,44 @@ internal static class TestApplication
 
         return start;
     }
+
+    // Runs the explicit test method named in a process of its own. Started without the switches of a server of
+    // the Microsoft Testing Platform, the application runs the console runner of xUnit, and these are its
+    // switches: explicit tests only, and no colors, no logo and no reporter that the environment chooses, so
+    // that its summary reads the same on every platform.
+    public static Task<(int ExitCode, string Output)> RunAloneAsync(string method, TimeSpan timeout)
+    {
+        var start = ForMethod(method);
+        start.ArgumentList.Add("-explicit");
+        start.ArgumentList.Add("only");
+        start.ArgumentList.Add("-noColor");
+        start.ArgumentList.Add("-noLogo");
+        start.ArgumentList.Add("-noAutoReporters");
+
+        return RunAsync(start, timeout);
+    }
+
+    // Runs the process and returns its exit code and its output, the standard output before the standard error.
+    // A process that has not ended within the timeout is killed, and the test fails with its output.
+    public static async Task<(int ExitCode, string Output)> RunAsync(ProcessStartInfo start, TimeSpan timeout)
+    {
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var bound = new CancellationTokenSource(timeout);
+
+        try
+        {
+            await process.WaitForExitAsync(bound.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+
+            Assert.Fail($"The test application in a process of its own did not end within {timeout} and was killed. Its output:{Environment.NewLine}{await output}{await error}");
+        }
+
+        return (process.ExitCode, await output + await error);
+    }
 }

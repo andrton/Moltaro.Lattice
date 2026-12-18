@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
@@ -36,23 +35,9 @@ public sealed class HeadroomOnManyProcessorsTests
         start.ArgumentList.Add("-showliveoutput");
         start.Environment["DOTNET_PROCESSOR_COUNT"] = Processors.ToString(CultureInfo.InvariantCulture);
 
-        using var run = Process.Start(start)!;
-        var output = run.StandardOutput.ReadToEndAsync();
-        var errors = run.StandardError.ReadToEndAsync();
-        using var bound = new CancellationTokenSource(RunBound);
-        try
-        {
-            await run.WaitForExitAsync(bound.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            run.Kill(entireProcessTree: true);
-            throw;
-        }
-
-        var report = await output + await errors;
-        Assert.True(run.ExitCode == 0 && report.Contains("Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0", StringComparison.Ordinal),
-            $"The run with {Processors} processors ended with {run.ExitCode}:{Environment.NewLine}{report}");
+        var (exitCode, report) = await TestApplication.RunAsync(start, RunBound);
+        Assert.True(exitCode == 0 && report.Contains("Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0", StringComparison.Ordinal),
+            $"The run with {Processors} processors ended with {exitCode}:{Environment.NewLine}{report}");
 
         var written = Regex.Match(report, MasterOfOneType);
         Assert.True(written.Success, $"The run with {Processors} processors wrote no headroom of a master of one entity type:{Environment.NewLine}{report}");
