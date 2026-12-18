@@ -16,6 +16,78 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## After S33 and S34A
+
+Architectural review of the whole engine at `fc96c847`, 18 December 2026. Paths are in
+`src/Moltaro.Lattice.Engine/Engine`. Sound on inspection: the folders of Writes,
+Persistence and Locks depend in one direction, and `LockBudget`, `ForwardedAttemptGroup`
+and `LockReplies` stand where that direction puts them. One sender orders a child's
+writes and lock requests. The registration cutoff holds. The two ways of waiting for
+earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s34a.md)).
+`LoadTurn` and `LoadTurns` are the hardest part to follow and are sound.
+
+- **B1, taken (S33FR).** The write coordinator's logic is split rightly: one lock, one
+  `Hold`, one state machine of `PendingWrite`, `MemoryRefusal` its only separate owner.
+  Its files are not. `WriteCoordinator.Admission.cs` holds only the durable lookup,
+  `.Receipts.cs` and `.Commit.cs` serve only the durable path, and the wait for reads of
+  request pieces (`FreeRetired(token)`, `WaitForReadsOfPieces`, `StopWaitingForReads`)
+  serves `RequestReceiver` and the batch builder. Regroup without a new type: the main
+  file keeps the fields, the entry points and the pipeline; `Admission.cs` takes the
+  barrier, identity, the first hold of MemoryOnly, replay and join and the refusal before
+  admission; `Durable.cs` takes today's `Durable`, `Admission` and `Receipts`;
+  `DurableCommit.cs` takes `Commit`; `MemoryRefusal.cs` takes both `FreeRetired`
+  overloads and the piece wait, and its two pass-throughs go. Moves only: the method
+  bodies stay identical. After S33F, whose part 5 removes the session from admission and
+  whose part 4 changes the durable receipts. Classes per stage or an interface over the
+  two modes are refused: they would share the same lock and state, and an interface puts
+  a virtual call on the MemoryOnly path.
+- **B2, joined to [S25Q](epic-1/sprints/s25q.md).** How an enumeration returns each
+  entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
+  extends that guarantee; it moves the text into the
+  [ordered index](../design/ordered-index.md) and cuts the heads it touches.
+- **B3, taken (S33R).** `Locks/ChildLockConnection` and `Locks/MasterLockConnection` take
+  a nullable budget, which S24B removed from the engine; four cost tests of locks build
+  the master connection without one, a path the product never runs. The budget becomes
+  a required argument; the test helper `LockPeer` passes the master's budget, and a
+  child peer a new `MemoryBudget`. The lock suites, those four tests included, pass
+  without change.
+- **B4, taken (S33R).** The rounding of a remaining time up to whole milliseconds for a
+  timer is written eight times (`AdvisoryLocks`, `ChildLockConnection`, `LockWaiter`,
+  `ChildConnection`, `PositionClock`, `OperationReceipts`, `DurableAdmissions`,
+  `ForwardedDeadline`) and its reason three times. One static member with the reason
+  once; the floor of 1 ms in `LockWaiter` and the clamp at zero in `ForwardedDeadline`
+  stay with their callers.
+- **B5, joined to [S34](epic-1/sprints/s34.md).** The lock endpoint of a child is
+  attached after construction (`EngineDatabase`, the settable `PendingRequests.Locks`
+  read as `Locks!` in `Follower`), and `ChildLockConnection.AcquireAsync` with
+  `tryOnly: false` is used only by tests. S34 rewrites this construction: it builds the
+  endpoint in `Follower` as a required argument, fresh for each connection, and drops the
+  path only tests use.
+- **B6, taken (S33R).** `src/Prototypes/PostgresRestart` references the engine and the
+  provider, and the epic plan sends readers to it, but no check builds it. CI builds it,
+  so that a change of the contract cannot break it unnoticed.
+- **Refused: a sweep of long type heads.** 148 of 340 engine types have a head over five
+  lines. `AGENTS.md` says existing long comments are not rewritten for their own sake; a
+  change that touches the code shortens them. The longest go with the sprint that
+  touches them: S25Q (B2), S34 (`Follower`, `MasterLink`, `ChildListener`, `Forwarder`),
+  S39 (`ArenaCounters`, `EngineCounters`), S33F part 5 (`EntityTable`, and `RootWriter`
+  where part 5 touches it). `NodePool`, which no planned sprint touches, stays: its text
+  is already in the ordered index.
+- **Refused as a refactoring: the cost of nested values.** A write of nested values
+  costs about 1.5 × the data more on both paths ([S33](epic-1/sprints/s33.md)). The class
+  binding copies every nested value into its boxed record form (`ClassBinder`), and
+  placement walks that copy through `IList` and `KeyValuePair<object?, object?>`
+  (`NestedValues`). The copy is also what detaches a write from the caller's object;
+  removing it is a design of the write path that needs a study and a measurement, not a
+  move of code. Its place is a question for the planner.
+- **Refused: removing prototypes now.** Twelve are cited by a decision record or by the
+  [prototype evidence](../design/prototype-evidence.md); `PostgresJournal`, cited only by
+  the record of S28, goes with the working documents of Epic 1.
+- **To the planner.** For [Q90](open-questions.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam):
+  `MemoryOnlyPersistence._next` always equals `_clock.Sequence + 1`, since one group is
+  in flight under the lock; if the seam goes, `IPersistence`, `MemoryOnlyPersistence` and
+  `CompletePersistenceAsync` go with it.
+
 ## After S29
 
 Independent architectural review of `706b2949`, 15 December 2026. Paths are in
