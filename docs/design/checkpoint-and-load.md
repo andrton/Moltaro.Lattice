@@ -35,8 +35,9 @@ a set of changed roots writes only what changed, which suits hot data changed no
    them committed: the position is written last, as every system studied does. After a
    crash between batches, newer rows lie under the old position, and replay from it with
    the skip rule below is still exact. The deleted IDs are forgotten only after the
-   move: a checkpoint that fails leaves them, and its journal bytes, missing again, and
-   is started again after a pause that doubles from 100 ms up to the age trigger.
+   move: a checkpoint that fails leaves them, and its journal bytes, missing again, gives
+   back the memory it charged, and is started again after a pause that doubles from
+   100 ms up to the age trigger.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a

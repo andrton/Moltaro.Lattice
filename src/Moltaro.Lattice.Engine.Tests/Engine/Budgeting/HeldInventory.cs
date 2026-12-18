@@ -30,7 +30,7 @@ internal static class HeldInventory
     public static readonly IReadOnlyList<string> Structures =
     [
         "Arena", "RootTable", "PrimaryIndex", "SecondaryIndex", "OrderedTree", "TextTable", "CollectionTails", "ChargedSet",
-        "RetiredQueue", "RetiredMemory", "OperationReceipts",
+        "RetiredQueue", "RetiredMemory", "OperationReceipts", "UnsavedChanges",
         "ChangePublisher", "FrameConnection", "TransferBuffer", "RootFramer", "BlockImport", "ReceivedChanges", "MessageAssembler",
 
         // The arrays a request a child forwards and its call hold beside its body, while it is not released.

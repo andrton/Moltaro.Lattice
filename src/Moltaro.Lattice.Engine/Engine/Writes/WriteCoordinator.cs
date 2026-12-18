@@ -1525,6 +1525,7 @@ internal sealed partial class WriteCoordinator
         _executor.ReportHeld(held);
         _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
+        _store?.Unsaved.ReportHeld(held);
     }
 
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the

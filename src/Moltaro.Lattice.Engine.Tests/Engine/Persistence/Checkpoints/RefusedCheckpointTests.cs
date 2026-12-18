@@ -21,7 +21,7 @@ public sealed class RefusedCheckpointTests
     private static readonly long[] BatchArrays =
         [MemoryBudget.ArrayBytes<LatticeSavedRoot>(Roots), MemoryBudget.ArrayBytes<long>(Roots), MemoryBudget.ArrayBytes<long>(Roots)];
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]

@@ -203,17 +203,19 @@ internal sealed class Checkpoint
                 return new CheckpointResult(position, 0, 0, 0);
             }
 
-            taken = _store.Unsaved.Take();
             state = BaseState.Write(_session.Catalog.Span, position, _store.LastRootId, _parts.Arena.Counters.LiveBytes,
                 _parts.Arena.Texts.Count, _parts.Tables.InSchemaOrder);
             fence = _parts.Roots.SlotExtent;
+
+            // Last, so that every step that can fail after it gives it back.
+            taken = _store.Unsaved.Take();
         }
 
-        var budget = _parts.Arena.Budget;
-        var batch = new CheckpointBatch(budget, _batchRoots);
-        var schedule = new CheckpointSchedule(_store.Unsaved, _age, hurry);
+        CheckpointBatch? batch = null;
         try
         {
+            batch = new CheckpointBatch(_parts.Arena.Budget, _batchRoots);
+            var schedule = new CheckpointSchedule(_store.Unsaved, _age, hurry);
             if (_beforeCopy is not null)
             {
                 await _beforeCopy(cancellationToken).ConfigureAwait(false);
@@ -267,7 +269,7 @@ internal sealed class Checkpoint
         }
         finally
         {
-            batch.Dispose();
+            batch?.Dispose();
         }
     }
 
