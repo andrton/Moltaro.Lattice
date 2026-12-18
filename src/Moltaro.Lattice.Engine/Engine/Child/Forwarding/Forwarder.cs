@@ -122,7 +122,7 @@ internal sealed class Forwarder
             var sender = Begin(session, cancellationToken);
             var mayClaim = kind != WriteKindEnum.Delete && table.HasUniqueIndex;
             var writeEstimate = EstimateOf(table, update, mayClaim ? key.AttemptBytes : 0);
-            var reserved = _budget.TryReserve(writeEstimate);
+            var reserved = _budget.TryReserveTakingIdle(writeEstimate);
             if (reserved)
             {
                 estimate = writeEstimate;
@@ -141,7 +141,7 @@ internal sealed class Forwarder
             var type = kind == WriteKindEnum.Delete ? null : table.EntityType;
             var updates = UpdateReplies.Of(update);
             var call = new ForwardedCall(request, type, mayClaim ? key.AttemptedKey() : null, sender, updates) { OperationId = id };
-            if (reserved && _budget.TryReserve(request.BodyLength))
+            if (reserved && _budget.TryReserveTakingIdle(request.BodyLength))
             {
                 estimate += request.BodyLength;
                 return QueueAsync(call, updates, session, minimum, estimate, charge: null, cancellationToken);
@@ -196,7 +196,7 @@ internal sealed class Forwarder
             var updates = UpdateReplies.Of(members);
             var call = new ForwardedCall(request, EntityTypesOf(members), attempted, sender, updates) { OperationId = id };
             var total = checked(call.RequestBytes - request.ReferredLength + AttemptBytes(attempted));
-            if (!_budget.TryReserve(total))
+            if (!_budget.TryReserveTakingIdle(total))
             {
                 throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), session, cancellationToken);
             }
@@ -503,7 +503,7 @@ internal sealed class Forwarder
         };
         var outcome = call.Outcome;
         var length = call.RequestCharge;
-        if (!_budget.TryReserve(length))
+        if (!_budget.TryReserveTakingIdle(length))
         {
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }

@@ -1375,8 +1375,11 @@ is handed out where it lies, in the payload of its frame, and is valid until the
 frame is received. One of several frames is collected in a TransferBuffer charged to the
 child. The pieces stay with the connection, charged to the child, whether transactions arrive
 back to back or the stream pauses between them, so that the next transaction of several
-frames reuses them; before the child waits for memory (Capacity, below) it returns every
-piece that no transaction holds, and the end of the connection releases them all. The
+frames reuses them. The child gives back every piece that no transaction holds when it needs
+the memory: before the follower waits for memory (Capacity, below), and before a write, a
+lookup or a lock request of the child is refused for memory, which then tries once more.
+The assembler guards its pieces with a lock of its own for that, held for work in memory
+only. The end of the connection releases them all. The
 pieces a frame needs are taken before any of its bytes is accepted, and the state of the
 assembly changes only after them, so a frame the budget cannot hold, or a transaction
 announced larger than the limit of the child, is refused with the limit that refused it
@@ -1785,7 +1788,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
+| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |

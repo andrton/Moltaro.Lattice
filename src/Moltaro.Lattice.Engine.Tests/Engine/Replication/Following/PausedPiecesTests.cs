@@ -12,8 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
 // When the caller awaits each large write, the stream pauses between two transactions of several frames; an idle
 // child connection keeps every piece of its buffer, charged to the child, until the child needs memory: before it
-// waits for memory it returns every piece no transaction holds, and the end of the connection releases them all
-// (docs/design/milestone-1-engine-contract.md, "Assembly"). The tests force collections, so they run alone.
+// waits for memory, and before a write of the child is refused for memory, it returns every piece no transaction
+// holds, and the end of the connection releases them all (docs/design/milestone-1-engine-contract.md, "Assembly").
+// The tests force collections, so they run alone.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class PausedPiecesTests
 {

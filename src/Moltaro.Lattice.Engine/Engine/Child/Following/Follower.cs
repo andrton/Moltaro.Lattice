@@ -104,6 +104,7 @@ internal sealed class Follower
         _clock = clock;
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
+        budget.KeepIdle(_assembler.ReturnIdlePieces);
         _openTimeout = options.OpenTimeout;
         _silenceTimeout = options.MasterSilenceTimeout;
         _received = pending.Received;
