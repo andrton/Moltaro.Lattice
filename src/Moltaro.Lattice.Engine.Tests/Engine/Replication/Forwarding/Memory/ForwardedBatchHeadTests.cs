@@ -16,15 +16,21 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 // The master charges a forwarded batch for the count of members its head announces right after the head, before it
 // allocates or decodes anything for them, and the charge goes on with the request: it is not taken again when the
 // request registers. A head whose count alone cannot fit in MemoryLimit, BatchInputCharge.UnitBytes(count) above
-// it, is refused at once with the limit Memory. The batches are deletes of absent records of MarkedRoot, which
-// change nothing. The tests read the bytes the whole process allocates, so they run alone.
+// it, is refused at once with the limit Memory. One whose count just fits is not: it waits for memory until its
+// bound and ends Unavailable, not executed. The batches are deletes of absent records of MarkedRoot, which change
+// nothing. The tests read the bytes the whole process allocates, so they run alone.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ForwardedBatchHeadTests
 {
     private const long Limit = 4L * Segment;
 
-    // The most members whose charge fits in Limit.
+    // The most members whose charge fits in Limit, from the constants of the charge: UnitBytes(Within) is at most Limit,
+    // UnitBytes(Within + 1) above it.
     private static readonly int Within = (int)((Limit - BatchInputCharge.PerUnitBytes) / BatchInputCharge.PerMemberBytes);
+
+    // Half of the hour a request of LoadedPeer has left: the bound of a forwarded write that waits on the master
+    // (Writes.ForwardedDeadline).
+    private static readonly TimeSpan Waiting = TimeSpan.FromHours(1) / 2;
 
     [Fact(Skip = ReviewFixes.NotImplemented)]
     public async Task A_batch_head_announcing_more_members_than_MemoryLimit_can_hold_is_refused_with_Memory_before_an_array_for_them_is_allocated()
@@ -52,6 +58,53 @@ public sealed class ForwardedBatchHeadTests
         Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
         var array = (long)count * Unsafe.SizeOf<BatchMember>();
         Assert.True(allocated < array, $"A refused head of {count} members made the process allocate {allocated} bytes; their array takes {array}.");
+        Assert.Equal(position, master.Position);
+        ExpectAtRest(master, allocator);
+
+        await peer.SendRequestAsync(2, LoadedPeer.DeleteOfCode());
+        var deleted = await peer.ReceiveReplyAsync(2);
+        Assert.Null(deleted.Refusal);
+        Assert.True(deleted.Changed);
+    }
+
+    // A head of Within members can fit in MemoryLimit, so it is not refused at once: it takes the path of a forwarded
+    // write that waits for memory, for room this master never has, and ends at its bound, Unavailable and not executed.
+    // The connection then serves the next request.
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public async Task A_batch_head_announcing_as_many_members_as_MemoryLimit_can_hold_waits_for_memory_and_ends_Unavailable_at_its_bound()
+    {
+        var allocator = new CountingNativeAllocator();
+        var time = new ControlledTime();
+        await using var master = await OpenAsync(allocator, Limit, time: time);
+        using var peer = await LoadedPeer.ConnectAsync(master);
+        Assert.True(BatchInputCharge.UnitBytes(Within) <= Limit);
+        var position = master.Position;
+        var arms = time.ArmCount;
+
+        await peer.SendRequestAsync(1, DeletesOfAbsent(Within));
+        var replying = peer.ReceiveReplyAsync(1);
+        await Eventually.HoldsAsync(() => replying.IsCompleted || time.ArmCount > arms, "The master armed no bound for the batch.");
+        if (replying.IsCompleted)
+        {
+            Assert.Fail($"The master answered the batch at once: {(await replying).Refusal?.Message ?? "it executed it"}.");
+        }
+
+        var armed = time.ArmedTimers;
+        time.Advance(Waiting - ForwardingNodes.Tick);
+        Assert.Equal(0, time.DeliverDueTimers());
+        Assert.Equal(armed, time.ArmedTimers);
+        Assert.False(replying.IsCompleted, "The master answered the batch before its bound.");
+
+        time.Advance(ForwardingNodes.Tick);
+        await Eventually.HoldsAsync(() =>
+        {
+            time.DeliverDueTimers();
+            return replying.IsCompleted;
+        }, "The batch did not end at its bound.");
+
+        var refusal = Assert.IsType<LatticeException>((await replying).Refusal);
+        Assert.Equal(LatticeErrorEnum.Unavailable, refusal.Error);
+        Assert.Null(refusal.CommittedPosition);
         Assert.Equal(position, master.Position);
         ExpectAtRest(master, allocator);
 
@@ -96,8 +149,9 @@ public sealed class ForwardedBatchHeadTests
     }
 
     // A master of MarkedRoot that holds "code", with the memory limit given, which reads the charge of its budget
-    // before and after a forwarded request registers when the test asks.
-    private static Task<EngineDatabase> OpenAsync(CountingNativeAllocator allocator, long limit, Action? before = null, Action? after = null) =>
+    // before and after a forwarded request registers when the test asks, and keeps the operation clock given.
+    private static Task<EngineDatabase> OpenAsync(CountingNativeAllocator allocator, long limit, Action? before = null, Action? after = null,
+        TimeProvider? time = null) =>
         LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -108,6 +162,7 @@ public sealed class ForwardedBatchHeadTests
         {
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
+            OperationTime = time,
             BeforeForwardedRegistration = before is null ? null : _ => before(),
             AfterForwardedRegistration = after is null ? null : (_, _) => after(),
         });
