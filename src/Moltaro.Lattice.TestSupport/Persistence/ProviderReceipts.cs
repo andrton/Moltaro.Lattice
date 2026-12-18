@@ -1,0 +1,114 @@
+using Moltaro.Lattice.TestSupport.Concurrency;
+using Xunit;
+using static Moltaro.Lattice.TestSupport.Persistence.ProviderFailures;
+using static Moltaro.Lattice.TestSupport.Persistence.ProviderWrites;
+
+namespace Moltaro.Lattice.TestSupport.Persistence;
+
+// The removal of the receipts of retired generations (ILatticePersistenceSession.RemoveReceiptsAsync): the
+// generation given goes with every one below it and never one above it, no more receipts than the limit go in
+// one call, and a session that no longer leads removes nothing. Each scenario starts with a fresh store.
+internal static class ProviderReceipts
+{
+    public static async Task RemovalAsync(ILatticePersistenceProvider provider)
+    {
+        var first = Admission(1, generation: 1);
+        var second = Admission(2, generation: 2);
+        var third = Admission(3, generation: 2);
+        var fourth = Admission(4, generation: 3);
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 },
+                new[] { Rejection(first), Rejection(second), Rejection(third), Rejection(fourth) }, token));
+
+            // A limit one below the three receipts at or below the generation 2, then the one left, then none.
+            Assert.Equal(2, await session.RemoveReceiptsAsync(2, 2, token));
+            Assert.Equal(1, await CountAsync(session, [first, second, third], token));
+            Assert.Equal(1, await session.RemoveReceiptsAsync(2, 2, token));
+            Assert.Equal(0, await session.RemoveReceiptsAsync(2, 2, token));
+            Assert.Equal(0, await CountAsync(session, [first, second, third], token));
+            Assert.NotNull(await session.FindReceiptAsync(fourth.OperationId, token));
+        }, create: true);
+
+        var fifth = Admission(5, generation: 4);
+        var sixth = Admission(6, generation: 4);
+        var seventh = Admission(7, generation: 5);
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 2 },
+                new[] { Rejection(fifth), Rejection(sixth), Rejection(seventh) }, token));
+
+            // A limit exactly at the three receipts at or below the generation 4: the generation itself goes,
+            // the one above it stays.
+            Assert.Equal(3, await session.RemoveReceiptsAsync(4, 3, token));
+            Assert.Equal(0, await CountAsync(session, [fourth, fifth, sixth], token));
+            Assert.NotNull(await session.FindReceiptAsync(seventh.OperationId, token));
+            Assert.Equal(0, await session.RemoveReceiptsAsync(4, 3, token));
+        });
+
+        // The removals are durable and leave the head as the commits left it.
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Equal(0ul, session.HeadAtOpen.Sequence);
+            Assert.Equal([2], session.HeadAtOpen.AdmissionState.ToArray());
+            Assert.Equal(0, await CountAsync(session, [first, second, third, fourth, fifth, sixth], token));
+            Assert.NotNull(await session.FindReceiptAsync(seventh.OperationId, token));
+            Assert.Equal(1, await session.RemoveReceiptsAsync(5, 1, token));
+            Assert.Null(await session.FindReceiptAsync(seventh.OperationId, token));
+        });
+    }
+
+    // The provider supplies how its leadership session is ended from outside while the master lives, as for
+    // ProviderFailures.KindsAsync.
+    public static async Task LostLeadershipAsync(ILatticePersistenceProvider provider, Func<Task> endSession)
+    {
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        var token = limit.Token;
+        var retired = Admission(1, generation: 1);
+        var session = await provider.OpenAsync(new byte[] { 1 }, token);
+        try
+        {
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, new[] { Rejection(retired) }, token));
+
+            await endSession();
+            await TakeAndReleaseAsync(provider, token);
+            Assert.False(await ConfirmAsync(session, token));
+            var lost = await Assert.ThrowsAsync<LatticeException>(() => session.RemoveReceiptsAsync(1, 10, token).AsTask());
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, lost.Error);
+        }
+        finally
+        {
+            await session.CloseAsync(token);
+        }
+
+        await InSessionAsync(provider, async (next, nextToken) =>
+            Assert.NotNull(await next.FindReceiptAsync(retired.OperationId, nextToken)));
+    }
+
+    // An admission of an operation of the generation given, with the suffix of its ID.
+    private static LatticePersistenceAdmission Admission(byte suffix, long generation) =>
+        ProviderWrites.Admission(suffix) with
+        {
+            OperationId = LatticeOperationId.Parse($"ffffffffffffffff-{generation:x16}-{suffix:x32}"),
+        };
+
+    // A decision that rejected the operation: a receipt without a journal entry.
+    private static LatticePersistenceDecision Rejection(LatticePersistenceAdmission admission) =>
+        new(admission, new byte[] { 1 }, null);
+
+    // How many of the operations still have a receipt.
+    private static async Task<int> CountAsync(ILatticePersistenceSession session, LatticePersistenceAdmission[] admissions,
+        CancellationToken token)
+    {
+        var count = 0;
+        foreach (var admission in admissions)
+        {
+            if (await session.FindReceiptAsync(admission.OperationId, token) is not null)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+}

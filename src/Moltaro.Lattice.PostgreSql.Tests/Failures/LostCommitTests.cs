@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
@@ -47,6 +48,62 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         }
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, store));
+    }
+
+    // The lost commit holds only a refusal: the receipt of a duplicate insert and the admission state, with the
+    // sequence and the last root ID as they were. Without the check the refusal disappears and a repeat of its
+    // ID could execute.
+    [PostgreSqlFact(Skip = ReviewFixes.NotImplemented)]
+    public async Task A_master_whose_store_lost_a_commit_of_only_its_admission_state_faults_at_its_next_check()
+    {
+        const string store = "lost_state_commit";
+        await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = database.Provider(store),
+            Schema = DurableSchema.Compile(),
+            LeadershipCheckInterval = TimeSpan.FromMilliseconds(200),
+            CheckpointAge = TimeSpan.FromDays(1),
+        }))
+        {
+            var items = master.Set("Item");
+            await items.InsertAsync(Item(items, 1, 1));
+            await using var standby = new NpgsqlConnection(database.ConnectionString);
+            await standby.OpenAsync();
+            await using (var save = new NpgsqlCommand($"CREATE TEMP TABLE control_before AS SELECT * FROM {store}.control", standby))
+            {
+                await save.ExecuteNonQueryAsync();
+            }
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 1, 2)).AsTask());
+            Assert.Equal(LatticeErrorEnum.DuplicateKey, refused.Error);
+            var id = Assert.NotNull(refused.OperationId).ToString();
+            Assert.Equal(1L, await ScalarAsync(standby, $"SELECT count(*) FROM {store}.receipts WHERE operation_id = '{id}'"));
+
+            await using (var lose = new NpgsqlCommand($"""
+                BEGIN;
+                DELETE FROM {store}.control;
+                INSERT INTO {store}.control SELECT * FROM control_before;
+                DELETE FROM {store}.receipts WHERE operation_id = '{id}';
+                COMMIT
+                """, standby))
+            {
+                await lose.ExecuteNonQueryAsync();
+            }
+
+            using var limit = new CancellationTokenSource(TestWait.Bound);
+            while (master.State != LatticeDatabaseStateEnum.Faulted)
+            {
+                await Task.Delay(10, limit.Token);
+            }
+        }
+
+        Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, store));
+    }
+
+    private static async Task<long> ScalarAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     // The store as a standby holds it that did not receive the last commit: without its journal entry and

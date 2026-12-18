@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.TestSupport;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -13,6 +14,16 @@ public sealed class ConnectionDeadlineTests
             new LatticePostgreSqlProvider("Host=localhost;Timeout=0", "inventory"));
         Assert.Contains("Timeout", error.Message);
         _ = new LatticePostgreSqlProvider("Host=localhost;Timeout=1", "inventory");
+    }
+
+    // A command without a deadline would hold the maintenance of the base for as long as the network is silent.
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public void Every_command_must_have_a_finite_deadline()
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+            new LatticePostgreSqlProvider("Host=localhost;Command Timeout=0", "inventory"));
+        Assert.Contains("Command Timeout", error.Message);
+        _ = new LatticePostgreSqlProvider("Host=localhost;Command Timeout=1", "inventory");
     }
 
     [PostgreSqlFact]

@@ -330,6 +330,9 @@ internal sealed partial class PostgreSqlSession(
     private static LatticeException LeadershipLost(Exception? error = null) =>
         new(LatticeErrorEnum.LeadershipLost, "This session no longer leads the PostgreSQL store.", error);
 
+    public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The removal of expired receipts is not implemented yet.");
+
     // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock,
     // since the lock lasts as long as its backend. A new connection takes the lock back only while the number
     // is still the session's own; taking it means that the backend of every earlier connection has ended, so

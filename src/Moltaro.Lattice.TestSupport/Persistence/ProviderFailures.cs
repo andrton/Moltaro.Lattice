@@ -74,7 +74,7 @@ internal static class ProviderFailures
     }
 
     // Tries again while the store reports that the leadership is still held elsewhere.
-    private static async Task<bool> ConfirmAsync(ILatticePersistenceSession session, CancellationToken token)
+    public static async Task<bool> ConfirmAsync(ILatticePersistenceSession session, CancellationToken token)
     {
         while (true)
         {
@@ -89,7 +89,8 @@ internal static class ProviderFailures
         }
     }
 
-    private static async Task TakeAndReleaseAsync(ILatticePersistenceProvider provider, CancellationToken token)
+    // Another master takes the store and gives it up, once the leadership the session held has ended.
+    public static async Task TakeAndReleaseAsync(ILatticePersistenceProvider provider, CancellationToken token)
     {
         while (true)
         {

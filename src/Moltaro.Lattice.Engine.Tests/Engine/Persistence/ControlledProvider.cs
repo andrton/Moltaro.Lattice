@@ -81,6 +81,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<CancellationToken, Task>? Moving { get; set; }
     public Action? Moved { get; set; }
 
+    // Called with the generation through which receipts are removed, before they are; a failure removes none.
+    public Func<long, CancellationToken, Task>? Removing { get; set; }
+
     // Decides each confirmation of the leadership: true leads, false lost the store for good, an
     // exception is an attempt that failed. Without it the session leads. Every call is counted.
     public Func<CancellationToken, Task<bool>>? Confirming { get; set; }
@@ -347,6 +350,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             LeaveSaving();
         }
     }
+
+    public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The removal of expired receipts is not implemented yet.");
 
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
