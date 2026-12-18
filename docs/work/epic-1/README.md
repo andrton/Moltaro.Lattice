@@ -5,7 +5,7 @@ master in PostgreSQL that starts fast from a saved base and recovers under failu
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)) and the refactoring after them. The
 [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
-[architecture](../../design/architecture.md) say what exists. Now [S33D](sprints/s33d.md), then
+[architecture](../../design/architecture.md) say what exists. Next
 [S33F](sprints/s33f.md) and S33FR, by the owner's word of 18 December 2026 after
 [the review](decisions.md#the-review-of-18-december-2026).
 
@@ -231,7 +231,7 @@ Why this order:
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
 | [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
-| [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Started on 18 December 2026 |
+| [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Done on 18 December 2026. [Record](sprints/s33d.md#record) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026; parts 4 and 7 extended by his word of 18 December |
 | S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring.md#review-of-18-december-2026)), MemoryOnly's own counter removed | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
