@@ -326,6 +326,22 @@ internal sealed partial class WriteCoordinator
     // faults.
     public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
 
+    // For a forwarded request whose charge the budget refused once what is retired was freed: whether memory will be
+    // released without it, held by reads of retired memory or by writes admitted and not completed, so that it waits
+    // for that memory rather than being refused (docs/design/write-path.md, "The refusal").
+    public bool ReleasesMemory()
+    {
+        if (FreeRetiredNow(readsToWaitFor: true) != 0)
+        {
+            return true;
+        }
+
+        lock (_writes)
+        {
+            return HoldsPreparedMemory() || _oldestWaiter is not null;
+        }
+    }
+
     // For a connection whose piece the budget refused, while it waits in the line of memory: frees what is retired now
     // and, by the one wait of the pieces (WaitForReadsOfPieces), what reads hold once they have left; the token ends
     // the wait of this piece. That free wakes the line; a read that leaves frees nothing itself.

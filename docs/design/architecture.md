@@ -31,8 +31,8 @@ its retained delivery blocks separately. See [capacity and ownership](milestone-
 concurrently. Writes are prepared and published one at a time; when the persistence step is
 slow, the writes that arrive meanwhile form short bounded groups that commit and publish
 in order ([how a write is executed](write-path.md)). Children forward writes and apply the master's confirmed changes.
-A node checks the structure of what a peer sends and does not validate field values
-again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
+A node checks the structure of what a peer sends and that each fixed-width value is a
+value of its type, and does not validate other field values again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
 Lattice has no second master and no node that accepts a write by itself: a child that
 cannot reach the master cannot write, and goes on reading its own memory.
 

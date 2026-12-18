@@ -20,7 +20,7 @@ public sealed class ForwardedValueTests
         from indexed in new[] { true, false }
         select new TheoryDataRow<string, string, bool>(value.Type, value.Value, indexed);
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [MemberData(nameof(Values))]
     public async Task A_forwarded_root_with_a_value_its_type_refuses_is_not_valid_and_a_durable_master_stays_Ready_and_reopens_Ready(
         string type, string value, bool indexed)

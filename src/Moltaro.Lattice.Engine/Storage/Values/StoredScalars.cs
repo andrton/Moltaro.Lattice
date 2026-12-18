@@ -451,6 +451,42 @@ internal static class StoredScalars
         }
     }
 
+    // Whether the bytes of a value of the declaration can hold one its type refuses (Holds); those of the other
+    // types each hold a value.
+    public static bool CanRefuse(LatticeValueDeclaration declaration) =>
+        declaration.Type == LatticeFieldTypeEnum.Enum || declaration.ScalarType is LatticeFieldTypeEnum.Boolean
+            or LatticeFieldTypeEnum.Decimal or LatticeFieldTypeEnum.DateTimeOffset or LatticeFieldTypeEnum.DateOnly
+            or LatticeFieldTypeEnum.TimeOnly;
+
+    // Whether the bytes of a place hold a value of the declaration, as received from another node or read from
+    // storage, where a reader would otherwise throw or an index compare what no write could store.
+    public static bool Holds(ReadOnlySpan<byte> place, LatticeValueDeclaration declaration)
+    {
+        if (declaration.Type == LatticeFieldTypeEnum.Enum)
+        {
+            var integer = declaration.ScalarType is LatticeFieldTypeEnum.Int8 or LatticeFieldTypeEnum.Int16
+                or LatticeFieldTypeEnum.Int32 or LatticeFieldTypeEnum.Int64
+                ? (Int128)ReadInteger(place)
+                : ReadUnsigned(place);
+
+            return declaration.EnumType!.IsValid(integer);
+        }
+
+        return declaration.ScalarType switch
+        {
+            LatticeFieldTypeEnum.Boolean => place[0] <= 1,
+            LatticeFieldTypeEnum.Decimal => IsDecimalFlags(MemoryMarshal.Read<int>(place[12..])),
+            LatticeFieldTypeEnum.DateTimeOffset => (ulong)MemoryMarshal.Read<long>(place) <= (ulong)DateTimeOffset.MaxValue.UtcTicks,
+            LatticeFieldTypeEnum.DateOnly => (uint)MemoryMarshal.Read<int>(place) <= (uint)DateOnly.MaxValue.DayNumber,
+            LatticeFieldTypeEnum.TimeOnly => (ulong)MemoryMarshal.Read<long>(place) <= (ulong)TimeOnly.MaxValue.Ticks,
+            _ => true,
+        };
+    }
+
+    // The flags of decimal.GetBits that new decimal(int[]) accepts: the sign and a scale of at most 28.
+    private static bool IsDecimalFlags(int flags) =>
+        (flags & 0x7F00FFFF) == 0 && ((flags >> 16) & 0xFF) <= 28;
+
     // Reads back what WriteBoxed wrote, boxed in the .NET type of the scalar type given, as a record holds it:
     // the type of the field, the underlying integer of an Enum and the key of the target of a Reference.
     public static object ReadBoxed(ReadOnlySpan<byte> place, LatticeFieldTypeEnum scalarType) => scalarType switch

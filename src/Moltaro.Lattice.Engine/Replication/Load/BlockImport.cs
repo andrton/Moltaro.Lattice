@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -411,6 +412,9 @@ internal sealed class BlockImport : IDisposable
     private static LatticeException ValuesBeyondTheInput(RootLayout layout, long length, long left) =>
         Invalid(layout, $"its values out of line take {length} bytes, more than the {left} left.");
 
+    private static LatticeException Refused(RootLayout layout, in StoredField place) =>
+        Invalid(layout, $"the field {place.Field.Name} holds bytes that are no value of its type.");
+
     private static LatticeException NotAfterTheOneBefore(RootLayout layout, StoredField? collection, uint location, ulong end)
     {
         var block = collection is { } place ? $"a block of the records of the {place.Type} {place.Field.Name}" : "the root payload";
@@ -530,7 +534,7 @@ internal sealed class BlockImport : IDisposable
     {
         switch (descriptor.Kind)
         {
-            case DescriptorKindEnum.Inline when element is { NullableCount: > 0 }:
+            case DescriptorKindEnum.Inline when HasChecks(element):
                 CheckPacked(layout, element, block.Slice((long)descriptor.Location - BlockHeader.Size, descriptor.Length));
                 break;
 
@@ -540,7 +544,7 @@ internal sealed class BlockImport : IDisposable
                     throw BeyondTheInput(layout, place, descriptor.Length, input.Remaining);
                 }
 
-                if (element is { NullableCount: > 0 })
+                if (HasChecks(element))
                 {
                     CheckPacked(layout, element, input.UnreadSequence.Slice(0, descriptor.Length));
                 }
@@ -643,18 +647,23 @@ internal sealed class BlockImport : IDisposable
         return (long)end;
     }
 
-    // Checks the null bits of the packed records. The checked descriptor ensures the length
+    // Whether the packed records of the element have null bits or values to check.
+    private static bool HasChecks([NotNullWhen(true)] StructureLayout? element) =>
+        element is not null && (element.NullableCount > 0 || !element.ValuesToCheck.IsEmpty);
+
+    // Checks the null bits and the values of the packed records. The checked descriptor ensures the length
     // holds a whole number of records.
     private void CheckPacked(RootLayout layout, StructureLayout element, in ReadOnlySequence<byte> bytes)
     {
         var reader = new SequenceReader<byte>(bytes);
-        var bits = _record.AsSpan(0, element.NullBitmapLength);
+        var record = _record.AsSpan(0, element.Size);
 
         while (!reader.End)
         {
-            reader.TryCopyTo(bits);
+            reader.TryCopyTo(record);
             reader.Advance(element.Size);
-            CheckBits(layout, element, bits);
+            CheckBits(layout, element, record[..element.NullBitmapLength]);
+            CheckValues(layout, element, record);
         }
     }
 
@@ -666,6 +675,7 @@ internal sealed class BlockImport : IDisposable
         var bitmap = bytes[..structure.NullBitmapLength];
 
         CheckBits(layout, structure, bitmap);
+        CheckValues(layout, structure, bytes);
 
         for (var index = 0; index < structure.DescriptorCount; index++)
         {
@@ -727,6 +737,26 @@ internal sealed class BlockImport : IDisposable
             DescriptorKindEnum.Text => inEntry && length <= ValueBlocks.MostValueBytes && descriptor.Location == 0,
             _ => false,
         };
+    }
+
+    // The values of one structure that are not null, each one its type allows (StoredScalars.Holds), as the operands
+    // of an update are checked: an index never compares bytes that no write could store.
+    private static void CheckValues(RootLayout layout, StructureLayout structure, ReadOnlySpan<byte> bytes)
+    {
+        foreach (var position in structure.ValuesToCheck)
+        {
+            ref readonly var place = ref structure.Place(position);
+
+            if (place.IsNullable && IsSet(bytes, place.NullBit))
+            {
+                continue;
+            }
+
+            if (!StoredScalars.Holds(bytes.Slice(place.Offset - structure.Start, place.Width), structure.DeclarationOf(position)))
+            {
+                throw Refused(layout, place);
+            }
+        }
     }
 
     // The bits of one structure (see the class): none set beyond those of the structure, and those beneath a

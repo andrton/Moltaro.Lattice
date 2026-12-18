@@ -602,8 +602,9 @@ Use one arena; on failure dispose it after readers drain and report recovery fai
 Use a long-lived full-duplex TCP connection to the configured master URL, with bounded
 binary frames and asynchronous I/O. The host owns network exposure and optional TLS
 termination/configuration; no message broker, service discovery or election dependency.
-A node checks the structure of everything it receives and does not validate the values
-of fields again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
+A node checks the structure of everything it receives, and that each fixed-width value
+that is not null is a value of its type (Storage.Values.StoredScalars.Holds); it does not
+validate the other values of fields again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
 The handshake checks compatibility, not identity: it authenticates nobody. That the
 replication port is reachable only from the nodes of this database is a deployment
 precondition, accepted by the owner on 14 November 2026; the engine adds no shared
@@ -968,10 +969,15 @@ whose key is the key of the request, the text of a String key code unit for code
 write batch (ForwardEncoding, from the wire format 5) is checked member by member in the
 same way, and as a whole: a count of members its body can hold, no entity named by two
 members (Entities.BatchEntities), nothing after its last member; it is submitted as one
-write once every member has passed ([write path](write-path.md#a-write-batch)). That and
-the conditions of the write path are everything the master checks again: the values of the
-root were validated by the child, which is the same engine with the schema the handshake
-agreed, as a child trusts a master's in a load ([trust between the nodes of one
+write once every member has passed ([write path](write-path.md#a-write-batch)). The check of a
+root holds each fixed-width value that is not null to the rule of the operands of a partial
+update (Storage.Values.StoredScalars.Holds): a Boolean is 0 or 1, a Decimal has a scale of
+at most 28 and no flag but its sign, a DateTimeOffset, a DateOnly and a TimeOnly lie in
+their range, and an Enum holds a value its enum type allows, so that an index never
+compares, and a journal never holds, bytes that no write could store. That and the
+conditions of the write path are everything the master checks again: the other values of
+the root were validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
+master's in a load ([trust between the nodes of one
 database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database)).
 A request that fails a check is a defect of the peer: nothing of it is executed, and the
 connection ends (ValidationFailed).
@@ -1017,9 +1023,19 @@ the lock of the writes, and while a piece waits for memory.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
-Replication.Load.BlockImport). The receiver computes the estimate of a whole request and
-reserves nothing: PerUnitBytes, the base of a write unit, PerMemberBytes for each member
-and the encoded length of the commands of each update. The write path reserves it at the
+Replication.Load.BlockImport). The receiver charges a batch for the count of members its
+head announces, PerUnitBytes and PerMemberBytes for each, right after the head, before
+anything is made for its members, and an update for the array of its decoded commands before
+the request registers; the commands are read into an array that grows as they come, so a
+count announced and not read takes nothing. Each charge is taken at once if it fits, or
+once what is retired and no read can reach is freed; while writes in flight or reads of
+retired memory hold memory that will be released, it waits for that memory in the line of
+memory as a piece does, until the bound of a piece; otherwise, and at once when the request
+could never fit in the memory limit, the request is refused with WriteRejected and Memory and
+the connection goes on. Both charges pass to the record of the write with the pieces. The
+receiver computes the rest of the estimate and reserves nothing: for a single write
+PerUnitBytes and PerMemberBytes, and for every write the composite keys and the encoded
+length of the commands of each update. The write path reserves it at the
 first try of the write, as for a write made on the master, and a refusal goes through the
 same resolution and, for a single delete, the reserve for one delete ([write
 path](write-path.md#the-refusal)); its end releases it. A write refused for memory has
