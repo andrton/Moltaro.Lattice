@@ -8,6 +8,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -84,12 +85,12 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     // A relay between the child and the master, so that a test can reset their connection, when one is asked
     // for; the persistence step of a MemoryOnly master or the store of a durable one, its admission timeout, the
-    // memory limit of both, the child's SlowPeerTimeout and the master's clock of delivery, when they are given. A
-    // durable master gives every attempt of its store an hour, so that no attempt ends while its clock moves to a
-    // deadline.
+    // memory limit of both, the child's SlowPeerTimeout, the master's clock of delivery and the hook of its lock
+    // replies (EngineTestInputs.BeforeMasterLockReply), when they are given. A durable master gives every attempt
+    // of its store an hour, so that no attempt ends while its clock moves to a deadline.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
         TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit, ControlledProvider? store = null,
-        TimeSpan? timeLeft = null, ControlledTime? delivery = null)
+        TimeSpan? timeLeft = null, ControlledTime? delivery = null, Func<LockReply, ValueTask>? lockReply = null)
     {
         var nodes = new ForwardingNodes { Durable = store is not null };
         try
@@ -103,7 +104,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 ListenUri = MasterAndChild.Loopback,
                 MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
-            }, nodes.Inputs(persistence, delivery));
+            }, nodes.Inputs(persistence, delivery, lockReply));
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
@@ -315,7 +316,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         return sent;
     }
 
-    private EngineTestInputs Inputs(IPersistence? persistence, ControlledTime? delivery) => new()
+    private EngineTestInputs Inputs(IPersistence? persistence, ControlledTime? delivery, Func<LockReply, ValueTask>? lockReply) => new()
     {
         Allocator = Allocator,
         DisableBackgroundMaintenance = true,
@@ -329,6 +330,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         },
         BeforeForwardedPieceReservation = _pieceAttempts.Enqueue,
         ObserveMasterRequestFrame = _ => Interlocked.Exchange(ref _atRequestFrame, null)?.Invoke(),
+        BeforeMasterLockReply = lockReply,
     };
 
     // A hold of the memory of the master made on the master's connection, or never when the test disposes it

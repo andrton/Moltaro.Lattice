@@ -83,7 +83,7 @@ internal sealed class ChildConnection
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
         _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
         _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
-        _lockReplies = new LockReplies(capture.Tail, writes.Budget);
+        _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail) { Locks = _lockReplies };
     }
 

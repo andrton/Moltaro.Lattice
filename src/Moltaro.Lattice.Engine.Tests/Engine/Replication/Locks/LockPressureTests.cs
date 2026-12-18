@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Child.Forwarding;
@@ -96,7 +97,9 @@ public sealed class LockPressureTests
     [Fact]
     public async Task A_queued_writer_cannot_block_applied_positions_write_replies_or_unrelated_lock_traffic()
     {
-        await using var nodes = await ForwardingNodes.OpenAsync();
+        var answered = new ConcurrentDictionary<ulong, bool>();
+        var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var nodes = await ForwardingNodes.OpenAsync(lockReply: HoldTheSecondAnswer);
         await WaitForAcknowledgementAsync(nodes.Master);
         var child = nodes.Child;
         await using var owner = await child.Locks.AcquireExclusiveAsync(Team);
@@ -116,6 +119,7 @@ public sealed class LockPressureTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
         var initial = child.Budget.Charged;
         var masterBudget = nodes.Master.Budget.Charged;
+        late.SetResult();
         for (var index = 0; index < 32; index++)
         {
             await using var hold = await child.Locks.AcquireExclusiveAsync($"completed:{index}");
@@ -124,6 +128,11 @@ public sealed class LockPressureTests
         await Eventually.HoldsAsync(() => child.Budget.Charged == initial && nodes.Master.Budget.Charged == masterBudget,
             "Completed lock requests retained their connection budget.");
         Assert.Null(await nodes.Master.Locks.TryAcquireSharedAsync(Team));
+
+        // The master answers a cancelled acquisition and its cancellation, and the child's call ends at the first
+        // answer. The second is held until the test lets it go, so that the master sends it late.
+        ValueTask HoldTheSecondAnswer(LockReply reply) =>
+            reply.Kind == LockReplyKindEnum.Retired && !answered.TryAdd(reply.Id, true) ? new ValueTask(late.Task) : ValueTask.CompletedTask;
     }
 
     [Fact]
