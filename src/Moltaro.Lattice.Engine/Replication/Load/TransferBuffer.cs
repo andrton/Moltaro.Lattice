@@ -125,11 +125,11 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
         Length = 0;
     }
 
-    // Lets go of the pieces beyond the number given that hold no byte written, and of the room of the list beyond
-    // those kept, with their charge; the bytes written stay.
-    public void LetGoBeyond(int keptPieces)
+    // Lets go of the pieces that hold no byte written, and of the room of the list beyond those kept, with their
+    // charge; the bytes written stay.
+    public void ReturnIdlePieces()
     {
-        var kept = Math.Max(keptPieces, _current + 1);
+        var kept = _current + 1;
         if (_pieces.Count <= kept)
         {
             return;

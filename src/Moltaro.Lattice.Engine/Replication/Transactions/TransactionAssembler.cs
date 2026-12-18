@@ -11,10 +11,6 @@ namespace Moltaro.Lattice.Replication.Transactions;
 // uses an assembler: the task that receives on the connection.
 internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : IDisposable
 {
-    // The pieces the buffer of an idle connection keeps, 256 KiB (docs/design/milestone-1-engine-contract.md,
-    // "Assembly"); the pieces beyond are returned with their charge (Trim, ReturnIdlePieces).
-    public const int KeptPieces = 4;
-
     private readonly TransferBuffer _large = new(budget);
 
     // The transaction in progress: its sequence, the number of its effects, and its effects, whose bytes are
@@ -130,18 +126,9 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
         _effects.Reset();
     }
 
-    // Once no more of the stream has arrived, between two transactions: the buffer keeps KeptPieces of its pieces, so
-    // that a stream of transactions of several frames reuses its pieces and a connection at rest keeps no more.
-    public void Trim()
-    {
-        if (_large.Length == 0)
-        {
-            _large.LetGoBeyond(KeptPieces);
-        }
-    }
-
-    // Before the child waits for memory: the buffer lets go of the pieces beyond KeptPieces that no transaction holds.
-    public void ReturnIdlePieces() => _large.LetGoBeyond(KeptPieces);
+    // Before the child waits for memory: the buffer lets go of every piece that no transaction holds. Otherwise an
+    // idle connection keeps its pieces, charged, so that the next transaction of several frames reuses them.
+    public void ReturnIdlePieces() => _large.ReturnIdlePieces();
 
     // Adds the pieces of the buffer of transactions of several frames.
     public void ReportHeld(List<HeldArray> held) => _large.ReportHeld(held);

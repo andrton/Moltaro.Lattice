@@ -30,7 +30,7 @@ public sealed class TransactionBufferTests
 
     private readonly PatternedInserts _inserts = new();
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task From_a_new_connection_a_transaction_of_1_MiB_keeps_all_its_pieces_charged_through_the_pause_and_the_next_one_reuses_them()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -50,7 +50,7 @@ public sealed class TransactionBufferTests
         Assert.Equal(Buffer(held), Buffer(ExpectAtRest(child, allocator)));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_connection_keeps_the_pieces_of_the_largest_transaction_it_applied_through_one_frame_ones_and_larger_ones_reuse_them()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -81,7 +81,7 @@ public sealed class TransactionBufferTests
 
     // The child holds the application of the first of two transactions of 1 MiB until bytes of the second wait on its
     // connection, so that the second arrives while the first is applied.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Transactions_of_several_frames_that_arrive_back_to_back_reuse_the_pieces_and_the_connection_keeps_them_all_once_the_stream_pauses()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);

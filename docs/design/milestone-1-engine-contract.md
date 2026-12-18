@@ -806,10 +806,8 @@ outcome of the batch, B in the tail of the children and about 450 bytes a member
 records — the member, its entry in the set of entities, the text of a String key, its
 change, its entity type and some five places of the retired list — beside B in the arena;
 measured with 100,000 users of the fixture, 96.9 MB were held at B = 17.2 MB, about 5.6B,
-and afterwards each child keeps the pieces of the buffer of its stream, charged to it, until
-nothing more has arrived on its connection; then it keeps four pieces of 64 KiB and returns the
-rest (Assembly; V1 of
-[the refactoring backlog](../work/refactoring-archive.md)). A large batch holds
+and afterwards each child keeps the pieces of the buffer of its stream, charged to it, until it
+needs memory or its connection ends (Assembly). A large batch holds
 back the later requests of its child until its last frame is sent, the child's
 acknowledgments passing between its frames, and the master reads no frame of that child
 while it checks the batch and prepares and publishes it. The reply of a forwarded write, a
@@ -1358,11 +1356,10 @@ completes the transaction, and each failure is ValidationFailed. Whether the eff
 valid, and as many as stated, is checked when they are applied. A transaction of one frame
 is handed out where it lies, in the payload of its frame, and is valid until the next
 frame is received. One of several frames is collected in a TransferBuffer charged to the
-child. An idle connection keeps four pieces of 64 KiB: once a transaction is applied and
-nothing more has arrived on the connection, the buffer returns the rest with their charge.
-While transactions arrive back to back the pieces stay charged, so that they reuse them,
-except that before the child waits for memory (Capacity, below) it returns every piece
-beyond four that no transaction holds. The end of the connection releases them all. The
+child. The pieces stay with the connection, charged to the child, whether transactions arrive
+back to back or the stream pauses between them, so that the next transaction of several
+frames reuses them; before the child waits for memory (Capacity, below) it returns every
+piece that no transaction holds, and the end of the connection releases them all. The
 pieces a frame needs are taken before any of its bytes is accepted, and the state of the
 assembly changes only after them, so a frame the budget cannot hold, or a transaction
 announced larger than the limit of the child, is refused with the limit that refused it
@@ -1771,7 +1768,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps four pieces of the buffer of transactions of several frames, about 262 KB with their headers and list, charged to the child (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
+| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |

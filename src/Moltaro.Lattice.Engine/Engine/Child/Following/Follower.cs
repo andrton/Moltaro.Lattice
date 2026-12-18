@@ -263,13 +263,6 @@ internal sealed class Follower
             var waiting = acknowledges && !_link.Connection.HoldsFrame;
             if (waiting)
             {
-                // No more of the stream has arrived: the buffer of transactions of several frames returns to its
-                // ordinary size (TransactionAssembler.Trim) before Applied tells the master the child is at rest.
-                if (!_link.Connection.HoldsUnread)
-                {
-                    _assembler.Trim();
-                }
-
                 Acknowledge();
                 _pending.BeginReceive(_silenceTimeout);
             }

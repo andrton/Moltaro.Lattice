@@ -33,7 +33,7 @@ public sealed class PausedPiecesTests
     // memory, its buffer holds no piece: the second holds none, and every idle one was returned with its charge. With
     // the room still taken, the child applies the second, and a write forwarded through it is not refused for the
     // memory those pieces held.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_child_that_waits_for_memory_first_returns_every_idle_piece_and_goes_on()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -101,7 +101,7 @@ public sealed class PausedPiecesTests
         Assert.Empty(Pieces(ExpectAtRest(child, allocator)));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task The_end_of_the_connection_releases_every_piece_kept_through_a_pause()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);

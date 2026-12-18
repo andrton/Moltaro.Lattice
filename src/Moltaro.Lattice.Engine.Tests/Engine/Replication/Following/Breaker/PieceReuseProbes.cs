@@ -37,7 +37,7 @@ public sealed class PieceReuseProbes
     // The first bytes of the second of two transactions of 1 MiB reach the child in the read that completes the first,
     // and nothing more of it arrives until the child has applied the first and waits to read: more of the stream has
     // arrived on the connection, so the second takes the pieces of the first.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_transaction_whose_first_bytes_arrived_with_the_end_of_the_one_before_takes_its_pieces()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -87,7 +87,7 @@ public sealed class PieceReuseProbes
     // The stream of a transaction of 1 MiB stops after the frames given, and the child waits to read inside it: the
     // pieces that hold those frames stay as they are, and the transaction arrives whole once the stream goes on. The
     // connection holds the pieces of the transaction of 1 MiB before it through both pauses, and takes no more.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(1)]
     [InlineData(CutAt)]
     [InlineData(16)]
@@ -140,7 +140,7 @@ public sealed class PieceReuseProbes
 
     // A transaction of 1 MiB and the last one given arrive back to back, and then the stream pauses: the connection keeps
     // every piece of the stream, and the charge of the child is its inventory.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(LastEnum.OneFrame)]
     [InlineData(LastEnum.FourPieces)]
     [InlineData(LastEnum.FourPiecesAndAByte)]

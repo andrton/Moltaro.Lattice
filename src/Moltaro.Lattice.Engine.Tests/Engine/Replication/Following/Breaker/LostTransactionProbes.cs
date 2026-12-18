@@ -26,7 +26,7 @@ public sealed class LostTransactionProbes
 
     private long _ids;
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(1, false)]
     [InlineData(4, false)]
     [InlineData(1, true)]

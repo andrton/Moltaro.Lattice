@@ -203,10 +203,6 @@ internal sealed class FrameConnection : IDisposable
     // rather than the end of the stream.
     public bool HoldsUnreceived => _socket.Available > 0;
 
-    // Whether bytes of the peer have arrived that no ReceiveAsync has taken: in the receive buffer, a frame or a
-    // part of one, or held by the system for the next receive.
-    public bool HoldsUnread => _end > _start || _socket.Available > 0;
-
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;
 
