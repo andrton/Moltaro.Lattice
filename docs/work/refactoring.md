@@ -206,6 +206,47 @@ gets a line in the next start of the machine. A change that makes
 it is compiled at full optimization on its first call, its budget for inlining follows its
 size, and S15R saw it stop inlining two members after it shrank.
 
+## Review of understandability, 18 November 2026
+
+The rest of this review is in the [archive](refactoring-archive.md#review-of-understandability-18-november-2026).
+
+### Names
+
+| # | What | The simpler form | Status |
+| --- | --- | --- | --- |
+| N3 | `Storage` (the arena and the root layout) beside "the storage step", `ICommitStorage`, `MemoryOnlyStorage` (durability) | Decide one word for each of the two | done in part (S14R, part 2): "storage" is the form of the entities in memory, and "persistence" what makes a write durable, the contract's own word (`LatticePersistenceModeEnum`): `IPersistence`, `MemoryOnlyPersistence` and the persistence step in the engine, the measurement program, `TestSupport` and `docs/design`. The [S27 contract](epic-1/sprints/s27.md#public-contract-for-review) replaced `StorageConnectionString` with `LatticeDatabaseOptions.PersistenceProvider` and uses "persistence" in the public API. The rest done (S15R, 61b647e, 5f96523, bee8693): the message of `IndeterminateOutcome` says "persistence step", and so do the comments and the names of the tests. Left: about fifteen string literals of tests that say "storage step", assertion messages, the text of an injected `IOException` and a value `TallyTests` stores, since they are data of a test; for the next sprint that touches those tests |
+
+### Comments
+
+| # | What | The simpler form | Status |
+| --- | --- | --- | --- |
+| C1 | About 380 lines in 94 files cite a sprint, a question, a "brief", a decision of the planner or an exception by its number (for example `WriteCoordinator.cs` 111–113: three citations and no content; `EngineDatabase.cs` 48, 70–72) | A comment states the rule and its reason in its own words. A reference to a decision record by its file is welcome; a sprint number, a date or "the planner's point 4" is not. A convention for `AGENTS.md`, then one pass over the engine | done (6376dfd) for the files S13R touched and the files of S13; the other files as later sprints touch them, never one sweep |
+| C2 | Class headers open with where a rule came from, and several are the length of a document (`WriteCoordinator.cs` 9–198, `EngineDatabase.cs` 27–153, `EntityTable.cs` 116 lines, `WriteExecutor.cs` 105) | A header says first what the type is for and its common path, in about fifteen lines; the history of measurements leaves the code for the document that owns it | partly done (6376dfd): the heads open with what the type is for and one block of history moved to `docs/design/write-path.md`, but they are not short — `WriteCoordinator` 170 lines, `EngineDatabase` 124, `EntityTable` 101, `WriteExecutor` 89. The rest goes with the entries that restructure each type: U6 and A3 (`EngineDatabase`), A9 and U1 (`WriteCoordinator`), A6 (`EntityTable`), A2 (`WriteExecutor`) |
+
+## Architect's review after S14, 19 November 2026
+
+The rest of this review is in the [archive](refactoring-archive.md#architects-review-after-s14-19-november-2026).
+
+| # | Place | What is wrong | The simpler form | What must be shown unchanged | Status |
+| --- | --- | --- | --- | --- | --- |
+| E7 | `Storage/Ordered/NodeStorage.cs` 21–85; `IndexLayout.SharedTexts` 278–306 and `SharedTextSlotBytes` 311–334; `OrderedTree.PublishTexts` 964–978 | The walk over the shared keys of an entry is written several times | One member that yields the descriptors | — | done (S14R, part 1): `SharedTexts` yielded the descriptors; the references of a text stay for each node (F8). As merged it cost an insert and a delete of an index with a String part 4 to 8 %, found by the first start of the rented machine for S15, part 1, which carried the build before S14R: the `stackalloc` beside the loop of `NodeStorage.Retire` compiled it without tiering and kept it from being inlined into the retirement of a node, about 54 calls more on each insert and each delete, since a replace retires no node. Of two fixes measured on the second start, V1, the sum of the slot bytes back, came to 0.96 to 0.99 of the build before S14R on the insert-and-delete lines of `write-callers`, and V2, the shared keys of an entry walked by the ref struct `SharedKeys` with no `stackalloc`, to 1.01 to 1.08, with nothing lost on `index-long-text`; two lines whose rounds scatter for every build are not judged, readers of the other database beside one caller that inserts and deletes, and an insert and a delete with a common head of a long key. V2 is taken by the rule written before the start, in the brief of S15, part 1 (`docs/work/epic-1/sprints/s15.md`), and `SharedTexts` goes with it. V2 also makes a replace that changes a long text key and an insert and a delete with distinct heads 8 to 14 % faster on that machine, as measured on those lines only. Left from its review: `SharedKeys` repeats the `HasText` check its callers make, it has an unused `using`, and a few of its comments could read better, for the next refactoring sprint; the `using` is gone (S15R, 61b647e), the check is left, since it is on the write path, where E7 shows that a small change moves what the JIT makes; and no test holds the text bytes `NodeStorage.Retire` reports, a gap older than the fix, for the next sprint that touches the retirement of a node |
+
+## Found while coordinating S14, part 2, 20 November 2026
+
+The rest of this review is in the [archive](refactoring-archive.md#found-while-coordinating-s14-part-2-20-november-2026).
+
+| # | Place | What is wrong | The simpler form | Status |
+| --- | --- | --- | --- | --- |
+| F10 | `src/Moltaro.Lattice.Samples/Limits/ReadLimitsSample.cs` and `MemoryLimitSample.cs` | Both samples show their limit held and never reached, so the block that catches the refusal never runs: a sample of a limit teaches half of it | The sample of the read limits shows a limit reached and the error an application sees, in S15, part 1, whose tests and sample extend those limits to a search; the sample of the memory limit shows a write refused for memory and what the application does next, in S24. Each still runs to the end: its catch block reports and the program goes on | done in part (S15, part 1): the read limits of a search, `ReadMemoryLimit` counting what the search remembers from the moment it is remembered and every entity of an answer by everything stored for it, `ReadTimeLimit` the engine time of its steps, the token looked at before a limit at every place; taken (S24), the memory limit |
+
+## Architect's review after S15, part 1, 21 November 2026
+
+The rest of this review is in the [archive](refactoring-archive.md#architects-review-after-s15-part-1-21-november-2026).
+
+| # | Place | What is wrong | The simpler form | What must be shown unchanged | Status |
+| --- | --- | --- | --- | --- | --- |
+| H3 | `Engine/Entities/EntityTable.cs` (`Step`, `StandAt`) | What a round ended for is kept in three locals, one of them derivable, and written from two places at once: the branch that needs room sets `makesProgress` and the length of the entry and then calls `StandAt`, which updates the same two by reference; the length of the detached entry is computed twice; detaching the entry and writing the identity is written twice; the bound of a key repeats the rule of `ReturnedKeys.HasRoomFor` | `makesProgress` goes, decided after the protection from whether the search has a `WalkProgress` and the round asked for room; `StandAt` returns the length of the entry it could not stand at, 0 when it stood, with no flags by reference; one member of `SecondaryIndex` detaches at an identity and replaces the two pairs | The pinned bytes of a search and of a walk; the tests of `Engine/Indexes/Search` and of `Indexes/Walk`; the JIT listing of the callers of `Step` | done (S15R, 2357720), with `SecondaryIndex.DetachAt`. The shorter `Step` stopped inlining `ReadLimits.EndStep` and `ReturnedKeys.HasRoomFor`, which a listing of `Step` itself showed; both are marked for inlining, and the steps and their callers make the calls they made before. Left: the length of a detached entry is computed in the step and again in `StandAt`, and the bound of a text key repeats the rule of `ReturnedKeys.HasRoomFor`; the entry gave no form for either. The figures of the start of S16 are those of F13, whose step this is |
+
 ## Found while measuring S19, 24 November 2026
 
 **Open, scalar `index-search` writer.** Beside eight typed readers taking the first
@@ -244,3 +285,11 @@ The rest of this review is in the [archive](refactoring-archive.md#architects-re
 | Place | Finding and disposition |
 | --- | --- |
 | `PositionClock` (`_targets`, `_byTarget`, `Publish`, `Wake`) | Assess one pending-target index in S34, with Deadline and ChildDeadline checks, the clock-waiter allocation and contention scenarios, and the hot Publish listing and ARM64 measurements. Keep first reach recorded in publication and wait completions outside both locks. |
+
+## Architect's review of stages 2 and 3, 18 November 2026
+
+The rest of this review is in the [archive](refactoring-archive.md#architects-review-of-stages-2-and-3-18-november-2026).
+
+| # | What | The simpler form | Cost | What must be shown unchanged | Status |
+| --- | --- | --- | --- | --- | --- |
+| A10 | Comments (with C1 and C2): "brief of" 82 times, the planner 95, a date 65, a question id 67, a sprint number 237; the long class heads retell `docs/design/write-path.md` and `epoch-protection.md` | The convention of C1, applied to a file when an entry above touches it, never as one sweep; reasoning that exists nowhere else moves into `docs/design` in the same change | L in lines, none in behavior | — | done (6376dfd) for the files S13R touched and the files of S13; the other files as later sprints touch them, never one sweep |
