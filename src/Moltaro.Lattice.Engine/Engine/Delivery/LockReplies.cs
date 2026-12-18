@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Delivery;
 
 // Each admitted request brings its reply credit. A refusal at a full
 // budget uses one fixed slot and pauses only the receiver until taken.
-internal sealed class LockReplies(DeliveryTail tail, MemoryBudget budget)
+internal sealed class LockReplies(DeliveryTail tail, MemoryBudget budget, Func<LockReply, ValueTask>? beforeRecord = null)
 {
     private readonly Lock _gate = new();
     private readonly Queue<(LockReply Reply, TaskCompletionSource? Taken)> _queue = [];
@@ -25,6 +25,11 @@ internal sealed class LockReplies(DeliveryTail tail, MemoryBudget budget)
     public async Task RecordAsync(ValueTask<LockReply> outcome, bool credited)
     {
         var reply = await outcome.ConfigureAwait(false);
+        if (beforeRecord is not null)
+        {
+            await beforeRecord(reply).ConfigureAwait(false);
+        }
+
         TaskCompletionSource? taken = null;
         lock (_gate)
         {

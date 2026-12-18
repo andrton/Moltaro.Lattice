@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
@@ -45,13 +44,6 @@ public sealed class NothingHeldAfterCloseTests
 
     // The pages of 64 text IDs the depots written under the held read fill, one text at a time.
     private const int HandingPages = 64;
-
-    // What the console runner of xUnit reports when it ran one test and the test passed.
-    private const string OneTestPassed = "Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0";
-
-    // How long the process of the measurement may run before it is killed: it finds the tests of this
-    // assembly and runs one, in two to six seconds on a workstation (Windows x64, Release and Debug).
-    private static readonly TimeSpan MeasurementTimeout = TimeSpan.FromMinutes(2);
 
     [Fact]
     public async Task Closed_instance_that_is_kept_alive_holds_neither_its_sets_nor_its_primary_indexes_nor_its_write_coordinator()
@@ -102,9 +94,8 @@ public sealed class NothingHeldAfterCloseTests
     [Fact]
     public async Task Closed_instance_that_is_kept_alive_holds_none_of_the_managed_memory_of_its_root_entries_its_index_and_its_text_table()
     {
-        var (exitCode, output) = await RunAloneAsync(nameof(Closed_instance_that_is_kept_alive_holds_none_of_the_managed_memory_of_its_parts_measured_where_nothing_else_runs));
-
-        Assert.True(exitCode == 0 && output.Contains(OneTestPassed, StringComparison.Ordinal), $"The measurement in a process of its own ended with the exit code {exitCode}. Its output:{Environment.NewLine}{output}");
+        await TestApplication.RunAloneAsync(
+            $"{typeof(NothingHeldAfterCloseTests).FullName}.{nameof(Closed_instance_that_is_kept_alive_holds_none_of_the_managed_memory_of_its_parts_measured_where_nothing_else_runs)}", cases: 1);
     }
 
     // The measurement, which the test above runs in a process of its own and no ordinary run executes (see
@@ -193,40 +184,4 @@ public sealed class NothingHeldAfterCloseTests
 
     // The managed memory the process holds once a full garbage collection has run.
     private static long HeapBytes() => GC.GetTotalMemory(forceFullCollection: true);
-
-    // Runs the explicit test of this class named in a process of its own and returns its exit code and its
-    // output, the standard output before the standard error. The process is the test application, started
-    // as this process was (TestApplication). Started without the switches of a server of the Microsoft
-    // Testing Platform, it runs the console runner of xUnit, and these are its switches: the one method,
-    // explicit tests only, and no colors, no logo and no reporter that the environment chooses, so that its
-    // summary reads the same on every platform. A process that has not ended within the timeout is killed,
-    // and the test fails with its output.
-    private static async Task<(int ExitCode, string Output)> RunAloneAsync(string method)
-    {
-        var start = TestApplication.ForMethod($"{typeof(NothingHeldAfterCloseTests).FullName}.{method}");
-        start.ArgumentList.Add("-explicit");
-        start.ArgumentList.Add("only");
-        start.ArgumentList.Add("-noColor");
-        start.ArgumentList.Add("-noLogo");
-        start.ArgumentList.Add("-noAutoReporters");
-
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(MeasurementTimeout);
-
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync();
-
-            Assert.Fail($"The measurement in a process of its own did not end within {MeasurementTimeout} and was killed. Its output:{Environment.NewLine}{await output}{await error}");
-        }
-
-        return (process.ExitCode, await output + await error);
-    }
 }
