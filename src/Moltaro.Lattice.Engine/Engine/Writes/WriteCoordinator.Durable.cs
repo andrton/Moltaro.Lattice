@@ -324,7 +324,8 @@ internal sealed partial class WriteCoordinator
 
     // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
     // that a master whose session ended notices it even when nobody writes: it takes the store back while it
-    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the close or the fault.
+    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Then rotates and retires the generations
+    // (MaintainGenerationsAsync). Ends with the close or the fault.
     public async Task WatchLeadershipAsync()
     {
         var store = _store!;
@@ -333,6 +334,7 @@ internal sealed partial class WriteCoordinator
             try
             {
                 await store.CheckLeadershipAsync().ConfigureAwait(false);
+                await MaintainGenerationsAsync().ConfigureAwait(false);
             }
             catch (Exception) when (store.Ended)
             {
@@ -353,7 +355,7 @@ internal sealed partial class WriteCoordinator
             }
             catch (Exception)
             {
-                // The close, or a turn not had within its deadline: the next check tries again.
+                // The close, a turn not had within its deadline or a store that refused: the next check tries again.
             }
         }
     }

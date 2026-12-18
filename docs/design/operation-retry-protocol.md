@@ -84,7 +84,7 @@ is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.
 A Durable master restores its history and receipts when reopened.
-Recovery on a live instance and physical retirement are planned.
+Recovery on a live instance is planned.
 
 ## Persistent metadata
 
@@ -227,6 +227,29 @@ deletion. Production cleanup deletes rows in bounded batches after that boundary
 durable; a crash between marking and deletion only retains excess rows. The experiment
 performs both in one tiny transaction. Missing generation rows at/below the boundary
 always mean retired, never a new operation. Do not retain a tombstone per UUID forever.
+
+As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.Receipts`):
+
+- The admission state keeps the consecutive generations of one retention as one range:
+  each starts one generation duration after the one before, and the range keeps the
+  largest promise any of them gave, counted from the start of the generation. A commit
+  therefore writes a state that does not grow with the generations of one retention.
+  A generation leaves its range, from the front, once it no longer admits and its window
+  and that promise have passed; every generation below the first range is expired.
+- The master rotates a due generation as its own work, beside the check of its
+  leadership at every `LeadershipCheckInterval`, and a write rotates one before it
+  issues an ID. The delivery to a child and its load read only the generation confirmed
+  last, so a store that is away or refuses the advance never holds up a heartbeat.
+- After the rotation the same work retires the generations below the first range. In
+  the turn of the store it commits the admission state with the new retired boundary,
+  a commit of its own, and only then removes their receipts with
+  `ILatticePersistenceSession.RemoveReceiptsAsync`, 1,000 at a time, each call in a turn
+  of its own so that the writes go on between them. A commit whose outcome is unknown
+  is settled within its turn, so no removal runs while it is unsettled.
+- Which generations still have receipts to remove is kept in memory, apart from the
+  admission state and the retention of the journal: after an open the first retirement
+  removes through the retired boundary, which is what a crash between the mark and the
+  removal left behind.
 
 Authoritative time comes from the master/provider UTC clock with a persisted
 nondecreasing floor. Backward adjustment delays expiry; it must not revive expired

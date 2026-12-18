@@ -2,7 +2,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -23,7 +22,7 @@ public sealed class StoreOutageTests
 
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(5);
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_store_away_across_a_due_rotation_or_refusing_the_advance_leaves_the_master_Ready_and_its_child_connected_and_receiving_heartbeats(bool away)
@@ -93,7 +92,7 @@ public sealed class StoreOutageTests
     }
 
     // The load of a child ends with the generation the master confirmed last; it does not wait for the store.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_child_loads_from_a_master_whose_store_is_away_or_refuses_the_advance_across_a_due_rotation(bool away)

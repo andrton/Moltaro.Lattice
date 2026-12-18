@@ -689,7 +689,8 @@ node's text table. Do not pin old payloads for the
 entire snapshot or hold read locks over the network. R is read in a hold of the lock of
 the writes after the last root was copied, because a root can carry a sequence the
 published clock does not show yet. `LoadEnd` carries S, R, the number of
-roots sent and the master's operation generation.
+roots sent and the operation generation the master confirmed last, which it reads without
+waiting for the store ([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 
 Wire format 9 adds identity, status and replay to forwarding. It keeps the existing frame envelope and whole-root layout
 version 2. Lookup keys travel in schema order. Each integer uses eight

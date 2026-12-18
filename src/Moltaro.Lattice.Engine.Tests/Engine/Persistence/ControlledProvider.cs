@@ -351,8 +351,31 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
-    public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("The removal of expired receipts is not implemented yet.");
+    public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        Enter();
+        try
+        {
+            if (Removing is not null)
+            {
+                await Removing(throughGeneration, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var removed = Receipts.Keys.Where(id => id.Generation <= throughGeneration).Take(limit).ToList();
+            foreach (var id in removed)
+            {
+                Receipts.Remove(id);
+            }
+
+            return removed.Count;
+        }
+        finally
+        {
+            Leave();
+        }
+    }
 
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {

@@ -6,16 +6,62 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 internal sealed partial class WriteCoordinator
 {
-    // The local observer and the child stream see only confirmed generations.
-    // Normal calls read the current number without waiting behind a commit.
+    // The receipts one call of the retirement removes, each call in a turn of its own so that the writes go on
+    // between two of them.
+    private const int ReceiptsPerRemoval = 1_000;
+
+    // The local observer and a write see only confirmed generations, and rotate a due one before an ID is issued;
+    // the child stream reads Generation, which the master's own work rotates (MaintainGenerationsAsync).
     public ValueTask<long> GenerationAsync(CancellationToken cancellationToken) =>
         _store is { RotationDue: true } store
             ? ConfirmTimeAsync(store, store.Now, cancellationToken)
             : ValueTask.FromResult(Generation);
 
-    private async ValueTask<long> ConfirmTimeAsync(DurableStore store, long observed, CancellationToken cancellationToken)
+    private ValueTask<long> ConfirmTimeAsync(DurableStore store, long observed, CancellationToken cancellationToken) =>
+        InTurnAsync(store, async token =>
+        {
+            await store.AdvanceAsync(observed, token).ConfigureAwait(false);
+            return store.Generation;
+        }, cancellationToken);
+
+    // The master's own work beside the check of its leadership: rotates a due generation, then retires those that
+    // have expired (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering"), until the close.
+    public async Task MaintainGenerationsAsync()
     {
-        // The turn may be held through a recovery of the store, which a write waits for.
+        var closing = _store!.Closing;
+        await GenerationAsync(closing).ConfigureAwait(false);
+        await RetireReceiptsAsync(closing).ConfigureAwait(false);
+    }
+
+    // Marks the expired generations retired by a commit of its own, then removes their receipts, ReceiptsPerRemoval
+    // at a time; the number removed.
+    public async Task<int> RetireReceiptsAsync(CancellationToken cancellationToken)
+    {
+        var store = _store!;
+        await InTurnAsync(store, async token =>
+        {
+            await store.MarkRetiredAsync(token).ConfigureAwait(false);
+            return 0;
+        }, cancellationToken).ConfigureAwait(false);
+
+        var removed = 0;
+        while (true)
+        {
+            var count = await InTurnAsync(store, token => store.RemoveRetiredAsync(ReceiptsPerRemoval, token), cancellationToken)
+                .ConfigureAwait(false);
+            removed += count;
+            if (count < ReceiptsPerRemoval)
+            {
+                return removed;
+            }
+        }
+    }
+
+    // Runs work in a turn of the store. The turn may be held through a recovery of the store, which a write waits
+    // for; a failure that ended the store faults the master.
+    private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<CancellationToken, ValueTask<T>> work,
+        CancellationToken cancellationToken)
+    {
         using var deadline = store.TurnDeadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
         var hold = default(Hold);
@@ -25,7 +71,7 @@ internal sealed partial class WriteCoordinator
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "Waiting to update the admission clock timed out.");
+            throw new LatticeException(LatticeErrorEnum.Unavailable, "Waiting for the turn of the store timed out.");
         }
 
         try
@@ -35,8 +81,7 @@ internal sealed partial class WriteCoordinator
                 throw InstanceLifecycle.FaultedRefusal();
             }
 
-            await store.AdvanceAsync(observed, cancellationToken).ConfigureAwait(false);
-            return store.Generation;
+            return await work(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

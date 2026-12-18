@@ -261,7 +261,9 @@ saves what the base is still missing. Recovery reads the base on a task of
 its own while it places it in runs, replays the journal after its
 position, skipping what the base already holds, and builds the indexes
 once. Journal partitions wholly
-behind the position are dropped; stored receipts are not yet removed.
+behind the position are dropped, and the receipts of expired admission generations
+are removed beside the check of the leadership
+([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 The base holds images, never arena addresses, so compaction of the
 arena does not touch it ([checkpoint and loading](checkpoint-and-load.md)).
 

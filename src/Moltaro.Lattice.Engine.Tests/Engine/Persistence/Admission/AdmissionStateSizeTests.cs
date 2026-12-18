@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
 // retention are kept as one range (docs/design/operation-retry-protocol.md).
 public sealed class AdmissionStateSizeTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task The_admission_state_a_commit_writes_does_not_grow_with_the_generations_of_one_retention()
     {
         var provider = new ControlledProvider();

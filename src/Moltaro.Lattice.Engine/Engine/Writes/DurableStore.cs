@@ -23,10 +23,17 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
 
+    // Under the turn: the last generation whose receipts are known removed. Kept apart from the journal and the
+    // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
+    private long _removedThrough;
+
     // Set once the leadership could not be confirmed within the recovery wait, the close began during a
     // recovery, or another master has taken the store: the master faults, and nothing is sent to the store
     // any more.
     public bool Ended => _ended;
+
+    // Ends with the close of the master.
+    public CancellationToken Closing => closing;
 
     // Under the coordinator's write lock. No retained receipt lives here.
     public DurableAdmissions Admissions { get; } = new(parts.Arena.Budget, time);
@@ -93,6 +100,52 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // Under the turn: commits the transaction, through a recovery when it fails (see the class). The token
     // ends the whole call. A definite failure is thrown as the session gave it. Once the store has ended,
     // IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
+    // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
+    // any of their receipts is removed (RemoveRetiredAsync).
+    public async ValueTask MarkRetiredAsync(CancellationToken cancellationToken)
+    {
+        var candidate = Candidate();
+        if (candidate.Retirable > _state.Retired)
+        {
+            await CommitAsync(candidate.Retire(candidate.Retirable), LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Under the turn: removes at most limit receipts of the retired generations, and returns how many; 0 once every
+    // one is removed. A removal that lost the store recovers and removes again, which removes the same rows or none.
+    public async ValueTask<int> RemoveRetiredAsync(int limit, CancellationToken cancellationToken)
+    {
+        var retired = _state.Retired;
+        if (_removedThrough == retired)
+        {
+            return 0;
+        }
+
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+        while (true)
+        {
+            ThrowIfEnded();
+            try
+            {
+                var removed = await AttemptAsync(token => session.RemoveReceiptsAsync(retired, limit, token), recovery.Deadline,
+                    cancellationToken).ConfigureAwait(false);
+                if (removed < limit)
+                {
+                    _removedThrough = retired;
+                }
+
+                return removed;
+            }
+            catch (Exception error) when (!Definite(error))
+            {
+                // The connection that held the leadership has ended, or the removal may have committed.
+            }
+
+            await RecoverAsync(recovery, uncertain: false, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot,
         ReadOnlyMemory<LatticePersistenceDecision> decisions, CancellationToken cancellationToken)
     {

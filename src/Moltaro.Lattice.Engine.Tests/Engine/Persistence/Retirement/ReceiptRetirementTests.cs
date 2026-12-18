@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -23,7 +22,7 @@ public sealed class ReceiptRetirementTests
 
     // The master's own work, on one clock for the operations, the leadership, the delivery and the checkpoints, which
     // the test moves a check of the leadership at a time.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Under_sustained_writes_with_a_short_retention_the_receipts_stay_bounded_across_restarts()
     {
         const int Writes = 20;
@@ -86,7 +85,7 @@ public sealed class ReceiptRetirementTests
         Assert.InRange(provider.Receipts.Count, 0, MostReceipts);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_retirement_removes_only_expired_receipts_and_an_unexpired_outcome_still_resolves()
     {
         var provider = new ControlledProvider();
@@ -114,7 +113,7 @@ public sealed class ReceiptRetirementTests
     // The store commits the write and its reply is lost, and the store cannot be reached until the test says so:
     // the outcome is unknown while the write's generation expires. A retirement started meanwhile removes nothing
     // until the outcome is settled, so the caller receives the write's own result.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task An_attempt_whose_outcome_is_unknown_keeps_its_receipt_until_it_is_settled()
     {
         var provider = new ControlledProvider();
@@ -162,7 +161,7 @@ public sealed class ReceiptRetirementTests
 
     // An ID that committed, and one of the same generation that never did, are repeated once the generation is
     // retired: neither executes, before and after a restart.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_expired_ID_whose_generation_is_retired_is_never_executed_again_also_after_a_restart(bool committed)
@@ -190,7 +189,7 @@ public sealed class ReceiptRetirementTests
 
     // The write was promised ten minutes; the master reopens with a retention of one minute. Five minutes on, a
     // retirement keeps its receipt and a repeat returns its result; once its own promise has passed, the receipt goes.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_retention_shortened_after_a_write_never_shortens_the_promise_that_write_was_given()
     {
         var provider = new ControlledProvider();
@@ -223,7 +222,7 @@ public sealed class ReceiptRetirementTests
     // The UTC clock goes back an hour a minute after a write retained for two: five minutes of elapsed time later the
     // write has not expired, and its receipt stays. Once UTC has passed its promise the receipt goes, and a second
     // correction back, before the write, revives nothing, before and after a restart.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_backward_correction_of_the_clock_delays_expiry_and_never_revives_an_ID()
     {
         var provider = new ControlledProvider();
@@ -262,7 +261,7 @@ public sealed class ReceiptRetirementTests
     // The process stops where the receipts of the retired generations would be removed: the store is lost to the
     // master there, as to a process that ended. The receipts stay, their IDs are expired after a reopen and execute
     // nothing, and the next retirement removes them.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_crash_between_marking_generations_retired_and_removing_their_receipts_leaves_extra_receipts_that_a_later_retirement_removes()
     {
         var provider = new ControlledProvider();
