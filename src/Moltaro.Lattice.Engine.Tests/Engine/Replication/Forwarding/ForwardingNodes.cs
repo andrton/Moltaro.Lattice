@@ -83,11 +83,11 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // Whether the master stores through a provider: its write path is then the durable one.
     public bool Durable { get; private set; }
 
-    // A relay between the child and the master, so that a test can reset their connection, when one is asked
-    // for; the persistence step of a MemoryOnly master or the store of a durable one, its admission timeout, the
-    // memory limit of both, the child's SlowPeerTimeout, the master's clock of delivery and the hook of its lock
-    // replies (EngineTestInputs.BeforeMasterLockReply), when they are given. A durable master gives every attempt
-    // of its store an hour, so that no attempt ends while its clock moves to a deadline.
+    // A relay between the child and the master, so that a test can reset their connection or read their frames,
+    // when one is asked for; the persistence step of a MemoryOnly master or the store of a durable one, its
+    // admission timeout, the memory limit of both, the child's SlowPeerTimeout, the master's clock of delivery and
+    // the hook of its lock replies (EngineTestInputs.BeforeMasterLockReply), when they are given. A durable master
+    // gives every attempt of its store an hour, so that no attempt ends while its clock moves to a deadline.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
         TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit, ControlledProvider? store = null,
         TimeSpan? timeLeft = null, ControlledTime? delivery = null, Func<LockReply, ValueTask>? lockReply = null)
@@ -286,6 +286,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     // Resets the connection between the child and the master; only with a relay.
     public void Cut() => _relay!.Cut();
+
+    // The frames the child and the master exchanged; only with a relay.
+    public FrameRelay Relay => _relay!;
 
     // The master holds no connection any more: the one of its child has ended.
     public bool HoldsNoConnection() =>
