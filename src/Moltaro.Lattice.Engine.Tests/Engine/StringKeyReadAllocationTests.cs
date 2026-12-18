@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Text;
+using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
@@ -139,17 +140,6 @@ public sealed class StringKeyReadAllocationTests
         string[] spellings = comparison == LatticeStringComparisonEnum.OrdinalIgnoreCase ? [key, CaseRule.ToUpper(key)] : [key];
 
         return (key, spellings, 'Z' + key[1..]);
-    }
-
-    // What the call allocates, measured after it ran once.
-    private static long Measure(Func<object> call)
-    {
-        _ = call();
-
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        _ = call();
-
-        return GC.GetAllocatedBytesForCurrentThread() - start;
     }
 
     private static LatticeSchema SchemaOf(LatticeStringEncodingEnum encoding, LatticeStringComparisonEnum comparison) => LatticeSchema.Compile($$"""

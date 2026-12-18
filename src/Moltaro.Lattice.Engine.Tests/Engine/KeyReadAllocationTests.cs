@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
+using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
@@ -113,17 +114,6 @@ public sealed class KeyReadAllocationTests
             Assert.Equal("text", found.Text);
             Assert.Equal(expected, allocated);
         }
-    }
-
-    // What the call allocates, measured after it ran once.
-    private static long Measure(Func<object> call)
-    {
-        _ = call();
-
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        _ = call();
-
-        return GC.GetAllocatedBytesForCurrentThread() - start;
     }
 
     private static LatticeSchema SchemaOf<TKey>(string keyType) => LatticeSchema.Compile($$"""

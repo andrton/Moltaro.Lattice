@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
+using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
@@ -155,18 +156,6 @@ public sealed class ReadAllocationTests
           ]
         }
         """);
-
-    // What the call allocates, measured after it ran once. A call that returns a value type boxes it,
-    // which is what a record holds.
-    private static long Measure(Func<object> call)
-    {
-        _ = call();
-
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        _ = call();
-
-        return GC.GetAllocatedBytesForCurrentThread() - start;
-    }
 
     // What a read returns and allocates, measured after the same read ran once.
     private static (LatticeRecord? Read, long Allocated) Measured(Func<LatticeRecord?> read)
