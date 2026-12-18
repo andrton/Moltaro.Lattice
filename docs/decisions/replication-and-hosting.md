@@ -1553,8 +1553,7 @@ it, made every reopen fail. Text and other variable-length values are still not 
 again. The cost: allocation per forwarded write does not grow. `ForwardedAllocationTests`
 in Release, before and after the check, single writes and batches from 0 B to 256 KiB,
 moves no figure up by more than 38 bytes (0.1 %); a single write of 0 B went from 4,192
-to 4,000 bytes, a batch of 256 KiB from 600,155 to 600,100. The time until a child is
-Ready is measured on the ARM64 machine in Epic 1, sprint S33F.
+to 4,000 bytes, a batch of 256 KiB from 600,155 to 600,100.
 
 **Consequence, accepted.** A peer that sends text or another variable-length value this
 engine never produces — text that is not well-formed — can make a node hold an entity whose
