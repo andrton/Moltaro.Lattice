@@ -86,7 +86,10 @@ public sealed class AppliedTogetherTests
             ListenUri = MasterAndChild.Loopback,
             MemoryLimit = 16L * InstanceBudget.Segment,
         }, new EngineTestInputs { BeforeForwardedPieceReservation = _ => Interlocked.Increment(ref attempts) });
-        using var child = await LoadedPeer.ConnectAsync(master);
+
+        // The connection of the child that supplied the Hello releases its buffers when the master sees it go; a release
+        // after the room is left would wake the piece and give it room.
+        using var child = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         var marked = master.Set("Marked");
         var written = await marked.UpsertAsync(MarkedRoot.RecordOf(marked.EntityType, "acknowledged"));
         var sequence = PositionSequence.Of(written.Position);
@@ -101,7 +104,8 @@ public sealed class AppliedTogetherTests
 
             await child.Peer.SendBytesAsync((byte[])[.. Peer.AppliedFrame(sequence, next).Bytes, .. request[0].Bytes], completedFrames: 2);
 
-            await Eventually.HoldsAsync(() => Volatile.Read(ref attempts) > 0, "The master did not take up the piece of the request.");
+            // The hook runs as the piece joins the line, before the piece is marked as the waiter of the budget.
+            await Eventually.HoldsAsync(() => master.Budget.HasWaiter, "The master did not take up the piece of the request.");
             await Eventually.HoldsAsync(() => PendingBytes(delivery) == 0, "The master did not give the tail the Applied received with the request.");
             Assert.Equal(1, Volatile.Read(ref attempts));
             Assert.True(master.Budget.HasWaiter, "The piece no longer waits in the line of memory.");

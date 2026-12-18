@@ -105,7 +105,8 @@ public sealed class ChildDeleteTests
     }
 
     // The first delete is held once the child has charged it and before it is queued, so that no deadline of
-    // its own runs while the second waits.
+    // its own runs while the second waits. The SlowPeerTimeout on the child's clock of delivery bounds the send of
+    // its Applied too, so the clock moves only once the Applied of the pieces stored has left that send.
     [Theory]
     [InlineData("deadline")]
     [InlineData("token")]
@@ -113,6 +114,7 @@ public sealed class ChildDeleteTests
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
         await nodes.StoreAsync(1, 2);
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master, nodes.ChildTime);
         var pieces = nodes.Child.Set<PieceSchema.Piece>();
         using var held = new HeldEngineCallback();
         using var cancellation = new CancellationTokenSource();
