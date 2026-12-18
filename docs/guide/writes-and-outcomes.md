@@ -160,10 +160,15 @@ before submission. The ID is enough for a lookup; to repeat, save the original i
 ### How long outcomes are kept
 
 - `OperationRetention`, 15 minutes from first admission by default, is how long the master
-  can answer for an ID. On a durable master it counts from the commit of the write; a write
-  that never committed can be repeated with its ID for the retention, counted from up to two
-  minutes before the ID was issued. A repeat does not extend it. A MemoryOnly master keeps outcomes
-  within `MemoryLimit` and loses them when it closes; its replacement starts a new history.
+  can answer for an ID. On a durable master it counts from when the master prepares the
+  write for PostgreSQL, before the commit, so a slow commit uses part of it: a write prepared
+  at 10:00 whose commit returns at 10:04 can be resolved until 10:15, eleven minutes after
+  its commit. A write that never committed can be repeated with its ID for the retention,
+  counted from up to two minutes before the ID was issued. A repeat does not extend it. When
+  a lookup or a repeat reports that the ID expired, check whether the write took effect
+  before you submit a fresh one: a fresh write gets a new ID and may apply the change twice.
+  A MemoryOnly master keeps outcomes within `MemoryLimit` and loses them when it closes; its
+  replacement starts a new history.
   A durable master keeps them in PostgreSQL, and a reopen keeps the original expiry.
 - `OperationAdmissionTimeout`, 20 minutes by default, bounds the wait for room to start a
   durable write, for an earlier attempt with the same ID, or for space to keep a single
