@@ -13,6 +13,35 @@ It does not add external dependencies, quorum voting, historical snapshots or a
 PostgreSQL connection on children. This is a design contract, not implemented SDK
 behavior or a completed replication test.
 
+<a id="no-session-object-amended-on-18-december-2026"></a>
+
+## No session object — amended on 18 December 2026
+
+The owner decided on 15 December 2026 to remove the session from the public contract. On
+18 December 2026 the contract of [S33F part 5](../work/epic-1/sprints/s33f.md#contract-of-part-5)
+was written and he approved it. The guarantee stays the same; only its form changes.
+
+- **One wait per request.** The application carries one position between related
+  requests, the `Position` of its last write. It waits for that position once on the
+  serving node with `WaitForPositionAsync` and then uses ordinary synchronous reads and
+  writes. No read or write takes a position or a session. The asynchronous reads that
+  existed only to wait are removed, and so are the result types that carried a read
+  position.
+- **What the wait guarantees.** After a successful wait, the reads on that node see the
+  position or a later one. A reload or a change of history between the wait and a read may
+  not give that read older or unrelated data as current. S34 designs how a child keeps this
+  across a disconnect and a reload. The checks of the last section still apply to this
+  form.
+- **Writes carry no dependency.** The master is never behind a position it issued, so a
+  write through a child needs none. A write through a child still succeeds only once that
+  child has applied it.
+- **Repeat.** A repeat names the operation ID it repeats as an argument of the write. It
+  shares nothing with other writes.
+
+The [facade handoff](#facade-handoff) below describes the session form that this replaces:
+points 1, 5 and 6 and the paragraph on streaming no longer apply. The meaning of a position,
+the explicit wait and the three separate identities are unchanged.
+
 ## Meaning of a position
 
 A token identifies **one database history and a complete published transaction
