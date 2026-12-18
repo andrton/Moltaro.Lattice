@@ -53,9 +53,17 @@ progress, new reads once all protection slots are occupied, and closing. See the
 
 ### Generated views for a class
 
-Reference the optional `Moltaro.Lattice.Generators` package and declare a view for the
-entity class. The compiler generates its properties; a nested declaration requires partial
-containing types.
+The optional generator `Moltaro.Lattice.Generators` writes typed views for an entity class.
+Its package is not published yet. Until it is, import into your project file the build file
+the samples use, from a clone of this repository; it adds the generator as an analyzer of
+your build. Your project targets .NET 10, as the repository does.
+
+```xml
+<Import Project="..\Moltaro.Lattice\src\Moltaro.Lattice.Generators\UseGenerator.targets" />
+```
+
+Then declare a view for the entity class. The compiler generates its properties; a nested
+declaration requires partial containing types.
 
 ```csharp
 if (users.TryView(1L, static (UserView view) => view.Name.GetString(), out var name))
@@ -93,6 +101,8 @@ var page = await bySectionAndName.FindAsync(range,
     new LatticeFindOptions { Session = session, Reverse = true, Limit = 20 });
 ```
 
+- `Index(name)` looks the name up and makes a new object on every call. Keep the object it
+  returns, as `bySectionAndName` above, and search through it as often as you need.
 - `IndexKey.Equal` matches one to four leading fields in index order; on a wider index it
   matches a prefix. Add `Range` on the next field, or use `IndexKey.All.Range` for a range on
   the first field.

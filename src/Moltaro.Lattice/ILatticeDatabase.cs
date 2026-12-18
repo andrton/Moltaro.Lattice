@@ -250,6 +250,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// read from and written to it.
     /// </para>
     /// <para>
+    /// A property with no field in the entity type is not bound: the database neither stores
+    /// nor checks it, and an object a read returns has the value its constructor gives it.
+    /// </para>
+    /// <para>
     /// The property of a field has a public get accessor and a set accessor of any
     /// accessibility: public, <c>internal</c>, <c>protected</c>, <c>private</c> or
     /// <c>init</c>. The database sets the value through that accessor when it builds an

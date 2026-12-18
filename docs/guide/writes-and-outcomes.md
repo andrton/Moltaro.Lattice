@@ -88,11 +88,29 @@ read.
 | --- | --- |
 | Success | Use the returned position. `Changed` can be false. |
 | `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
-| `Unavailable` | This attempt could not execute. Check the connection or admission delay. An earlier attempt with the same ID may still have run. |
+| `Unavailable` | This attempt could not execute. Read `State` and act as [below](#when-a-write-is-unavailable). An earlier attempt with the same ID may still have run. |
 | `IndeterminateOutcome` | Look up the `OperationId` on the master or a connected child. Keep the original request for a possible repeat. |
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
+
+### When a write is `Unavailable`
+
+Suppose PostgreSQL rolls back a commit, or a child's write waits in its queue past its
+deadline. The write did not run, and Lattice does not send it again. What you do next
+depends on the instance, so read `database.State`:
+
+- **`Faulted`.** The instance has stopped and does not recover. Close it and open a new
+  one; a durable master reopens the same store. A MemoryOnly instance that faulted has
+  lost its data.
+- **`Ready`.** Send the same request again with its operation ID, as
+  [repeating the original request](#repeating-the-original-request) shows. If an earlier
+  attempt with that ID did run, the repeat returns its outcome instead of running it
+  twice. On a child, check `GetLocalStatus().Connection` first: a `Disconnected` child
+  does not reconnect by itself, so open a new child and repeat through it
+  ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
+- **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
+- **Any other state.** The instance is still opening. Await `OpenAsync`, then repeat.
 
 ### Looking up a write
 

@@ -11,6 +11,12 @@ identity. The descriptor is closed: a property it does not know is an error, not
 to ignore. An entity type may name the .NET class that represents it (`ClrType`); this is
 optional.
 
+The class is bound through the fields of its entity type: each field needs a property of
+that name and type, or the class is refused with `BindingFailed`. A property with no field
+in the schema is neither stored nor checked. A write leaves it out, and an object a read
+returns has the value the class's constructor gives it. So a property you add to the class
+is kept only once you add its field to the schema.
+
 Text has three settings:
 
 - `Comparison` on a String field: `Ordinal` or `OrdinalIgnoreCase`.
