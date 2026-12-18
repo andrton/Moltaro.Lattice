@@ -41,6 +41,10 @@ internal static class LockWire
     public static bool IsReply(WireFrame frame, LockReplyKindEnum kind) =>
         frame.Kind == Reply && LockCodec.ReadReply(frame.Payload).Kind == kind;
 
+    // Each acquisition, cancellation and release has exactly one reply.
+    public static bool AnsweredEveryRequest(FrameRelay relay) =>
+        relay.FromMaster.Count(frame => frame.Kind == Reply) == relay.FromChild.Count(frame => frame.Kind == Request);
+
     public static void Advance(ControlledTime time, TimeSpan by)
     {
         time.Advance(by);

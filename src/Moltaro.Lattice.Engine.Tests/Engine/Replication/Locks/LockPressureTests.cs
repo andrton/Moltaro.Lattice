@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Child.Forwarding;
@@ -96,7 +97,9 @@ public sealed class LockPressureTests
     [Fact]
     public async Task A_queued_writer_cannot_block_applied_positions_write_replies_or_unrelated_lock_traffic()
     {
-        await using var nodes = await ForwardingNodes.OpenAsync();
+        var answered = new ConcurrentDictionary<ulong, bool>();
+        var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var nodes = await ForwardingNodes.OpenAsync(relay: true, lockReply: HoldTheSecondAnswer);
         await WaitForAcknowledgementAsync(nodes.Master);
         var child = nodes.Child;
         await using var owner = await child.Locks.AcquireExclusiveAsync(Team);
@@ -114,6 +117,11 @@ public sealed class LockPressureTests
         await WaitForAcknowledgementAsync(nodes.Master);
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
+        late.SetResult();
+
+        // The master releases the credit of a reply when it sends the reply: the figures to return to are read
+        // once it has answered every lock request of the child.
+        await Eventually.HoldsAsync(() => AnsweredEveryRequest(nodes.Relay), "The master did not answer every lock request.");
         var initial = child.Budget.Charged;
         var masterBudget = nodes.Master.Budget.Charged;
         for (var index = 0; index < 32; index++)
@@ -124,6 +132,11 @@ public sealed class LockPressureTests
         await Eventually.HoldsAsync(() => child.Budget.Charged == initial && nodes.Master.Budget.Charged == masterBudget,
             "Completed lock requests retained their connection budget.");
         Assert.Null(await nodes.Master.Locks.TryAcquireSharedAsync(Team));
+
+        // The master answers a cancelled acquisition and its cancellation, and the child's call ends at the first
+        // answer. Holding the second makes every run need the wait for the master's answers before the figures are read.
+        ValueTask HoldTheSecondAnswer(LockReply reply) =>
+            reply.Kind == LockReplyKindEnum.Retired && !answered.TryAdd(reply.Id, true) ? new ValueTask(late.Task) : ValueTask.CompletedTask;
     }
 
     [Fact]

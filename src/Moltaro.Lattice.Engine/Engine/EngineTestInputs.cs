@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Roots;
@@ -222,6 +223,10 @@ internal sealed class EngineTestInputs
     // On the master sender, once per nonempty reply drain, outside the storage and
     // queue locks and before the first recorded reply can be taken.
     public Func<CancellationToken, ValueTask>? BeforeMasterReplyDrain { get; init; }
+
+    // On the master, outside locks, once a lock request has its reply and before the reply is queued for
+    // the sender; the reply is queued when the returned task completes.
+    public Func<LockReply, ValueTask>? BeforeMasterLockReply { get; init; }
 
     // Outside locks, on the task of a master's connection, with the bytes of its load: once when its turn
     // comes, even behind an older load that waits for memory, and before each later attempt to reserve them.
