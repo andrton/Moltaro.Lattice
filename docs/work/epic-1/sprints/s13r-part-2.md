@@ -1,7 +1,7 @@
 # S13R, part 2 · Refactoring that owes a measured figure
 
 **Carried out and reviewed on 19 November 2026.** The entries of the
-[refactoring backlog](../../refactoring.md) that owed a figure, each commit with its figure,
+[refactoring backlog](../../refactoring-archive.md) that owed a figure, each commit with its figure,
 measured on a rented machine (see the measured results). Each step was reviewed by one
 independent reviewer with one question, "is the behavior what it was"; no review found a
 P1.

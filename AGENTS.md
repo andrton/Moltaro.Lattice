@@ -68,9 +68,9 @@ measured figures allow, never a licence for clever code. Where a simpler or more
 form keeps the same guarantee and the same figure, it is the form to write. Code that is
 not in that form is technical debt.
 
-- Technical debt is looked for, not waited for. After every sprint a separate agent in
-  the role of the architect steps back over what has been built, not only over the last
-  change, and names what should be refactored; the
+- Technical debt is looked for, not waited for. Once per stage of an epic, when its last
+  sprint is merged, a separate agent in the role of the architect steps back over what
+  has been built, not only over the last change, and names what should be refactored; the
   [development process](docs/work/process.md#the-architects-review) says how.
 - What it names becomes a task with a place in the plan, or is refused with a written
   reason. It does not stay a remark.

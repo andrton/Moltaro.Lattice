@@ -54,7 +54,7 @@ is S26 to S36; [Q52](../open-questions.md#q52-does-the-write-path-need-the-paral
 ## Stage 5. The full type model and access
 
 **The record of S17R** (closed on 23 November 2026; its entries are W1 to W5 of the
-[refactoring backlog](../refactoring.md), the architect's review after S17). It was
+[refactoring backlog](../refactoring-archive.md), the architect's review after S17). It was
 coordinated by the eighth coordinator of the epic, who stays for the sprints of the night
 by the owner's word in the planner's session, not replaced at this boundary. The
 implementer and the narrow reviewer ran at Opus 5.5 high. Five commits, one entry each, W5
@@ -182,11 +182,50 @@ proposing any change to how absent fields are stored.
 - [S28 · Save, restart and replicate](sprints/s28.md)
 - [S29 · Saved objects, background cleanup and recovery under failure](sprints/s29.md)
 
+### Completing S25
+
+The corrections from S25C through S25D, the key format of S25K and
+the independent review and refactoring in S25KR are complete. The owner
+approved the revised plan on 13 December. [S25W](sprints/s25w.md#record),
+[S26](sprints/s26.md#record) and [S27](sprints/s27.md#implementation-record)
+are complete. The owner confirmed the [process rules](../process.md#focus-and-evidence-of-a-sprint)
+on 14 December after reviewing the three results.
+
+### Three-sprint trial
+
+| Order | What an application gains | Evidence needed to move on |
+| --- | --- | --- |
+| [S25W](sprints/s25w.md) | A child notices a silent master | Silent and half-delivered frames end in a bounded loss of connection. Local data stays readable. No ambiguous write becomes safe to repeat. |
+| [S26](sprints/s26.md) | A caller can resolve a lost answer | Repeating one identity after a lost reply gives the original result, including a no-op delete. A different request cannot reuse it. |
+| [S27](sprints/s27.md) | A Durable master can reopen a real PostgreSQL catalog | A new process recovers the same identity, history and schema. A concurrent master is refused. Report a first load measurement. |
+
+S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
+[S26](sprints/s26.md) follows the owner's direction for all writes.
+The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
+[S27R](sprints/s27r.md) separated coordinator responsibilities.
+[S28](sprints/s28.md#one-restart-scenario) verified restart with a full
+journal. Keep serial preparation and prioritize startup, reads and
+delivery to children in [S29](sprints/s29.md). S33 and S34 cover bounded
+delivery and reconnect. S25Q then adds both query features before final
+verification. Keep the two historical performance losses documented
+without opening a separate investigation.
+
+- Before a measured change, pin the parent, candidate and second parent build,
+  workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
+  Compare reads, writes, allocations and retained memory on the paths affected.
+  A refactoring needs no measured regression. Resolve uncertain comparisons
+  before accepting a simplification. Keep the S25L control separate.
+- Close locally after tests-first review, independent review, breaker where
+  applicable and the complete local checks. Require build, windows, postgresql and arm64
+  green before merge. Reopen on failure and fix the cause. Record status in
+  the table and evidence in the owning brief before merge.
+
 ## Stage 7. Replication to release level
 
 - [S33 · Bounded delivery and slow children](sprints/s33.md)
 - [S34A · Advisory locks](sprints/s34a.md)
 - [S33R · Lock budgets required, one timer rounding, the restart prototype built](sprints/s33r.md)
+- [S33D · A failing probe and the documents after the review](sprints/s33d.md)
 - [S33F · Review fixes, receipt cleanup and a simpler public contract](sprints/s33f.md)
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)

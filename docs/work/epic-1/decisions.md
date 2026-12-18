@@ -19,7 +19,7 @@ On 15 December 2026 the owner approved the
 `3ced6204`: `ConcurrentChildLoadLimit`, 10 by default; a child beyond it waits for a turn
 before its load, with a progress frame each time a turn frees; a load short of memory
 keeps its turn and waits for memory; both sides end the wait at their `OpenTimeout`.
-[Q86](../open-questions.md#q86-how-much-may-connections-awaiting-hello-hold) is answered
+[Q86](../open-questions-answered.md#q86-how-much-may-connections-awaiting-hello-hold) is answered
 without a new public limit. This approves the first sprint of stage 7; the contracts of
 its later sprints are approved before each starts.
 
@@ -88,6 +88,24 @@ pieces of its transaction buffer through a pause between large
 transactions. They stay charged and are returned before the child waits
 for memory. This is S33F part 6.
 
+## The review of 18 December 2026
+
+On 18 December 2026 an independent review of `0730040f` in five parts — use, architecture
+and tests, security, reliability, performance — was checked against the code and gone
+through with the owner. It found no lost, doubled or stale data in `main`. The owner
+decided the same day:
+
+- A light sprint [S33D](sprints/s33d.md) comes before S33F. It fixes a test that failed on
+  a pull request that changed only `AGENTS.md`, and brings the documents up to date.
+- S33F takes the defects the review found in the code it changes: a durable master
+  rotates its admission generations without making the delivery to children wait for
+  PostgreSQL, and a request forwarded by a child is checked and charged before it can
+  fault or exhaust the master ([S33F](sprints/s33f.md), parts 4 and 7).
+- The other findings go to the sprints that own their code, each named in its brief.
+- `windows` and `arm64` are required checks of `main`, beside `build` and `postgresql`.
+- The architect's review runs once per stage instead of after every sprint
+  ([development process](../process.md#the-architects-review)).
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a
@@ -140,7 +158,7 @@ alone for the first release. [SQL Server](sprints/s31s.md) follows later.
 This supersedes the timing in O1. Carry its brief forward when closing the
 epic. The owner moved the whole of [S25Q](sprints/s25q.md), including index
 intersection, after recovery on PostgreSQL and child reconnection, before
-the final checks. The [three trial scopes](README.md#three-sprint-trial)
+the final checks. The [three trial scopes](stages.md#three-sprint-trial)
 were accepted by the owner. Public contract approval is separate.
 
 **First role comparison.** The owner authorized model and effort trials.
@@ -494,7 +512,7 @@ says.
 
 **O15. A .NET enum that does not agree with the schema is refused, as a class is.**
 Decided while S02 was carried out; the question is Q1 of the
-[open questions](../open-questions.md). A property of a bound class may be a .NET enum. That
+[open questions](../open-questions-answered.md). A property of a bound class may be a .NET enum. That
 enum has to agree with the enum type the schema declares for the field: the same
 underlying type, the same members — every name with its value, in both directions — and
 the Flags mark. An enum that does not agree is handled exactly as a class that does not
@@ -533,7 +551,7 @@ as Q14 accepts. An application that prefers to run into swap sets the budget abo
 physical memory. *Not chosen:* the fixed 256 MiB, far too small for real data; all of the
 memory; no limit unless one is set. Shapes S09; it rode in the branch of S05 under O16,
 with one sentence of the engine contract and a note in the decision on write admission.
-The owner's answer to Q37 of the [open questions](../open-questions.md) corrected the source
+The owner's answer to Q37 of the [open questions](../open-questions-answered.md) corrected the source
 after the review of S05: the decision first read "the limit of its container, or the
 physical memory of the machine", which the runtime does not report, and the owner chose
 the runtime's figure, said plainly, over platform code of the project's own.
@@ -598,7 +616,7 @@ sprint closes, and all of them are gone through with the owner when the epic clo
 **Options, not constants.** A timeout or a limit that an application can observe is an
 option with a default, validated at open. The owner added this to principle 9 of
 `AGENTS.md` on 14 November 2026; every brief below follows it. By the owner's answer to
-Q28 of the [open questions](../open-questions.md) it speaks of a running instance: a rule of
+Q28 of the [open questions](../open-questions-answered.md) it speaks of a running instance: a rule of
 the schema language, such as the depth of a declaration, is fixed and the same in every
 process, and principle 9 says so since S03.
 
@@ -688,7 +706,7 @@ settles. They are approved with the plan, each by name.
 - **The descriptor is closed.** A property the reader does not know is `InvalidSchema`.
   Before S02 such a property was ignored, and a misspelt `Comparison` would silently
   have given the wrong comparison. By the owner's answers of 14 November 2026 to Q7 and Q8 of the
-  [open questions](../open-questions.md), the same holds for a property in a place where it
+  [open questions](../open-questions-answered.md), the same holds for a property in a place where it
   does not apply — a text policy on a field that is not a String, an enum type named by
   a field that is not an Enum — and for a property given twice.
 - **The string encoding of a database is declared in its schema**, as `StringEncoding`.

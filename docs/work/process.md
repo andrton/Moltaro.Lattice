@@ -37,7 +37,7 @@ producing. Nobody checks their own work.
 The table gives starting points. On 13 December 2026 the owner authorized
 the team lead to vary model and effort by role and evaluate the results.
 On 14 December the owner confirmed the Codex defaults after
-the [three-sprint trial](#trial-for-s25w-s26-and-s27). Use `high` for
+the [three-sprint trial](epic-1/stages.md#three-sprint-trial). Use `high` for
 all roles, including the team lead, except for writing or reviewing
 documentation alone (`medium`). Mixed tasks, design decisions and changes
 to guarantees use `high` even when recorded in a document. The reviewer
@@ -440,9 +440,12 @@ took.
 
 ## The architect's review
 
-After every merged sprint one more agent is started, in the role of the architect of the
-system: the coordinator of the next sprint starts it as its first task, before that sprint
-begins, since the coordinator of the merged sprint stops at the boundary. It is not a
+Once per stage, when the last sprint of the stage is merged, one more agent is started, in
+the role of the architect of the system: the coordinator of the first sprint of the next
+stage starts it as its first task, before that sprint begins, since the coordinator of the
+merged sprint stops at the boundary. Until 18 December 2026 it followed every sprint; the
+owner moved it to once per stage, because rereading the history cost more than the
+reviews found (the owner, 18 December 2026). It is not a
 reviewer of the sprint: the reviewers of a sprint look for defects in a change, the
 architect looks at what the system has become. Its concern is the cleanliness of the code
 and whether the system stays manageable and extensible.
@@ -456,8 +459,8 @@ and whether the system stays manageable and extensible.
   adds a type, an interface or a level of indirection has to remove more than it adds;
   one that only moves code around, or that a reader would not thank it for, is not
   proposed.
-- **What it looks at.** The code the sprint touched and what that code leans on, two or
-  three sprints back; once per stage, the whole engine. It asks: what could be removed,
+- **What it looks at.** The whole engine, first what the sprints of the stage touched and
+  what that code leans on. It asks: what could be removed,
   merged or written more plainly without losing a guarantee or a measured figure; where
   one type or one file has taken several responsibilities; where two places do the same
   thing; where the direction of dependencies between folders is bent; what a later sprint
@@ -471,16 +474,17 @@ and whether the system stays manageable and extensible.
 - **What becomes of it.** The planner goes through the list with the coordinator. Each
   entry is taken as a refactoring task, joined to a coming sprint that changes the same
   code, or refused with its reason written beside it. A taken entry is entered in the
-  [refactoring backlog](refactoring.md) with its status. What would change a rule goes
+  [refactoring backlog](refactoring.md) with its status; once done or refused it moves,
+  unchanged, to the [refactoring archive](refactoring-archive.md). What would change a rule goes
   to the owner. What would change the scope follows the
   [limits on questions](#limits-on-review-and-on-questions): it waits for the owner only
   when it changes an Acceptance or a guarantee written in a decision record, or cannot be
   undone cheaply; otherwise it is taken and listed.
-- **The refactoring sprint.** After a sprint is merged and the architect's list is gone
-  through, the entries that were taken are carried out as one sprint of their own, before
-  the next sprint of the plan starts; it is named after the sprint it follows (S13R after
-  S13). Nothing else is in it: no new behavior, no fix of a defect. No assertion of a
-  test changes and no test is removed; the whole suite and the format check pass before
+- **The refactoring sprint.** After the architect's list is gone through, the entries that
+  were taken are carried out as one sprint of their own, before the next sprint of the
+  plan starts; it is named after the sprint it follows (S13R after S13). Nothing else is
+  in it: no new behavior, no fix of a defect. No assertion of a test changes and no test
+  is removed; the whole suite and the format check pass before
   and after; where it touches a path that has a measured figure, the figure is measured
   again and does not fall. One reviewer answers one question: is the code simpler to
   read, and is everything it guaranteed still guaranteed. When the list has nothing
@@ -602,27 +606,7 @@ early is worth it, polishing tooling and chasing noise are not.
   the engine. See
   [the table](#models-and-effort-by-role) and [Review](#review).
 
-## When to stop and ask the owner
-
-- The contract has to change in a guarantee written in a decision record, or after the
-  first release.
-- The Acceptance of a brief has to change.
-- A decision record contradicts the brief, or has changed.
-- A finding keeps coming back after the coordinator has settled it once, as
-  [Review](#review) describes.
-- A dispute the coordinator cannot settle.
-- Anything destructive, or anything that leaves this repository: a push, a pull request,
-  a merge, a release tag. A standing permission of the owner, as
-  [branches and releases](branches.md#who-does-what) describes it, covers the push, the
-  pull request and the merge of a closed sprint while no decision of the owner is open;
-  nothing covers a release tag.
-
-For a performance loss, find the cause with a profile or control,
-compare with established implementations, and measure alternatives.
-Report an understood cost within the target. Escalate an unresolved
-miss with the evidence and the requirement at risk. Use the investigation limits below before that decision.
-
-### Trial for S25W, S26 and S27
+## Focus and evidence of a sprint
 
 The owner adopted these rules on 14 December 2026 after the
 [three-sprint review](epic-1/sprints/s27.md#implementation-record).
@@ -670,6 +654,26 @@ replaces a check.
   measurement series and rented minutes in the close record. When a
   duplicate check changed no decision, identify what to omit next time.
 
+## When to stop and ask the owner
+
+- The contract has to change in a guarantee written in a decision record, or after the
+  first release.
+- The Acceptance of a brief has to change.
+- A decision record contradicts the brief, or has changed.
+- A finding keeps coming back after the coordinator has settled it once, as
+  [Review](#review) describes.
+- A dispute the coordinator cannot settle.
+- Anything destructive, or anything that leaves this repository: a push, a pull request,
+  a merge, a release tag. A standing permission of the owner, as
+  [branches and releases](branches.md#who-does-what) describes it, covers the push, the
+  pull request and the merge of a closed sprint while no decision of the owner is open;
+  nothing covers a release tag.
+
+For a performance loss, find the cause with a profile or control,
+compare with established implementations, and measure alternatives.
+Report an understood cost within the target. Escalate an unresolved
+miss with the evidence and the requirement at risk. Use the investigation limits [above](#focus-and-evidence-of-a-sprint) before that decision.
+
 ### Verification before merge
 
 Depth of verification comes before speed.
@@ -686,7 +690,7 @@ Depth of verification comes before speed.
 ### Read scaling
 
 Reads have to scale with the number of reading threads (the owner's answer to
-[Q42](open-questions.md), and his word of 21 November 2026). What is judged is the total:
+[Q42](open-questions-answered.md), and his word of 21 November 2026). What is judged is the total:
 when more threads read fewer entities a second in total than fewer threads did, it is a
 defect and the work on that path does not go on as if nothing had happened. A rate of
 each thread that is lower than the rate of one thread alone, while the total grows, is
@@ -702,5 +706,6 @@ work stop for the owner.
 In the epic document: the list of sprints with the status of each. The coordinator updates
 it when a sprint closes. What a later agent needs to know is in the brief of its sprint.
 What nobody has answered yet is in the [open questions](open-questions.md), and so is
-an answer the coordinator took, marked as taken. There are no other reports, logs or
+an answer the coordinator took, marked as taken; an answered entry moves to the
+[answered questions](open-questions-answered.md). There are no other reports, logs or
 handoff files.

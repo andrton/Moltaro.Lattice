@@ -440,7 +440,7 @@ equal values the earlier change first, so that two changes that claim one value 
 side and the later one conflicts. The conflict reported is that of the change that comes
 first among the changes, in whatever entity type and index, and of the indexes in which
 that change conflicts the one declared first in its entity type
-([Q58](../work/open-questions.md#q58-which-member-of-a-batch-is-the-failing-one-when-two-of-them-claim-one-unique-value)). So
+([Q58](../work/open-questions-answered.md#q58-which-member-of-a-batch-is-the-failing-one-when-two-of-them-claim-one-unique-value)). So
 one publication may exchange the values of two entities, or free a value and give it to
 another entity, which no order of single writes could apply one at a time. One change
 makes one descent for each index in which it sets a value, as before.

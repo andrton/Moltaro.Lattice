@@ -201,7 +201,7 @@ Where a sentence above says otherwise, these replace it.
 11. **The hardest part to follow,** named by both reviewers: what counts toward the next
     look in `RetiredMemory`. Its head was rewritten as separate statements in the round.
 12. **Carried on:** the close clears fourteen fields one by one and a part added later
-    has to be added to that list — entry B4 of the [refactoring backlog](../../refactoring.md);
+    has to be added to that list — entry B4 of the [refactoring backlog](../../refactoring-archive.md);
     notes for S14 and S17 at their briefs.
 13. **To measure on a quiet machine,** which the owner could not give on 18 November
     2026; kept by the coordinator and run in one session: the read by key against the

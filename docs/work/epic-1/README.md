@@ -1,32 +1,13 @@
 # Epic 1: Core
 
-**Handoff · 14 December 2026.** [S28](sprints/s28.md#restart-results)
-completed the PostgreSQL save, restart and replication scenario. Start
-from `main`. See the [current contract](contract-today.md), [architecture](../../design/architecture.md#the-saved-base-and-journal-replay)
-and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
-
-- **Keep the measured path.** One master session commits admissions,
-  outcomes and journal effects in one transaction before publication. Up to
-  32 independent attempts can be active. More submissions can wait.
-  A background checkpoint saves the changed roots to a base. A restart loads
-  that base and replays only the journal after its position. Partitions of the
-  journal behind the position are dropped. Receipts still accumulate.
-- **S28 reference run on ARM64.** Independent inserts reached 2,653/s
-  with 32 callers and 2,685/s with 64. With 100,000 products in batches
-  of 500, the master reopened in 1.96 s and two new children opened
-  concurrently in 1.44 and 1.26 s. These are separate workloads.
-  The [S29 measurements](sprints/s29.md#measured-on-arm64) are now the comparison
-  point; the [S28 measurements and limitations](sprints/s28.md#restart-results) stay
-  for reference.
-- **Done · [S29](sprints/s29.md#record).** Fast start of a master and a child, one
-  durable transaction per commit group, a saved base written from the arena and
-  journal partitions, then failure handling. Later sprint IDs stay unchanged.
-- **Done · [S33](sprints/s33.md#record).** Turns for loading children, a forwarded write
-  that waits for memory within its time, fewer copies of a forwarded write, and a master
-  that keeps a healthy child's claim under 16 writers at the default limit.
-- **Done · [S33R](sprints/s33r.md#record).** Lock connections take a required budget, one
-  rounding of a timer delay, CI builds the restart prototype.
-- **Next · [S33F](sprints/s33f.md), then S33FR,** after the owner's word.
+**State of `main` · 18 December 2026.** Done through [S33R](sprints/s33r.md#record): a durable
+master in PostgreSQL that starts fast from a saved base and recovers under failure
+([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
+advisory locks ([S34A](sprints/s34a.md#record)) and the refactoring after them. The
+[status](#status) lists every sprint, and the [current contract](contract-today.md) and the
+[architecture](../../design/architecture.md) say what exists. Next
+[S33F](sprints/s33f.md) and S33FR, by the owner's word of 18 December 2026 after
+[the review](decisions.md#the-review-of-18-december-2026).
 
 ## Goal
 
@@ -122,44 +103,6 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   perform I/O inside publication, run user code inside a gate — is checked by the two
   reviews of the sprint, and by a test where the brief names one.
 
-### Completing S25
-
-The corrections from S25C through S25D, the key format of S25K and
-the independent review and refactoring in S25KR are complete. The owner
-approved the revised plan on 13 December. [S25W](sprints/s25w.md#record),
-[S26](sprints/s26.md#record) and [S27](sprints/s27.md#implementation-record)
-are complete. The owner confirmed the [process rules](../process.md#trial-for-s25w-s26-and-s27)
-on 14 December after reviewing the three results.
-
-### Three-sprint trial
-
-| Order | What an application gains | Evidence needed to move on |
-| --- | --- | --- |
-| [S25W](sprints/s25w.md) | A child notices a silent master | Silent and half-delivered frames end in a bounded loss of connection. Local data stays readable. No ambiguous write becomes safe to repeat. |
-| [S26](sprints/s26.md) | A caller can resolve a lost answer | Repeating one identity after a lost reply gives the original result, including a no-op delete. A different request cannot reuse it. |
-| [S27](sprints/s27.md) | A Durable master can reopen a real PostgreSQL catalog | A new process recovers the same identity, history and schema. A concurrent master is refused. Report a first load measurement. |
-
-S25W has its [approval](decisions.md#s25w-detection-of-a-silent-master).
-[S26](sprints/s26.md) follows the owner's direction for all writes.
-The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review) on 14 December.
-[S27R](sprints/s27r.md) separated coordinator responsibilities.
-[S28](sprints/s28.md#one-restart-scenario) verified restart with a full
-journal. Keep serial preparation and prioritize startup, reads and
-delivery to children in [S29](sprints/s29.md). S33 and S34 cover bounded
-delivery and reconnect. S25Q then adds both query features before final
-verification. Keep the two historical performance losses documented
-without opening a separate investigation.
-
-- Before a measured change, pin the parent, candidate and second parent build,
-  workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
-  Compare reads, writes, allocations and retained memory on the paths affected.
-  A refactoring needs no measured regression. Resolve uncertain comparisons
-  before accepting a simplification. Keep the S25L control separate.
-- Close locally after tests-first review, independent review, breaker where
-  applicable and the complete local checks. Require build, windows, postgresql and arm64
-  green before merge. Reopen on failure and fix the cause. Record status in
-  the table and evidence in the owning brief before merge.
-
 ### Dependency order
 
 ```text
@@ -177,7 +120,7 @@ S01 ground
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
-                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33F review fixes, receipt cleanup, simpler contract ── S33FR
+                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33FR
                                                          └─ S34 reconnect ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
@@ -237,21 +180,21 @@ Why this order:
 | [S13R, part 2](sprints/s13r-part-2.md) | Refactoring that owes a measured figure | Full | Done |
 | [S14](sprints/s14.md) | Secondary indexes and exact search | Full | Done |
 | [S14, part 2](sprints/s14-part-2.md) | The cost of index upkeep and of a search | Full | Done |
-| S14R | Refactoring after S14: structure only | Full | Done, in two parts, on 21 November 2026 ([refactoring backlog](../refactoring.md), its order) |
+| S14R | Refactoring after S14: structure only | Full | Done, in two parts, on 21 November 2026 ([refactoring backlog](../refactoring-archive.md), its order) |
 | [S15, part 1](sprints/s15.md) | The walk: leading parts, ranges, both directions, Offset and Limit, at most once | Full, critical | Done on 21 November 2026 |
 | [S15, part 2](sprints/s15.md) | The binding rules | Full | Done on 21 November 2026 |
-| S15R | Refactoring after S15 | Full | Done ([refactoring backlog](../refactoring.md), its order) |
+| S15R | Refactoring after S15 | Full | Done ([refactoring backlog](../refactoring-archive.md), its order) |
 | [S16](sprints/s16.md) | Unique indexes | Full | Done on 22 November 2026 |
-| S16R | Refactoring after S16 | Full | Done on 22 November 2026 ([refactoring backlog](../refactoring.md), its order) |
+| S16R | Refactoring after S16 | Full | Done on 22 November 2026 ([refactoring backlog](../refactoring-archive.md), its order) |
 | [S17, part 1](sprints/s17.md) | The reservation of a publication and a child's transaction checked on the state it leaves | Full, critical | Done on 22 November 2026 |
 | [S17, part 2](sprints/s17.md) | A batch exposed whole, its commit on a master, unique values on the final state, the waits | Full, critical | Done on 23 November 2026 |
 | [S17, part 3](sprints/s17.md) | A child applies a batch; a batch through a child | Full, critical | Done on 23 November 2026 |
-| S17R | Refactoring after S17 | Full | Done on 23 November 2026 ([refactoring backlog](../refactoring.md), its order) |
+| S17R | Refactoring after S17 | Full | Done on 23 November 2026 ([refactoring backlog](../refactoring-archive.md), its order) |
 | [S18](sprints/s18.md) | Owned values, Lists and references | Full, critical | Done on 24 November 2026, in three parts; its Measured line taken after the close |
 | [S19](sprints/s19.md) | Maps and Sets | Full, critical | Done on 24 November 2026, in three parts |
 | [S20](sprints/s20.md) | Partial updates | Full, critical | Done on 24 November 2026, Coordinator 11 |
 | [S20I](sprints/s20i.md) | Investigate the Debug timeouts | Investigation | Done on 25 November 2026. Historical causes remain open |
-| [S20R](sprints/s20r.md) | Packed Map scalar pairs in owned reads and whole writes | Refactoring | Done on 25 November 2026. [ARM64 measured with S21](../refactoring.md#r2-fixed-scalar-pair-comparison) |
+| [S20R](sprints/s20r.md) | Packed Map scalar pairs in owned reads and whole writes | Refactoring | Done on 25 November 2026. [ARM64 measured with S21](../refactoring-archive.md#r2-fixed-scalar-pair-comparison) |
 | [S21](sprints/s21.md) | Protected views by name | Full, critical | Done on 25 November 2026, Coordinator 12 |
 | [S21I](sprints/s21i.md) | Protected List traversal | Full, critical | Done on 25 November 2026 |
 | [S22](sprints/s22.md) | Typed protected views | Full | Done on 25 November 2026 |
@@ -276,7 +219,7 @@ Why this order:
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
 | [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
-| [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
+| [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring-archive.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
 | [S26](sprints/s26.md) | Operation identity and safe retry | Full, critical | Done on 14 December 2026. [Record](sprints/s26.md#record) |
 | [S27](sprints/s27.md) | Provider contract, PostgreSQL provider and Durable open | Full, critical | Done on 14 December 2026. [Record](sprints/s27.md#implementation-record) |
@@ -288,8 +231,9 @@ Why this order:
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
 | [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
-| [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
-| S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)) | Refactoring | Not started |
+| [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Done on 18 December 2026. [Record](sprints/s33d.md#record) |
+| [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026; parts 4 and 7 extended by his word of 18 December |
+| S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring.md#review-of-18-december-2026)), MemoryOnly's own counter removed | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
@@ -300,62 +244,11 @@ Why this order:
 | [S41](sprints/s41.md) | Burst and recovery profile | Full | Not started |
 | [S42](sprints/s42.md) | Close | Full | Not started |
 
-### Remarks left for the coordinator
-
-The seventh review left four remarks that do not block. They are not corrected here, so
-that the text the owner approves is the text that was reviewed; the coordinator settles
-each when its sprint is prepared.
-
-1. Exception X3 in the [exceptions register](../exceptions.md) says the measurement program
-   "opens it through its internal entry", while S12 removes that entry and corrects only
-   X4 in the register. S12 corrects the wording of X3 as well.
-2. The brief of S12 does not say in one sentence that the move of `LatticeDatabase` and
-   the deletion of the placeholder are made by the implementer in the implementation
-   commit. It follows from the list of edits, and it is how the sprint is to be run: the
-   contract commit changes only the documentation reference.
-3. The block of S06 does not say who gives `Moltaro.Lattice.Tests` its reference to the
-   engine assembly and its friend access. It is the test author, in the tests commit,
-   with the helper that needs them.
-4. In S12 the edit of the documentation of `ILatticeDatabase` is presented under the rule
-   on edits that state nothing new, yet it is assigned one commit earlier than the commit
-   that would break. It is harmless and keeps the roles apart.
-
-The coordinator added the remark below while S01 was reviewed. It is settled in the same
-way, when its sprint is prepared.
-
-5. S01 created `Moltaro.Lattice.Engine` as a project that is not packed: it had no code,
-   and the Publish workflow packs every packable project on a release tag. From S12 on
-   the dependency injection package references the engine, and a package that depends on
-   one that is never published cannot be restored; nothing in the build shows it. In the
-   implementation commit of S12 the implementer makes the engine project packable and
-   corrects the sentence of `README.md` that names the published packages. The brief of
-   S12 does not list this edit; the coordinator enters it there when S12 is prepared.
-6. The brief of S12 has the test author change "the address helpers of the two test
-   projects". Since decision O13 there is one, in `Moltaro.Lattice.TestSupport`, and that
-   one is changed.
-7. `Moltaro.Lattice.TestSupport` holds two unrelated types at its root, which is fine for
-   two files. The sprint that next adds shared code to it — S22 or S27 at the latest —
-   gives the project folders by responsibility, as `AGENTS.md` asks of every assembly;
-   its brief says so.
-8. By the owner's answer to Q12 of the [open questions](../open-questions.md), S02 added a
-   sentence "Not implemented yet" to the documentation of `LatticeIndex.IsUnique`, of
-   `LatticeErrorEnum.UniqueConstraintViolation` and to the remarks of
-   `ILatticeSet<TEntity>`. S16 implements unique indexes and removes the three sentences;
-   the planner enters it in the brief of S16.
-9. S04 gave `Moltaro.Lattice.Engine.Tests` a test collection for the tests that measure
-   managed allocation: it runs alone and inside a region in which the runtime starts no
-   garbage collection, because a collection caused by another test moves the counter of
-   the measuring thread. Every later test that asserts an exact amount of managed
-   allocation joins it. S06 and S07 assert the allocation of reads; if such a test lands
-   in `Moltaro.Lattice.Tests`, the collection and its attribute move to
-   `Moltaro.Lattice.TestSupport` in that sprint, as decision O13 says of code that two
-   test projects need, and the brief given to the test author says so.
-
 ## Parts of this epic
 
 - [Where the contract stands today](contract-today.md): what is in the contract and working after the last closed sprint, kept current by the coordinator.
 - [Requirements](requirements.md): what the engine has to meet.
 - [Acceptance](acceptance.md): how the milestone is accepted, with the measured results.
-- [Open questions](decisions.md): the answers of the owner and of the reviews, and the choices made in the contracts.
+- [Decisions](decisions.md): the answers of the owner and of the reviews, and the choices made in the contracts.
 - [Test lanes](test-lanes.md): the lanes of tests and measurements, and where each runs.
 - [Stages](stages.md): the intro of each stage and the list of its sprints; the brief and the record of each sprint are in a file of its own under `sprints/`.

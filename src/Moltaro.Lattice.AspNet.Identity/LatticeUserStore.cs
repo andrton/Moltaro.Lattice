@@ -38,7 +38,8 @@ internal sealed class LatticeUserStore<TUser, TRole>
     public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default) => throw NotImplemented();
 
     // One batch: the user and its roles, claims, logins and tokens, found through their
-    // indexes by user. A user with more of them than a batch may hold is not deleted in parts.
+    // indexes by user. A batch has no limit of its own; one the master cannot hold is refused
+    // as a whole, and the user is never deleted in parts.
     public override Task<IdentityResult> DeleteAsync(TUser user, CancellationToken cancellationToken = default) => throw NotImplemented();
 
     // By primary key.
