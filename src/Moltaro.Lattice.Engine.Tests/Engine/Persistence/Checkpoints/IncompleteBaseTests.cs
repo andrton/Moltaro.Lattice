@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 
 // Recovery compares the count of every entity type after the journal with the count saved with the base, plus the
 // inserts and less the deletes of the journal it replayed, those it skipped for a newer row included
-// (docs/design/checkpoint-and-load.md): a base that lost a row never opens Ready, and a fuzzy base, whose rows
-// are newer than its position, opens with every entity.
+// (docs/design/checkpoint-and-load.md): a base that lost or gained a row that changes the count of its entity type
+// never opens Ready, and a fuzzy base, whose rows are newer than its position, opens with every entity.
 public sealed class IncompleteBaseTests
 {
     // Pieces 1 to 3 are saved at the head; with a tail, piece 4 is inserted after the base. The row of the first
