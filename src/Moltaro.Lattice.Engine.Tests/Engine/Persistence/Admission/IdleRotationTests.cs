@@ -13,8 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
 // operations, the leadership and the silence on both sides; the clock of the leadership never moves.
 public sealed class IdleRotationTests
 {
-    private static readonly TimeSpan Retention = TimeSpan.FromMinutes(1);
-
+    // Longer than the default OperationRetention of 15 minutes.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30);
 
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromMilliseconds(9);
@@ -35,7 +34,6 @@ public sealed class IdleRotationTests
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
             OpenTimeout = Bound,
-            OperationRetention = Retention,
             LeadershipCheckInterval = CheckInterval,
         }, new EngineTestInputs
         {
@@ -58,9 +56,10 @@ public sealed class IdleRotationTests
         await AwaitReceiveAsync(receiving);
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
 
-        // Longer than the retention passes with no write and no check of the leadership.
+        // Two generations pass with no write and no check of the leadership. No generation has expired, so nothing
+        // is retired and only a rotation commits.
         var commits = provider.StateCommits;
-        operation.Advance(Retention + (2 * WriteCoordinator.GenerationDuration));
+        operation.Advance(2 * WriteCoordinator.GenerationDuration);
         await Eventually.HoldsAsync(() =>
         {
             operation.DeliverDueTimers();
