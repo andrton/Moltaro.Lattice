@@ -213,7 +213,7 @@ internal static class UpdateOperands
                 }
 
                 var bytes = scalar[..part.Width];
-                ReadFixed(ref input, bytes, part.Field.Declaration.Type, rfcGuids);
+                ReadFixed(ref input, bytes, part.Field.Declaration, rfcGuids);
                 parts[index] = StoredScalars.ReadKeyPart(bytes, part);
             }
 
@@ -231,30 +231,29 @@ internal static class UpdateOperands
         {
             Span<byte> scalar = stackalloc byte[16];
             var bytes = scalar[..field.Width];
-            ReadFixed(ref input, bytes, declaration.ScalarType, rfcGuids);
-            try
-            {
-                value = StoredScalars.ReadBoxed(bytes, declaration.ScalarType);
-            }
-            catch (ArgumentException)
-            {
-                throw Protocol.Invalid("An update operand has a scalar outside its declared type.");
-            }
+            ReadFixed(ref input, bytes, declaration, rfcGuids);
+            value = StoredScalars.ReadBoxed(bytes, declaration.ScalarType);
         }
 
         RecordValues.CheckCopiedLeaf(declaration, value, type, field.Field);
         return value;
     }
 
-    private static void ReadFixed(ref SequenceReader<byte> input, scoped Span<byte> bytes, LatticeFieldTypeEnum type, bool rfcGuids)
+    // The bytes of a fixed-width value, in native order, which have to hold a value of the declaration: the check of
+    // a root received holds them to the same rule (StoredScalars.Holds).
+    private static void ReadFixed(ref SequenceReader<byte> input, scoped Span<byte> bytes, LatticeValueDeclaration declaration, bool rfcGuids)
     {
-        if (!input.TryCopyTo(bytes) || (type == LatticeFieldTypeEnum.Boolean && bytes[0] > 1))
+        if (!input.TryCopyTo(bytes))
         {
-            throw Protocol.Invalid("An update operand has invalid fixed-width bytes.");
+            throw Protocol.Invalid("An update operand ends inside its fixed-width bytes.");
         }
 
         input.Advance(bytes.Length);
-        NativeOrder(bytes, type, rfcGuids);
+        NativeOrder(bytes, declaration.ScalarType, rfcGuids);
+        if (!StoredScalars.Holds(bytes, declaration))
+        {
+            throw Protocol.Invalid("An update operand has fixed-width bytes that are no value of its declared type.");
+        }
     }
 
     private static string ReadText(ref SequenceReader<byte> input, LatticeStringEncodingEnum encoding)

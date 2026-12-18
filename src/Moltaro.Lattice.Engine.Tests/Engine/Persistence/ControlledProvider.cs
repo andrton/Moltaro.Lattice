@@ -81,6 +81,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<CancellationToken, Task>? Moving { get; set; }
     public Action? Moved { get; set; }
 
+    // Called with the generation through which receipts are removed, before they are; a failure removes none.
+    public Func<long, CancellationToken, Task>? Removing { get; set; }
+
     // Decides each confirmation of the leadership: true leads, false lost the store for good, an
     // exception is an attempt that failed. Without it the session leads. Every call is counted.
     public Func<CancellationToken, Task<bool>>? Confirming { get; set; }
@@ -345,6 +348,32 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         finally
         {
             LeaveSaving();
+        }
+    }
+
+    public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        Enter();
+        try
+        {
+            if (Removing is not null)
+            {
+                await Removing(throughGeneration, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var removed = Receipts.Keys.Where(id => id.Generation <= throughGeneration).Take(limit).ToList();
+            foreach (var id in removed)
+            {
+                Receipts.Remove(id);
+            }
+
+            return removed.Count;
+        }
+        finally
+        {
+            Leave();
         }
     }
 

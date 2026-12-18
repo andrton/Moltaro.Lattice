@@ -50,6 +50,19 @@ internal static class PieceSchema
         Count = (int)id,
     };
 
+    // A piece with a Name of 8 characters and Data of the given length, each byte set from its index and the id, so
+    // that a byte copied to the wrong place or from another piece is seen.
+    public static Piece Patterned(long id, int data)
+    {
+        var piece = Of(id, 8, data: data);
+        for (var index = 0; index < data; index++)
+        {
+            piece.Data![index] = (byte)((index * 31) + id);
+        }
+
+        return piece;
+    }
+
     // The same values as a record of Piece.
     public static LatticeRecord RecordOf(LatticeEntityType piece, long id, int name, int? note = null, int? data = null)
     {

@@ -84,7 +84,7 @@ is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.
 A Durable master restores its history and receipts when reopened.
-Recovery on a live instance and physical retirement are planned.
+Recovery on a live instance is planned.
 
 ## Persistent metadata
 
@@ -93,7 +93,7 @@ names are internal and are not public SDK signatures.
 
 | Owner | Required fields / constraints |
 | --- | --- |
-| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position |
+| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position, count of commits |
 | Admission generation | Monotonic Int64 ID, admission-close time, configured window captured at creation, maximum promised expiry |
 | Operation receipt | Unique `(generation, operation UUID)`; fingerprint; first-admitted UTC; expiry UTC; Committed/Rejected state; compact outcome; committed position for a success |
 | Mutation journal | Whole transaction boundary, position, versioned effects and integrity information; independent of receipt cleanup |
@@ -202,9 +202,10 @@ SDK transport retry policy in milestone 1.
 ## Expiry, cleanup and crash ordering
 
 Use 60-second admission generations as an initial internal setting. The retry
-window is the accepted configurable **15 minutes from first durable admission**,
-not from generation creation. In Durable mode the first durable admission is the
-commit of the group that holds the operation. Closing a generation refuses IDs the
+window is the accepted configurable **15 minutes from first admission**, not from
+generation creation. In Durable mode first admission is the preparation of the group
+that holds the operation, before its commit, so a slow commit uses part of the
+window. Closing a generation refuses IDs the
 master would issue now. An ID of it without a receipt is still admitted once until
 the window from the start of the generation ends, so a write that never committed
 keeps the whole window; retained unexpired operations remain resolvable. New
@@ -226,6 +227,40 @@ deletion. Production cleanup deletes rows in bounded batches after that boundary
 durable; a crash between marking and deletion only retains excess rows. The experiment
 performs both in one tiny transaction. Missing generation rows at/below the boundary
 always mean retired, never a new operation. Do not retain a tombstone per UUID forever.
+
+As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.Receipts`):
+
+- The admission state keeps the consecutive generations of one retention as one range:
+  each starts one generation duration after the one before, and the range keeps the
+  largest promise any of them gave, counted from the start of the generation. A commit
+  therefore writes a state that does not grow with the generations of one retention.
+  A generation leaves its range, from the front, once it no longer admits and its window
+  and that promise have passed; every generation below the first range is expired.
+- The master's own work on its store has three parts, each on its own so that none holds
+  up another: the check of the leadership at every `LeadershipCheckInterval`, the
+  rotation and the retirement.
+- The master rotates a generation as its own work when it is due, one generation
+  duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
+  one before it issues an ID. A rotation that does not commit is tried again a
+  generation duration later. The delivery to a child and its load read only the
+  generation confirmed last, so a store that is away or refuses the advance never holds
+  up a heartbeat, and an idle child holds a generation the master still admits.
+- Once a generation duration the retirement retires the generations below the first
+  range. In the turn of the store it commits the admission state with the new retired
+  boundary, a commit of its own, and only then removes their receipts with
+  `ILatticePersistenceSession.RemoveReceiptsAsync`, 1,000 at a time, each call in a turn
+  of its own so that the writes go on between them. It goes on until none is left,
+  however long that takes: a group of writes adds at most 32 receipts in its turn, so
+  the removal keeps up with sustained writes. A commit whose outcome is unknown
+  is settled within its turn, so no removal runs while it is unsettled.
+- Which generations still have receipts to remove is kept in memory, apart from the
+  admission state and the retention of the journal: after an open the first retirement
+  removes through the retired boundary, which is what a crash between the mark and the
+  removal left behind.
+- The PostgreSQL provider stores the generation of each receipt with an index on it,
+  and removes at most the limit given in one statement that takes the shared lock of the
+  leadership first. Its control row counts the commits, so that the check of the
+  leadership also finds a lost commit that changed only the admission state.
 
 Authoritative time comes from the master/provider UTC clock with a persisted
 nondecreasing floor. Backward adjustment delays expiry; it must not revive expired

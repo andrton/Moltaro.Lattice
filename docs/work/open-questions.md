@@ -146,4 +146,14 @@ in the meantime.
 | **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
 | **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
 
+### Q91. Should recovery detect a base row replaced by another with the same count?
+
+| | |
+| --- | --- |
+| **Found** | 18 December 2026, by the breaker of [S33F](epic-1/sprints/s33f.md) step 1. |
+| **Question** | Recovery compares the count of each entity type after the replay with the count saved at the base position, plus the inserts and less the deletes of the replayed journal. A store that loses the row of one entity and keeps the row of one deleted before the position leaves every count right, and the master opens Ready with the wrong entities. Should recovery detect that too? |
+| **Until answered** | Accepted as the limit of S33F part 1 (the planner, 18 December 2026): the brief prescribed the count and named this case as the one it cannot catch. `docs/decisions/checkpoint-and-journal.md` says a base that lost or gained a row that changes the count of its entity type never opens, and that a substitution which keeps every count is not detected yet. `SubstitutedRowProbes` stays in the tree, skipped with that reason. |
+| **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
+| **Decides** | The planner, at the architect's review at the end of stage 7: a place in the plan, or a written refusal. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

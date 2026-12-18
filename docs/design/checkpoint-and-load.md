@@ -35,8 +35,9 @@ a set of changed roots writes only what changed, which suits hot data changed no
    them committed: the position is written last, as every system studied does. After a
    crash between batches, newer rows lie under the old position, and replay from it with
    the skip rule below is still exact. The deleted IDs are forgotten only after the
-   move: a checkpoint that fails leaves them, and its journal bytes, missing again, and
-   is started again after a pause that doubles from 100 ms up to the age trigger.
+   move: a checkpoint that fails leaves them, and its journal bytes, missing again, gives
+   back the memory it charged, and is started again after a pause that doubles from
+   100 ms up to the age trigger.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
@@ -93,7 +94,11 @@ whole arena. The position is saved with a state
 that names the layout version, the fingerprint of the catalog, the last stored root ID
 and the root count of each entity type at P: a base saved for another catalog or by
 another layout fails recovery too, and the counts size the primary tables before the
-first image is placed.
+first image is placed. After the replay each entity type must hold its count at P plus
+the inserts and less the deletes of the journal replayed, those skipped for a newer row
+included, so a base that lost or gained a row that changes the count of its entity type
+never opens. A substitution that keeps every count is not detected yet. Only a count after
+the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
 
 ## Base in PostgreSQL
 

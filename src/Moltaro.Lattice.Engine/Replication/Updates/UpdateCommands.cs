@@ -14,6 +14,10 @@ internal static class UpdateCommands
     private const byte MapInsert = 10;
     private const byte MapReplace = 11;
 
+    // The commands a request is read into first: an update of up to this many takes one array of its count, a
+    // longer one grows it by doubling.
+    private const int FirstCommands = 8;
+
     public static long Length(StructureLayout layout, ReadOnlySpan<UpdateCommand> commands)
     {
         var length = sizeof(uint) + (2L * commands.Length);
@@ -71,9 +75,16 @@ internal static class UpdateCommands
     {
         var count = Count(ref input);
         var scalars = new HashSet<int>();
-        var commands = new UpdateCommand[count];
-        for (var index = 0; index < commands.Length; index++)
+
+        // Grown as commands are read, to the count at most, so that commands announced and never read take nothing.
+        var commands = new UpdateCommand[Math.Min(count, FirstCommands)];
+        for (var index = 0; index < count; index++)
         {
+            if (index == commands.Length)
+            {
+                Array.Resize(ref commands, (int)Math.Min(count, 2L * commands.Length));
+            }
+
             var first = ReadNumberType(ref input);
             var second = ReadNumberType(ref input);
             var command = Read(root, ref input, scalars, resolved: false).Command;

@@ -31,8 +31,8 @@ its retained delivery blocks separately. See [capacity and ownership](milestone-
 concurrently. Writes are prepared and published one at a time; when the persistence step is
 slow, the writes that arrive meanwhile form short bounded groups that commit and publish
 in order ([how a write is executed](write-path.md)). Children forward writes and apply the master's confirmed changes.
-A node checks the structure of what a peer sends and does not validate field values
-again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
+A node checks the structure of what a peer sends and that each fixed-width value is a
+value of its type, and does not validate other field values again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
 Lattice has no second master and no node that accepts a write by itself: a child that
 cannot reach the master cannot write, and goes on reading its own memory.
 
@@ -261,7 +261,9 @@ saves what the base is still missing. Recovery reads the base on a task of
 its own while it places it in runs, replays the journal after its
 position, skipping what the base already holds, and builds the indexes
 once. Journal partitions wholly
-behind the position are dropped; stored receipts are not yet removed.
+behind the position are dropped, and the receipts of expired admission generations
+are removed as the master's own work
+([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 The base holds images, never arena addresses, so compaction of the
 arena does not touch it ([checkpoint and loading](checkpoint-and-load.md)).
 

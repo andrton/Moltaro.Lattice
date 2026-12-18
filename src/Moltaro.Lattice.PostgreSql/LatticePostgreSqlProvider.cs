@@ -34,7 +34,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// <param name="schemaName">The dedicated PostgreSQL schema name, without SQL quoting.</param>
     /// <exception cref="ArgumentException">
     /// An argument is missing or blank, the connection string is malformed, the driver
-    /// connection timeout is infinite (<c>Timeout=0</c>) or the schema
+    /// connection timeout or command timeout is infinite (<c>Timeout=0</c>, <c>Command Timeout=0</c>) or the schema
     /// name contains a null character, is invalid Unicode, exceeds 63 UTF-8 bytes or uses
     /// a reserved namespace (<c>public</c>, <c>information_schema</c> or a <c>pg_</c> prefix).
     /// </exception>
@@ -70,6 +70,12 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         if (settings.Timeout == 0)
         {
             throw new ArgumentException("Connection negotiation requires a finite Npgsql Timeout.", nameof(connectionString));
+        }
+
+        // A command without a deadline would wait for a silent network for good, and hold the maintenance of the base.
+        if (settings.CommandTimeout == 0)
+        {
+            throw new ArgumentException("Every command requires a finite Npgsql Command Timeout.", nameof(connectionString));
         }
 
         _connectionString = settings.ConnectionString;
@@ -162,15 +168,18 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             CREATE TABLE {_quotedSchema}.control (
                 sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
                 last_root_id bigint NOT NULL CHECK (last_root_id >= 0),
-                admission_state bytea NOT NULL);
+                admission_state bytea NOT NULL,
+                commits bigint NOT NULL CHECK (commits >= 0));
             CREATE TABLE {_quotedSchema}.receipts (
                 operation_id text COLLATE "C" PRIMARY KEY,
+                generation bigint NOT NULL,
                 fingerprint bytea NOT NULL CHECK (octet_length(fingerprint) = 32),
                 admitted_at bigint NOT NULL,
                 expires_at bigint NOT NULL,
                 sequence numeric(20,0),
                 outcome bytea NOT NULL,
                 CHECK (sequence IS NULL OR sequence > 0));
+            CREATE INDEX ON {_quotedSchema}.receipts (generation);
             CREATE TABLE {_quotedSchema}.journal (
                 sequence numeric(20,0) NOT NULL,
                 ordinal bigint NOT NULL,
@@ -192,14 +201,14 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 state bytea NOT NULL,
                 generation bigint NOT NULL);
             INSERT INTO {_quotedSchema}.leadership VALUES (1);
-            INSERT INTO {_quotedSchema}.control VALUES (0, 0, '');
+            INSERT INTO {_quotedSchema}.control VALUES (0, 0, '', 0);
             INSERT INTO {_quotedSchema}.base_position VALUES (0, '', 0)
             """, connection);
         await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, 1, default, [0]);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, 1, default, 0, [0]);
     }
 
     private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
@@ -238,8 +247,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                     (name, columns) IN (
                         ('catalog', 'data bytea'),
                         ('leadership', 'number bigint'),
-                        ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea'),
-                        ('receipts', 'operation_id text,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
+                        ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea,commits bigint'),
+                        ('receipts', 'operation_id text,generation bigint,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
                         ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea'),
                         ('base', 'type_id integer,key bytea,root_id bigint,data bytea'),
                         ('base_position', 'sequence numeric(20,0),state bytea,generation bigint')))
@@ -290,7 +299,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                     FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
                     WHERE i.inhparent = (SELECT j.oid FROM pg_class j JOIN pg_namespace n ON n.oid = j.relnamespace
                         WHERE n.nspname::text COLLATE "C" = $1 AND j.relname = 'journal')
-                        AND NOT i.inhdetachpending)
+                        AND NOT i.inhdetachpending),
+                commits
             FROM ONLY {_quotedSchema}.control
             """, connection);
         read.Parameters.AddWithValue(_schemaName);
@@ -306,6 +316,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             checked((ulong)reader.GetDecimal(1)), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3),
             checked((ulong)reader.GetDecimal(6)), reader.GetFieldValue<byte[]>(7));
         var partitions = reader.GetFieldValue<decimal[]>(8).Select(lower => checked((ulong)lower)).ToHashSet();
+        var commits = reader.GetInt64(9);
         // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
         if (head.LastRootId < 0 || reader.GetBoolean(5) || head.BaseSequence > head.Sequence ||
@@ -315,7 +326,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, partitions);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, partitions);
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,

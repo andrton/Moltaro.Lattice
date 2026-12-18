@@ -17,7 +17,7 @@ public sealed class LeadershipCheckTests
         var leadership = new ControlledTime();
         await using var master = await OpenAsync(provider, leadership: leadership, interval: Interval);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
-        await Replication.Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
+        await Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
         provider.Confirming = _ => Task.FromResult(false);
 
         leadership.Advance(Interval - TimeSpan.FromTicks(1));
@@ -27,7 +27,7 @@ public sealed class LeadershipCheckTests
 
         leadership.Advance(TimeSpan.FromTicks(1));
         leadership.DeliverDueTimers();
-        await Replication.Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted,
+        await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted,
             "The master did not fault after another master took its store.");
         Assert.Equal(1, provider.Confirmations);
         var refused = Assert.Throws<LatticeException>(() => master.Set<PieceSchema.Piece>().Get(1L));
@@ -40,7 +40,7 @@ public sealed class LeadershipCheckTests
         var provider = new ControlledProvider();
         var leadership = new ControlledTime();
         await using var master = await OpenAsync(provider, leadership: leadership, interval: Interval);
-        await Replication.Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
+        await Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
         var unreachable = 2;
         provider.Confirming = _ => unreachable-- > 0
             ? throw new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.")
@@ -49,10 +49,10 @@ public sealed class LeadershipCheckTests
         var arms = leadership.ArmCount;
         leadership.Advance(Interval);
         leadership.DeliverDueTimers();
-        await Replication.Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not check its leadership.");
+        await Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not check its leadership.");
         var back = Task.Run(async () =>
         {
-            await Replication.Eventually.HoldsAsync(() => provider.Confirmations == 3, "The master did not take its leadership back.");
+            await Eventually.HoldsAsync(() => provider.Confirmations == 3, "The master did not take its leadership back.");
         });
         await DriveAsync(leadership, arms, back, TimeSpan.FromSeconds(1));
         await back;
@@ -70,13 +70,13 @@ public sealed class LeadershipCheckTests
         var ids = new List<LatticeOperationId>();
         await using var master = await OpenAsync(provider, capture: ids.Add, leadership: leadership, recovery: recovery,
             interval: Interval);
-        await Replication.Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
+        await Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
         provider.Confirming = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.");
 
         var arms = leadership.ArmCount;
         leadership.Advance(Interval);
         leadership.DeliverDueTimers();
-        await Replication.Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not check its leadership.");
+        await Eventually.HoldsAsync(() => provider.Confirmations > 0, "The master did not check its leadership.");
         var waiting = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         var waited = await DriveAsync(leadership, arms, waiting, TimeSpan.FromSeconds(1));
 

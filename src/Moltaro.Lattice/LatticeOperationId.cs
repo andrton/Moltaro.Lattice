@@ -23,7 +23,18 @@ public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
     }
 
     internal ulong History { get; }
-    internal long Generation { get; }
+
+    /// <summary>
+    /// The admission generation of the master that issued this ID.
+    /// </summary>
+    /// <remarks>
+    /// The number has no order relative to positions and cannot tell which writes a node
+    /// has applied. A storage provider stores it beside the receipt of the operation, so
+    /// that it can remove receipts by generation
+    /// (<see cref="ILatticePersistenceSession.RemoveReceiptsAsync"/>).
+    /// </remarks>
+    public long Generation { get; }
+
     internal Guid Value { get; }
 
     /// <summary>

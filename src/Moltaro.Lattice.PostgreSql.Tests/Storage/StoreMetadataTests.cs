@@ -32,11 +32,11 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
             ("base", "r", "p", "type_id,key,root_id,data"),
             ("base_position", "r", "p", "sequence,state,generation"),
             ("catalog", "r", "p", "data"),
-            ("control", "r", "p", "sequence,last_root_id,admission_state"),
+            ("control", "r", "p", "sequence,last_root_id,admission_state,commits"),
             ("journal", "p", "p", "sequence,ordinal,operation_id,length,effects"),
             ("journal_0", "r", "p", "sequence,ordinal,operation_id,length,effects"),
             ("leadership", "r", "p", "number"),
-            ("receipts", "r", "p", "operation_id,fingerprint,admitted_at,expires_at,sequence,outcome")
+            ("receipts", "r", "p", "operation_id,generation,fingerprint,admitted_at,expires_at,sequence,outcome")
         ], tables);
     }
 

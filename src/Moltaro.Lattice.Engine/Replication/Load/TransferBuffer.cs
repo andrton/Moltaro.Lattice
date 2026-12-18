@@ -18,7 +18,8 @@ namespace Moltaro.Lattice.Replication.Load;
 // budget holds the snapshot of a member of a write batch (Engine.Entities.RootValues.Export), and
 // charges nothing of its own.
 //
-// One thread at a time uses a buffer: the task of the connection that owns it.
+// One thread at a time uses a buffer: the task of the connection that owns it, or, for the buffer of a
+// TransactionAssembler, also a thread of the application under the lock of the assembler.
 internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>, IDisposable
 {
     // The bytes of one piece: as much as GetSpan hands out at once, and more than the largest payload of
@@ -125,11 +126,11 @@ internal sealed class TransferBuffer(MemoryBudget budget) : IBufferWriter<byte>,
         Length = 0;
     }
 
-    // Lets go of the pieces beyond the number given that hold no byte written, and of the room of the list beyond
-    // those kept, with their charge; the bytes written stay.
-    public void LetGoBeyond(int keptPieces)
+    // Lets go of the pieces that hold no byte written, and of the room of the list beyond those kept, with their
+    // charge; the bytes written stay.
+    public void ReturnIdlePieces()
     {
-        var kept = Math.Max(keptPieces, _current + 1);
+        var kept = _current + 1;
         if (_pieces.Count <= kept)
         {
             return;

@@ -59,6 +59,10 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     private int _reserveThread;
 
+    // On a child: gives back what it keeps charged only for reuse, the idle pieces of its buffer of transactions
+    // (KeepIdle); null elsewhere.
+    private Action? _returnIdle;
+
     public long Limit => Volatile.Read(ref _limit);
 
     // What is reserved now: native grants with their metadata, held arrays, the headroom and the
@@ -91,6 +95,29 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // segment so, since the part of the headroom that is the reserve counts no segment: the nodes of a delete
     // take the blocks the arena holds for it (Storage.Arena.HoldNodeBlocks).
     public bool TryReserveWithinLimit(long bytes) => TryReserve(bytes, lendsReserve: false);
+
+    // Sets how a child gives back what it keeps idle, once, before the child is Ready. The action takes only a lock
+    // that is held for work in memory, and may be called from any thread.
+    public void KeepIdle(Action returnIdle) => Volatile.Write(ref _returnIdle, returnIdle);
+
+    // TryReserve for a write, a lookup or a lock request of a child, which comes before what the child keeps idle:
+    // refused, the child first gives that back (KeepIdle) and the reservation is tried once more. Never called by the
+    // owner of the idle pieces itself, which returns them before it waits for memory.
+    public bool TryReserveTakingIdle(long bytes, bool lendsReserve = true)
+    {
+        if (TryReserve(bytes, lendsReserve))
+        {
+            return true;
+        }
+
+        if (Volatile.Read(ref _returnIdle) is not { } returnIdle)
+        {
+            return false;
+        }
+
+        returnIdle();
+        return TryReserve(bytes, lendsReserve);
+    }
 
     // TryReserve with the reserve for one delete or within the limit, as lendsReserve says: for a ring of
     // the arrays released after the reads, or of the retirement queue (RetiredQueue).

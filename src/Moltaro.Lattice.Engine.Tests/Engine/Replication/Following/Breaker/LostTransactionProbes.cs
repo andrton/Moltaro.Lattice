@@ -1,17 +1,18 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Replication.Transactions;
+using Moltaro.Lattice.Replication.Load;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.PatternedInserts;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.Breaker;
 
-// Probes of the breaker, target 3. The connection of a child ends with a reset while the child has put together the
-// first frames of a transaction of 1 or 4 MiB, from a new connection and from one that kept the pieces of a large
-// transaction (TransactionAssembler.KeptPieces); the link stops the stream there before the cut (StoppingLink.Cut).
-// Nothing of the transaction is applied, the child returns to rest with no piece of a transfer charged or reachable,
-// and a child that loads the master afterwards receives the transaction and the next large one whole, byte for byte.
+// The connection of a child ends with a reset while the child has put together the first frames of a transaction of 1
+// or 4 MiB, from a new connection and from one that kept every piece of a large transaction through a pause; the link
+// stops the stream there before the cut (StoppingLink.Cut). Nothing of the transaction is applied, the child returns to
+// rest with no piece of a transfer charged or reachable, and a child that loads the master afterwards receives the
+// transaction and the next large one whole, byte for byte, and keeps its pieces.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LostTransactionProbes
 {
@@ -41,15 +42,13 @@ public sealed class LostTransactionProbes
         if (keptPieces)
         {
             await InsertAsync(master, child, 2 * Mebibyte);
-            // A heartbeat may arrive beside the acknowledgement; the connection then lets go of the pieces at its next wait.
-            await Eventually.HoldsAsync(() => child.Follower!.Assembler.Large.Pieces.Count == TransactionAssembler.KeptPieces,
-                "The connection does not hold the pieces it keeps.");
+            Assert.Equal(PiecesOf(2 * Mebibyte), buffer.Pieces.Count);
         }
 
         var applied = child.Position;
         var lostSequence = master.Position.Sequence + 1;
         link.Arm(lostSequence, CutAt, bytes: 0);
-        var lost = Patterned(++_ids, mebibytes * Mebibyte);
+        var lost = PieceSchema.Patterned(++_ids, mebibytes * Mebibyte);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(lost).AsTask().WaitAsync(Bound);
         Assert.Equal(lostSequence, written.Position.Sequence);
         await link.StoppedAsync();
@@ -70,11 +69,11 @@ public sealed class LostTransactionProbes
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
         ExpectSame(lost, reloaded);
         await InsertAsync(master, reloaded, (mebibytes * Mebibyte) + 1);
-        Assert.Equal(TransactionAssembler.KeptPieces, reloaded.Follower!.Assembler.Large.Pieces.Count);
+        Assert.Equal(PiecesOf((mebibytes * Mebibyte) + 1), reloaded.Follower!.Assembler.Large.Pieces.Count);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Watch(IReadOnlyList<Moltaro.Lattice.Replication.Load.TransferPiece> pieces)
+    private void Watch(IReadOnlyList<TransferPiece> pieces)
     {
         foreach (var piece in pieces)
         {
@@ -85,7 +84,7 @@ public sealed class LostTransactionProbes
 
     private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
     {
-        var piece = Patterned(++_ids, data);
+        var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(written.Position, Bound);
         ExpectSame(piece, child);
@@ -101,16 +100,5 @@ public sealed class LostTransactionProbes
         GC.Collect();
 
         return watched.Count(reference => reference.IsAlive);
-    }
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
     }
 }

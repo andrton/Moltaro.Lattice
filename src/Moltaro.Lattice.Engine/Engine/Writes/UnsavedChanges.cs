@@ -228,6 +228,16 @@ internal sealed class UnsavedChanges
         }
     }
 
+    // Under the lock: the list of the pages and each page, the first held from open.
+    public void ReportHeld(List<HeldArray> held)
+    {
+        held.Add(new HeldArray(nameof(UnsavedChanges), typeof(long[]), _pages.Capacity));
+        foreach (var page in _pages)
+        {
+            held.Add(new HeldArray(nameof(UnsavedChanges), typeof(long), page.Length));
+        }
+    }
+
     private bool TryAddPage()
     {
         if (_pages.Count == _pages.Capacity)

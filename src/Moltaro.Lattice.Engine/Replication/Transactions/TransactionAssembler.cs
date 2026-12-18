@@ -7,13 +7,15 @@ namespace Moltaro.Lattice.Replication.Transactions;
 
 // Puts the transactions a child receives together from their Transaction frames (TransactionFormat), one at a time,
 // checks each frame before any of it is used, and hands out each whole; one of several frames is collected in a
-// TransferBuffer charged to the child (docs/design/milestone-1-engine-contract.md, "Assembly"). One thread at a time
-// uses an assembler: the task that receives on the connection.
+// TransferBuffer charged to the child (docs/design/milestone-1-engine-contract.md, "Assembly"). The task that receives
+// on the connection uses the assembler; a write of the child that needs the room may take its idle pieces back
+// (ReturnIdlePieces) from another thread.
 internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : IDisposable
 {
-    // The pieces the buffer of an idle connection keeps, 256 KiB (docs/design/milestone-1-engine-contract.md,
-    // "Assembly"); the pieces beyond are returned with their charge (Trim, ReturnIdlePieces).
-    public const int KeptPieces = 4;
+    // Guards the pieces of _large. Held for work in memory only, never across a call out. It is the last lock taken
+    // but the budget's own: a write of the child may hold the gate of its lock connection when it takes the idle
+    // pieces back (Engine.Locks.ChildLockConnection), and a release under it may take the lock of the budget.
+    private readonly Lock _gate = new();
 
     private readonly TransferBuffer _large = new(budget);
 
@@ -44,21 +46,20 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             effectCount = _effectCount;
             var finished = progress.Continue(frame, payload.Length, "transaction", sequence);
             beforeAttempt?.Invoke(sequence, receivedFrames);
-            try
+            lock (_gate)
             {
-                _large.PrepareAppend(payload.Length);
-            }
-            catch (BudgetRefusedException exception)
-            {
-                complete = false;
-                effects = default;
-                return exception.Limit;
+                if (Append(payload.Span, fromStart: false) is { } limit)
+                {
+                    complete = false;
+                    effects = default;
+                    return limit;
+                }
+
+                effects = finished ? _large.Sequence : default;
             }
 
-            _large.Write(payload.Span);
             _effects = progress;
             complete = finished;
-            effects = finished ? _large.Sequence : default;
             return null;
         }
 
@@ -103,18 +104,15 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
             return null;
         }
 
-        try
+        lock (_gate)
         {
-            _large.PrepareAppend(bytes.Length, fromStart: true);
-        }
-        catch (BudgetRefusedException exception)
-        {
-            effects = default;
-            return exception.Limit;
+            if (Append(bytes.Span, fromStart: true) is { } limit)
+            {
+                effects = default;
+                return limit;
+            }
         }
 
-        _large.Clear();
-        _large.Write(bytes.Span);
         _sequence = sequence;
         _effectCount = effectCount;
         _effects = progress;
@@ -126,29 +124,65 @@ internal sealed class TransactionAssembler(long largest, MemoryBudget budget) : 
     // connection disposes the assembler instead.
     public void Reset()
     {
-        _large.Clear();
+        lock (_gate)
+        {
+            _large.Clear();
+        }
+
         _effects.Reset();
     }
 
-    // Once no more of the stream has arrived, between two transactions: the buffer keeps KeptPieces of its pieces, so
-    // that a stream of transactions of several frames reuses its pieces and a connection at rest keeps no more.
-    public void Trim()
+    // Before the child waits for memory, and when a write of the child needs the room, from any thread: the buffer lets
+    // go of every piece that no transaction holds. Otherwise an idle connection keeps its pieces, charged, so that the
+    // next transaction of several frames reuses them.
+    public void ReturnIdlePieces()
     {
-        if (_large.Length == 0)
+        lock (_gate)
         {
-            _large.LetGoBeyond(KeptPieces);
+            _large.ReturnIdlePieces();
         }
     }
 
-    // Before the child waits for memory: the buffer lets go of the pieces beyond KeptPieces that no transaction holds.
-    public void ReturnIdlePieces() => _large.LetGoBeyond(KeptPieces);
-
     // Adds the pieces of the buffer of transactions of several frames.
-    public void ReportHeld(List<HeldArray> held) => _large.ReportHeld(held);
+    public void ReportHeld(List<HeldArray> held)
+    {
+        lock (_gate)
+        {
+            _large.ReportHeld(held);
+        }
+    }
 
     // For the tests of the engine: the buffer of transactions of several frames.
     internal TransferBuffer Large => _large;
 
     // Releases the pieces, when the connection has ended.
-    public void Dispose() => _large.Dispose();
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _large.Dispose();
+        }
+    }
+
+    // Under the gate: takes the pieces the bytes need, then appends them, to an emptied buffer from the start; the limit
+    // that refused the pieces, with nothing appended, or null.
+    private LatticeLimitEnum? Append(ReadOnlySpan<byte> bytes, bool fromStart)
+    {
+        try
+        {
+            _large.PrepareAppend(bytes.Length, fromStart);
+        }
+        catch (BudgetRefusedException exception)
+        {
+            return exception.Limit;
+        }
+
+        if (fromStart)
+        {
+            _large.Clear();
+        }
+
+        _large.Write(bytes);
+        return null;
+    }
 }

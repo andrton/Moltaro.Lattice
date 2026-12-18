@@ -1,7 +1,8 @@
 using System.Diagnostics;
+using Xunit;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
+namespace Moltaro.Lattice.TestSupport.Concurrency;
 
 // Waits for what a node does at its own pace: a child may lag behind its master, and a master learns that a
 // child has gone only when its connection ends. Where no wait of the engine covers the condition, a test

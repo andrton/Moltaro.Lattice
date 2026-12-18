@@ -19,8 +19,8 @@ internal sealed partial class EngineDatabase
 
     private Task? _checkpointing;
 
-    // On a Durable master that is Ready: the check of its leadership, which the close waits for before it
-    // closes the session. Set under the state lock with the session.
+    // On a Durable master that is Ready: its own work on the store (WriteCoordinator.WatchStoreAsync), which the
+    // close waits for before it closes the session. Set under the state lock with the session.
     private Task? _watching;
 
     private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
@@ -100,8 +100,10 @@ internal sealed partial class EngineDatabase
                     _checkpointing = InstanceWorker.Start(() => checkpoint.RunWorkerAsync(_closing.Token));
                 }
 
-                // The check of the leadership is no maintenance: it keeps a master from serving after it lost its store.
-                _watching = InstanceWorker.Start(parts.Coordinator.WatchLeadershipAsync);
+                // The check of the leadership and the rotation and retirement of the generations are no maintenance: the
+                // first keeps a master from serving after it lost its store, the others keep the generations a child
+                // stamps admitted and the receipts bounded.
+                _watching = InstanceWorker.Start(parts.Coordinator.WatchStoreAsync);
 
                 session = null;
             }
