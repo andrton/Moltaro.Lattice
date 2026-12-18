@@ -16,15 +16,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies.Breaker;
 
-// Probes of the breaker, target 4. A batch of 3,000 members, whose request refers to 3,000 roots, outlives its reply
-// while its sender still owns it: after a commit whose last send has not completed, and after a refusal at its first
-// frame while its other frames are still sent. The child then charges the request alone, its body; the memory the
-// process frees when the request is let go is held against that charge (storage-and-maintenance.md, "The memory
-// budget"), beside the headers of the arrays of the roots, whose encoded length is what is charged for them, and the
-// arrays the shared array pools drop between the two measures, which are not the request's (SharedPoolArrays); the
-// child returns to rest with the roots let go. The memory is measured in a process of its own: in one that ran other
-// tests, their arrays age in the shared pools, which drop them at the collections of the measures, those of a pool of
-// an element type SharedPoolArrays cannot size among them, and their threads end and let go of what they held unseen.
+// Probes of the breaker, target 4: a request of 3,000 members that outlives its reply, after a commit whose last send
+// is held and after a refusal at its first frame. What the process frees when the request is let go is held against
+// what the child charged for it (storage-and-maintenance.md, "The memory budget"), beside the headers of its roots and
+// the arrays the shared pools drop meanwhile (SharedPoolArrays). The memory is measured in a process of its own, where
+// no other test has left arrays in the shared pools (NothingHeldAfterCloseTests says why).
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ManyMemberBatchChargeProbes
 {
