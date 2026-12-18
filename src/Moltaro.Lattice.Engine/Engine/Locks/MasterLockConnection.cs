@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Locks;
 // A connection ends once. Its gate orders registration, release and end.
 // Publication may enter the gate under the writes lock. The gate can enter
 // a name segment, never the writes lock. No segment calls back into this gate.
-internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock, MemoryBudget? budget = null)
+internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock, MemoryBudget budget)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ulong, MasterClaim> _claims = [];
@@ -66,7 +66,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         {
             if (charged)
             {
-                budget?.Release(LockBudget.RegistrationBytes);
+                budget.Release(LockBudget.RegistrationBytes);
             }
 
             group.Pending--;
@@ -115,7 +115,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
 
                 _last = id;
                 var bytes = LockBudget.ClaimBytes(request.Name!) + 2 * LockBudget.ReplyBytes;
-                if (budget is not null && !budget.TryReserveWithinLimit(bytes))
+                if (!budget.TryReserveWithinLimit(bytes))
                 {
                     return ValueTask.FromResult(new LockReply(LockReplyKindEnum.Unavailable, id));
                 }
@@ -146,7 +146,7 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         if (_claims.Remove(id, out var claim))
         {
             LockBudget.Trim(_claims);
-            budget?.Release(claim.Charged);
+            budget.Release(claim.Charged);
         }
     }
 

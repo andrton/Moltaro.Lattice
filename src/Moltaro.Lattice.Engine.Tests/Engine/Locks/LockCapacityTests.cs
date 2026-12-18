@@ -2,6 +2,7 @@ using System.Reflection;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -17,7 +18,7 @@ public sealed class LockCapacityTests
         const int Count = 4_096;
         await using var master = await OpenAsync(new ControlledTime());
         var peer = new LockPeer(master.Position.History);
-        var client = new ChildLockConnection(peer.Options, peer.Clock, peer.Time, () => { }, () => { }, master.Budget);
+        var client = new ChildLockConnection(peer.Options, peer.Clock, peer.Time, () => { }, () => { }, new MemoryBudget());
         var connection = LockPeer.Connect(master);
         var replies = new LockReplies(master.Parts!.Delivery, master.Budget);
         var acquiring = new Task<ILatticeLockHandle?>[Count];
@@ -66,7 +67,8 @@ public sealed class LockCapacityTests
         {
             while (client.TryDequeue(out var request))
             {
-                await replies.RecordAsync(connection.AcceptAsync(request), credited: false).WaitAsync(Bound);
+                var answer = connection.AcceptAsync(request, out var credited);
+                await replies.RecordAsync(answer, credited).WaitAsync(Bound);
             }
 
             while (replies.TryTake(out var reply))

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Locks;
 // The gate orders delivery, cancellation and end. Waiting for the position
 // and notifying the transport both happen outside it.
 internal sealed class ChildLockConnection(LatticeDatabaseOptions options, PositionClock clock, TimeProvider time,
-    Action notifySender, Action retire, MemoryBudget? budget = null)
+    Action notifySender, Action retire, MemoryBudget budget)
 {
     private readonly Lock _gate = new();
     private readonly Queue<LockRequest> _outgoing = [];
@@ -46,20 +46,17 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
                 return ValueTask.FromException<ILatticeLockHandle?>(Unavailable());
             }
 
-            if (budget is not null)
+            var bytes = LockBudget.ClaimBytes(name);
+            if (!budget.TryReserveWithinLimit(bytes))
             {
-                var bytes = LockBudget.ClaimBytes(name);
-                if (!budget.TryReserveWithinLimit(bytes))
+                return ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
+                    "The child cannot hold this advisory lock request within its memory limit.")
                 {
-                    return ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
-                        "The child cannot hold this advisory lock request within its memory limit.")
-                    {
-                        Limit = LatticeLimitEnum.Memory
-                    });
-                }
-
-                _charges.Add(_last + 1, bytes);
+                    Limit = LatticeLimitEnum.Memory
+                });
             }
+
+            _charges.Add(_last + 1, bytes);
 
             exchange = Enqueue(new LockRequest(LockRequestKindEnum.Acquire, ++_last, name, mode, timeout));
         }
@@ -209,7 +206,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             if (exchange.Reply is { Kind: not LockReplyKindEnum.Granted } && _charges.Remove(reply.Id, out var bytes))
             {
                 LockBudget.Trim(_charges);
-                budget!.Release(bytes);
+                budget.Release(bytes);
             }
         }
 
@@ -302,7 +299,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             _outgoing.Clear();
             foreach (var bytes in _charges.Values)
             {
-                budget!.Release(bytes);
+                budget.Release(bytes);
             }
 
             _charges.Clear();
