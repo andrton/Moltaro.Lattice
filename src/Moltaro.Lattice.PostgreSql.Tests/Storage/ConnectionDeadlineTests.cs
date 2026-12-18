@@ -17,7 +17,7 @@ public sealed class ConnectionDeadlineTests
     }
 
     // A command without a deadline would hold the maintenance of the base for as long as the network is silent.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public void Every_command_must_have_a_finite_deadline()
     {
         var error = Assert.Throws<ArgumentException>(() =>

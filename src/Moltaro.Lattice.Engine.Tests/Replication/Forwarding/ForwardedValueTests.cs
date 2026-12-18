@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -19,7 +20,7 @@ public sealed class ForwardedValueTests
         from indexed in new[] { true, false }
         select new TheoryDataRow<string, string, bool>(value.Type, value.Value, indexed);
 
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [MemberData(nameof(Values))]
     public async Task A_forwarded_root_with_a_value_its_type_refuses_is_not_valid_and_a_durable_master_stays_Ready_and_reopens_Ready(
         string type, string value, bool indexed)
@@ -79,6 +80,29 @@ public sealed class ForwardedValueTests
         await using var reopened = await OpenAsync(provider);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, reopened.State);
         Assert.False(reopened.Set("Valued").TryGet("code", out _, out _));
+    }
+
+    // The types of ValuedRoot are every type of a field but those of variable width or made of values of other types,
+    // a Reference holding the key of the entity type it refers to, and those whose every stored value is valid; each
+    // has a value it refuses. A new fixed-width type fails here until it has its case.
+    [Fact]
+    public void Every_fixed_width_type_whose_stored_bytes_can_hold_a_value_it_refuses_has_a_case()
+    {
+        LatticeFieldTypeEnum[] composed =
+        [
+            LatticeFieldTypeEnum.String, LatticeFieldTypeEnum.Binary, LatticeFieldTypeEnum.Owned, LatticeFieldTypeEnum.List,
+            LatticeFieldTypeEnum.Map, LatticeFieldTypeEnum.Set, LatticeFieldTypeEnum.Reference,
+        ];
+        LatticeFieldTypeEnum[] everyValueValid =
+        [
+            LatticeFieldTypeEnum.Int8, LatticeFieldTypeEnum.UInt8, LatticeFieldTypeEnum.Int16, LatticeFieldTypeEnum.UInt16,
+            LatticeFieldTypeEnum.Int32, LatticeFieldTypeEnum.UInt32, LatticeFieldTypeEnum.Int64, LatticeFieldTypeEnum.UInt64,
+            LatticeFieldTypeEnum.Float32, LatticeFieldTypeEnum.Float64, LatticeFieldTypeEnum.Guid, LatticeFieldTypeEnum.TimeSpan,
+        ];
+        var refusing = Enum.GetValues<LatticeFieldTypeEnum>().Except(composed).Except(everyValueValid).Select(type => type.ToString());
+
+        Assert.Equal(refusing.Order(), ValuedRoot.Types.Order());
+        Assert.Equal(ValuedRoot.Types.Order(), ValuedRoot.InvalidValues().Select(invalid => invalid.Type).Distinct().Order());
     }
 
     private static byte[] RequestOf(string kind, byte[] root)

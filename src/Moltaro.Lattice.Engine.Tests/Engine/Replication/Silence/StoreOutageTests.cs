@@ -9,12 +9,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
-// A durable master advances its admission generation as its own work, beside the check of its leadership; the
-// delivery to a child and its load only read the generation confirmed last (docs/design/operation-retry-protocol.md).
-// So a store that is away across a due rotation, for longer than the child's MasterSilenceTimeout and shorter than
-// PersistenceRecoveryTimeout, or that refuses the advance outright, as a full disk does, neither silences nor ends
-// the connection of a child. The clocks of the operations, of the leadership and of the silence on both sides are
-// the test's.
+// A durable master advances its admission generation as its own work, beside the check of its leadership; delivery
+// to a child and its load read only the generation confirmed last (docs/design/operation-retry-protocol.md). So a
+// store away across a due rotation, longer than the child's MasterSilenceTimeout and shorter than
+// PersistenceRecoveryTimeout, or refusing the advance as a full disk does, neither silences nor ends a child's
+// connection. The test owns the clocks of the operations, the leadership and the silence on both sides.
 public sealed class StoreOutageTests
 {
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromMilliseconds(9);
@@ -24,7 +23,7 @@ public sealed class StoreOutageTests
 
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(5);
 
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_store_away_across_a_due_rotation_or_refusing_the_advance_leaves_the_master_Ready_and_its_child_connected_and_receiving_heartbeats(bool away)
@@ -50,6 +49,7 @@ public sealed class StoreOutageTests
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
 
         // The store goes away or refuses the advance, and a rotation becomes due; the master's own work tries it.
+        // A refused advance is shown by an attempt of the advance, not by a check of the leadership.
         var commits = provider.StateCommits;
         var confirmations = provider.Confirmations;
         Fail(provider, away);
@@ -59,7 +59,8 @@ public sealed class StoreOutageTests
         {
             operation.DeliverDueTimers();
             leadership.DeliverDueTimers();
-            return provider.StateCommits > commits || provider.Confirmations > confirmations;
+            var advanced = provider.StateCommits > commits;
+            return away ? advanced || provider.Confirmations > confirmations : advanced;
         }, "The master did not try its store once the rotation was due.");
 
         // Five idle intervals, longer than the child's silence timeout: a heartbeat in each, and the child never
@@ -92,7 +93,7 @@ public sealed class StoreOutageTests
     }
 
     // The load of a child ends with the generation the master confirmed last; it does not wait for the store.
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_child_loads_from_a_master_whose_store_is_away_or_refuses_the_advance_across_a_due_rotation(bool away)

@@ -32,11 +32,11 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     public Task A_session_reports_a_definite_rejection_an_unknown_outcome_and_the_loss_of_leadership_and_takes_back_only_its_own_number() =>
         ProviderFailures.KindsAsync(database.Provider("failure_kinds"), () => database.EndLeadershipAsync("failure_kinds"));
 
-    [PostgreSqlFact(Skip = ReviewFixes.NotImplemented)]
+    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public Task Receipts_go_through_the_retired_generation_and_never_above_it_at_most_the_limit_at_a_time() =>
         ProviderReceipts.RemovalAsync(database.Provider("receipt_removal"));
 
-    [PostgreSqlFact(Skip = ReviewFixes.NotImplemented)]
+    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public Task A_session_that_lost_its_leadership_removes_no_receipt_and_reports_LeadershipLost() =>
         ProviderReceipts.LostLeadershipAsync(database.Provider("receipt_leadership"), () => database.EndLeadershipAsync("receipt_leadership"));
 

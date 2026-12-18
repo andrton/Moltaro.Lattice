@@ -6,7 +6,7 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 
 // An entity type with a field of each fixed-width type whose stored bytes can hold a value the type refuses:
-// Decimal, DateTimeOffset, DateOnly, TimeOnly and Boolean, each once under an ordered index and once under none.
+// Decimal, DateTimeOffset, DateOnly, TimeOnly, Boolean and Enum, each once under an ordered index and once under none.
 // A root of it is found in the bytes a child sends by its Marker, an Int64 whose eight bytes appear once, and a
 // field stands as far from Marker as the stored layout puts it (MarkedRoot). The stored forms are those of
 // Storage.Values.StoredScalars.
@@ -16,10 +16,11 @@ internal static class ValuedRoot
 
     public const long Marker = 0x0123456789ABCDEF;
 
-    public static readonly string[] Types = ["Decimal", "DateTimeOffset", "DateOnly", "TimeOnly", "Boolean"];
+    public static readonly string[] Types = ["Decimal", "DateTimeOffset", "DateOnly", "TimeOnly", "Boolean", "Enum"];
 
     public static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""
         {
+          "Enums": [ { "Id": 1, "Name": "Level", "UnderlyingType": "UInt8", "Members": [ { "Name": "Low", "Value": 1 }, { "Name": "High", "Value": 2 } ] } ],
           "EntityTypes": [
             {
               "Id": {{TypeId}}, "Name": "Valued",
@@ -35,7 +36,9 @@ internal static class ValuedRoot
                 { "Id": 9, "Name": "IndexedTimeOnly", "Type": "TimeOnly" },
                 { "Id": 10, "Name": "PlainTimeOnly", "Type": "TimeOnly" },
                 { "Id": 11, "Name": "IndexedBoolean", "Type": "Boolean" },
-                { "Id": 12, "Name": "PlainBoolean", "Type": "Boolean" }
+                { "Id": 12, "Name": "PlainBoolean", "Type": "Boolean" },
+                { "Id": 13, "Name": "IndexedEnum", "Type": "Enum", "Enum": "Level" },
+                { "Id": 14, "Name": "PlainEnum", "Type": "Enum", "Enum": "Level" }
               ],
               "PrimaryKey": [1],
               "Indexes": [
@@ -43,7 +46,8 @@ internal static class ValuedRoot
                 { "Id": 2, "Name": "ByDateTimeOffset", "Fields": [5] },
                 { "Id": 3, "Name": "ByDateOnly", "Fields": [7] },
                 { "Id": 4, "Name": "ByTimeOnly", "Fields": [9] },
-                { "Id": 5, "Name": "ByBoolean", "Fields": [11] }
+                { "Id": 5, "Name": "ByBoolean", "Fields": [11] },
+                { "Id": 6, "Name": "ByEnum", "Fields": [13] }
               ]
             }
           ]
@@ -68,14 +72,16 @@ internal static class ValuedRoot
             record[placement + "DateOnly"] = new DateOnly(2026, 12, 18);
             record[placement + "TimeOnly"] = new TimeOnly(10, 0);
             record[placement + "Boolean"] = true;
+            record[placement + "Enum"] = (byte)2;
         }
 
         return record;
     }
 
     // The stored bytes of each value the type refuses: a Decimal whose flags give a scale above 28 or set a bit
-    // other than the sign and the scale, an instant, a date or a time of day out of range, and a Boolean other
-    // than 0 and 1. Each is written over the bytes of the field of that type.
+    // other than the sign and the scale, an instant, a date or a time of day out of range, a Boolean other than 0
+    // and 1, and an Enum value outside the members of its enum type. Each is written over the bytes of the field of
+    // that type.
     public static IEnumerable<(string Type, string Value, byte[] Bytes)> InvalidValues()
     {
         yield return ("Decimal", "scale 29", DecimalWithFlags(29 << 16));
@@ -88,6 +94,7 @@ internal static class ValuedRoot
         yield return ("TimeOnly", "before midnight", Int64(-1));
         yield return ("Boolean", "2", [2]);
         yield return ("Boolean", "255", [255]);
+        yield return ("Enum", "outside its members", [3]);
     }
 
     // Writes the bytes over the field of the root, which the bytes hold once with its Marker.

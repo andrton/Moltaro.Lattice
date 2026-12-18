@@ -202,9 +202,10 @@ SDK transport retry policy in milestone 1.
 ## Expiry, cleanup and crash ordering
 
 Use 60-second admission generations as an initial internal setting. The retry
-window is the accepted configurable **15 minutes from first durable admission**,
-not from generation creation. In Durable mode the first durable admission is the
-commit of the group that holds the operation. Closing a generation refuses IDs the
+window is the accepted configurable **15 minutes from first admission**, not from
+generation creation. In Durable mode first admission is the preparation of the group
+that holds the operation, before its commit, so a slow commit uses part of the
+window. Closing a generation refuses IDs the
 master would issue now. An ID of it without a receipt is still admitted once until
 the window from the start of the generation ends, so a write that never committed
 keeps the whole window; retained unexpired operations remain resolvable. New

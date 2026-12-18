@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Inventory;
 // provider with a limit of four segments, before any write, after writes and after a checkpoint.
 public sealed class DurableInventoryTests
 {
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task An_open_durable_master_is_at_rest_before_any_write_after_writes_and_after_a_checkpoint()
     {
         var provider = new ControlledProvider();

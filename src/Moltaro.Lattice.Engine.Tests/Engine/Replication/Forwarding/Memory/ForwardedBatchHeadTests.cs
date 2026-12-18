@@ -14,11 +14,10 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
 // The master charges a forwarded batch for the count of members its head announces right after the head, before it
-// allocates or decodes anything for them, and the charge goes on with the request: it is not taken again when the
-// request registers. That charge is taken at once when it fits, waits only for memory that will be reclaimed, and is
-// refused at once with the limit Memory when it cannot fit beside what the master holds and will not reclaim
-// (docs/decisions/write-admission.md, "Master writes under memory pressure"). The batches are deletes of records of
-// MarkedRoot, absent but for "code". The tests read the bytes the whole process allocates, so they run alone.
+// allocates or decodes anything for them, and not again when the request registers. The charge is taken at once if
+// it fits, waits only for memory that will be reclaimed, and is otherwise refused at once with Memory
+// (docs/decisions/write-admission.md, "Master writes under memory pressure"). The batches delete records of
+// MarkedRoot, absent but for "code"; the tests read the bytes the whole process allocates, so they run alone.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ForwardedBatchHeadTests
 {
@@ -32,7 +31,7 @@ public sealed class ForwardedBatchHeadTests
     // UnitBytes(Within + 1) above it.
     private static readonly int Within = (int)((Limit - BatchInputCharge.PerUnitBytes) / BatchInputCharge.PerMemberBytes);
 
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_batch_head_announcing_more_members_than_MemoryLimit_can_hold_is_refused_with_Memory_before_an_array_for_them_is_allocated()
     {
         var allocator = new CountingNativeAllocator();
@@ -84,7 +83,7 @@ public sealed class ForwardedBatchHeadTests
         ExpectAtRest(master, allocator);
     }
 
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_batch_head_announcing_one_member_more_than_fits_beside_the_charge_at_rest_is_refused_with_Memory_before_an_array_for_them_is_allocated()
     {
         var allocator = new CountingNativeAllocator();
@@ -119,7 +118,7 @@ public sealed class ForwardedBatchHeadTests
 
     // The charge the request holds when it registers is the pieces of its body, its registration and the charge of its
     // count, taken once; registering takes nothing more.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task The_charge_of_a_forwarded_batch_is_taken_for_its_count_before_it_registers_and_not_again_when_it_does()
     {
         const int Count = 100;
@@ -144,9 +143,7 @@ public sealed class ForwardedBatchHeadTests
         var reply = await peer.ReceiveReplyAsync(1);
 
         Assert.Null(reply.Refusal);
-        var least = charged + BatchInputCharge.UnitBytes(Count) + LockBudget.RegistrationBytes;
-        var pieces = frames.Sum(frame => MemoryBudget.ArrayBytes<byte>(frame.Payload.Length));
-        Assert.InRange(atRegistration, least, least + pieces);
+        Assert.Equal(charged + HeldFor(frames, Count), atRegistration);
         Assert.Equal(atRegistration, afterRegistration);
         ExpectAtRest(master, allocator);
     }
@@ -175,13 +172,12 @@ public sealed class ForwardedBatchHeadTests
         return master.Budget.Charged;
     }
 
-    // The most members a batch head can announce within the room given beside the charge at rest. When the master reads
-    // the head it holds the piece of the one frame of the request and its registration, and the head takes PerUnitBytes
-    // and PerMemberBytes for each member, from the constants of the charge.
+    // The most members a batch head can announce within the room given beside the charge at rest, the request in one
+    // frame.
     private static int MostThatFit(LoadedPeer peer, long room)
     {
         var count = (int)((room - BatchInputCharge.PerUnitBytes) / BatchInputCharge.PerMemberBytes);
-        while (HeldAtTheHead(peer, count) > room)
+        while (HeldFor(OneFrame(peer, count), count) > room)
         {
             count--;
         }
@@ -189,13 +185,23 @@ public sealed class ForwardedBatchHeadTests
         return count;
     }
 
-    private static long HeldAtTheHead(LoadedPeer peer, int count)
+    // What the master holds for a request once it has read its head. Each term follows its rule: the piece of each frame,
+    // after the announced length in the first, docs/design/milestone-1-engine-contract.md, "The requests of a child on
+    // the master"; the registration and the charge of the count, docs/design/storage-and-maintenance.md, "The memory
+    // budget", taken at the head, docs/decisions/write-admission.md, "Master writes under memory pressure".
+    private static long HeldFor(List<WireFrame> frames, int count)
+    {
+        var pieces = frames.Select((frame, index) => MemoryBudget.ArrayBytes<byte>(frame.Payload.Length - (index == 0 ? sizeof(ulong) : 0))).Sum();
+
+        return pieces + LockBudget.RegistrationBytes + BatchInputCharge.UnitBytes(count);
+    }
+
+    private static List<WireFrame> OneFrame(LoadedPeer peer, int count)
     {
         var frames = peer.RequestFrames(1, DeletesEndingWithCode(count));
         Assert.Single(frames);
-        var piece = MemoryBudget.ArrayBytes<byte>(frames[0].Payload.Length - sizeof(ulong));
 
-        return piece + LockBudget.RegistrationBytes + BatchInputCharge.PerUnitBytes + (count * BatchInputCharge.PerMemberBytes);
+        return frames;
     }
 
     // A batch of deletes of records the master does not hold.

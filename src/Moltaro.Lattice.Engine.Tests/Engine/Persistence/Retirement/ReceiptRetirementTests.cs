@@ -23,7 +23,7 @@ public sealed class ReceiptRetirementTests
 
     // The master's own work, on one clock for the operations, the leadership, the delivery and the checkpoints, which
     // the test moves a check of the leadership at a time.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task Under_sustained_writes_with_a_short_retention_the_receipts_stay_bounded_across_restarts()
     {
         const int Writes = 20;
@@ -86,7 +86,7 @@ public sealed class ReceiptRetirementTests
         Assert.InRange(provider.Receipts.Count, 0, MostReceipts);
     }
 
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_retirement_removes_only_expired_receipts_and_an_unexpired_outcome_still_resolves()
     {
         var provider = new ControlledProvider();
@@ -114,7 +114,7 @@ public sealed class ReceiptRetirementTests
     // The store commits the write and its reply is lost, and the store cannot be reached until the test says so:
     // the outcome is unknown while the write's generation expires. A retirement started meanwhile removes nothing
     // until the outcome is settled, so the caller receives the write's own result.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task An_attempt_whose_outcome_is_unknown_keeps_its_receipt_until_it_is_settled()
     {
         var provider = new ControlledProvider();
@@ -123,7 +123,7 @@ public sealed class ReceiptRetirementTests
         await using var master = await OpenAsync(provider, time, retention: Retention, leadership: leadership,
             recovery: TimeSpan.FromHours(1));
         var reachable = false;
-        Task<LatticeWriteResult>? writing = null;
+        var id = default(LatticeOperationId);
         var removedWhileUnsettled = false;
         provider.Committed = () =>
         {
@@ -133,17 +133,18 @@ public sealed class ReceiptRetirementTests
         provider.Confirming = _ => Volatile.Read(ref reachable)
             ? Task.FromResult(true)
             : throw new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.");
+        // The outcome is settled once the master has looked up the receipt of the write's ID in the store.
         provider.Removing = (_, _) =>
         {
-            removedWhileUnsettled |= !writing!.IsCompleted;
+            removedWhileUnsettled |= !provider.Lookups.Contains(id);
             return Task.CompletedTask;
         };
 
         var arms = leadership.ArmCount;
-        writing = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
+        var writing = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         await Eventually.HoldsAsync(() => provider.Confirmations > 0 && leadership.ArmCount > arms,
             "The master did not begin to settle the unknown outcome.");
-        var id = Assert.Single(Assert.Single(provider.Commits));
+        id = Assert.Single(Assert.Single(provider.Commits));
         Assert.True(provider.Receipts.ContainsKey(id));
 
         time.Advance(Expired);
@@ -161,7 +162,7 @@ public sealed class ReceiptRetirementTests
 
     // An ID that committed, and one of the same generation that never did, are repeated once the generation is
     // retired: neither executes, before and after a restart.
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_expired_ID_whose_generation_is_retired_is_never_executed_again_also_after_a_restart(bool committed)
@@ -189,7 +190,7 @@ public sealed class ReceiptRetirementTests
 
     // The write was promised ten minutes; the master reopens with a retention of one minute. Five minutes on, a
     // retirement keeps its receipt and a repeat returns its result; once its own promise has passed, the receipt goes.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_retention_shortened_after_a_write_never_shortens_the_promise_that_write_was_given()
     {
         var provider = new ControlledProvider();
@@ -222,7 +223,7 @@ public sealed class ReceiptRetirementTests
     // The UTC clock goes back an hour a minute after a write retained for two: five minutes of elapsed time later the
     // write has not expired, and its receipt stays. Once UTC has passed its promise the receipt goes, and a second
     // correction back, before the write, revives nothing, before and after a restart.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_backward_correction_of_the_clock_delays_expiry_and_never_revives_an_ID()
     {
         var provider = new ControlledProvider();
@@ -261,7 +262,7 @@ public sealed class ReceiptRetirementTests
     // The process stops where the receipts of the retired generations would be removed: the store is lost to the
     // master there, as to a process that ended. The receipts stay, their IDs are expired after a reopen and execute
     // nothing, and the next retirement removes them.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_crash_between_marking_generations_retired_and_removing_their_receipts_leaves_extra_receipts_that_a_later_retirement_removes()
     {
         var provider = new ControlledProvider();
@@ -275,10 +276,24 @@ public sealed class ReceiptRetirementTests
             await pieces.DeleteAsync(2L);
             time.Advance(Expired);
             await pieces.InsertAsync(PieceSchema.Of(3, 4));
-            provider.Removing = (_, _) => throw new LatticeException(LatticeErrorEnum.LeadershipLost, "The process stopped here.");
+
+            // The retirement marks the generations retired by a commit of its own, which changes the admission state.
+            var commits = provider.StateCommits + provider.Commits.Count;
+            var state = provider.Head.AdmissionState.ToArray();
+            var reached = false;
+            var markedFirst = false;
+            provider.Removing = (_, _) =>
+            {
+                reached = true;
+                markedFirst = provider.StateCommits + provider.Commits.Count > commits
+                    && !provider.Head.AdmissionState.Span.SequenceEqual(state);
+                throw new LatticeException(LatticeErrorEnum.LeadershipLost, "The process stopped here.");
+            };
             provider.Confirming = _ => Task.FromResult(false);
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
+            Assert.True(reached, "The retirement did not reach the removal of the receipts.");
+            Assert.True(markedFirst, "The retirement removed receipts before a commit marked their generations retired.");
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
         }
 

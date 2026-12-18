@@ -197,6 +197,7 @@ public interface ILatticePersistenceSession
     /// <param name="limit">The most receipts this call removes.</param>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>The number of receipts removed.</returns>
+    /// <exception cref="ArgumentException"><paramref name="limit"/> is below 1.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing was removed.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction may have committed.

@@ -3,7 +3,6 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
-using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -21,38 +20,20 @@ public sealed class PausedPiecesTests
 {
     private const int Large = 1024 * 1024;
 
+    // The pieces of a transaction of 256 KiB, which a transaction of 1 MiB goes beyond.
+    private const int FourPieces = 4;
+
     // The memory limit of a child the test leaves no room on.
     private const long ChildLimit = 16L * Segment;
 
-    private long _ids;
-
-    [Fact(Skip = ReviewFixes.NotImplemented)]
-    public async Task An_idle_child_connection_keeps_every_piece_of_a_large_transaction_charged_and_the_next_one_reuses_them()
-    {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
-        var allocator = new CountingNativeAllocator();
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
-            new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
-        var buffer = child.Follower!.Assembler.Large;
-
-        await InsertAsync(master, child, Large);
-        var kept = buffer.Pieces.ToArray();
-        var held = ExpectAtRest(child, allocator);
-
-        Assert.True(kept.Length > TransactionAssembler.KeptPieces, $"After a transaction of 1 MiB the idle connection holds {kept.Length} pieces.");
-        Assert.Equal(kept.Length, Pieces(held).Length);
-
-        await InsertAsync(master, child, Large);
-        await InsertAsync(master, child, 1_000);
-
-        Assert.Equal(kept, buffer.Pieces);
-        Assert.Equal(Pieces(held), Pieces(ExpectAtRest(child, allocator)));
-    }
+    private readonly PatternedInserts _inserts = new();
 
     // The child holds the application of a transaction of 1 MiB until a one-frame transaction waits on its connection;
     // before the second is applied the test leaves the child no room. When the child observes that it must wait for
-    // memory, its buffer holds no piece: the second holds none, and every idle one was returned with its charge.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    // memory, its buffer holds no piece: the second holds none, and every idle one was returned with its charge. With
+    // the room still taken, the child applies the second, and a write forwarded through it is not refused for the
+    // memory those pieces held.
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_child_that_waits_for_memory_first_returns_every_idle_piece_and_goes_on()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -88,8 +69,8 @@ public sealed class PausedPiecesTests
         LatticeWriteResult small;
         using (child.SuspendApplying())
         {
-            await pieces.InsertAsync(PieceSchema.Patterned(++_ids, Large)).AsTask().WaitAsync(Bound);
-            small = await pieces.InsertAsync(PieceSchema.Patterned(++_ids, 1_000)).AsTask().WaitAsync(Bound);
+            await pieces.InsertAsync(_inserts.Next(Large)).AsTask().WaitAsync(Bound);
+            small = await pieces.InsertAsync(_inserts.Next(1_000)).AsTask().WaitAsync(Bound);
             Volatile.Write(ref second, small.Position.Sequence);
             await suspended.Task.WaitAsync(Bound);
             await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
@@ -97,17 +78,30 @@ public sealed class PausedPiecesTests
         }
 
         await Eventually.HoldsAsync(() => piecesWhenWaiting is not null, "The child never waited for memory.");
-        full!.Dispose();
-        await child.WaitForPositionAsync(small.Position, Bound);
+        LatticeWriteResult written;
+        var forwarded = _inserts.Next(1_000);
+        try
+        {
+            await child.WaitForPositionAsync(small.Position, Bound);
+            written = await child.Set<PieceSchema.Piece>().InsertAsync(forwarded).AsTask().WaitAsync(Bound);
+            await child.WaitForPositionAsync(written.Position, Bound);
+        }
+        finally
+        {
+            full!.Dispose();
+        }
+
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
 
-        Assert.True(piecesOfFirst > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst} pieces.");
+        Assert.True(piecesOfFirst > FourPieces, $"The first transaction took {piecesOfFirst} pieces.");
         Assert.Equal(0, piecesWhenWaiting);
+        Assert.True(written.Changed);
+        Assert.Equal(forwarded.Data, child.Set<PieceSchema.Piece>().Get(forwarded.Id)?.Data);
         Assert.Empty(buffer.Pieces);
         Assert.Empty(Pieces(ExpectAtRest(child, allocator)));
     }
 
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task The_end_of_the_connection_releases_every_piece_kept_through_a_pause()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -116,27 +110,15 @@ public sealed class PausedPiecesTests
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
             new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
         var following = child.FollowingTask!;
-        await InsertAsync(master, child, Large);
+        await _inserts.InsertAsync(master, child, Large);
         var watched = Watch(child.Follower!.Assembler.Large.Pieces);
 
         relay.Cut();
         await following.WaitAsync(Bound);
 
-        Assert.True(watched.Count > 2 * TransactionAssembler.KeptPieces, $"At the end the connection held {watched.Count / 2} pieces.");
+        Assert.True(watched.Count > 2 * FourPieces, $"At the end the connection held {watched.Count / 2} pieces.");
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "TransferBuffer");
         Assert.Equal(0, Collect(watched));
-    }
-
-    // Inserts a piece of patterned data of the length given on the master, waits until the child has applied it and
-    // acknowledged it, and checks every byte of it on the child.
-    private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
-    {
-        var piece = PieceSchema.Patterned(++_ids, data);
-        var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(written.Position, Bound);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
-
-        Assert.True(piece.Data.AsSpan().SequenceEqual(child.Set<PieceSchema.Piece>().Get(piece.Id)?.Data), $"The data of the piece {piece.Id} differs on the child.");
     }
 
     private static HeldArray[] Pieces(HeldMemory held) =>

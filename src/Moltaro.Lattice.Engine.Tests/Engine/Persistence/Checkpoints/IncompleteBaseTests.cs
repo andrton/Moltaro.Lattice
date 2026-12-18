@@ -11,7 +11,7 @@ public sealed class IncompleteBaseTests
 {
     // Pieces 1 to 3 are saved at the head; with a tail, piece 4 is inserted after the base. The row of the first
     // root saved, piece 1, which the tail does not touch, is then lost.
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_base_that_lost_one_row_never_opens_Ready_and_reports_Unavailable_with_or_without_a_journal_tail(bool tail)

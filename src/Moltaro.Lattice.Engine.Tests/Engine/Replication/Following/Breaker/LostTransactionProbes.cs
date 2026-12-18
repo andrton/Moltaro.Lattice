@@ -4,21 +4,19 @@ using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.PatternedInserts;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.Breaker;
 
-// Probes of the breaker, target 3. The connection of a child ends with a reset while the child has put together the
-// first frames of a transaction of 1 or 4 MiB, from a new connection and from one that kept every piece of a large
-// transaction through a pause; the link stops the stream there before the cut (StoppingLink.Cut). Nothing of the
-// transaction is applied, the child returns to rest with no piece of a transfer charged or reachable, and a child
-// that loads the master afterwards receives the transaction and the next large one whole, byte for byte, and keeps
-// its pieces.
+// The connection of a child ends with a reset while the child has put together the first frames of a transaction of 1
+// or 4 MiB, from a new connection and from one that kept every piece of a large transaction through a pause; the link
+// stops the stream there before the cut (StoppingLink.Cut). Nothing of the transaction is applied, the child returns to
+// rest with no piece of a transfer charged or reachable, and a child that loads the master afterwards receives the
+// transaction and the next large one whole, byte for byte, and keeps its pieces.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LostTransactionProbes
 {
-    private const int Piece = TransferBuffer.PieceSize;
-
     private const int Mebibyte = 1024 * 1024;
 
     // The frames of the transaction the child has received when its connection is cut.
@@ -28,7 +26,7 @@ public sealed class LostTransactionProbes
 
     private long _ids;
 
-    [Theory(Skip = ReviewFixes.NotImplemented)]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(1, false)]
     [InlineData(4, false)]
     [InlineData(1, true)]
@@ -45,7 +43,7 @@ public sealed class LostTransactionProbes
         if (keptPieces)
         {
             await InsertAsync(master, child, 2 * Mebibyte);
-            Assert.InRange(buffer.Pieces.Count, (2 * Mebibyte / Piece) + 1, int.MaxValue);
+            Assert.Equal(PiecesOf(2 * Mebibyte), buffer.Pieces.Count);
         }
 
         var applied = child.Position;
@@ -72,11 +70,11 @@ public sealed class LostTransactionProbes
             new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
         ExpectSame(lost, reloaded);
         await InsertAsync(master, reloaded, (mebibytes * Mebibyte) + 1);
-        Assert.InRange(reloaded.Follower!.Assembler.Large.Pieces.Count, (mebibytes * Mebibyte / Piece) + 1, int.MaxValue);
+        Assert.Equal(PiecesOf((mebibytes * Mebibyte) + 1), reloaded.Follower!.Assembler.Large.Pieces.Count);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Watch(IReadOnlyList<Moltaro.Lattice.Replication.Load.TransferPiece> pieces)
+    private void Watch(IReadOnlyList<TransferPiece> pieces)
     {
         foreach (var piece in pieces)
         {

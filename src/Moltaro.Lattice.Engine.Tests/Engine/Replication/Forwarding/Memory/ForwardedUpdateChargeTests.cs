@@ -13,13 +13,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
-// The master charges a forwarded update for each command it decodes, before the request registers, so that its
-// charge holds what the decoded commands hold. Two updates of "code" through one child, of one command and of two,
-// differ in their charge when they register by at least the place of the second decoded command (UpdateCommand):
-// a charge for the count of members alone, one in each, cannot tell them apart. Nor does the master take anything
-// for the commands an update announces before it has decoded them: one that announces as many as its bytes allow
-// and ends invalid at its first is refused with nothing allocated for the rest. The second test reads the bytes the
-// whole process allocates, so the tests run alone.
+// The master charges a forwarded update for each command it decodes, before the request registers: an update of two
+// commands through a child is charged at least the place of one decoded command (UpdateCommand) more than one of
+// one; a charge for the count of members alone cannot tell them apart. It takes nothing for commands announced and
+// not yet decoded: an update that announces as many as its bytes allow and ends invalid at its first allocates
+// nothing for the rest. The second test reads the bytes the whole process allocates, so the tests run alone.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class ForwardedUpdateChargeTests
 {
@@ -33,7 +31,7 @@ public sealed class ForwardedUpdateChargeTests
 
     private long _atRegistration;
 
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_forwarded_update_is_charged_for_each_command_it_decodes_before_it_registers()
     {
         var allocator = new CountingNativeAllocator();
@@ -60,7 +58,7 @@ public sealed class ForwardedUpdateChargeTests
 
     // The update fills one frame, so that the master holds all of it, charged, when it reads the count; the
     // connection ends, as for any request that is not valid.
-    [Fact(Skip = ReviewFixes.NotImplemented)]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_forwarded_update_that_announces_the_most_commands_its_frame_allows_and_ends_invalid_early_is_refused_with_nothing_allocated_for_them()
     {
         var allocator = new CountingNativeAllocator();
