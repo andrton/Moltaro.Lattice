@@ -149,10 +149,11 @@ advancing the enumerator. Reopen rebuilds data and indexes, verifies
 the recovered position and root counter, and preserves history. A
 background checkpoint saves changed roots into the base after
 `CheckpointJournalBytes` of journal or `CheckpointAge`, and the
-PostgreSQL provider drops the journal partitions behind it. Beside its
-check of the leadership the master rotates the admission generation and
-retires the generations that have expired: it marks them retired in the
-admission state, then removes their receipts in bounded calls of
+PostgreSQL provider drops the journal partitions behind it. As its own work,
+apart from its check of the leadership, the master rotates the admission
+generation when it is due and retires the generations that have expired: it
+marks them retired in the admission state, then removes their receipts in
+bounded calls of
 `RemoveReceiptsAsync`, which a provider implements by the generation an ID
 carries in `LatticeOperationId.Generation`.
 

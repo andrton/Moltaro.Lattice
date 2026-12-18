@@ -12,10 +12,11 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, long lastRootId, UnsavedChanges unsaved)
 {
-    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn;
-    // leadershipTime times the recovery wait, its pauses, the interval of the check of the leadership and
-    // its wait for the turn. So a test that moves time to expire operations does not run the check, and a
-    // test of a recovery steps through it without expiring operations.
+    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn, and
+    // paces the rotation and the retirement of the generations; leadershipTime times the recovery wait, its
+    // pauses, the interval of the check of the leadership and its wait for the turn. So a test that moves time to
+    // expire operations does not run the check, and a test of a recovery steps through it without expiring
+    // operations.
     //
     // A turn covers a provider transaction and its local decision, so that a receipt cannot be read between
     // a commit and its publication. No caller waits for a turn under the write lock.
@@ -97,9 +98,6 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             cancellationToken).ConfigureAwait(false);
     }
 
-    // Under the turn: commits the transaction, through a recovery when it fails (see the class). The token
-    // ends the whole call. A definite failure is thrown as the session gave it. Once the store has ended,
-    // IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
     // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
     // any of their receipts is removed (RemoveRetiredAsync).
     public async ValueTask MarkRetiredAsync(CancellationToken cancellationToken)
@@ -146,6 +144,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         }
     }
 
+    // Under the turn: commits the transaction, through a recovery when it fails (see the class). The token
+    // ends the whole call. A definite failure is thrown as the session gave it. Once the store has ended,
+    // IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
     public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot,
         ReadOnlyMemory<LatticePersistenceDecision> decisions, CancellationToken cancellationToken)
     {
@@ -238,11 +239,24 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     }
 
     // For the check of the leadership: waits for the next one; false once the close has begun.
-    public async ValueTask<bool> WaitForCheckAsync()
+    public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
+
+    // For the rotation of the master's own work: waits until the current generation is due, or a generation
+    // duration once it is due and was not rotated; false once the close has begun.
+    public ValueTask<bool> WaitForRotationAsync()
+    {
+        var left = _state.UntilDue(Now);
+        return WaitAsync(left > 0 ? TimeSpan.FromTicks(left) : WriteCoordinator.GenerationDuration, time);
+    }
+
+    // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
+    public ValueTask<bool> WaitForRetirementAsync() => WaitAsync(WriteCoordinator.GenerationDuration, time);
+
+    private async ValueTask<bool> WaitAsync(TimeSpan delay, TimeProvider clock)
     {
         try
         {
-            await Task.Delay(interval, leadershipTime, closing).ConfigureAwait(false);
+            await Task.Delay(delay, clock, closing).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)

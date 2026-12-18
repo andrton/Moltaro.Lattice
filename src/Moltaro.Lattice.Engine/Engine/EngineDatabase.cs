@@ -700,7 +700,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
-        // So does the check of the leadership, which calls the session under its turn.
+        // So does the master's own work on the store, which calls the session under its turn.
         if (watching is not null)
         {
             await watching.ConfigureAwait(false);

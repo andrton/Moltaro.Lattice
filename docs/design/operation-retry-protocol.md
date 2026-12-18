@@ -236,15 +236,22 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.R
   therefore writes a state that does not grow with the generations of one retention.
   A generation leaves its range, from the front, once it no longer admits and its window
   and that promise have passed; every generation below the first range is expired.
-- The master rotates a due generation as its own work, beside the check of its
-  leadership at every `LeadershipCheckInterval`, and a write rotates one before it
-  issues an ID. The delivery to a child and its load read only the generation confirmed
-  last, so a store that is away or refuses the advance never holds up a heartbeat.
-- After the rotation the same work retires the generations below the first range. In
-  the turn of the store it commits the admission state with the new retired boundary,
-  a commit of its own, and only then removes their receipts with
+- The master's own work on its store has three parts, each on its own so that none holds
+  up another: the check of the leadership at every `LeadershipCheckInterval`, the
+  rotation and the retirement.
+- The master rotates a generation as its own work when it is due, one generation
+  duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
+  one before it issues an ID. A rotation that does not commit is tried again a
+  generation duration later. The delivery to a child and its load read only the
+  generation confirmed last, so a store that is away or refuses the advance never holds
+  up a heartbeat, and an idle child holds a generation the master still admits.
+- Once a generation duration the retirement retires the generations below the first
+  range. In the turn of the store it commits the admission state with the new retired
+  boundary, a commit of its own, and only then removes their receipts with
   `ILatticePersistenceSession.RemoveReceiptsAsync`, 1,000 at a time, each call in a turn
-  of its own so that the writes go on between them. A commit whose outcome is unknown
+  of its own so that the writes go on between them. It goes on until none is left,
+  however long that takes: a group of writes adds at most 32 receipts in its turn, so
+  the removal keeps up with sustained writes. A commit whose outcome is unknown
   is settled within its turn, so no removal runs while it is unsettled.
 - Which generations still have receipts to remove is kept in memory, apart from the
   admission state and the retention of the journal: after an open the first retirement

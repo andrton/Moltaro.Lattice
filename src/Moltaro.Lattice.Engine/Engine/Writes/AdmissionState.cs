@@ -43,7 +43,10 @@ internal sealed class AdmissionState
 
     public long Generation => _ranges[^1].Last;
     public long Retention => _ranges[^1].Retention;
-    public bool Due(long now) => now - _ranges[^1].StartOf(Generation) >= Period;
+    public bool Due(long now) => UntilDue(now) <= 0;
+
+    // The ticks until the current generation is due to rotate; 0 or less once it is.
+    public long UntilDue(long now) => _ranges[^1].StartOf(Generation) + Period - now;
 
     // A receipt of a generation expires no earlier than the start of the generation plus its window.
     // Until then an absent receipt proves that the ID never committed, so it may still be admitted.

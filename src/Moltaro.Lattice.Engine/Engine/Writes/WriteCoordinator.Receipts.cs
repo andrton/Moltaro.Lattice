@@ -7,11 +7,12 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal sealed partial class WriteCoordinator
 {
     // The receipts one call of the retirement removes, each call in a turn of its own so that the writes go on
-    // between two of them.
+    // between two of them. A group of writes adds at most CommitGroup.MaxOperations receipts in its turn, so a
+    // removal that runs whenever a backlog is left keeps up with sustained writes.
     private const int ReceiptsPerRemoval = 1_000;
 
     // The local observer and a write see only confirmed generations, and rotate a due one before an ID is issued;
-    // the child stream reads Generation, which the master's own work rotates (MaintainGenerationsAsync).
+    // the child stream reads Generation, which the master's own work rotates (RotateGenerationsAsync).
     public ValueTask<long> GenerationAsync(CancellationToken cancellationToken) =>
         _store is { RotationDue: true } store
             ? ConfirmTimeAsync(store, store.Now, cancellationToken)
@@ -24,13 +25,41 @@ internal sealed partial class WriteCoordinator
             return store.Generation;
         }, cancellationToken);
 
-    // The master's own work beside the check of its leadership: rotates a due generation, then retires those that
-    // have expired (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering"), until the close.
-    public async Task MaintainGenerationsAsync()
+    // The master's own work on its store until the close, each part on its own so that none holds up another: the
+    // check of the leadership, the rotation of a due generation and the retirement of the expired ones
+    // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    public Task WatchStoreAsync() => Task.WhenAll(WatchLeadershipAsync(), RotateGenerationsAsync(), RetireGenerationsAsync());
+
+    // Rotates the generation when it is due, whatever the interval of the check of the leadership, so the generation
+    // a child reads is one this master admits.
+    private Task RotateGenerationsAsync() =>
+        RepeatAsync(store => store.WaitForRotationAsync(), closing => GenerationAsync(closing).AsTask());
+
+    // Once a generation duration, retires the expired generations and removes their receipts, however long that takes.
+    private Task RetireGenerationsAsync() =>
+        RepeatAsync(store => store.WaitForRetirementAsync(), RetireReceiptsAsync);
+
+    // Runs the work after each wait until the close or a fault. A store that ended has faulted the master
+    // (InTurnAsync); any other failure, a turn not had in time or a store that refused, is tried again after the next
+    // wait.
+    private async Task RepeatAsync(Func<DurableStore, ValueTask<bool>> wait, Func<CancellationToken, Task> work)
     {
-        var closing = _store!.Closing;
-        await GenerationAsync(closing).ConfigureAwait(false);
-        await RetireReceiptsAsync(closing).ConfigureAwait(false);
+        var store = _store!;
+        while (await wait(store).ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
+        {
+            try
+            {
+                await work(store.Closing).ConfigureAwait(false);
+            }
+            catch (Exception) when (store.Ended)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+                // Tried again after the next wait.
+            }
+        }
     }
 
     // Marks the expired generations retired by a commit of its own, then removes their receipts, ReceiptsPerRemoval

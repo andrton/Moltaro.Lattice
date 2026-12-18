@@ -8,7 +8,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
-// A durable master advances its admission generation as its own work, beside the check of its leadership; delivery
+// A durable master advances its admission generation as its own work, apart from the check of its leadership; delivery
 // to a child and its load read only the generation confirmed last (docs/design/operation-retry-protocol.md). So a
 // store away across a due rotation, longer than the child's MasterSilenceTimeout and shorter than
 // PersistenceRecoveryTimeout, or refusing the advance as a full disk does, neither silences nor ends a child's
