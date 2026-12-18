@@ -101,8 +101,12 @@ deadline. The write did not run, and Lattice does not send it again. What you do
 depends on the instance, so read `database.State`:
 
 - **`Faulted`.** The instance has stopped and does not recover. Close it and open a new
-  one; a durable master reopens the same store. A MemoryOnly instance that faulted has
-  lost its data.
+  one. An application that takes the database from dependency injection cannot replace
+  that singleton, so it restarts. A durable master reopens the same store: once the cause
+  is fixed and the store is open again, send the write again with its operation ID, as
+  for `Ready`, within `OperationRetention` ([how long outcomes are
+  kept](#how-long-outcomes-are-kept)). A MemoryOnly instance that faulted has lost its
+  data.
 - **`Ready`.** Send the same request again with its operation ID, as
   [repeating the original request](#repeating-the-original-request) shows. If an earlier
   attempt with that ID did run, the repeat returns its outcome instead of running it
@@ -110,7 +114,8 @@ depends on the instance, so read `database.State`:
   does not reconnect by itself, so open a new child and repeat through it
   ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
-- **Any other state.** The instance is still opening. Await `OpenAsync`, then repeat.
+- **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
+  already made, then repeat.
 
 ### Looking up a write
 

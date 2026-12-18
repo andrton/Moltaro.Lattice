@@ -1,6 +1,6 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** the core delivers what the stores need; the package is a contract and its stores are not implemented · 18 December 2026 · follows [Epic 1](epic-1/README.md)
+**Status:** the core delivers what the stores need, except a version declared in the schema for `ConcurrencyStamp` ([S33F part 5](epic-1/sprints/s33f.md)); the package is a contract and its stores are not implemented · 18 December 2026 · follows [Epic 1](epic-1/README.md)
 
 ## Goal
 

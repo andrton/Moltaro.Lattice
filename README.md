@@ -339,8 +339,15 @@ A release publishes to [nuget.org](https://www.nuget.org) `Moltaro.Lattice`, the
 contract; `Moltaro.Lattice.Engine`, which adds `LatticeDatabase`; `Moltaro.Lattice.PostgreSql`,
 the PostgreSQL provider; `Moltaro.Lattice.DependencyInjection`, registration in a container;
 and `Moltaro.Lattice.Generators`, typed views at build time. The first release is pending:
-until then use a project reference as in the [quick start](#quick-start). [Branches and releases](docs/work/branches.md)
-describes the release procedure.
+until then use a project reference as in the [quick start](#quick-start). For the generator,
+import its build file from a clone of this repository, as the
+[reading guide](docs/guide/reading.md#generated-views-for-a-class) shows:
+
+```xml
+<Import Project="..\Moltaro.Lattice\src\Moltaro.Lattice.Generators\UseGenerator.targets" />
+```
+
+[Branches and releases](docs/work/branches.md) describes the release procedure.
 
 ## License
 

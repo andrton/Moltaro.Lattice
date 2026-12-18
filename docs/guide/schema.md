@@ -13,9 +13,16 @@ optional.
 
 The class is bound through the fields of its entity type: each field needs a property of
 that name and type, or the class is refused with `BindingFailed`. A property with no field
-in the schema is neither stored nor checked. A write leaves it out, and an object a read
-returns has the value the class's constructor gives it. So a property you add to the class
-is kept only once you add its field to the schema.
+in the schema is neither stored nor checked by the set. A write leaves it out, and an object
+a read returns has the value the class's constructor gives it. So a property you add to the
+class is kept only once you add its field to the schema. For a durable store that is a
+change of the schema, and there is no migration yet ([status](../../README.md#status)): the
+next open with the changed schema is refused with `InvalidSchema`.
+
+A [generated view](reading.md#generated-views-for-a-class) is stricter. Built without a
+schema file, it projects every property of the class, and a read through it fails with
+`BindingFailed` when a property has no field. Mark such a property on the view with
+`[LatticeViewField(nameof(User.Note), Ignore = true)]`.
 
 Text has three settings:
 
