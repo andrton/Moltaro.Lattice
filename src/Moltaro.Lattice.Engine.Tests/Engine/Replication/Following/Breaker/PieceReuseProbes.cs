@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
@@ -9,12 +10,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following.Breaker;
 
-// Probes of the breaker, target B. The buffer in which a child collects a transaction of several frames keeps its pieces
-// while the stream goes on, so that transactions arriving back to back reuse them; once a transaction is applied and
-// nothing more has arrived on the connection it keeps four pieces and returns the rest with their charge; the end of
-// the connection releases them all (docs/design/milestone-1-engine-contract.md, "Assembly"). The child's clock of
-// silence is controlled, so that a test sees the child wait to read (ControlledTime.ArmedTimers): it arms its wait for
-// the next frame after it has decided what the buffer keeps. The tests force collections, so they run alone.
+// Probes of the breaker, target B. The buffer in which a child collects a transaction of several frames keeps its pieces,
+// charged to the child, while the stream goes on and through its pauses, so that the transactions after it reuse them;
+// the end of the connection releases them all (docs/design/milestone-1-engine-contract.md, "Assembly"). The child's
+// clock of silence is controlled, so that a test sees the child wait to read (ControlledTime.ArmedTimers). The tests
+// force collections, so they run alone.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class PieceReuseProbes
 {
@@ -35,7 +35,7 @@ public sealed class PieceReuseProbes
     // The first bytes of the second of two transactions of 1 MiB reach the child in the read that completes the first,
     // and nothing more of it arrives until the child has applied the first and waits to read: more of the stream has
     // arrived on the connection, so the second takes the pieces of the first.
-    [Fact]
+    [Fact(Skip = ReviewFixes.NotImplemented)]
     public async Task A_transaction_whose_first_bytes_arrived_with_the_end_of_the_one_before_takes_its_pieces()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
@@ -78,13 +78,14 @@ public sealed class PieceReuseProbes
         Assert.True(found!.Length > TransactionAssembler.KeptPieces,
             $"With {FirstBytes} bytes of the next transaction received, the child kept {kept} pieces after a transaction of 1 MiB, and the next one found {found.Length}.");
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
-        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        Assert.Equal(found, buffer.Pieces);
         ExpectAtRest(child, allocator);
     }
 
     // The stream of a transaction of 1 MiB stops after the frames given, and the child waits to read inside it: the
-    // pieces that hold those frames stay as they are, and the transaction arrives whole once the stream goes on.
-    [Theory]
+    // pieces that hold those frames stay as they are, and the transaction arrives whole once the stream goes on. The
+    // connection holds the pieces of the transaction of 1 MiB before it through both pauses, and takes no more.
+    [Theory(Skip = ReviewFixes.NotImplemented)]
     [InlineData(1)]
     [InlineData(CutAt)]
     [InlineData(16)]
@@ -112,6 +113,7 @@ public sealed class PieceReuseProbes
         var buffer = child.Follower!.Assembler.Large;
         var earlier = await InsertAsync(master, Mebibyte);
         await child.WaitForPositionAsync(earlier.Position, Bound);
+        var kept = buffer.Pieces.ToArray();
         Volatile.Write(ref target, master.Position.Sequence + 1);
         link.Arm(master.Position.Sequence + 1, frames, bytes: 0);
 
@@ -129,17 +131,18 @@ public sealed class PieceReuseProbes
         Assert.InRange(pieces, (int)((length + Piece - 1) / Piece), int.MaxValue);
         ExpectSame(written.Piece, child);
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
-        Assert.Equal(TransactionAssembler.KeptPieces, buffer.Pieces.Count);
+        Assert.InRange(kept.Length, (Mebibyte / Piece) + 1, int.MaxValue);
+        Assert.Equal(kept, buffer.Pieces);
         ExpectAtRest(child, allocator);
     }
 
     // A transaction of 1 MiB and the last one given arrive back to back, and then the stream pauses: the connection keeps
-    // the first four pieces of the stream, the other pieces are let go of, and the charge of the child is its inventory.
-    [Theory]
+    // every piece of the stream, and the charge of the child is its inventory.
+    [Theory(Skip = ReviewFixes.NotImplemented)]
     [InlineData(LastEnum.OneFrame)]
     [InlineData(LastEnum.FourPieces)]
     [InlineData(LastEnum.FourPiecesAndAByte)]
-    public async Task A_stream_ending_with_a_transaction_of_one_frame_four_pieces_or_one_byte_more_keeps_the_first_four_pieces_of_the_stream(LastEnum last)
+    public async Task A_stream_ending_with_a_transaction_of_one_frame_four_pieces_or_one_byte_more_keeps_every_piece_of_the_stream(LastEnum last)
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         await using var link = StoppingLink.Start(master.ListenUri!);
@@ -171,7 +174,8 @@ public sealed class PieceReuseProbes
             Assert.Equal(data + overhead, (long)await link.AnnouncedAsync(PositionSequence.Of(second.Position)));
 
             await suspended.Task.WaitAsync(Bound);
-            kept = WatchBeyondKept(buffer);
+            kept = [.. buffer.Pieces];
+            Assert.True(kept.Length > TransactionAssembler.KeptPieces, $"The first transaction took {kept.Length} pieces.");
             await Eventually.HoldsAsync(() => connection.HoldsFrame || connection.HoldsUnreceived,
                 "No byte of the second transaction arrived while the first waited to be applied.");
         }
@@ -183,8 +187,7 @@ public sealed class PieceReuseProbes
 
         Assert.Equal(kept, buffer.Pieces);
         var held = ExpectAtRest(child, allocator);
-        Assert.Equal(TransactionAssembler.KeptPieces, held.Arrays.Count(array => array.Owner == "TransferBuffer" && array.ElementType == typeof(byte)));
-        Assert.Equal(0, Collect(_watched));
+        Assert.Equal(kept.Length, held.Arrays.Count(array => array.Owner == "TransferBuffer" && array.ElementType == typeof(byte)));
     }
 
     // Two transactions of 1 MiB arrive back to back, so that the second reuses the pieces of the first, and the
@@ -252,16 +255,6 @@ public sealed class PieceReuseProbes
 
     private async Task<(Written First, Written Second)> InsertTwoAsync(EngineDatabase master, int first, int second) =>
         (await InsertAsync(master, first), await InsertAsync(master, second));
-
-    // The first pieces of the buffer, those it keeps, and a weak reference to every piece beyond them and to its bytes.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private TransferPiece[] WatchBeyondKept(TransferBuffer buffer)
-    {
-        Assert.True(buffer.Pieces.Count > TransactionAssembler.KeptPieces, $"The first transaction took {buffer.Pieces.Count} pieces.");
-        Watch(buffer.Pieces.Skip(TransactionAssembler.KeptPieces).ToList());
-
-        return [.. buffer.Pieces.Take(TransactionAssembler.KeptPieces)];
-    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Watch(IReadOnlyList<TransferPiece> pieces)

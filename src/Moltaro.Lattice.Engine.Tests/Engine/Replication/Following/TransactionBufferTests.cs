@@ -1,26 +1,24 @@
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 
-// A child's connection keeps the pieces of a transaction of several frames while more of the stream has arrived, so
-// that transactions arriving back to back reuse them; once a transaction is applied and nothing more has arrived, it
-// keeps the room of an ordinary one (TransactionAssembler.KeptPieces) and lets go of the pieces beyond, with their
-// charge, so that it does not keep the room of the largest transaction it applied (docs/design/milestone-1-engine-
-// contract.md, "Assembly"). A transaction of one frame takes no piece and allocates nothing more.
-// The transactions are inserts of Pieces on the master, whose Data sets how many pieces they take; the tests force
-// collections and count the allocation of the whole process, so they run alone.
+// A child's connection keeps the pieces of a transaction of several frames, so that the transactions after it reuse
+// them, whether they arrive back to back or after a pause of the stream: an idle connection holds the pieces of the
+// largest transaction it applied, charged to the child, and before the child waits for memory it returns every piece
+// no transaction holds (docs/design/milestone-1-engine-contract.md, "Assembly"). A transaction of one frame takes no
+// piece and allocates nothing more.
+// The transactions are inserts of Pieces on the master, whose Data sets how many pieces they take; the tests count
+// the allocation of the whole process, so they run alone.
 [Collection<WholeProcessAllocationCollection>]
 public sealed class TransactionBufferTests
 {
@@ -36,63 +34,54 @@ public sealed class TransactionBufferTests
 
     private long _ids;
 
-    [Fact]
-    public async Task From_a_new_connection_a_transaction_of_1_MiB_leaves_the_pieces_of_an_ordinary_transaction_and_lets_go_of_the_rest()
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public async Task From_a_new_connection_a_transaction_of_1_MiB_keeps_all_its_pieces_charged_through_the_pause_and_the_next_one_reuses_them()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         var allocator = new CountingNativeAllocator();
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
             new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
-        var buffer = child.Follower!.Assembler.Large;
 
-        var returned = await InsertWatchingAsync(master, child, Large);
-
-        await ExpectKeptPiecesAsync(buffer);
-        var kept = buffer.Pieces.ToArray();
-        var held = ExpectAtRest(child, allocator);
-        Assert.Equal(TransactionAssembler.KeptPieces, Arrays(held, typeof(byte)).Length);
-        Assert.All(Arrays(held, typeof(TransferPiece)), list => Assert.InRange(list.Length, 1, TransactionAssembler.KeptPieces));
-        Assert.Equal(0, Collect(returned));
+        await InsertAsync(master, child, Large);
+        var kept = ExpectKept(child, allocator, [], PiecesOf(Large));
 
         await InsertAsync(master, child, Large + 1);
-        await ExpectKeptAsync(child, allocator, kept, held);
+        ExpectKept(child, allocator, kept, PiecesOf(Large + 1));
     }
 
-    [Fact]
-    public async Task A_connection_that_holds_the_pieces_of_an_ordinary_transaction_keeps_them_through_larger_ones_and_one_frame_ones()
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public async Task A_connection_keeps_the_pieces_of_the_largest_transaction_it_applied_through_one_frame_ones_and_larger_ones_reuse_them()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         var allocator = new CountingNativeAllocator();
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
             new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
-        var buffer = child.Follower!.Assembler.Large;
 
-        await InsertAsync(master, child, (TransactionAssembler.KeptPieces * Piece) - (Piece / 2));
-        await ExpectKeptPiecesAsync(buffer);
-        var kept = buffer.Pieces.ToArray();
-        var before = ExpectAtRest(child, allocator);
+        var threeAndAHalf = (TransactionAssembler.KeptPieces * Piece) - (Piece / 2);
+        await InsertAsync(master, child, threeAndAHalf);
+        var kept = ExpectKept(child, allocator, [], PiecesOf(threeAndAHalf));
         var ordinary = await OneFrameAllocationAsync(master, child);
 
-        await InsertAsync(master, child, (TransactionAssembler.KeptPieces * Piece) + (Piece / 2));
-        await ExpectKeptAsync(child, allocator, kept, before);
+        var fourAndAHalf = (TransactionAssembler.KeptPieces * Piece) + (Piece / 2);
+        await InsertAsync(master, child, fourAndAHalf);
+        kept = ExpectKept(child, allocator, kept, PiecesOf(fourAndAHalf));
 
-        var returned = await InsertWatchingAsync(master, child, Large);
-        await ExpectKeptAsync(child, allocator, kept, before);
-        Assert.Equal(0, Collect(returned));
+        await InsertAsync(master, child, Large);
+        kept = ExpectKept(child, allocator, kept, PiecesOf(Large));
 
         var afterLarge = await OneFrameAllocationAsync(master, child);
-        await ExpectKeptAsync(child, allocator, kept, before);
+        ExpectKept(child, allocator, kept, kept.Length);
         Assert.True(afterLarge <= ordinary + 1024,
             $"After a transaction of 1 MiB a one-frame transaction allocates {afterLarge:F0} bytes in the process, before it {ordinary:F0}.");
 
         await InsertAsync(master, child, Large + 1);
-        await ExpectKeptAsync(child, allocator, kept, before);
+        ExpectKept(child, allocator, kept, PiecesOf(Large + 1));
     }
 
     // The child holds the application of the first of two transactions of 1 MiB until bytes of the second wait on its
     // connection, so that the second arrives while the first is applied.
-    [Fact]
-    public async Task Transactions_of_several_frames_that_arrive_back_to_back_reuse_the_pieces_and_the_connection_keeps_those_of_an_ordinary_one_once_the_stream_pauses()
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public async Task Transactions_of_several_frames_that_arrive_back_to_back_reuse_the_pieces_and_the_connection_keeps_them_all_once_the_stream_pauses()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         var allocator = new CountingNativeAllocator();
@@ -133,16 +122,15 @@ public sealed class TransactionBufferTests
         Assert.True(piecesOfFirst.Length > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst.Length} pieces.");
         Assert.NotEmpty(piecesOfSecond);
         Assert.All(piecesOfSecond, pieces => Assert.Equal(piecesOfFirst, pieces));
-        await ExpectKeptPiecesAsync(buffer);
-        Assert.Equal(TransactionAssembler.KeptPieces, Arrays(ExpectAtRest(child, allocator), typeof(byte)).Length);
+        ExpectKept(child, allocator, piecesOfFirst, piecesOfFirst.Length);
     }
 
     // The child holds the application of a transaction of 1 MiB until a one-frame transaction waits on its connection,
     // so that it keeps the pieces of the first; before the second is applied the test leaves the child no room. The
-    // child returns the pieces beyond those kept before it waits for memory, applies the second, and a write forwarded
-    // through it is not refused for the memory those pieces held.
-    [Fact]
-    public async Task A_child_that_waits_for_memory_returns_the_idle_pieces_of_a_large_transaction_and_goes_on()
+    // child returns every idle piece before it waits for memory, applies the second, and a write forwarded through it
+    // is not refused for the memory those pieces held.
+    [Fact(Skip = ReviewFixes.NotImplemented)]
+    public async Task A_child_that_waits_for_memory_returns_every_idle_piece_of_a_large_transaction_and_goes_on()
     {
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -190,7 +178,7 @@ public sealed class TransactionBufferTests
 
             Assert.NotNull(full);
             Assert.True(piecesOfFirst.Length > TransactionAssembler.KeptPieces, $"The first transaction took {piecesOfFirst.Length} pieces.");
-            Assert.Equal(piecesOfFirst[..TransactionAssembler.KeptPieces], buffer.Pieces);
+            Assert.Empty(buffer.Pieces);
             Assert.True(written.Changed);
             Assert.Equal(forwarded.Data, child.Set<PieceSchema.Piece>().Get(forwarded.Id)?.Data);
         }
@@ -215,8 +203,7 @@ public sealed class TransactionBufferTests
     }
 
     // Inserts a piece of patterned data of the length given on the master, waits until the child has applied it and
-    // acknowledged it, which, with nothing more of the stream arrived, it does after it has let go of the pieces of the
-    // transaction, and checks every byte of it on the child.
+    // acknowledged it, and checks every byte of it on the child.
     private async Task InsertAsync(EngineDatabase master, EngineDatabase child, int data)
     {
         var piece = PieceSchema.Patterned(++_ids, data);
@@ -227,32 +214,9 @@ public sealed class TransactionBufferTests
         Assert.True(piece.Data.AsSpan().SequenceEqual(child.Set<PieceSchema.Piece>().Get(piece.Id)?.Data), $"The data of the piece {piece.Id} differs on the child.");
     }
 
-    // The same, holding the child's publication while the buffer holds every piece of the transaction, to watch the
-    // pieces beyond those kept.
-    private async Task<List<WeakReference>> InsertWatchingAsync(EngineDatabase master, EngineDatabase child, int data)
-    {
-        List<WeakReference> watched;
-        using (var held = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition))
-        {
-            var inserting = InsertAsync(master, child, data);
-            await held.ReachedAsync();
-            watched = WatchBeyond(child);
-            held.Release();
-            await inserting;
-        }
-
-        return watched;
-    }
-
-    // A weak reference to every piece beyond those kept and to its bytes.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static List<WeakReference> WatchBeyond(EngineDatabase child)
-    {
-        var pieces = child.Follower!.Assembler.Large.Pieces;
-        Assert.True(pieces.Count > TransactionAssembler.KeptPieces, $"The transaction took {pieces.Count} pieces, no more than those kept.");
-
-        return [.. pieces.Skip(TransactionAssembler.KeptPieces).SelectMany(piece => new WeakReference[] { new(piece), new(piece.Bytes) })];
-    }
+    // The pieces a transaction takes whose data has the length given, when that length ends no more than half a piece
+    // past a whole number of pieces: the rest of the transaction is smaller than half a piece.
+    private static int PiecesOf(int data) => (data / Piece) + 1;
 
     // The allocation of the whole process for each of Small inserts of one-frame transactions, each applied and
     // acknowledged by the child before the next, less the arrays the shared pools allocate to keep meanwhile
@@ -272,33 +236,20 @@ public sealed class TransactionBufferTests
         return (allocated - pools.Restocked) / (double)Small;
     }
 
-    // The connection holds the pieces it kept, the same arrays, and nothing more, and the charge of the child is its
-    // inventory: the pieces it let go of took their charge with them.
-    private static async Task ExpectKeptAsync(EngineDatabase child, CountingNativeAllocator allocator, TransferPiece[] kept, HeldMemory before)
+    // The connection holds the pieces kept first, the same arrays, and the count given in all; the charge of the child
+    // is its inventory, every piece the connection holds included. Returns the pieces it holds.
+    private static TransferPiece[] ExpectKept(EngineDatabase child, CountingNativeAllocator allocator, TransferPiece[] kept, int count)
     {
-        var buffer = child.Follower!.Assembler.Large;
-        await ExpectKeptPiecesAsync(buffer);
-        Assert.Equal(kept, buffer.Pieces);
-        var held = ExpectAtRest(child, allocator);
-        Assert.Equal(Buffer(before), Buffer(held));
-    }
+        var pieces = child.Follower!.Assembler.Large.Pieces.ToArray();
 
-    // A heartbeat may arrive beside the acknowledgement; the connection then lets go of the pieces at its next wait.
-    private static Task ExpectKeptPiecesAsync(TransferBuffer buffer) =>
-        Eventually.HoldsAsync(() => buffer.Pieces.Count == TransactionAssembler.KeptPieces,
-            $"The connection does not hold the {TransactionAssembler.KeptPieces} pieces it keeps.");
+        Assert.Equal(count, pieces.Length);
+        Assert.Equal(kept, pieces[..kept.Length]);
+        Assert.Equal(count, Arrays(ExpectAtRest(child, allocator), typeof(byte)).Length);
+
+        return pieces;
+    }
 
     private static HeldArray[] Buffer(HeldMemory held) => [.. held.Arrays.Where(array => array.Owner == "TransferBuffer")];
 
     private static HeldArray[] Arrays(HeldMemory held, Type element) => [.. Buffer(held).Where(array => array.ElementType == element)];
-
-    // The objects still alive after a full collection.
-    private static int Collect(List<WeakReference> watched)
-    {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        return watched.Count(reference => reference.IsAlive);
-    }
 }
