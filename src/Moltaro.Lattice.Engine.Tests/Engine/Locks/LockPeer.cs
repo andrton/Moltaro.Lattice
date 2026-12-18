@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication.Locks;
+using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -29,7 +30,7 @@ internal sealed class LockPeer
         {
             Interlocked.Increment(ref _retirements);
             retire?.Invoke();
-        });
+        }, new MemoryBudget());
     }
 
     public ControlledTime Time { get; } = new();
@@ -43,7 +44,7 @@ internal sealed class LockPeer
     public int Retirements => Volatile.Read(ref _retirements);
 
     public static MasterLockConnection Connect(EngineDatabase master) =>
-        new((Moltaro.Lattice.Engine.Locks.AdvisoryLocks)master.Locks, master.Parts!.Clock);
+        new((Moltaro.Lattice.Engine.Locks.AdvisoryLocks)master.Locks, master.Parts!.Clock, master.Budget);
 
     public static LockRequest Acquire(ulong id, string name = "team",
         LatticeLockModeEnum mode = LatticeLockModeEnum.Exclusive, TimeSpan timeout = default) =>

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -152,9 +153,6 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         }
     }
 
-    private static TimeSpan TimerDelay(TimeSpan remaining) =>
-        TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
-
     private bool Ended(LockWaiter waiter)
     {
         // A cancellation observed only after the deadline cannot win merely
@@ -290,7 +288,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 break;
             }
 
-            await settlement.WaitAsync(TimerDelay(remaining), time)
+            await settlement.WaitAsync(PositionClock.TimerDelay(remaining), time)
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
