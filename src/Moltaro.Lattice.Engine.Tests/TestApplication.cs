@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Moltaro.Lattice.Engine.Tests;
 
@@ -10,6 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests;
 // for the test to read; the caller adds its other arguments and its environment.
 internal static class TestApplication
 {
+    // How long an explicit method run alone may take before its process is killed: the application finds the
+    // tests of this assembly and runs the method, in two to six seconds on a workstation (Windows x64, Release
+    // and Debug).
+    private static readonly TimeSpan AloneTimeout = TimeSpan.FromMinutes(2);
+
     public static ProcessStartInfo ForMethod(string method)
     {
         var host = Environment.ProcessPath!;
@@ -27,11 +33,11 @@ internal static class TestApplication
         return start;
     }
 
-    // Runs the explicit test method named in a process of its own. Started without the switches of a server of
-    // the Microsoft Testing Platform, the application runs the console runner of xUnit, and these are its
-    // switches: explicit tests only, and no colors, no logo and no reporter that the environment chooses, so
-    // that its summary reads the same on every platform.
-    public static Task<(int ExitCode, string Output)> RunAloneAsync(string method, TimeSpan timeout)
+    // Runs the explicit test method named in a process of its own and asserts that its cases all ran and passed.
+    // Started without the switches of a server of the Microsoft Testing Platform, the application runs the console
+    // runner of xUnit, and these are its switches: explicit tests only, and no colors, no logo and no reporter that
+    // the environment chooses, so that its summary reads the same on every platform.
+    public static async Task RunAloneAsync(string method, int cases)
     {
         var start = ForMethod(method);
         start.ArgumentList.Add("-explicit");
@@ -40,12 +46,13 @@ internal static class TestApplication
         start.ArgumentList.Add("-noLogo");
         start.ArgumentList.Add("-noAutoReporters");
 
-        return RunAsync(start, timeout);
+        await RunAsync(start, cases, AloneTimeout);
     }
 
-    // Runs the process and returns its exit code and its output, the standard output before the standard error.
-    // A process that has not ended within the timeout is killed, and the test fails with its output.
-    public static async Task<(int ExitCode, string Output)> RunAsync(ProcessStartInfo start, TimeSpan timeout)
+    // Runs the process, asserts that it ended with the exit code 0 and that the runner reports the given number of
+    // cases, every one passed, and returns its output, the standard output before the standard error. A process
+    // that has not ended within the timeout is killed, and the test fails with its output.
+    public static async Task<string> RunAsync(ProcessStartInfo start, int cases, TimeSpan timeout)
     {
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
@@ -64,6 +71,11 @@ internal static class TestApplication
             Assert.Fail($"The test application in a process of its own did not end within {timeout} and was killed. Its output:{Environment.NewLine}{await output}{await error}");
         }
 
-        return (process.ExitCode, await output + await error);
+        var report = await output + await error;
+        var allPassed = string.Create(CultureInfo.InvariantCulture, $"Total: {cases}, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0");
+        Assert.True(process.ExitCode == 0 && report.Contains(allPassed, StringComparison.Ordinal),
+            $"The test application in a process of its own ended with the exit code {process.ExitCode}, where {cases} passed cases were expected. Its output:{Environment.NewLine}{report}");
+
+        return report;
     }
 }

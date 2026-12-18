@@ -30,13 +30,6 @@ public sealed class ManyMemberBatchChargeProbes
     // message and their small objects, and the noise of a quiet process between two full collections.
     private const long Tolerance = 32 * 1024;
 
-    // What the console runner of xUnit reports when it ran the two cases of the measurement and both passed.
-    private const string BothCasesPassed = "Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0";
-
-    // How long the process of the measurement may run before it is killed: it finds the tests of this assembly and runs
-    // both cases, in two to five seconds on a workstation (Windows x64, Release and Debug).
-    private static readonly TimeSpan MeasurementTimeout = TimeSpan.FromMinutes(2);
-
     private readonly HeldEngineCallback _held = new();
 
     private int _requestFrames;
@@ -48,10 +41,8 @@ public sealed class ManyMemberBatchChargeProbes
     [Fact]
     public async Task A_request_of_3000_members_that_outlives_its_reply_is_charged_for_what_it_holds_and_returns_to_rest()
     {
-        var (exitCode, output) = await TestApplication.RunAloneAsync(
-            $"{typeof(ManyMemberBatchChargeProbes).FullName}.{nameof(A_request_of_3000_members_that_outlives_its_reply_is_charged_for_what_it_holds_and_returns_to_rest_measured_where_nothing_else_runs)}", MeasurementTimeout);
-
-        Assert.True(exitCode == 0 && output.Contains(BothCasesPassed, StringComparison.Ordinal), $"The measurement in a process of its own ended with the exit code {exitCode}. Its output:{Environment.NewLine}{output}");
+        await TestApplication.RunAloneAsync(
+            $"{typeof(ManyMemberBatchChargeProbes).FullName}.{nameof(A_request_of_3000_members_that_outlives_its_reply_is_charged_for_what_it_holds_and_returns_to_rest_measured_where_nothing_else_runs)}", cases: 2);
     }
 
     // The measurement, which the test above runs in a process of its own and no ordinary run executes (see the class).
