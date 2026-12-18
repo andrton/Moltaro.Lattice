@@ -26,7 +26,8 @@ and [reproduction steps](../../../src/Prototypes/PostgresRestart/README.md).
   that keeps a healthy child's claim under 16 writers at the default limit.
 - **Done · [S33R](sprints/s33r.md#record).** Lock connections take a required budget, one
   rounding of a timer delay, CI builds the restart prototype.
-- **Next · [S33F](sprints/s33f.md), then S33FR,** after the owner's word.
+- **Now · [S33D](sprints/s33d.md),** then [S33F](sprints/s33f.md) and S33FR, by the
+  owner's word of 18 December 2026 after [the review](decisions.md#the-review-of-18-december-2026).
 
 ## Goal
 
@@ -177,7 +178,7 @@ S01 ground
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
-                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33F review fixes, receipt cleanup, simpler contract ── S33FR
+                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33FR
                                                          └─ S34 reconnect ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
@@ -288,8 +289,9 @@ Why this order:
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
 | [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
-| [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026 |
-| S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)) | Refactoring | Not started |
+| [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Started on 18 December 2026 |
+| [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Not started. Added by the owner on 15 December 2026; parts 4 and 7 extended by his word of 18 December |
+| S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring.md#review-of-18-december-2026)), MemoryOnly's own counter removed | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |

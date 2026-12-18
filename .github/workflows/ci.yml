@@ -1,8 +1,8 @@
 name: CI
 
 # Runs for every pull request and for every push to main, also when only documents
-# changed: the "build" check is required before a merge, and a required check that does
-# not run would block the pull request. See docs/work/branches.md.
+# changed: every job of this workflow is a required check of main, and a required check
+# that does not run would block the pull request. See docs/work/branches.md.
 on:
   push:
     branches: [main]
@@ -71,7 +71,7 @@ jobs:
 
   # The same default lane on Linux ARM64. Reads take no lock and a write is published by one
   # store, and the memory ordering of x64 hides a class of faults that ARM64 does not; this job
-  # runs the suite where they show. Not a required check of main. A failure here that the other
+  # runs the suite where they show. A required check of main. A failure here that the other
   # jobs do not show is a finding about the engine first and about the test second.
   arm64:
     runs-on: ubuntu-24.04-arm

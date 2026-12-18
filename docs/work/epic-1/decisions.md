@@ -88,6 +88,24 @@ pieces of its transaction buffer through a pause between large
 transactions. They stay charged and are returned before the child waits
 for memory. This is S33F part 6.
 
+## The review of 18 December 2026
+
+On 18 December 2026 an independent review of `0730040f` in five parts — use, architecture
+and tests, security, reliability, performance — was checked against the code and gone
+through with the owner. It found no lost, doubled or stale data in `main`. The owner
+decided the same day:
+
+- A light sprint [S33D](sprints/s33d.md) comes before S33F. It fixes a test that failed on
+  a pull request that changed only `AGENTS.md`, and brings the documents up to date.
+- S33F takes the defects the review found in the code it changes: a durable master
+  rotates its admission generations without making the delivery to children wait for
+  PostgreSQL, and a request forwarded by a child is checked and charged before it can
+  fault or exhaust the master ([S33F](sprints/s33f.md), parts 4 and 7).
+- The other findings go to the sprints that own their code, each named in its brief.
+- `windows` and `arm64` are required checks of `main`, beside `build` and `postgresql`.
+- The architect's review runs once per stage instead of after every sprint
+  ([development process](../process.md#the-architects-review)).
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a

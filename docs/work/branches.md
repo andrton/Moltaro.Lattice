@@ -81,13 +81,13 @@ The target ruleset is in
 | Refused | Why |
 | --- | --- |
 | A direct push | Every change is seen as a pull request and checked by CI before it lands |
-| A pull request missing a passing `build` or `postgresql` check, or whose branch is behind `main` | `main` stays green: what was tested is what gets merged |
+| A pull request missing a passing `build`, `windows`, `postgresql` or `arm64` check, or whose branch is behind `main` | `main` stays green: what was tested is what gets merged |
 | A pull request with unresolved review conversations | A question asked on the change is answered before it lands |
 | A force-push, or deleting the branch | History of `main` is never rewritten |
 | A merge commit or a rebase-merge | Every change lands as one squashed commit; the squash is the only merge method of this repository |
 
-The owner applies the ruleset to GitHub separately. Until then the
-coordinator still waits for every job, including `postgresql`.
+The owner applies the ruleset to GitHub separately. Since 18 December 2026 GitHub
+requires all four jobs of CI, as the file says.
 
 No approving review is required, because there is one owner. Nobody is exempt, the
 repository administrator included: agents act with the owner's credentials, so an

@@ -187,6 +187,7 @@ proposing any change to how absent fields are stored.
 - [S33 · Bounded delivery and slow children](sprints/s33.md)
 - [S34A · Advisory locks](sprints/s34a.md)
 - [S33R · Lock budgets required, one timer rounding, the restart prototype built](sprints/s33r.md)
+- [S33D · A failing probe and the documents after the review](sprints/s33d.md)
 - [S33F · Review fixes, receipt cleanup and a simpler public contract](sprints/s33f.md)
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)

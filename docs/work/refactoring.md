@@ -16,6 +16,30 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Review of 18 December 2026
+
+From the independent review of `0730040f`, part "architecture, code health and tests"
+([decisions](epic-1/decisions.md#the-review-of-18-december-2026)). Paths are in
+`src/Moltaro.Lattice.Engine/Engine`.
+
+- **B7, taken (S33FR).** The journal's format and its encoders (`Journal`,
+  `JournalBuffer`, `TransactionEncoder`, `RequestEncoding`, `StoreRecovery`) lie among
+  the 44 files of `Writes`, and `Persistence` reaches into `Writes` for them. S36 and S37
+  read the journal and the base without the coordinator. They move to a sub-folder of
+  `Writes` with B1; moves only.
+- **B8, open, for the architect's review at the end of stage 7.** The folders reach each
+  other through the root namespace: `DatabaseParts` names Writes, Sets, Entities and
+  Protection, and Writes, Maintenance and Persistence take the whole bag;
+  `Sets/SetOperations` holds `EngineDatabase`. `FolderDirectionTests` drops every edge
+  between a namespace and its ancestors, so it does not see these cycles, while
+  `AGENTS.md` allows only the entry point to call into its sub-folders. The parts each
+  folder uses are passed to it, and then the test is made exact; a change of a test's
+  assertion is not a refactoring, so the test's change is a sprint's.
+- **B9, joined to [S34](epic-1/sprints/s34.md).** With B5: the connection of a child —
+  `MasterLink`, `PendingRequests`, the sender, the lock endpoint, `Follower` — is built in
+  `EngineDatabase` once per instance. S34 builds it per connection in `Child`; its first
+  commit moves the code and changes nothing else.
+
 ## After S33 and S34A
 
 Architectural review of the whole engine at `fc96c847`, 18 December 2026. Paths are in

@@ -440,9 +440,12 @@ took.
 
 ## The architect's review
 
-After every merged sprint one more agent is started, in the role of the architect of the
-system: the coordinator of the next sprint starts it as its first task, before that sprint
-begins, since the coordinator of the merged sprint stops at the boundary. It is not a
+Once per stage, when the last sprint of the stage is merged, one more agent is started, in
+the role of the architect of the system: the coordinator of the first sprint of the next
+stage starts it as its first task, before that sprint begins, since the coordinator of the
+merged sprint stops at the boundary. Until 18 December 2026 it followed every sprint; the
+owner moved it to once per stage, because rereading the history cost more than the
+reviews found (the owner, 18 December 2026). It is not a
 reviewer of the sprint: the reviewers of a sprint look for defects in a change, the
 architect looks at what the system has become. Its concern is the cleanliness of the code
 and whether the system stays manageable and extensible.
@@ -456,8 +459,8 @@ and whether the system stays manageable and extensible.
   adds a type, an interface or a level of indirection has to remove more than it adds;
   one that only moves code around, or that a reader would not thank it for, is not
   proposed.
-- **What it looks at.** The code the sprint touched and what that code leans on, two or
-  three sprints back; once per stage, the whole engine. It asks: what could be removed,
+- **What it looks at.** The whole engine, first what the sprints of the stage touched and
+  what that code leans on. It asks: what could be removed,
   merged or written more plainly without losing a guarantee or a measured figure; where
   one type or one file has taken several responsibilities; where two places do the same
   thing; where the direction of dependencies between folders is bent; what a later sprint
@@ -476,11 +479,11 @@ and whether the system stays manageable and extensible.
   [limits on questions](#limits-on-review-and-on-questions): it waits for the owner only
   when it changes an Acceptance or a guarantee written in a decision record, or cannot be
   undone cheaply; otherwise it is taken and listed.
-- **The refactoring sprint.** After a sprint is merged and the architect's list is gone
-  through, the entries that were taken are carried out as one sprint of their own, before
-  the next sprint of the plan starts; it is named after the sprint it follows (S13R after
-  S13). Nothing else is in it: no new behavior, no fix of a defect. No assertion of a
-  test changes and no test is removed; the whole suite and the format check pass before
+- **The refactoring sprint.** After the architect's list is gone through, the entries that
+  were taken are carried out as one sprint of their own, before the next sprint of the
+  plan starts; it is named after the sprint it follows (S13R after S13). Nothing else is
+  in it: no new behavior, no fix of a defect. No assertion of a test changes and no test
+  is removed; the whole suite and the format check pass before
   and after; where it touches a path that has a measured figure, the figure is measured
   again and does not fall. One reviewer answers one question: is the code simpler to
   read, and is everything it guaranteed still guaranteed. When the list has nothing
