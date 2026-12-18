@@ -20,6 +20,13 @@ public sealed class OperationContractTests
     }
 
     [Fact]
+    public void The_generation_of_an_id_is_the_one_its_text_carries_and_the_default_has_none()
+    {
+        Assert.Equal(long.MaxValue, LatticeOperationId.Parse(IdText).Generation);
+        Assert.Equal(0, default(LatticeOperationId).Generation);
+    }
+
+    [Fact]
     public async Task An_invalid_id_cannot_be_used_for_lookup_or_retry()
     {
         Assert.False(default(LatticeOperationId).IsValid);

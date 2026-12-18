@@ -21,11 +21,12 @@ internal static class ProviderReceipts
             Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 },
                 new[] { Rejection(first), Rejection(second), Rejection(third), Rejection(fourth) }, token));
 
-            // A limit one below the three receipts at or below the generation 2, then the one left, then none.
-            Assert.Equal(2, await session.RemoveReceiptsAsync(2, 2, token));
+            // Through the generation of the second and the third: a limit one below the three receipts at or below
+            // it, then the one left, then none; the fourth, of the generation above, stays.
+            Assert.Equal(2, await session.RemoveReceiptsAsync(third.OperationId.Generation, 2, token));
             Assert.Equal(1, await CountAsync(session, [first, second, third], token));
-            Assert.Equal(1, await session.RemoveReceiptsAsync(2, 2, token));
-            Assert.Equal(0, await session.RemoveReceiptsAsync(2, 2, token));
+            Assert.Equal(1, await session.RemoveReceiptsAsync(third.OperationId.Generation, 2, token));
+            Assert.Equal(0, await session.RemoveReceiptsAsync(third.OperationId.Generation, 2, token));
             Assert.Equal(0, await CountAsync(session, [first, second, third], token));
             Assert.NotNull(await session.FindReceiptAsync(fourth.OperationId, token));
         }, create: true);
@@ -38,12 +39,12 @@ internal static class ProviderReceipts
             Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 2 },
                 new[] { Rejection(fifth), Rejection(sixth), Rejection(seventh) }, token));
 
-            // A limit exactly at the three receipts at or below the generation 4: the generation itself goes,
-            // the one above it stays.
-            Assert.Equal(3, await session.RemoveReceiptsAsync(4, 3, token));
+            // Through the generation of the fifth and the sixth, with a limit exactly at the three receipts at or
+            // below it: the generation itself goes, the one above it stays.
+            Assert.Equal(3, await session.RemoveReceiptsAsync(sixth.OperationId.Generation, 3, token));
             Assert.Equal(0, await CountAsync(session, [fourth, fifth, sixth], token));
             Assert.NotNull(await session.FindReceiptAsync(seventh.OperationId, token));
-            Assert.Equal(0, await session.RemoveReceiptsAsync(4, 3, token));
+            Assert.Equal(0, await session.RemoveReceiptsAsync(sixth.OperationId.Generation, 3, token));
         });
 
         // The removals are durable and leave the head as the commits left it.
@@ -53,7 +54,7 @@ internal static class ProviderReceipts
             Assert.Equal([2], session.HeadAtOpen.AdmissionState.ToArray());
             Assert.Equal(0, await CountAsync(session, [first, second, third, fourth, fifth, sixth], token));
             Assert.NotNull(await session.FindReceiptAsync(seventh.OperationId, token));
-            Assert.Equal(1, await session.RemoveReceiptsAsync(5, 1, token));
+            Assert.Equal(1, await session.RemoveReceiptsAsync(seventh.OperationId.Generation, 1, token));
             Assert.Null(await session.FindReceiptAsync(seventh.OperationId, token));
         });
     }
@@ -73,7 +74,7 @@ internal static class ProviderReceipts
             await endSession();
             await TakeAndReleaseAsync(provider, token);
             Assert.False(await ConfirmAsync(session, token));
-            var lost = await Assert.ThrowsAsync<LatticeException>(() => session.RemoveReceiptsAsync(1, 10, token).AsTask());
+            var lost = await Assert.ThrowsAsync<LatticeException>(() => session.RemoveReceiptsAsync(retired.OperationId.Generation, 10, token).AsTask());
             Assert.Equal(LatticeErrorEnum.LeadershipLost, lost.Error);
         }
         finally
@@ -85,7 +86,8 @@ internal static class ProviderReceipts
             Assert.NotNull(await next.FindReceiptAsync(retired.OperationId, nextToken)));
     }
 
-    // An admission of an operation of the generation given, with the suffix of its ID.
+    // An admission of an operation of the generation given, with the suffix of its ID. The ID is read from its text
+    // form, the one public way to give an ID a generation; the suite then takes the generation from the ID.
     private static LatticePersistenceAdmission Admission(byte suffix, long generation) =>
         ProviderWrites.Admission(suffix) with
         {
