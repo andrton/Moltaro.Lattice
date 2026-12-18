@@ -2,7 +2,7 @@
 
 **Track:** refactoring · **Needs:** S24B
 
-The entries taken from the [architect's review of 27 November 2026](../../refactoring.md#reviews-after-s24r-27-november-2026)
+The entries taken from the [architect's review of 27 November 2026](../../refactoring-archive.md#reviews-after-s24r-27-november-2026)
 that S24B does not remove, joined by what the architect's review after S24B takes. The
 coordinator of this sprint starts that review first and gives the architect the list
 below, so it says which entries S24B has already removed and what it adds.
@@ -11,7 +11,7 @@ below, so it says which entries S24B has already removed and what it adds.
   rule, and the test hooks of the engine have one form; nothing the code guarantees and
   no measured figure changes.
 - **Contract.** None.
-- **To read.** The [reviews of 27 November 2026](../../refactoring.md#reviews-after-s24r-27-november-2026);
+- **To read.** The [reviews of 27 November 2026](../../refactoring-archive.md#reviews-after-s24r-27-november-2026);
   [the architect's review](../../process.md#the-architects-review); the [S24B](s24b.md) record.
 - **Entries.** One preparation bracket for the master and the child
   (`WriteCoordinator`, `WriteExecutor`, `ReceivedChanges`); one refusal ladder; one
@@ -40,7 +40,7 @@ below, so it says which entries S24B has already removed and what it adds.
 The refactoring is `db4f841d` to `032d56f0` on `7127e778`: the architect's review, then one
 commit for each taken entry, with the code before its comments. What each entry became,
 and what changed while it was done, is in the
-[backlog](../../refactoring.md#s24br-verification). The shipped contract and engine changed
+[backlog](../../refactoring-archive.md#s24br-verification). The shipped contract and engine changed
 by 955 lines added and 1,571 removed across 74 files. Most of that is narrative that moved
 from the heads of types into the design reference. One session at xhigh coordinated. Its
 agents were:
@@ -239,7 +239,7 @@ older than this sprint.
 
 ## Open
 
-- [Q68 and Q69](../../open-questions.md) are decided by the planner with S25, together
+- [Q68 and Q69](../../open-questions-answered.md) are decided by the planner with S25, together
   with Q67.
 - [Carried to S25](s25.md), with the planner's disposition:
   - the p99 row of the follow-up of S24B;

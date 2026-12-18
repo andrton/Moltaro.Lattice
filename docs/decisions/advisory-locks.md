@@ -120,7 +120,7 @@ Resolve an uncertain write by its operation ID before deciding whether to repeat
   a new write through another connection or an external side effect. Rejecting
   stale owners at a resource would require every such resource to check ownership.
   This decision introduces no such enforcement.
-- The [Q59](../work/open-questions.md#q59-reading-several-entities-linked-by-references-as-one-consistent-set)
+- The [Q59](../work/open-questions-answered.md#q59-reading-several-entities-linked-by-references-as-one-consistent-set)
   alternative checks one root version before and after the reads. It stays local
   when every writer changes that root in the same batch and the reader can retry.
   A remote lock instead requires the master even for an uncontended shared read.

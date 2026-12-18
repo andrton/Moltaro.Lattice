@@ -7,7 +7,7 @@ and S15 and is planned for the copy-on-write tree.
 **The brief, as passed by the planner on 19 November 2026 after the study.** The study is
 the record that follows this brief; its figures, its traps and its numbered proposals are
 not repeated here, and where it proposes, this brief decides. E1 to E4 and E8 are entries
-of the architect's review after S14 in the [refactoring backlog](../../refactoring.md).
+of the architect's review after S14 in the [refactoring backlog](../../refactoring-archive.md).
 
 - **Goal.** The upkeep of the indexes of a write and a search by a full key cost what
   their work needs, measured against the same type without indexes and against the bare
@@ -52,7 +52,7 @@ of the architect's review after S14 in the [refactoring backlog](../../refactori
     looks up the stored fields of each part on every write. The stored fields of an index
     are resolved once when its layout is compiled, in S16, after S14R has made the
     comparison of a part one, and the same line is measured there (entry F6 of the
-    [refactoring backlog](../../refactoring.md)).
+    [refactoring backlog](../../refactoring-archive.md)).
   - (b) The upkeep of one index for a write that changes its key costs at most 1.5 times
     the bare tree's work measured by the prototype on the same machine (today 3 to 3.5
     times). Its base comes first: the reservation as one closed formula (E1), with a test
@@ -236,9 +236,9 @@ of the architect's review after S14 in the [refactoring backlog](../../refactori
   The new tests of the master go to sub-folders of `Engine/Indexes` of the engine tests by
   area — `Refusals`, `Reservation`, `Upkeep`, `Search` — and those of a forwarded write
   and of a child to `Engine/Replication/Indexes`. The existing files of `Engine/Indexes`
-  move at S14R ([refactoring backlog](../../refactoring.md)).
+  move at S14R ([refactoring backlog](../../refactoring-archive.md)).
 - **Before the plan of the machine is used:** B2 of the
-  [refactoring backlog](../../refactoring.md). Done on 20 November 2026: every scenario of the
+  [refactoring backlog](../../refactoring-archive.md). Done on 20 November 2026: every scenario of the
   plan runs on the one window. Its proof by listings stands; its series was not taken,
   because the workstation was not quiet, and is series 1 below.
 - **The machine.** One start, at the end, by a plan written here before it: the series,
@@ -272,7 +272,7 @@ of the architect's review after S14 in the [refactoring backlog](../../refactori
   index-long-text 55, index-read-by-key 25 and index-build about 15. A series is added
   during the start only for a reason the planner agrees to.
 
-- **After it.** S14R holds structure only ([refactoring backlog](../../refactoring.md)); what the
+- **After it.** S14R holds structure only ([refactoring backlog](../../refactoring-archive.md)); what the
   reviews of S14 found as cost is this sprint's. Then S15.
 
 **The study of S14, part 2, 19 November 2026: where the cost of upkeep and of a search goes;

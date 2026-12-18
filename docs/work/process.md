@@ -37,7 +37,7 @@ producing. Nobody checks their own work.
 The table gives starting points. On 13 December 2026 the owner authorized
 the team lead to vary model and effort by role and evaluate the results.
 On 14 December the owner confirmed the Codex defaults after
-the [three-sprint trial](#trial-for-s25w-s26-and-s27). Use `high` for
+the [three-sprint trial](epic-1/stages.md#three-sprint-trial). Use `high` for
 all roles, including the team lead, except for writing or reviewing
 documentation alone (`medium`). Mixed tasks, design decisions and changes
 to guarantees use `high` even when recorded in a document. The reviewer
@@ -474,7 +474,8 @@ and whether the system stays manageable and extensible.
 - **What becomes of it.** The planner goes through the list with the coordinator. Each
   entry is taken as a refactoring task, joined to a coming sprint that changes the same
   code, or refused with its reason written beside it. A taken entry is entered in the
-  [refactoring backlog](refactoring.md) with its status. What would change a rule goes
+  [refactoring backlog](refactoring.md) with its status; once done or refused it moves,
+  unchanged, to the [refactoring archive](refactoring-archive.md). What would change a rule goes
   to the owner. What would change the scope follows the
   [limits on questions](#limits-on-review-and-on-questions): it waits for the owner only
   when it changes an Acceptance or a guarantee written in a decision record, or cannot be
@@ -605,27 +606,7 @@ early is worth it, polishing tooling and chasing noise are not.
   the engine. See
   [the table](#models-and-effort-by-role) and [Review](#review).
 
-## When to stop and ask the owner
-
-- The contract has to change in a guarantee written in a decision record, or after the
-  first release.
-- The Acceptance of a brief has to change.
-- A decision record contradicts the brief, or has changed.
-- A finding keeps coming back after the coordinator has settled it once, as
-  [Review](#review) describes.
-- A dispute the coordinator cannot settle.
-- Anything destructive, or anything that leaves this repository: a push, a pull request,
-  a merge, a release tag. A standing permission of the owner, as
-  [branches and releases](branches.md#who-does-what) describes it, covers the push, the
-  pull request and the merge of a closed sprint while no decision of the owner is open;
-  nothing covers a release tag.
-
-For a performance loss, find the cause with a profile or control,
-compare with established implementations, and measure alternatives.
-Report an understood cost within the target. Escalate an unresolved
-miss with the evidence and the requirement at risk. Use the investigation limits below before that decision.
-
-### Trial for S25W, S26 and S27
+## Focus and evidence of a sprint
 
 The owner adopted these rules on 14 December 2026 after the
 [three-sprint review](epic-1/sprints/s27.md#implementation-record).
@@ -673,6 +654,26 @@ replaces a check.
   measurement series and rented minutes in the close record. When a
   duplicate check changed no decision, identify what to omit next time.
 
+## When to stop and ask the owner
+
+- The contract has to change in a guarantee written in a decision record, or after the
+  first release.
+- The Acceptance of a brief has to change.
+- A decision record contradicts the brief, or has changed.
+- A finding keeps coming back after the coordinator has settled it once, as
+  [Review](#review) describes.
+- A dispute the coordinator cannot settle.
+- Anything destructive, or anything that leaves this repository: a push, a pull request,
+  a merge, a release tag. A standing permission of the owner, as
+  [branches and releases](branches.md#who-does-what) describes it, covers the push, the
+  pull request and the merge of a closed sprint while no decision of the owner is open;
+  nothing covers a release tag.
+
+For a performance loss, find the cause with a profile or control,
+compare with established implementations, and measure alternatives.
+Report an understood cost within the target. Escalate an unresolved
+miss with the evidence and the requirement at risk. Use the investigation limits [above](#focus-and-evidence-of-a-sprint) before that decision.
+
 ### Verification before merge
 
 Depth of verification comes before speed.
@@ -689,7 +690,7 @@ Depth of verification comes before speed.
 ### Read scaling
 
 Reads have to scale with the number of reading threads (the owner's answer to
-[Q42](open-questions.md), and his word of 21 November 2026). What is judged is the total:
+[Q42](open-questions-answered.md), and his word of 21 November 2026). What is judged is the total:
 when more threads read fewer entities a second in total than fewer threads did, it is a
 defect and the work on that path does not go on as if nothing had happened. A rate of
 each thread that is lower than the rate of one thread alone, while the total grows, is
@@ -705,5 +706,6 @@ work stop for the owner.
 In the epic document: the list of sprints with the status of each. The coordinator updates
 it when a sprint closes. What a later agent needs to know is in the brief of its sprint.
 What nobody has answered yet is in the [open questions](open-questions.md), and so is
-an answer the coordinator took, marked as taken. There are no other reports, logs or
+an answer the coordinator took, marked as taken; an answered entry moves to the
+[answered questions](open-questions-answered.md). There are no other reports, logs or
 handoff files.

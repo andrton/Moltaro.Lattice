@@ -1,7 +1,7 @@
 # S25KR · Queued write tests and batch delete validation
 
 **Refactoring after S25K.** The planner and the new coordinator took
-both items from the [independent review](../../refactoring.md#after-s25k)
+both items from the [independent review](../../refactoring-archive.md#after-s25k)
 of `af0547d0`. Keep every public signature, behavior and test assertion.
 
 - Control delivery time in all eight queued write cases. Keep sender
@@ -48,5 +48,5 @@ tests with the same 129 skips. The full runs used the default setting
 for ordering stress. All 19 samples ran both times, with the expected
 stop in Identity.
 
-Closed on 13 December 2026. [Pause here](../README.md#completing-s25)
+Closed on 13 December 2026. [Pause here](../stages.md#completing-s25)
 until the owner approves further work.

@@ -807,7 +807,7 @@ records — the member, its entry in the set of entities, the text of a String k
 change, its entity type and some five places of the retired list — beside B in the arena;
 measured with 100,000 users of the fixture, 96.9 MB were held at B = 17.2 MB, about 5.6B,
 and afterwards each child keeps B in the buffer of its stream (V1 of
-[the refactoring backlog](../work/refactoring.md)). A large batch holds
+[the refactoring backlog](../work/refactoring-archive.md)). A large batch holds
 back the later requests of its child until its last frame is sent, the child's
 acknowledgments passing between its frames, and the master reads no frame of that child
 while it checks the batch and prepares and publishes it. The reply of a forwarded write, a

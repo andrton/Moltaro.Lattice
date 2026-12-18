@@ -1,7 +1,7 @@
 # S25LR · Simpler receiver tests and clearer ownership
 
 **Refactoring · After S25C**. Read the
-[architect's review](../../refactoring.md#after-s25l) of 12 December 2026,
+[architect's review](../../refactoring-archive.md#after-s25l) of 12 December 2026,
 [S25FR](s25fr.md#open) and [S25L](s25l.md#open).
 
 - **Goal.** Leave one way to assemble a detached receiver for tests before
@@ -19,7 +19,7 @@
 
 ## Record
 
-The [review after S25C](../../refactoring.md#after-s25c) confirmed the
+The [review after S25C](../../refactoring-archive.md#after-s25c) confirmed the
 two planned items. At `91472c40`, DetachedReceiver creates the lifecycle,
 clock, storage tables and publisher together for one entity type. Each
 scenario still owns its arena, chooses its schema and supplies its failure

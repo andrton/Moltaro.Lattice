@@ -136,7 +136,7 @@ application compiles it. The package does not merge anything into it at run time
   other entity types by name. Every field and index of the default must be there, with the
   same type, nullability and string comparison; the string storage of a field and the
   identities are the application's to choose. That is the owner's answer of 14 November
-  2026 to Q4 of the [open questions](open-questions.md); today the check compares type
+  2026 to Q4 of the [open questions](open-questions-answered.md); today the check compares type
   and nullability, and the comparison is added in this epic. A unique index must be
   unique. More is allowed, less is refused with
   `InvalidSchema` and the list of what is missing. The stores make the same check when

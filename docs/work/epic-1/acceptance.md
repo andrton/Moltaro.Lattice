@@ -118,7 +118,7 @@ which grew from four planned hours to more than seven by additions:
   without a name.
 - A comparison across trees is judged only when the trees rotate (the planner, 23 November
   2026, at the close of S17): a fall of S16 measured with its trees adjacent in one order
-  did not reproduce once they rotated (K1 of the [refactoring backlog](../refactoring.md)).
+  did not reproduce once they rotated (K1 of the [refactoring backlog](../refactoring-archive.md)).
 
 ## Measured results
 
@@ -221,7 +221,7 @@ documentation before this document is removed.
 | S19 | Full fixture retention, Map lookup and write-lock cost, and the scalar and nested index controls | [Bytes, timings and paired controls](sprints/s19.md#s19-arm64-results) | rented-arm64-1 | 24 November 2026 |
 | S20 | Change one field of the full fixture User | [43 bytes for the partial effect, 199 for Replace](sprints/s20.md#forwarding-and-sparse-replay) | [Deterministic wire test](../../../src/Moltaro.Lattice.Engine.Tests/Replication/Transactions/SparseUpdateTests.cs) | 24 November 2026 |
 | S20I | Position-clock and child application rates | [Exact-parent clock-waiter comparison](sprints/s20i.md#clock-waiter-costs) | development-5 | 25 November 2026 |
-| S20R | Fixed scalar Map pairs | [Owned read and whole Replace](../refactoring.md#r2-fixed-scalar-pair-comparison) | Isolated paired driver in the S21 ARM64 queue | 25 November 2026 |
+| S20R | Fixed scalar Map pairs | [Owned read and whole Replace](../refactoring-archive.md#r2-fixed-scalar-pair-comparison) | Isolated paired driver in the S21 ARM64 queue | 25 November 2026 |
 | S21 | `protected-views` entry, writer during a held view, owned and protected List traversal | [Windows](sprints/s21.md#implementation-review-and-windows-measurements) and [ARM64](sprints/s21.md#arm64-results) | development, rented-arm64-1 | 25 November 2026 |
 | S21I | `protected-views` Int64 List traversal at 1,000 and 100,000 elements | [Windows](sprints/s21i.md#windows-x64-results) and [ARM64](sprints/s21i.md#arm64-results), against the exact parent | development, rented-arm64-1, six rotated orders | 25 November 2026 |
 | S22 | Typed and by-name protected scalar reads | [Windows x64 scalar comparison](sprints/s22.md#windows-x64-scalar-comparison) | One and four readers, paired windows and by-name controls | 25 November 2026 |
@@ -324,7 +324,7 @@ the threads are not pinned. The manifest `development-2` is the development mani
 with a `Run` sentence that is true of a series with a writer; the figures of S05 stay
 under `development`. Reads by key on several threads were measured by the review of S06
 and not under a manifest: they do not scale with threads, which is entry Q42 of the
-[open questions](../open-questions.md), reported in S08 and judged with the figures of S25.
+[open questions](../open-questions-answered.md), reported in S08 and judged with the figures of S25.
 
 The figures of S05 come from the scenario `root-bytes` of the measurement program
 (`dotnet run -c Release --project Moltaro.Lattice.Measurements -- root-bytes development`,

@@ -177,7 +177,7 @@ as a whole, before anything is written.
   checked on the state the batch leaves: two
   members may exchange values, and a delete frees a value another member takes. Which member
   fails is judged in two phases
-  ([Q58](../work/open-questions.md#q58-which-member-of-a-batch-is-the-failing-one-when-two-of-them-claim-one-unique-value)).
+  ([Q58](../work/open-questions-answered.md#q58-which-member-of-a-batch-is-the-failing-one-when-two-of-them-claim-one-unique-value)).
   First each member against the state before the batch, in their order: the first member
   that fails a condition of its own, a revision or a key that must be absent or present, is
   reported. Only when every member passes are the unique values judged, on the state the
