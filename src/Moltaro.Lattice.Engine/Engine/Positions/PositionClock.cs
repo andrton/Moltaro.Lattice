@@ -87,7 +87,7 @@ internal sealed class PositionClock
 
     // The delay of a timer for a remaining time. Timers count whole milliseconds and truncate a fraction,
     // so it is rounded up: a timer never ends a wait early, and a positive fraction never becomes a loop
-    // of zero waits. The monotonic clock, not the timer, decides whether the time has run out.
+    // of zero waits.
     public static TimeSpan TimerDelay(TimeSpan remaining) =>
         TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
 

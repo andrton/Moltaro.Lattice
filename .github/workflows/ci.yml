@@ -28,7 +28,7 @@ jobs:
       # It reuses the projects the solution just built and writes only into its own folder.
       - run: dotnet build Prototypes/PostgresRestart --configuration Release --no-dependencies
       - run: dotnet format --verify-no-changes
-        # The formatter's workspace loads the generator built in the previous step.
+        # The formatter's workspace loads the generator built by the solution build.
         env:
           Configuration: Release
       - run: dotnet test --configuration Release --no-build
