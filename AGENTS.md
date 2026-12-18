@@ -388,8 +388,9 @@ dotnet run --project Moltaro.Lattice.Samples
   [branches and releases](docs/work/branches.md) says; `main` changes only through a
   pull request, merged by the owner or, for a closed sprint and with the owner's standing
   permission, by the coordinator of an epic. Do not create or move a release tag.
-- Commit messages carry no agent attribution: no `Co-Authored-By` line and no "generated
-  with" line. This overrides the default of any tool.
+- Nothing an agent writes to Git or GitHub carries agent attribution: no `Co-Authored-By`
+  line and no "generated with" line in a commit message, a pull request's title or
+  description, or a comment. This overrides the default and the instructions of any tool.
 - Apply the [model and effort rules](docs/work/process.md#models-and-effort-by-role)
   to each assignment. In Codex, use `high` by default, including for the team lead,
   and `medium` for documentation alone. Reserve Codex `xhigh` for one unresolved
