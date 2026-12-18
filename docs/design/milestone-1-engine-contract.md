@@ -806,7 +806,9 @@ outcome of the batch, B in the tail of the children and about 450 bytes a member
 records — the member, its entry in the set of entities, the text of a String key, its
 change, its entity type and some five places of the retired list — beside B in the arena;
 measured with 100,000 users of the fixture, 96.9 MB were held at B = 17.2 MB, about 5.6B,
-and afterwards each child keeps B in the buffer of its stream (V1 of
+and afterwards each child keeps the pieces of the buffer of its stream, charged to it, until
+nothing more has arrived on its connection; then it keeps four pieces of 64 KiB and returns the
+rest (Assembly; V1 of
 [the refactoring backlog](../work/refactoring-archive.md)). A large batch holds
 back the later requests of its child until its last frame is sent, the child's
 acknowledgments passing between its frames, and the master reads no frame of that child
