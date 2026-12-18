@@ -230,7 +230,7 @@ internal sealed class OperationReceipts
 
                 try
                 {
-                    await signal.WaitAsync(TimerDelay(remaining), _time, token).ConfigureAwait(false);
+                    await signal.WaitAsync(PositionClock.TimerDelay(remaining), _time, token).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
@@ -338,11 +338,6 @@ internal sealed class OperationReceipts
         return null;
     }
 
-    // WaitAsync truncates to milliseconds. Round up for scheduling only.
-    // The monotonic clock decides whether the deadline has passed.
-    private static TimeSpan TimerDelay(TimeSpan remaining) =>
-        TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
-
     public static async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
         LatticeOperationId id, long started, TimeProvider time, TimeSpan timeout, CancellationToken token,
         Action<Task>? uncertainJoin)
@@ -363,7 +358,7 @@ internal sealed class OperationReceipts
 
                     try
                     {
-                        await joined.WaitAsync(TimerDelay(remaining), time, token).ConfigureAwait(false);
+                        await joined.WaitAsync(PositionClock.TimerDelay(remaining), time, token).ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {

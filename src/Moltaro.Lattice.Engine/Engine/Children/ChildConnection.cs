@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Locks;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
@@ -681,10 +682,8 @@ internal sealed class ChildConnection
     {
         try
         {
-            // WaitAsync truncates to whole milliseconds. Round up the wake
-            // so that a positive fraction cannot cause a loop of zero waits.
             // An idle link still needs the next generation before this one closes.
-            var delay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+            var delay = PositionClock.TimerDelay(remaining);
             if (delay > WriteCoordinator.GenerationDuration)
             {
                 delay = WriteCoordinator.GenerationDuration;

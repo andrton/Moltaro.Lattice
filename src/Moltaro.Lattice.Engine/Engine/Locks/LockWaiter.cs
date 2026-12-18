@@ -1,9 +1,13 @@
+using Moltaro.Lattice.Engine.Positions;
+
 namespace Moltaro.Lattice.Engine.Locks;
 
 // Owner's gate protects queue membership, the timer and registration.
 // Remove both before completing. Neither cleanup waits for a running callback.
 internal sealed class LockWaiter
 {
+    private static readonly TimeSpan ShortestDelay = TimeSpan.FromMilliseconds(1);
+
     private readonly AdvisoryLocks _owner;
     private readonly TimeProvider _time;
     private readonly long _started;
@@ -40,8 +44,11 @@ internal sealed class LockWaiter
         _registration = Token.UnsafeRegister(Notify, this);
     }
 
-    public void Arm(TimeSpan remaining) =>
-        _timer.Change(TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(remaining.TotalMilliseconds))), Timeout.InfiniteTimeSpan);
+    public void Arm(TimeSpan remaining)
+    {
+        var delay = PositionClock.TimerDelay(remaining);
+        _timer.Change(delay < ShortestDelay ? ShortestDelay : delay, Timeout.InfiniteTimeSpan);
+    }
 
     private static void Notify(object? state)
     {

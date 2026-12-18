@@ -85,6 +85,12 @@ internal sealed class PositionClock
     public static LatticeException OtherHistory() =>
         new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database. Start a new session.");
 
+    // The delay of a timer for a remaining time. Timers count whole milliseconds and truncate a fraction,
+    // so it is rounded up: a timer never ends a wait early, and a positive fraction never becomes a loop
+    // of zero waits. The monotonic clock, not the timer, decides whether the time has run out.
+    public static TimeSpan TimerDelay(TimeSpan remaining) =>
+        TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+
     // Under the lock of the writes: publishes the coherent sequence and records first reach for the
     // targets it covers, taking the gate only when a target may be covered (see the class). Wake notifies
     // their waiters after the publishing thread leaves the lock.
@@ -359,13 +365,9 @@ internal sealed class PositionClock
                     return;
                 }
 
-                // Task.WaitAsync truncates the delay to milliseconds. Round up for delivery only;
-                // the monotonic budget still decides which publications satisfy the wait.
-                var timerDelay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
-
                 try
                 {
-                    await target.Signal.Task.WaitAsync(timerDelay, _time, cancellationToken).ConfigureAwait(false);
+                    await target.Signal.Task.WaitAsync(TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

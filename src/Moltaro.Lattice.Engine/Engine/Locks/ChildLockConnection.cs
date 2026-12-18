@@ -235,8 +235,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
                 try
                 {
-                    var delay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
-                    await exchange.Signal.Task.WaitAsync(delay, time, cancellationToken).ConfigureAwait(false);
+                    await exchange.Signal.Task.WaitAsync(PositionClock.TimerDelay(remaining), time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

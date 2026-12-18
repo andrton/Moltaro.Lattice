@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -69,10 +70,10 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         var left = deadline?.Left(time) ?? TimeSpan.MaxValue;
         var forwarded = left <= remaining;
 
-        // The timer of the deadline is rounded up as ForwardedDeadline.Arm rounds it, so that it never ends early.
+        // The deadline is rounded as ForwardedDeadline.Arm rounds it.
         if (forwarded)
         {
-            remaining = TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds));
+            remaining = PositionClock.TimerDelay(left);
         }
 
         if (remaining > TimeSpan.Zero)
