@@ -23,7 +23,7 @@ opens omit the Lattice schema or supply the same saved definition.
 | --- | --- |
 | `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
 | `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. |
-| `Unavailable` | The PostgreSQL schema exists but is incomplete, or another master holds the store; the message gives the reason. Check the selected database and schema. Never drop a schema to work around an open error. |
+| `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
 
 If the connection failed while the store was being created, the server may already have
 committed it. Restore connectivity and open the same store with the original schema.
@@ -35,7 +35,10 @@ holds leadership, and one that saves the base in the background.
 **A server across a network.** Npgsql's default `SSL Mode` does not check the server's
 certificate. To reach a remote PostgreSQL server, add `SSL Mode=VerifyFull` to the
 connection string: the connection is then encrypted, and the server's certificate and host
-name are verified.
+name are verified. If that check fails, the open fails at once with `Unavailable`, and the
+driver's reason is in its `InnerException`. When the server's certificate comes from a
+certificate authority the machine does not trust, name that authority's certificate with
+`Root Certificate=<file>`.
 
 **One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
 that session ends while the master lives, the master takes the lock again on a new session
@@ -77,8 +80,11 @@ If PostgreSQL rejects a group, for example because one of its statements failed,
 the group is stored and its writes get `Unavailable`. The master stays Ready; send the write
 again once the cause is fixed. The exception keeps PostgreSQL's error among its inner
 exceptions, a `PostgresException`. Its `BatchCommand` holds the failed statement with its
-parameters, which can contain your data: log the message and `SqlState`, not
-`BatchCommand`.
+parameters, which can contain your data. Logging the exception as `ILogger` does, through
+its `ToString`, leaves `BatchCommand` out, so keep logging exceptions; only code that reads
+`BatchCommand`, or a logger that writes out every property of an exception, reaches it.
+`Include Error Detail=true` in the connection string puts PostgreSQL's detail, which can
+name the values of a row, into the message itself.
 
 If the server cannot be reached, or the connection ends while a commit is under way, the
 writes wait and reads go on from what was already published. The master connects again,
@@ -107,7 +113,9 @@ write or check and writes nothing more to that store.
 `synchronous_standby_names`, so that a commit is confirmed only once the standby has it. A
 promotion that lost confirmed commits is a restore, not a restart: writes your callers saw
 succeed are gone, and once a master writes there again, a position they kept can name
-other data.
+other data. The cost: while no listed standby confirms, PostgreSQL makes every commit wait,
+and your writes wait with it. Listing more than one, as `ANY 1 (standby1, standby2)`, keeps
+commits going while one of them is down.
 
 A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
@@ -210,10 +218,13 @@ sealed class Report(
 
 **Stopping takes as long as the close.** The host gives all its services together
 `HostOptions.ShutdownTimeout`, 30 seconds by default, to stop. A durable master's close can
-take longer, after a bulk import for example ([closing saves the rest](#keeping-data-in-postgresql));
-the host then stops waiting for it. Nothing is lost if the process ends before the save is
-done, but the next open replays the journal and takes longer. To let the close finish,
-raise the timeout:
+take longer, after a bulk import for example ([closing saves the rest](#keeping-data-in-postgresql)).
+Past the timeout the host reports the stop as failed and `app.Run()` throws, but the
+container's disposal of the database still waits for the whole close, so the process does
+not end before it. It ends sooner only if a supervisor kills it: `docker stop` waits 10
+seconds by default, and Kubernetes waits `terminationGracePeriodSeconds`, 30 by default.
+Nothing is lost then, but the next open replays the journal and takes longer. To let the
+close finish, raise the timeout, and the supervisor's grace period with it:
 
 ```csharp
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromMinutes(2));
