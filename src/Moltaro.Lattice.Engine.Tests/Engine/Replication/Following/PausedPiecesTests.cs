@@ -100,6 +100,35 @@ public sealed class PausedPiecesTests
         Assert.Empty(Pieces(ExpectAtRest(child, allocator)));
     }
 
+    // After a transaction of 1 MiB the stream pauses, and the test leaves the child no room: only the idle pieces of its
+    // buffer keep a write of the child from its memory. The write takes them back and commits, a single write and a
+    // batch alike.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_write_of_a_child_that_only_idle_pieces_keep_from_its_memory_takes_them_back_and_commits(bool batch)
+    {
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, ChildLimit),
+            new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
+        var buffer = child.Follower!.Assembler.Large;
+        await _inserts.InsertAsync(master, child, Large);
+        var idle = buffer.Pieces.Count;
+        var forwarded = _inserts.Next(1_000);
+        LatticeWriteResult written;
+
+        using (LeaveAbout(child, 0, out _))
+        {
+            written = await WriteAsync(child, forwarded, batch).WaitAsync(Bound);
+        }
+
+        Assert.True(idle > FourPieces, $"The transaction of 1 MiB left {idle} pieces.");
+        Assert.True(written.Changed);
+        Assert.Equal(forwarded.Data, child.Set<PieceSchema.Piece>().Get(forwarded.Id)?.Data);
+        Assert.Empty(buffer.Pieces);
+    }
+
     [Fact]
     public async Task The_end_of_the_connection_releases_every_piece_kept_through_a_pause()
     {
@@ -118,6 +147,18 @@ public sealed class PausedPiecesTests
         Assert.True(watched.Count > 2 * FourPieces, $"At the end the connection held {watched.Count / 2} pieces.");
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "TransferBuffer");
         Assert.Equal(0, Collect(watched));
+    }
+
+    private static Task<LatticeWriteResult> WriteAsync(EngineDatabase child, PieceSchema.Piece piece, bool batch)
+    {
+        if (!batch)
+        {
+            return child.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask();
+        }
+
+        var writes = child.CreateWriteBatch();
+        writes.Insert(piece);
+        return writes.CommitAsync().AsTask();
     }
 
     private static HeldArray[] Pieces(HeldMemory held) =>
