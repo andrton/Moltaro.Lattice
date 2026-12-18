@@ -39,7 +39,11 @@ public sealed class ValueBoundWriteTests
           "EntityTypes": [
             {
               "Id": 1, "Name": "Note", "ClrType": "{{typeof(Note).FullName}}",
-              "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" }, { "Id": 2, "Name": "Caption", "Type": "String", "Nullable": true } ],
+              "Fields": [
+                { "Id": 1, "Name": "Id", "Type": "Int64" },
+                { "Id": 2, "Name": "Caption", "Type": "String", "Nullable": true },
+                { "Id": 3, "Name": "Attachment", "Type": "Binary", "Nullable": true }
+              ],
               "PrimaryKey": [1]
             }
           ]

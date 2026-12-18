@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Access;
+
 namespace Moltaro.Lattice.Tests;
 
 // Bound to the entity type "User" by "ClrType" in the schema of TestData.
@@ -13,6 +15,7 @@ internal sealed class User
 
     public bool Enabled { get; set; }
 
-    // Not declared in the schema, so it is not stored.
+    // Not declared in the schema, so it is marked and not stored.
+    [LatticeNotStored]
     public string? Note { get; set; }
 }

@@ -9,9 +9,9 @@ namespace Moltaro.Lattice;
 /// </summary>
 /// <remarks>
 /// Use <see cref="ILatticeDatabase.GetOperationStatusAsync"/> to resolve a lost reply.
-/// To repeat the request, keep its original inputs as well and use
-/// <see cref="LatticeSession.ForRetry"/>. IDs have no order and cannot establish
-/// which writes a node has applied.
+/// To repeat the request, keep its original inputs as well and pass the ID as
+/// <c>repeatOf</c> to the overload of the same write. IDs have no order and cannot
+/// establish which writes a node has applied.
 /// </remarks>
 public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
 {

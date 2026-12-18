@@ -232,7 +232,7 @@ public sealed class ReplacedTextLeafTests
         var delete = node.CreateWriteBatch();
         foreach (var key in Enumerable.Range(FirstPageTexts + 1, RefilledPages * 64).Where(key => key % 64 != 1))
         {
-            delete.Delete<TextSchema.Depot>(key);
+            delete.Delete<TextSchema.Depot, int>(key);
         }
 
         await delete.CommitAsync().AsTask().WaitAsync(Bound);
@@ -506,7 +506,7 @@ public sealed class ReplacedTextLeafTests
         {
             if (delete)
             {
-                batch.Delete<TextSchema.Depot>(key);
+                batch.Delete<TextSchema.Depot, int>(key);
             }
             else
             {

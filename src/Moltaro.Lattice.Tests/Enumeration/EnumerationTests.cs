@@ -38,8 +38,6 @@ public sealed class EnumerationTests
 
         ExpectEach(expected, users.Enumerate().Select(user => (user.Id, user.Name)));
         ExpectEach(expected, database.Set("User").Enumerate().Select(record => (record.Get<long>("Id"), record.Get<string>("Name")!)));
-        ExpectEach(expected, (await users.EnumerateAsync(new LatticeSession()).ToListAsync()).Select(user => (user.Id, user.Name)));
-        ExpectEach(expected, (await database.Set("User").EnumerateAsync(new LatticeSession()).ToListAsync()).Select(record => (record.Get<long>("Id"), record.Get<string>("Name")!)));
     }
 
     [Fact]

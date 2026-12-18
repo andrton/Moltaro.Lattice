@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Access;
 /// an empty batch, on repeated calls and after the database closes.
 /// </para>
 /// <para>
-/// Only <see cref="CommitAsync(CancellationToken)"/> or its session overload submits
+/// Only <see cref="CommitAsync(CancellationToken)"/> or its repeat overload submits
 /// the batch. Always await the call and check its outcome. A Durable master commits
 /// the admission and all effects of the batch as one journal entry with one position and
 /// result before publication. Cancellation before dispatch stores nothing for the batch.
@@ -31,7 +31,8 @@ namespace Moltaro.Lattice.Access;
 /// change at one position, or none of them, and a child applies it as a whole. No reader, on
 /// the master or on a child, sees an entity of the batch in its new state before that
 /// position on that node, and a read that begins once its node has reached that position, as
-/// a read with the session of the commit does, sees all of the batch. A search
+/// a read after <see cref="ILatticeDatabase.WaitForPositionAsync"/> for the position of the
+/// commit does, sees all of the batch. A search
 /// or an enumeration that runs while the batch is published is no snapshot: it may return
 /// some entities of the batch as they were before it and others as after, as separate reads
 /// may. The operations may address different entity types of the same database.
@@ -41,8 +42,10 @@ namespace Moltaro.Lattice.Access;
 /// transaction the application works inside: it cannot read, it holds no lock while the
 /// application builds it, and it does not span two databases or an external one. A
 /// condition on the current state is expressed by the operation itself. Insert requires
-/// an absent key. Replace and Update require an existing entity. An expected revision
-/// requires that the entity has not changed since it was read.
+/// an absent key. Replace and Update require an existing entity. On an entity type with a
+/// version, a replace and a delete given the entity require that the entity has not changed
+/// since the version it carries was read, and an update given an expected revision requires
+/// the same of that revision. The version an insert or an upsert carries is ignored.
 /// </para>
 /// <para>
 /// <b>Building.</b> Adding an operation to a batch of an open database contacts nothing. The
@@ -95,21 +98,31 @@ namespace Moltaro.Lattice.Access;
 /// unset.
 /// </para>
 /// <para>
+/// <b>Versions.</b> On an entity type with a version (<see cref="Schema.LatticeEntityType.Version"/>)
+/// the batch keeps the entity or record given to each insert, replace and upsert, and writes the
+/// new version into each of them once <see cref="CommitAsync(CancellationToken)"/> succeeds. When
+/// the batch fails none of them is changed, and a delete never touches the entity it was given.
+/// A replace or a delete given an entity whose version is stale, unset or not assigned by the
+/// database refuses the whole batch with <see cref="LatticeErrorEnum.RevisionConflict"/> and
+/// its <see cref="LatticeException.OperationIndex"/>.
+/// </para>
+/// <para>
 /// A child forwards the entire batch under one
 /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>. Cancellation can withdraw it
 /// until the sender takes it. If the master might have received the whole batch and
 /// its outcome is unknown, the child reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
 /// Use <see cref="LatticeException.OperationId"/> with
 /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> to check the whole batch.
-/// To repeat it, rebuild the original batch in order and pass the session returned by
-/// <see cref="LatticeSession.ForRetry"/> to its commit.
+/// To repeat it, rebuild the original batch in order, the version each replace and each
+/// delete given an entity carries included, and pass the ID as <c>repeatOf</c> to
+/// <see cref="CommitAsync(LatticeOperationId, CancellationToken)"/>.
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application. If it
 /// cannot confirm application, including on close, fault or disconnection, the call
 /// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
-/// <see cref="LatticeException.CommittedPosition"/> set. If you supplied a session, it advances
-/// even on this error. The message explains why the wait ended when known.
+/// <see cref="LatticeException.CommittedPosition"/> set. The message explains why the wait
+/// ended when known.
 /// Do not submit those changes again. The original command handles require success.
 /// A lookup of a committed batch also reports <see cref="LatticeOperationStatus.CommandChanges"/>.
 /// </para>
@@ -164,24 +177,6 @@ public interface ILatticeWriteBatch : IDisposable
     void Replace<TEntity>(TEntity entity)
         where TEntity : class;
 
-    /// <summary>
-    /// Adds the replacement of an existing entity as a whole, provided it still has the
-    /// expected revision when the batch is executed.
-    /// </summary>
-    /// <typeparam name="TEntity">A .NET class named by a <c>ClrType</c> in the schema.</typeparam>
-    /// <param name="entity">The complete new state of the entity.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <exception cref="ArgumentException">The batch already has an operation for this entity.</exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.BindingFailed"/> or
-    /// <see cref="LatticeErrorEnum.ValidationFailed"/>, as for <see cref="Insert{TEntity}"/>.
-    /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
-    void Replace<TEntity>(TEntity entity, LatticeRevision expectedRevision)
-        where TEntity : class;
-
     /// <summary>Adds the replacement of an existing entity as a whole, from a record.</summary>
     /// <param name="record">The complete new state, of an entity type of this database.</param>
     /// <exception cref="ArgumentException">
@@ -194,23 +189,6 @@ public interface ILatticeWriteBatch : IDisposable
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
     /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Replace(LatticeRecord record);
-
-    /// <summary>
-    /// Adds the replacement of an existing entity as a whole, from a record, provided the
-    /// entity still has the expected revision when the batch is executed.
-    /// </summary>
-    /// <param name="record">The complete new state, of an entity type of this database.</param>
-    /// <param name="expectedRevision">The revision read together with the record.</param>
-    /// <exception cref="ArgumentException">
-    /// The batch already has an operation for this entity, or the record belongs to another schema.
-    /// </exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.ValidationFailed"/>: the record violates the schema.
-    /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
-    void Replace(LatticeRecord record, LatticeRevision expectedRevision);
 
     /// <summary>
     /// Adds a save of the entity: created when its key is absent, otherwise replaced as a
@@ -244,16 +222,15 @@ public interface ILatticeWriteBatch : IDisposable
     /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Upsert(LatticeRecord record);
 
+
     /// <summary>
-    /// Adds the deletion of the entity with the given primary key. A key that is absent
-    /// when the batch is executed is not a failure; that operation changes nothing.
+    /// Adds the deletion of the given entity. On an entity type with a version, the version of the
+    /// entity must be the current one when the batch is executed; without a version the entity is
+    /// deleted by its key, and a key that is absent when the batch is executed is not a failure.
     /// </summary>
     /// <typeparam name="TEntity">A .NET class named by a <c>ClrType</c> in the schema.</typeparam>
-    /// <param name="key">The primary key, of the key type declared in the schema.</param>
-    /// <exception cref="ArgumentException">
-    /// The batch already has an operation for this entity, or the key has another type or is
-    /// text that is not well-formed.
-    /// </exception>
+    /// <param name="entity">The entity to delete, as read. The batch does not change it.</param>
+    /// <exception cref="ArgumentException">The batch already has an operation for this entity.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.BindingFailed"/>: the class cannot be bound to an entity
     /// type of the schema, as for <see cref="ILatticeDatabase.Set{TEntity}"/>.
@@ -261,16 +238,31 @@ public interface ILatticeWriteBatch : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
     /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
-    void Delete<TEntity>(object key)
+    void Delete<TEntity>(TEntity entity)
         where TEntity : class;
 
     /// <summary>
-    /// Adds the deletion of the entity with the given primary key, provided it still has
-    /// the expected revision when the batch is executed.
+    /// Adds the deletion of the entity of the given record, by the rules of
+    /// <see cref="Delete{TEntity}(TEntity)"/>.
+    /// </summary>
+    /// <param name="record">The entity to delete, as read, of an entity type of this database. The batch does not change it.</param>
+    /// <exception cref="ArgumentException">
+    /// The batch already has an operation for this entity, or the record belongs to another schema.
+    /// </exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
+    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
+    void Delete(LatticeRecord record);
+
+    /// <summary>
+    /// Adds the deletion of the entity with the given primary key. It checks no version. A key
+    /// that is absent when the batch is executed is not a failure; that operation changes nothing.
     /// </summary>
     /// <typeparam name="TEntity">A .NET class named by a <c>ClrType</c> in the schema.</typeparam>
+    /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key, of the key type declared in the schema.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
     /// <exception cref="ArgumentException">
     /// The batch already has an operation for this entity, or the key has another type or is
     /// text that is not well-formed.
@@ -282,12 +274,13 @@ public interface ILatticeWriteBatch : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
     /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
-    void Delete<TEntity>(object key, LatticeRevision expectedRevision)
+    void Delete<TEntity, TKey>(TKey key)
         where TEntity : class;
 
     /// <summary>
     /// Adds the deletion of the entity of the named entity type with the given primary
-    /// key. A key that is absent when the batch is executed is not a failure.
+    /// key. It checks no version. A key that is absent when the batch is executed is not a
+    /// failure.
     /// </summary>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="entityName">The entity type name declared in the schema.</param>
@@ -303,27 +296,6 @@ public interface ILatticeWriteBatch : IDisposable
     /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
     /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
     void Delete<TKey>(string entityName, TKey key)
-        where TKey : notnull;
-
-    /// <summary>
-    /// Adds the deletion of the entity of the named entity type with the given primary
-    /// key, provided it still has the expected revision when the batch is executed.
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key value.</typeparam>
-    /// <param name="entityName">The entity type name declared in the schema.</param>
-    /// <param name="key">The primary key, of the key type declared in the schema.</param>
-    /// <param name="expectedRevision">The revision read together with the record.</param>
-    /// <exception cref="ArgumentException">
-    /// The batch already has an operation for this entity, or the key has another type or is
-    /// text that is not well-formed.
-    /// </exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.BindingFailed"/>: the schema has no such entity type.
-    /// <see cref="LatticeErrorEnum.WriteRejected"/> when the instance cannot hold the addition.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">The batch has already been submitted.</exception>
-    /// <exception cref="ObjectDisposedException">The batch was disposed before submission or the database is closed.</exception>
-    void Delete<TKey>(string entityName, TKey key, LatticeRevision expectedRevision)
         where TKey : notnull;
 
     /// <summary>
@@ -346,7 +318,10 @@ public interface ILatticeWriteBatch : IDisposable
     /// execution. Success consumes the update. A refusal leaves both builders as they were.
     /// </summary>
     /// <param name="update">An unsubmitted update made for this database instance.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
+    /// <param name="expectedRevision">
+    /// The revision read together with the entity, from <c>TryGet</c> or from a String version
+    /// with <see cref="LatticeRevision.Parse"/>.
+    /// </param>
     /// <exception cref="ArgumentNullException">The update is null.</exception>
     /// <exception cref="ArgumentException">The update belongs to another database instance or the batch already addresses this entity.</exception>
     /// <exception cref="InvalidOperationException">The update is empty, or the update or batch is already submitted.</exception>
@@ -358,8 +333,8 @@ public interface ILatticeWriteBatch : IDisposable
     void Update(LatticeUpdate update, LatticeRevision expectedRevision);
 
     /// <summary>
-    /// Submits the batch. Completes when the master has published the whole batch and,
-    /// when it was submitted through a child, that child has applied it.
+    /// Submits the batch as a new write. Completes when the master has published the whole
+    /// batch and, when it was submitted through a child, that child has applied it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -404,26 +379,27 @@ public interface ILatticeWriteBatch : IDisposable
     ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Submits the batch to be executed after the position the session depends on, and
-    /// moves the session forward to the position of the batch. Otherwise as
+    /// Repeats a batch whose outcome is unknown, under the ID of the original batch. Rebuild the
+    /// original batch in order, with the same inputs. Otherwise as
     /// <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the batch being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the batch until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
+    /// <returns>The original result.</returns>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="InvalidOperationException">
     /// The batch is open and empty or has already been submitted.
     /// </exception>
-    /// <exception cref="ArgumentNullException">The session is null. Thrown by the call.</exception>
     /// <exception cref="ObjectDisposedException">
     /// Through the returned task, as for <see cref="CommitAsync(CancellationToken)"/>.
     /// </exception>
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(CancellationToken)"/>, and
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for another history. A repeat
-    /// can also report <see cref="LatticeErrorEnum.OperationConflict"/> for changed input
-    /// or <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID.
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    ValueTask<LatticeWriteResult> CommitAsync(LatticeSession session, CancellationToken cancellationToken = default);
+    ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 }

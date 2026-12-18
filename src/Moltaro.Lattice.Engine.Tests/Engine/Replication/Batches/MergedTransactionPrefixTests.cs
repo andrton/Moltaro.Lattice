@@ -18,11 +18,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Batches;
 // "k"; the members between are fillers. While the child applies it, readers on the child look, again and
 // again:
 // - by key: A, then B at once, and B, then A: a read that finds one finds the other;
-// - a search of the tag "k": an answer that holds A or B is at s or later, and a search that begins once the
-//   child is at s holds both; one that runs across the publication may hold one of them, as separate reads
-//   may combine states from before and after it (decision on the document model, "Atomic WriteBatch within
-//   one database");
-// - an enumeration with a session: a member is returned only once the session is at s or later.
+// - a search of the tag "k": a search that begins once the child is at s holds both; one that runs across the
+//   publication may hold one of them, as separate reads may combine states from before and after it
+//   (decision on the document model, "Atomic WriteBatch within one database").
 // A child that exposes every effect as it is installed, before the position, gives an answer that holds A
 // and not B in 10 of 10 runs of 300 members.
 public sealed class MergedTransactionPrefixTests
@@ -87,53 +85,15 @@ public sealed class MergedTransactionPrefixTests
             while (!done.IsCancellationRequested)
             {
                 var began = PositionSequence.Of(child.Position);
-                var answer = OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("k"), new LatticeFindOptions()));
+                var answer = items.Index("ByTag").Find(IndexKey.Equal("k"), new LatticeFindOptions());
                 var ids = answer.Items.Select(item => item.Get<long>("Id")).ToList();
-                var position = PositionSequence.Of(answer.Position);
-
-                if ((ids.Contains(1L) || ids.Contains(Members)) && position < s)
-                {
-                    seen.Enqueue($"search: [{string.Join(", ", ids)}] at {position}");
-                }
 
                 if (began >= s && ids.Count != 2)
                 {
-                    seen.Enqueue($"search begun at {began}: [{string.Join(", ", ids)}] at {position}");
+                    seen.Enqueue($"search begun at {began}: [{string.Join(", ", ids)}]");
                 }
 
                 if (ids.Count == 2)
-                {
-                    return;
-                }
-            }
-        });
-
-        var enumerate = OwnThread.Run(() =>
-        {
-            while (!done.IsCancellationRequested)
-            {
-                var session = new LatticeSession();
-                var enumerator = items.EnumerateAsync(session).GetAsyncEnumerator();
-                var members = 0;
-
-                try
-                {
-                    while (OwnThread.Wait(enumerator.MoveNextAsync()))
-                    {
-                        members++;
-
-                        if (PositionSequence.Of(session.MinPosition!.Value) < s)
-                        {
-                            seen.Enqueue($"enumeration: member {enumerator.Current.Get<long>("Id")} at {PositionSequence.Of(session.MinPosition!.Value)}");
-                        }
-                    }
-                }
-                finally
-                {
-                    enumerator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-
-                if (members == Members)
                 {
                     return;
                 }
@@ -150,7 +110,7 @@ public sealed class MergedTransactionPrefixTests
         }
 
         await Eventually.HoldsAsync(() => PositionSequence.Of(child.Position) == s, "The child did not apply the merged transaction.");
-        await Task.WhenAll(byKey, search, enumerate).WaitAsync(Bound);
+        await Task.WhenAll(byKey, search).WaitAsync(Bound);
         await done.CancelAsync();
 
         Assert.True(seen.IsEmpty, $"run {run}: {string.Join(" | ", seen)}");

@@ -14,15 +14,11 @@ namespace Moltaro.Lattice.Engine.Sets;
 // index cannot serve is ArgumentException, and the default of IndexKey is no key. A search is a walk of the
 // index by the leading values of the key and a range on the next field, in the index order or its exact
 // reverse, a step at a time (Entities.EntityTable.TrySearch); nothing is answered by reading every entity
-// instead. FindAsync throws at the call only what the caller can know from its own arguments: no options, a
-// key the index cannot serve, the default of IndexKey; everything that depends on the state of the database
-// comes through the task it returns, also on a path that needs no wait, a close among them, as in every
-// asynchronous member. Find is lazy, one object that is its result and its first enumerator, and every
-// enumerator it gives is a search of its own (IndexMatches); FindAsync waits for the position of its session
-// first, outside every lock and the protection of reads, and then runs the search to its end, with the
+// instead. Find(key) is lazy, one object that is its result and its first enumerator, and every enumerator
+// it gives is a search of its own (IndexMatches); Find(key, options) runs the search to its end, with the
 // search on its stack (IndexSearch): it skips the matches of its Offset, takes at most its Limit, and asks
 // once more whether a match follows (HasMore), and it holds its answer against the memory limit of a read
-// once the search remembers more than one step.
+// once the search remembers more than one step. Both answer at once, from what this node has.
 //
 // It holds no state that changes and keeps nothing of a search, so it is safe to keep and to share
 // between threads, and the database holds no reference to it.
@@ -64,42 +60,20 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
     public IEnumerable<TEntity> Find(IndexKey key) =>
         new IndexMatches<TCopy, TEntity>(_operations, _index, IndexCriteria.Prepare(Definition, key), _prototype);
 
-    public ValueTask<LatticeFindResult<TEntity>> FindAsync(IndexKey key, LatticeFindOptions options, CancellationToken cancellationToken = default)
+    // The entities of the key the options ask for, a step of the search at a time, each built outside the
+    // protection of reads. With a Limit reached, one look more says whether a match follows.
+    public LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        return FindAfterAsync(IndexCriteria.Prepare(Definition, key), options, cancellationToken);
-    }
-
-    // The search of a key the call checked, after the position of the session when it has one, every
-    // failure through the task (see the class). In a Release build an asynchronous method allocates nothing
-    // when it completes within its call, as a search without a wait does: its state machine is a struct on
-    // the stack. A Debug build makes the state machine a class and allocates it at every call.
-    private async ValueTask<LatticeFindResult<TEntity>> FindAfterAsync(IndexKey bound, LatticeFindOptions options, CancellationToken cancellationToken)
-    {
-        if (options.Session is { } session)
-        {
-            await _operations.WaitAsync(session, cancellationToken).ConfigureAwait(false);
-        }
-
-        return FindAll(bound, options, cancellationToken);
-    }
-
-    // The entities of the key the options ask for, a step of the search at a time, each built outside the
-    // protection of reads; the position of the answer covers every step, its end included, and the session
-    // moves to it. With a Limit reached, one look more says whether a match follows.
-    private LatticeFindResult<TEntity> FindAll(in IndexKey bound, LatticeFindOptions options, CancellationToken cancellationToken)
-    {
+        var bound = IndexCriteria.Prepare(Definition, key);
         var search = _operations.StartSearch(_index, bound, options.Reverse, options.Offset);
         var items = new List<TEntity>();
-        var last = 0UL;
         var hasMore = false;
 
         while (options.Limit is not { } limit || items.Count < limit)
         {
-            var found = _operations.Next<TCopy, TEntity>(ref search, _index, bound, _prototype, out var sequence, cancellationToken);
-
-            last = Math.Max(last, sequence);
+            var found = _operations.Next<TCopy, TEntity>(ref search, _index, bound, _prototype, out _);
 
             if (found is null)
             {
@@ -113,7 +87,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
             {
                 var capacity = items.Capacity == 0 ? 4 : (int)Math.Min(2L * items.Capacity, Array.MaxLength);
 
-                _operations.Hold(ref search, _index, (long)(capacity - items.Capacity) * IntPtr.Size, cancellationToken);
+                _operations.Hold(ref search, _index, (long)(capacity - items.Capacity) * IntPtr.Size, default);
                 items.Capacity = capacity;
             }
 
@@ -122,14 +96,9 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         if (options.Limit is { } most && items.Count == most)
         {
-            hasMore = _operations.HasMore(ref search, _index, bound, out var sequence, cancellationToken);
-            last = Math.Max(last, sequence);
+            hasMore = _operations.HasMore(ref search, _index, bound, out _, default);
         }
 
-        var position = _operations.At(last);
-
-        options.Session?.Advance(position);
-
-        return new LatticeFindResult<TEntity>(items, hasMore, position);
+        return new LatticeFindResult<TEntity>(items, hasMore);
     }
 }

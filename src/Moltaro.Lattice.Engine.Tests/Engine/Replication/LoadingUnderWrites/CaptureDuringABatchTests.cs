@@ -34,7 +34,7 @@ public sealed class CaptureDuringABatchTests
         var batch = master.CreateWriteBatch();
         batch.Replace(Pieces.Versioned(HeldLoad.Copied[0], version: 2, dataBytes: 10));
         batch.Replace(Pieces.Versioned(HeldLoad.NotCopied[0], version: 2, dataBytes: 10));
-        batch.Delete<PieceSchema.Piece>(HeldLoad.NotCopied[1]);
+        batch.Delete<PieceSchema.Piece, long>(HeldLoad.NotCopied[1]);
         batch.Insert(Pieces.Versioned(500, version: 1, dataBytes: 10));
 
         using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);

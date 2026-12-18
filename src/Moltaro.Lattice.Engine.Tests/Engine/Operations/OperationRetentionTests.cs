@@ -47,31 +47,8 @@ public sealed class OperationRetentionTests
         }
 
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(first, await items.DeleteAsync(1L, LatticeSession.ForRetry(first.OperationId)));
-        Assert.Equal(second, await items.DeleteAsync(1L, LatticeSession.ForRetry(second.OperationId)));
-    }
-
-    [Fact]
-    public async Task An_attempt_delayed_before_admission_cannot_revive_a_competing_commit_in_an_open_generation()
-    {
-        var time = new ControlledTime();
-        await using var node = await OperationMaster.OpenAsync(time, retention: TimeSpan.FromSeconds(1));
-        var items = node.Set<PieceSchema.Piece>();
-        var issued = (await items.DeleteAsync(0L)).OperationId;
-        var id = new LatticeOperationId(issued.History, issued.Generation, Guid.NewGuid());
-        var afterCreation = new LatticePosition(issued.History, node.Position.Sequence + 2);
-        var retry = LatticeSession.ForRetry(id, new LatticeSession(afterCreation));
-        var delayed = items.DeleteAsync(1L, retry).AsTask();
-        Assert.False(delayed.IsCompleted);
-        Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(id)).State);
-        Assert.False((await items.DeleteAsync(1L, LatticeSession.ForRetry(id))).Changed);
-        time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(node.TryRunMaintenanceTurn());
-        Assert.Equal(afterCreation, (await items.InsertAsync(PieceSchema.Of(1, 8))).Position);
-        var failure = await Assert.ThrowsAsync<LatticeException>(() => delayed.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.OperationExpired, failure.Error);
-        await ExpectExpiredAsync(node, id, 1L);
-        Assert.NotNull(items.Get(1L));
+        Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId));
+        Assert.Equal(second, await items.DeleteAsync(1L, second.OperationId));
     }
 
     [Theory]
@@ -90,14 +67,14 @@ public sealed class OperationRetentionTests
         if (ticks < 0)
         {
             Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(unused)).State);
-            Assert.Equal(unused, (await items.DeleteAsync(2L, LatticeSession.ForRetry(unused))).OperationId);
+            Assert.Equal(unused, (await items.DeleteAsync(2L, unused)).OperationId);
         }
         else
         {
             await ExpectExpiredAsync(node, unused, 2L);
         }
 
-        Assert.Equal(original, await items.DeleteAsync(1L, LatticeSession.ForRetry(id)));
+        Assert.Equal(original, await items.DeleteAsync(1L, id));
         Assert.NotEqual(id.Generation, (await items.DeleteAsync(3L)).OperationId.Generation);
     }
 
@@ -121,7 +98,7 @@ public sealed class OperationRetentionTests
         time.AdjustUtc(TimeSpan.FromSeconds(1));
 
         time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1));
-        Assert.Equal(first, await items.DeleteAsync(1L, LatticeSession.ForRetry(first.OperationId)));
+        Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId));
         time.Advance(TimeSpan.FromTicks(1));
         await ExpectExpiredAsync(node, first.OperationId, 1L);
         time.Advance(TimeSpan.FromTicks(1));
@@ -146,12 +123,11 @@ public sealed class OperationRetentionTests
         Assert.True(id.IsValid);
         Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(id)).State);
         time.Advance(TimeSpan.FromMinutes(2));
-        var retry = LatticeSession.ForRetry(id);
         var mismatch = await Assert.ThrowsAsync<LatticeException>(() =>
-            items.InsertAsync(PieceSchema.Of(1, 9), retry).AsTask().WaitAsync(Bound));
+            items.InsertAsync(PieceSchema.Of(1, 9), id).AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.OperationConflict, mismatch.Error);
         Assert.Equal(before, node.Position);
-        var result = await items.InsertAsync(PieceSchema.Of(1, 8), retry);
+        var result = await items.InsertAsync(PieceSchema.Of(1, 8), id);
         Assert.Equal(id, result.OperationId);
         Assert.Equal(result, (await node.GetOperationStatusAsync(id)).Result);
         time.Advance(TimeSpan.FromMinutes(13));

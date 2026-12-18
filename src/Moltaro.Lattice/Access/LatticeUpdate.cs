@@ -13,7 +13,9 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// A field is named directly or by a dot-separated path through owned values, such as
 /// <c>Home.City</c>. A path cannot pass through a collection or a reference. No key field
-/// may be assigned, even its existing value. A whole owned value cannot be assigned. Each scalar target may be assigned once.
+/// may be assigned, even its existing value, and neither may the version of the entity type
+/// (<see cref="LatticeEntityType.Version"/>), which the database owns. A whole owned value cannot
+/// be assigned. Each scalar target may be assigned once.
 /// Whole-collection assignments and element commands may repeat and run in order.
 /// </para>
 /// <para>
@@ -166,7 +168,7 @@ public sealed class LatticeUpdate
     public LatticeCommandResult SetRemove<TMember>(string field, TMember member) =>
         Add(UpdateCommandKindEnum.SetRemove, field, 0, member, (object?)null);
 
-    /// <summary>Submits these commands as one write in the order they were added.</summary>
+    /// <summary>Submits these commands as one new write, in the order they were added.</summary>
     /// <remarks>
     /// A submission that passes the synchronous argument and builder checks consumes the
     /// update. Invalid copied content fails the returned task with
@@ -175,13 +177,12 @@ public sealed class LatticeUpdate
     /// the sender takes it. <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> bounds
     /// the wait for the master's answer. On <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
     /// check the ID with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. To repeat,
-    /// rebuild the commands in order and use <see cref="LatticeSession.ForRetry"/>.
+    /// rebuild the commands in order and pass the ID as <c>repeatOf</c>.
     /// After a known commit, failure to confirm local application gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position.
-    /// If you supplied a session, it advances even on this error. The original command
-    /// handles remain unavailable. Look up <see cref="LatticeOperationStatus.CommandChanges"/>
-    /// by ID. The message explains why the wait ended when known.
-    /// Do not repeat the update.
+    /// The original command handles remain unavailable. Look up
+    /// <see cref="LatticeOperationStatus.CommandChanges"/> by ID. The message explains why the
+    /// wait ended when known. Do not repeat the update.
     /// </remarks>
     /// <param name="cancellationToken">
     /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
@@ -207,29 +208,33 @@ public sealed class LatticeUpdate
         Commit(null, null, cancellationToken);
 
     /// <summary>
-    /// Submits the update after the position the session depends on and advances the
-    /// session to the returned position. Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
+    /// Repeats an update whose outcome is unknown, under the ID of the original write. Build the
+    /// same commands in the same order. Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
-    /// <exception cref="ArgumentNullException">The session is null.</exception>
+    /// <returns>The original result.</returns>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
+    /// <exception cref="InvalidOperationException">The update is empty or already submitted.</exception>
     /// <exception cref="LatticeException">
-    /// As for <see cref="CommitAsync(CancellationToken)"/>, or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for a session from another history.
+    /// As for <see cref="CommitAsync(CancellationToken)"/>, and
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed commands,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    public ValueTask<LatticeWriteResult> CommitAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return Commit(null, session, cancellationToken);
-    }
+    public ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Commit(null, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     /// <summary>
-    /// Submits the update provided the entity still has the expected revision at execution.
-    /// Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
+    /// Submits the update as one new write, provided the entity still has the expected revision
+    /// at execution. Otherwise as <see cref="CommitAsync(CancellationToken)"/>.
     /// </summary>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
+    /// <param name="expectedRevision">
+    /// The revision read together with the entity, from <c>TryGet</c> or from a String version
+    /// with <see cref="LatticeRevision.Parse"/>. An Int64 version does not convert to a revision.
+    /// </param>
     /// <param name="cancellationToken">
     /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
@@ -241,25 +246,26 @@ public sealed class LatticeUpdate
         Commit(expectedRevision, null, cancellationToken);
 
     /// <summary>
-    /// Submits a revision-checked update after the position the session depends on and
-    /// advances the session to the returned position. Otherwise as
+    /// Repeats a revision-checked update whose outcome is unknown, under the ID of the original
+    /// write. The expected revision is part of the inputs. Otherwise as
     /// <see cref="CommitAsync(LatticeRevision, CancellationToken)"/>.
     /// </summary>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="expectedRevision">The expected revision of the original write.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the update until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
-    /// <exception cref="ArgumentNullException">The session is null.</exception>
+    /// <returns>The original result.</returns>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
+    /// <exception cref="InvalidOperationException">The update is empty or already submitted.</exception>
     /// <exception cref="LatticeException">
-    /// As for <see cref="CommitAsync(LatticeRevision, CancellationToken)"/>, or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for a session from another history.
+    /// As for <see cref="CommitAsync(LatticeRevision, CancellationToken)"/>, and
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    public ValueTask<LatticeWriteResult> CommitAsync(LatticeRevision expectedRevision, LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return Commit(expectedRevision, session, cancellationToken);
-    }
+    public ValueTask<LatticeWriteResult> CommitAsync(LatticeRevision expectedRevision, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Commit(expectedRevision, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     private LatticeCommandResult Add<TFirst, TSecond>(UpdateCommandKindEnum kind, string field, int position, TFirst first, TSecond second)
     {
@@ -275,7 +281,7 @@ public sealed class LatticeUpdate
             UpdateCommandKindEnum.SetAdd or UpdateCommandKindEnum.SetRemove => LatticeFieldTypeEnum.Set,
             _ => LatticeFieldTypeEnum.List,
         };
-        if (type != required || type == LatticeFieldTypeEnum.Owned || EntityType.IsPrimaryKeyField(path[0]))
+        if (type != required || type == LatticeFieldTypeEnum.Owned || EntityType.IsPrimaryKeyField(path[0]) || ReferenceEquals(path[0], EntityType.Version))
         {
             throw new ArgumentException($"The command {kind} cannot address '{EntityType.Name}.{field}'.", nameof(field));
         }

@@ -54,11 +54,11 @@ public sealed class DurableFailureTests
         Assert.Equal(lostReply ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Unknown, status.State);
         var pieces = reopened.Set<PieceSchema.Piece>();
         Assert.Equal(lostReply, pieces.Get(1L) is not null);
-        var result = await pieces.InsertAsync(piece, LatticeSession.ForRetry(id));
+        var result = await pieces.InsertAsync(piece, id);
         Assert.Equal(id, result.OperationId);
         Assert.Equal(1UL, result.Position.Sequence);
         Assert.True(result.Changed);
-        Assert.Equal(result, await pieces.InsertAsync(piece, LatticeSession.ForRetry(id)));
+        Assert.Equal(result, await pieces.InsertAsync(piece, id));
         Assert.Single(provider.Journal);
         Assert.Equal(lostReply ? 1 : 2, provider.Commits.Count);
     }
@@ -106,10 +106,10 @@ public sealed class DurableFailureTests
         var unknown = await next.GetOperationStatusAsync(id);
         Assert.Equal(LatticeOperationStateEnum.Unknown, unknown.State);
         Assert.Null(unknown.Result);
-        await FailureAsync(next.Set("Piece").DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask(),
+        await FailureAsync(next.Set("Piece").DeleteAsync(1L, id).AsTask(),
             LatticeErrorEnum.Unavailable, id);
         var unused = new LatticeOperationId(id.History, id.Generation, Guid.NewGuid());
-        await FailureAsync(next.Set("Piece").DeleteAsync(1L, LatticeSession.ForRetry(unused)).AsTask(),
+        await FailureAsync(next.Set("Piece").DeleteAsync(1L, unused).AsTask(),
             LatticeErrorEnum.Unavailable, unused);
         Assert.Single(provider.Receipts);
         Assert.Single(provider.Commits);

@@ -23,7 +23,7 @@ public sealed class CompositeInputTests
         var budget = node.Budget;
         var idle = budget.Charged;
         using var small = node.CreateWriteBatch();
-        small.Delete<CompositeRow>(PrimaryKey.Create(1, "x", 2L, Guid.Empty, 3));
+        small.Delete<CompositeRow, PrimaryKey>(PrimaryKey.Create(1, "x", 2L, Guid.Empty, 3));
         var minimum = budget.Charged - idle;
         small.Dispose();
         Assert.Equal(idle, budget.Charged);

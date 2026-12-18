@@ -88,10 +88,9 @@ public sealed class ViewMemoryTests
             var deleted = await pieces.DeleteAsync(1L);
             var inserted = await pieces.InsertAsync(PieceSchema.Of(2, name: 11, data: ChildValue));
 
-            // This read starts before the delete can retire anything. An early epoch
-            // would keep that memory, leaving the applier unable to reach the second view.
-            var session = new LatticeSession(inserted.Position) { SynchronizationTimeout = Bound + Bound };
-            var following = recordSet.ViewAsync(2L, session, static view => view["Name"].GetString().Length, cancel.Token).AsTask();
+            // The wait for the second view starts before the delete can retire anything. A wait that held
+            // an epoch would keep that memory, leaving the applier unable to reach the second view.
+            var following = child.WaitForPositionAsync(inserted.Position, Bound + Bound, cancel.Token).AsTask();
             Assert.False(following.IsCompleted);
             Assert.Equal(beforeDelete, child.Position);
 
@@ -110,11 +109,9 @@ public sealed class ViewMemoryTests
             pause.Release();
 
             Assert.Equal((10, ChildValue), await reading.WaitAsync(Bound));
-            var answer = await following.WaitAsync(Bound);
-            Assert.True(answer.Found);
-            Assert.Equal(11, answer.Result);
-            Assert.Equal(inserted.Position, answer.Position);
-            Assert.Equal(answer.Position, session.MinPosition);
+            await following.WaitAsync(Bound);
+            Assert.True(recordSet.TryView(2L, static view => view["Name"].GetString().Length, out var answer));
+            Assert.Equal(11, answer);
             await child.WaitForPositionAsync(inserted.Position, Bound);
             Assert.Equal(11, recordSet.Get(2L)!.Get<string>("Name")!.Length);
             Assert.Equal(0, child.Counters.Arena.RetiredBytes);

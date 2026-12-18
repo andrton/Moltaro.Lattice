@@ -42,13 +42,13 @@ public sealed class PrefixSearchAcrossARunSplitTests
             foreach (var (region, logins) in expected)
             {
                 var key = IndexKey.Equal(region);
-                var forwards = await byRegionAndLogin.FindAsync(key, new LatticeFindOptions());
-                var backwards = await byRegionAndLogin.FindAsync(key, new LatticeFindOptions { Reverse = true });
+                var forwards = byRegionAndLogin.Find(key, new LatticeFindOptions());
+                var backwards = byRegionAndLogin.Find(key, new LatticeFindOptions { Reverse = true });
 
                 Assert.Equal(logins, forwards.Items.Select(LoginOf));
                 Assert.Equal(logins.AsEnumerable().Reverse(), backwards.Items.Select(LoginOf));
-                Assert.Equal(logins, await PagesAsync(byRegionAndLogin, key, reverse: false));
-                Assert.Equal(logins.AsEnumerable().Reverse(), await PagesAsync(byRegionAndLogin, key, reverse: true));
+                Assert.Equal(logins, Pages(byRegionAndLogin, key, reverse: false));
+                Assert.Equal(logins.AsEnumerable().Reverse(), Pages(byRegionAndLogin, key, reverse: true));
             }
         }
     }
@@ -76,13 +76,13 @@ public sealed class PrefixSearchAcrossARunSplitTests
     }
 
     // Every match of the key, read in pages of Offset and Limit.
-    private static async Task<List<string>> PagesAsync(ILatticeIndex<LatticeRecord> index, IndexKey key, bool reverse)
+    private static List<string> Pages(ILatticeIndex<LatticeRecord> index, IndexKey key, bool reverse)
     {
         var logins = new List<string>();
 
         for (var offset = 0; ; offset += Page)
         {
-            var page = await index.FindAsync(key, new LatticeFindOptions { Reverse = reverse, Offset = offset, Limit = Page });
+            var page = index.Find(key, new LatticeFindOptions { Reverse = reverse, Offset = offset, Limit = Page });
 
             logins.AddRange(page.Items.Select(LoginOf));
 

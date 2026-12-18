@@ -41,9 +41,9 @@ public sealed class CompositeReferenceTests
         Assert.Equal(1, Assert.Single(links.Index("ByPlace").Find(IndexKey.Equal((object)Place(), 1)))["Id"]);
         Assert.Equal(Place(), parcels.Get(1)!.Optional);
         target["Name"] = "SOUTH";
-        var session = new LatticeSession();
-        await places.InsertAsync(target, session);
-        Assert.Equal("SOUTH", (await destinations.GetAsync(reference, session)).Entity!["Name"]);
+        var written = await places.InsertAsync(target);
+        await child.WaitForPositionAsync(written.Position);
+        Assert.Equal("SOUTH", destinations.Get(reference)!["Name"]);
         Assert.Equal(Place("ſOUTH"), links.Get(1)!["Required"]);
 
         var detached = links.Get(1)!;

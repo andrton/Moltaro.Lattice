@@ -106,9 +106,9 @@ These hold across the contract and the engine.
 7. **Never a stale or approximate success.** An operation that depends on a position waits
    for it or fails. An index search uses the named index or fails; it does not read
    everything instead. A requested mode is honored or refused, never quietly replaced.
-8. **Explicit over implicit.** The caller names the index, selects MemoryOnly, passes the
-   session. Defaults are the safe choice. An expected outcome, such as an absent key, is a
-   result; a failed condition is an error with a code.
+8. **Explicit over implicit.** The caller names the index, selects MemoryOnly, waits for the
+   position it depends on. Defaults are the safe choice. An expected outcome, such as an
+   absent key, is a result; a failed condition is an error with a code.
 9. **Waiting is finite and outside locks.** No lock is held across I/O or an `await`.
    Every wait has a timeout and honors cancellation. A timeout or a limit that an
    application can observe is an option with a default, validated when the instance
@@ -240,8 +240,8 @@ Naming:
 Shape of the public API:
 
 - Something that answers at once from local memory is synchronous. Something that can
-  wait is asynchronous. A read therefore has two forms: a synchronous one without a
-  session, an asynchronous one that takes it.
+  wait is asynchronous. A read is therefore synchronous: a caller that depends on a write
+  waits for its position once with `WaitForPositionAsync`, then reads.
 - `LatticeException` with a `LatticeErrorEnum` code reports what the database decided.
   `ArgumentException` and its relatives report a caller's mistake.
   `ObjectDisposedException` follows a close. `NotSupportedException` marks what is not
@@ -308,8 +308,8 @@ Writing code:
   behavior, and the tests of an area sit together with the schemas and helpers that only
   they use. The root of a test project holds what the whole project shares, never a list
   of every test class.
-- A child may lag. A test waits through a session or a position; it does not assume, and
-  it does not sleep where a deterministic way exists.
+- A child may lag. A test waits for a position; it does not assume, and it does not
+  sleep where a deterministic way exists.
 - A feature that is not implemented has its tests written and marked
   `[Fact(Skip = ...)]` with one shared reason. Skipping is never used for a flaky test.
 - Tests come first. On the full track of the

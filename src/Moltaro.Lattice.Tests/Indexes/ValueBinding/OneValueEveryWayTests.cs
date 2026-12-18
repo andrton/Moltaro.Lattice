@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 // of its type, where a value cut to another width or read with the sign of another type is another value:
 // - for each key family, the eight integers, String and Guid, an entity of Keyed is read by its key and
 //   found by an index on its Value, a field of the same type that holds the same value: the read and the
-//   search, through the class and by name, by Find and by FindAsync, find the same entity. The smallest
+//   search, through the class and by name, by both forms of Find, find the same entity. The smallest
 //   String is the empty text, the largest one of the last scalar value, U+10FFFF; the smallest Guid has
 //   every bit clear, the largest every bit set;
 // - for each other family an index part can end at and the engine stores, Boolean, Float32, Float64,
@@ -96,9 +96,9 @@ public sealed class OneValueEveryWayTests
             var key = IndexKey.Equal(value);
 
             Assert.Equal(value, Assert.Single(byClass.Find(key)).Id);
-            Assert.Equal(value, Assert.Single((await byClass.FindAsync(key, new LatticeFindOptions())).Items).Id);
+            Assert.Equal(value, Assert.Single(byClass.Find(key, new LatticeFindOptions()).Items).Id);
             Assert.Equal((object)value, Assert.Single(byName.Find(key))["Id"]);
-            Assert.Equal((object)value, Assert.Single((await byName.FindAsync(key, new LatticeFindOptions())).Items)["Id"]);
+            Assert.Equal((object)value, Assert.Single(byName.Find(key, new LatticeFindOptions()).Items)["Id"]);
         }
     }
 }

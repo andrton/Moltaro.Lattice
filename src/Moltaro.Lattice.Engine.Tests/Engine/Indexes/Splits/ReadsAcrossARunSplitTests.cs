@@ -50,7 +50,7 @@ public sealed class ReadsAcrossARunSplitTests
             var head = heads[read % Runs];
             var reverse = read / Runs % 2 == 1;
             var range = IndexKey.All.Range(IndexBound.Inclusive(head), IndexBound.Inclusive(head + Spacing));
-            var found = OwnThread.Wait(byNumber.FindAsync(range, new LatticeFindOptions { Reverse = reverse })).Items.Select(entity => entity.Number).ToList();
+            var found = byNumber.Find(range, new LatticeFindOptions { Reverse = reverse }).Items.Select(entity => entity.Number).ToList();
 
             if (reverse)
             {

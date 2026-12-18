@@ -63,8 +63,6 @@ public sealed class PositionWaitPrecedenceTests
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
     }
 
-    // A read with a session waits for its position through the same wait of the position clock, so this
-    // pair holds for it as well (SessionReadPrecedenceTests).
     [Fact]
     public async Task A_wait_for_a_position_of_another_history_reports_HistoryMismatch_on_a_child_that_lost_its_master()
     {

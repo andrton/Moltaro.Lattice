@@ -63,16 +63,14 @@ internal static class OperationRetrySample
         }
 
         Console.WriteLine($"The delete committed at {original.Position}. Changed = {original.Changed}.");
-        var session = new LatticeSession(original.Position);
-        await master.Set<User>().InsertAsync(new User { Id = key, Name = "Ada" }, session);
+        var inserted = await master.Set<User>().InsertAsync(new User { Id = key, Name = "Ada" });
 
         // A second caller may already be repeating the original request. A fresh delete
         // here would remove Ada. Repeating by ID returns the earlier absence instead.
-        var repeat = LatticeSession.ForRetry(id, session);
-        var reply = await repeatOn.Set("User").DeleteAsync(key, repeat);
+        var reply = await repeatOn.Set("User").DeleteAsync(key, repeatOf: id);
         Console.WriteLine($"The repeat returned {reply.Position}. Changed = {reply.Changed}.");
-        var current = await repeatOn.Set<User>().GetAsync(key, session);
-        Console.WriteLine($"The session still sees {current.Entity}.");
+        await repeatOn.WaitForPositionAsync(inserted.Position);
+        Console.WriteLine($"After waiting for the insert, the node still sees {repeatOn.Set<User>().Get(key)}.");
         Console.WriteLine();
     }
 }

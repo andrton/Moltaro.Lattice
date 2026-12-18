@@ -51,7 +51,12 @@ public sealed class MalformedDictionaryTextTests
 
         await TestData.ExpectValidationFailedAsync("Region", () => places.ReplaceAsync(new Place { Id = 1, Region = Bad, Zone = "South" }));
         await TestData.ExpectValidationFailedAsync("Zone", () => records.UpsertAsync(PlaceRecord(records, 1, "North", Bad)));
-        await TestData.ExpectValidationFailedAsync("Region", () => places.ReplaceAsync(new Place { Id = 1, Region = Bad }, revision));
+        await TestData.ExpectValidationFailedAsync("Region", () =>
+        {
+            var update = places.CreateUpdate(1);
+            update.Assign("Region", Bad);
+            return update.CommitAsync(revision);
+        });
 
         Assert.True(places.TryGet(1, out var stored, out var after));
         Assert.Equal(("North", "South"), (stored.Region, stored.Zone));

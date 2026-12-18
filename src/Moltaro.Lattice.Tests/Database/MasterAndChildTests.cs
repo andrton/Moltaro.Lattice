@@ -63,13 +63,14 @@ public sealed class MasterAndChildTests
         static async Task<bool> RenameAsync(ILatticeDatabase database, long id, string name)
         {
             var users = database.Set<User>();
-            if (!users.TryGet(id, out var user, out var revision))
+            if (!users.TryGet(id, out _, out var revision))
             {
                 return false;
             }
 
-            user.Name = name;
-            await users.ReplaceAsync(user, revision);
+            var update = users.CreateUpdate(id);
+            update.Assign("Name", name);
+            await update.CommitAsync(revision);
             return true;
         }
 
@@ -159,6 +160,12 @@ public sealed class MasterAndChildTests
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         static LatticeRecord Setting(ILatticeSet settings, string name, int payload) =>
             new(settings.EntityType) { ["Name"] = name, ["Value"] = "v", ["Priority"] = 1, ["Payload"] = new byte[payload] };
+        static ValueTask<LatticeWriteResult> Update(ILatticeSet settings, LatticeRevision expected)
+        {
+            var update = settings.CreateUpdate("theme");
+            update.Assign("Value", "v");
+            return update.CommitAsync(expected);
+        }
 
         var settings = master.Set("Setting");
         await settings.InsertAsync(Setting(settings, "theme", 16));
@@ -170,7 +177,7 @@ public sealed class MasterAndChildTests
         {
             "a duplicate key" => set => set.InsertAsync(Setting(set, "theme", 16)),
             "a key that is not found" => set => set.ReplaceAsync(Setting(set, "absent", 16)),
-            "a revision the entity no longer has" => set => set.ReplaceAsync(Setting(set, "theme", 16), revision),
+            "a revision the entity no longer has" => set => Update(set, revision),
             _ => set => set.InsertAsync(Setting(set, "large", 6 * Mebibyte)),
         };
 
@@ -222,9 +229,10 @@ public sealed class MasterAndChildTests
         await master.Users().InsertAsync(new User { Id = 1, Name = "Ada" });
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
 
-        Assert.True(child.Users().TryGet(1, out var user, out var revision));
-        user.Name = "Ada Lovelace";
-        await master.Users().ReplaceAsync(user, revision);
+        Assert.True(child.Users().TryGet(1, out _, out var revision));
+        var update = master.Users().CreateUpdate(1);
+        update.Assign("Name", "Ada Lovelace");
+        await update.CommitAsync(revision);
 
         Assert.True(master.Users().TryGet(1, out var stored));
         Assert.Equal("Ada Lovelace", stored.Name);

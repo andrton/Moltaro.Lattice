@@ -22,10 +22,10 @@ public sealed class CollectionInputTests
 
         foreach (var database in new[] { master, child })
         {
-            await TestData.ExpectValidationFailedAsync("Options", () => database.Set<CollectionItem>().ReplaceAsync(invalid, revision));
+            await TestData.ExpectValidationFailedAsync("Options", () => database.Set<CollectionItem>().ReplaceAsync(invalid));
             var batch = database.CreateWriteBatch();
             batch.Insert(new CollectionItem { Id = 2 });
-            TestData.ExpectValidationFailed("Options", () => batch.Replace(invalid, revision));
+            TestData.ExpectValidationFailed("Options", () => batch.Replace(invalid));
             Assert.Equal(1, batch.Count);
             Assert.True(database.Set("Item").TryGet(1L, out var record, out var after));
             Assert.Equal(revision, after);
@@ -57,8 +57,12 @@ public sealed class CollectionInputTests
         foreach (var database in new[] { master, child })
         {
             var items = database.Set<CollectionItem>();
-            await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => items.ReplaceAsync(current, stale));
-            await TestData.ExpectValidationFailedAsync("Options", () => items.ReplaceAsync(invalid, stale));
+            var replacing = items.CreateUpdate(1L);
+            replacing.Assign("Options", current.Options);
+            await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => replacing.CommitAsync(stale));
+            var refusing = items.CreateUpdate(1L);
+            refusing.Assign("Options", invalid.Options);
+            await TestData.ExpectValidationFailedAsync("Options", () => refusing.CommitAsync(stale));
             Assert.True(items.TryGet(1L, out var unchanged, out var after));
             Assert.Equal(revision, after);
             Assert.Equal("current", Assert.Single(unchanged.Options!).Key);

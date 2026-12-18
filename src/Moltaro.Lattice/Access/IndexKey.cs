@@ -58,8 +58,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// A key is made by <see cref="All"/>, an <c>Equal</c> or <see cref="Range"/>. The default value
 /// of <see cref="IndexKey"/>, which none of them makes, is no key, and is an error wherever it is
-/// used, as the default of <see cref="IndexBound"/> is: given to a search, <c>Find</c> or
-/// <c>FindAsync</c> of <see cref="ILatticeIndex{TEntity}"/>, it is an
+/// used, as the default of <see cref="IndexBound"/> is: given to a search, either <c>Find</c>
+/// of <see cref="ILatticeIndex{TEntity}"/>, it is an
 /// <see cref="ArgumentException"/>; its one member, <see cref="Range"/>, is an
 /// <see cref="InvalidOperationException"/>. <see cref="All"/> is the key of every entry of an
 /// index, and is not the default. What every struct inherits from <see cref="object"/>,

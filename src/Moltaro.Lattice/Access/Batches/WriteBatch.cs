@@ -80,13 +80,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         where TEntity : class =>
         Save(WriteKindEnum.Replace, entity, null);
 
-    public void Replace<TEntity>(TEntity entity, LatticeRevision expectedRevision)
-        where TEntity : class =>
-        Save(WriteKindEnum.Replace, entity, expectedRevision);
-
     public void Replace(LatticeRecord record) => Save(WriteKindEnum.Replace, record, null);
-
-    public void Replace(LatticeRecord record, LatticeRevision expectedRevision) => Save(WriteKindEnum.Replace, record, expectedRevision);
 
     public void Upsert<TEntity>(TEntity entity)
         where TEntity : class =>
@@ -94,21 +88,31 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     public void Upsert(LatticeRecord record) => Save(WriteKindEnum.Upsert, record, null);
 
-    public void Delete<TEntity>(object key)
-        where TEntity : class =>
-        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key, null);
+    // Without a version an entity given to a delete is deleted by its key; the database refuses to open a
+    // schema with a version until a delete checks it (Storage.Roots.RootLayout.Compile).
+    public void Delete<TEntity>(TEntity entity)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
 
-    public void Delete<TEntity>(object key, LatticeRevision expectedRevision)
+        var binding = EntityBinding<TEntity>.For(_schema);
+        var key = FieldValues.KeyOfEntity(binding.EntityType, binding.KeyValues(entity), nameof(entity));
+        Delete(binding.EntityType, key, null);
+    }
+
+    public void Delete(LatticeRecord record)
+    {
+        var entityType = EntityTypeOf(record);
+        Delete(entityType, FieldValues.KeyOfEntity(entityType, record.Values, nameof(record)), null);
+    }
+
+    public void Delete<TEntity, TKey>(TKey key)
         where TEntity : class =>
-        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key, expectedRevision);
+        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key!, null);
 
     public void Delete<TKey>(string entityName, TKey key)
         where TKey : notnull =>
         Delete(Resolve(entityName), key, null);
-
-    public void Delete<TKey>(string entityName, TKey key, LatticeRevision expectedRevision)
-        where TKey : notnull =>
-        Delete(Resolve(entityName), key, expectedRevision);
 
     public void Update(LatticeUpdate update) => AddUpdate(update, null);
 
@@ -117,11 +121,8 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     public ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default) =>
         Commit(null, cancellationToken);
 
-    public ValueTask<LatticeWriteResult> CommitAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return Commit(session, cancellationToken);
-    }
+    public ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Commit(LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     private void Save<TEntity>(WriteKindEnum kind, TEntity entity, LatticeRevision? expectedRevision)
         where TEntity : class
@@ -134,13 +135,19 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     private void Save(WriteKindEnum kind, LatticeRecord record, LatticeRevision? expectedRevision)
     {
+        var entityType = EntityTypeOf(record);
+        Add(kind, entityType, record.ValuesForWrite(), expectedRevision);
+    }
+
+    private LatticeEntityType EntityTypeOf(LatticeRecord record)
+    {
         ArgumentNullException.ThrowIfNull(record);
         if (!_schema.TryGetEntityType(record.EntityType.Name, out var entityType) || !ReferenceEquals(entityType, record.EntityType))
         {
             throw new ArgumentException($"The record is a '{record.EntityType.Name}' of another schema, not of this database.", nameof(record));
         }
 
-        Add(kind, entityType, record.ValuesForWrite(), expectedRevision);
+        return entityType;
     }
 
     private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, LatticeRevision? expectedRevision) =>

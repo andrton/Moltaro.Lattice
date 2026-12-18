@@ -24,8 +24,9 @@ public sealed class DynamicSetTests
         Assert.Null(record["Payload"]);
 
         // Update
-        record["Value"] = "light";
-        await settings.ReplaceAsync(record, revision);
+        var update = settings.CreateUpdate("theme");
+        update.Assign("Value", "light");
+        await update.CommitAsync(revision);
         Assert.True(settings.TryGet("theme", out var updated));
         Assert.Equal("light", updated["Value"]);
 
@@ -62,8 +63,9 @@ public sealed class DynamicSetTests
 
         await TestData.ExpectErrorAsync(LatticeErrorEnum.DuplicateKey, () => settings.InsertAsync(NewSetting("a")));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.NotFound, () => settings.ReplaceAsync(NewSetting("missing")));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => settings.ReplaceAsync(record, staleRevision));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => settings.DeleteAsync("a", staleRevision));
+        var stale = settings.CreateUpdate("a");
+        stale.Assign("Value", "w");
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stale.CommitAsync(staleRevision));
     }
 
     [Fact]
@@ -144,8 +146,9 @@ public sealed class DynamicSetTests
         Assert.Equal(36, record["Age"]);
 
         // Written by name, read through the class. The revision is the same for both.
-        record["Name"] = "Ada Lovelace";
-        await userRecords.ReplaceAsync(record, revision);
+        var update = userRecords.CreateUpdate(1);
+        update.Assign("Name", "Ada Lovelace");
+        await update.CommitAsync(revision);
         Assert.True(users.TryGet(1, out var user));
         Assert.Equal("Ada Lovelace", user.Name);
     }

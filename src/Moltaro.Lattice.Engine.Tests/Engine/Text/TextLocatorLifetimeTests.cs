@@ -73,7 +73,7 @@ public sealed class TextLocatorLifetimeTests
             if (id != entity && id != entity - 1 && id != entity + 1)
             {
                 discarded.Add(id);
-                vacancies.Delete<IndexSchema.Ranked>(id);
+                vacancies.Delete<IndexSchema.Ranked, long>(id);
             }
         }
 
@@ -138,8 +138,8 @@ public sealed class TextLocatorLifetimeTests
         }
 
         var dropOwners = child.CreateWriteBatch();
-        dropOwners.Delete<TextSchema.Depot>(1L);
-        dropOwners.Delete<IndexSchema.Ranked>(entity);
+        dropOwners.Delete<TextSchema.Depot, long>(1L);
+        dropOwners.Delete<IndexSchema.Ranked, long>(entity);
         var gone = await dropOwners.CommitAsync().AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(gone.Position);
         foreach (var node in nodes)
@@ -177,7 +177,7 @@ public sealed class TextLocatorLifetimeTests
         {
             if (id != entity && !discarded.Contains(id))
             {
-                removals.Delete<IndexSchema.Ranked>(id);
+                removals.Delete<IndexSchema.Ranked, long>(id);
             }
         }
 

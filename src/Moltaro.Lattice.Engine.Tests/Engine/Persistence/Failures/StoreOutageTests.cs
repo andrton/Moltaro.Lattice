@@ -75,7 +75,7 @@ public sealed class StoreOutageTests
             : Task.FromResult(true);
 
         var arms = leadership.ArmCount;
-        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), LatticeSession.ForRetry(original.OperationId)).AsTask();
+        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
         await DriveAsync(leadership, arms, retry, Step);
         Assert.Equal(original, await retry);
         Assert.Equal(3, provider.Confirmations);

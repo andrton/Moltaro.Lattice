@@ -48,13 +48,10 @@ public sealed class TypedViewMembershipTests
         await items.InsertAsync(Item());
         Assert.NotNull(items.Get(7));
 
-        var session = new LatticeSession();
-        var pending = items.ViewAsync<int, UnfilteredMembershipView, int>(7, session,
-            static _ => throw new InvalidOperationException("A view with a missing schema field ran its viewer."));
-        var error = await Assert.ThrowsAsync<LatticeException>(() => pending.AsTask());
+        var error = Assert.Throws<LatticeException>(() => items.TryView<int, UnfilteredMembershipView, int>(7,
+            static _ => throw new InvalidOperationException("A view with a missing schema field ran its viewer."), out _));
 
         AssertMissingField(missing, error);
-        Assert.Null(session.MinPosition);
     }
 
     private static void AssertMissingField(string path, LatticeException error)

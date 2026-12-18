@@ -3,7 +3,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Keys;
 // What a key and a bound have to be for an index to use them, checked against the declaration of the
 // index before anything is searched (IndexKey, IndexBound; ILatticeIndex: anything an index cannot serve
 // is an ArgumentException). These are checks of the contract and need no search: each is stated through
-// a class and by name, by Find and by FindAsync.
+// a class and by name, by both forms of Find.
 // - A value has the type of its field; a value of another type, or of a type no field has, is refused.
 // - A key has at most as many values as the index has fields.
 // - Null is a value only of a part that can be null.
@@ -115,16 +115,18 @@ public sealed class IndexKeyArgumentTests
         _ = IndexKey.All.Range(IndexBound.Inclusive(1), null);
     }
 
-    // The key is refused with ArgumentException through a class and by name, by Find and by FindAsync,
+    // The key is refused with ArgumentException through a class and by name, by both forms of Find,
     // before anything is searched.
-    private static async Task ExpectRefusedAsync(ILatticeDatabase database, string index, IndexKey key)
+    private static Task ExpectRefusedAsync(ILatticeDatabase database, string index, IndexKey key)
     {
         var byClass = database.Set<User>().Index(index);
         var byName = database.Set("User").Index(index);
 
         Assert.Throws<ArgumentException>(() => byClass.Find(key).ToList());
         Assert.Throws<ArgumentException>(() => byName.Find(key).ToList());
-        await Assert.ThrowsAsync<ArgumentException>(async () => await byClass.FindAsync(key, new LatticeFindOptions()));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await byName.FindAsync(key, new LatticeFindOptions()));
+        Assert.Throws<ArgumentException>(() => byClass.Find(key, new LatticeFindOptions()));
+        Assert.Throws<ArgumentException>(() => byName.Find(key, new LatticeFindOptions()));
+
+        return Task.CompletedTask;
     }
 }

@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // - in reverse the answer is the exact mirror of the index order, so that a null comes first there
 //   (docs/design/ordered-index.md, "How a range is walked"), and a reverse range without an upper end
 //   starts at the last value before the nulls of its part and returns none of them;
-// - the lazy Find and FindAsync give the same answer in the index order.
+// - the lazy Find and Find with options give the same answer in the index order.
 // The rows of one key come in no order the contract states, so an answer is compared as its keys in
 // their order and its ids as a set. A composite key with a null before another part is among the keys
 // these searches hold at their bounds.
@@ -33,7 +33,7 @@ public sealed class OrderAndBoundsTests
         {
             var expected = shape.Answer(WalkRows.All);
             var index = rows.Index(shape.Index);
-            var found = await index.FindAsync(shape.Key(), new LatticeFindOptions { Reverse = shape.Reverse });
+            var found = index.Find(shape.Key(), new LatticeFindOptions { Reverse = shape.Reverse });
 
             shape.Model.Expect(shape.ToString(), expected, [.. found.Items.Select(row => row.Entry())]);
             Assert.False(found.HasMore, $"{shape} has more, which only a search with a limit can have.");
@@ -69,10 +69,10 @@ public sealed class OrderAndBoundsTests
         await using var database = await WalkSchema.OpenWithAsync(encoding, stored);
         var byAB = database.Set<Row>().Index("ByAB");
 
-        var forward = await byAB.FindAsync(IndexKey.Equal<int?>(7).Range(IndexBound.Inclusive("b"), null), new LatticeFindOptions());
-        var reverse = await byAB.FindAsync(IndexKey.Equal<int?>(7).Range(IndexBound.Inclusive("b"), null), new LatticeFindOptions { Reverse = true });
-        var reverseFromLowest = await byAB.FindAsync(IndexKey.Equal<int?>(7).Range(IndexBound.Exclusive(""), null), new LatticeFindOptions { Reverse = true });
-        var onlyNulls = await byAB.FindAsync(IndexKey.Equal<int?>(8).Range(IndexBound.Inclusive(""), null), new LatticeFindOptions { Reverse = true });
+        var forward = byAB.Find(IndexKey.Equal<int?>(7).Range(IndexBound.Inclusive("b"), null), new LatticeFindOptions());
+        var reverse = byAB.Find(IndexKey.Equal<int?>(7).Range(IndexBound.Inclusive("b"), null), new LatticeFindOptions { Reverse = true });
+        var reverseFromLowest = byAB.Find(IndexKey.Equal<int?>(7).Range(IndexBound.Exclusive(""), null), new LatticeFindOptions { Reverse = true });
+        var onlyNulls = byAB.Find(IndexKey.Equal<int?>(8).Range(IndexBound.Inclusive(""), null), new LatticeFindOptions { Reverse = true });
 
         Assert.Equal([1L, 6L, 3L], forward.Items.Select(row => row.Id));
         Assert.Equal([3L, 6L, 1L], reverse.Items.Select(row => row.Id));
@@ -81,7 +81,7 @@ public sealed class OrderAndBoundsTests
 
         // The same through the index of one part, whose nulls end the index and are not in the range.
         var byA = database.Set<Row>().Index("ByA");
-        var reverseByA = await byA.FindAsync(IndexKey.All.Range(IndexBound.Inclusive(7), null), new LatticeFindOptions { Reverse = true });
+        var reverseByA = byA.Find(IndexKey.All.Range(IndexBound.Inclusive(7), null), new LatticeFindOptions { Reverse = true });
 
         Assert.Equal([8, 8, 7, 7, 7, 7, 7, 7, 7], reverseByA.Items.Select(row => row.A!.Value));
         Assert.Equal([1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L], reverseByA.Items.Select(row => row.Id).Order());

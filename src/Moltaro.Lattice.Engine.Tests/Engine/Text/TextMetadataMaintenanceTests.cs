@@ -39,7 +39,7 @@ public sealed class TextMetadataMaintenanceTests
         var deletes = node.CreateWriteBatch();
         for (var id = 2; id <= Count; id++)
         {
-            deletes.Delete<TextSchema.Depot>((long)id);
+            deletes.Delete<TextSchema.Depot, long>((long)id);
         }
 
         await deletes.CommitAsync();

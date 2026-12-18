@@ -19,7 +19,7 @@ public sealed class WriteBatchTests
         var batch = database.CreateWriteBatch();
         if (!empty)
         {
-            batch.Delete<User>(1);
+            batch.Delete<User, int>(1);
         }
 
         batch.Dispose();
@@ -34,17 +34,14 @@ public sealed class WriteBatchTests
         update.Assign("Enabled", true);
         Assert.Throws<ObjectDisposedException>(() => batch.Insert(user));
         Assert.Throws<ObjectDisposedException>(() => batch.Upsert(record));
-        Assert.Throws<ObjectDisposedException>(() => batch.Delete<User>(2));
+        Assert.Throws<ObjectDisposedException>(() => batch.Delete<User, int>(2));
         Assert.Throws<ObjectDisposedException>(() => batch.Delete("User", 2L));
         Assert.Throws<ObjectDisposedException>(() => batch.Update(update));
         Assert.Throws<ArgumentNullException>(() => batch.Insert<User>(null!));
         Assert.Throws<ArgumentNullException>(() => batch.Update(null!));
-        Assert.Throws<ArgumentNullException>(() => { _ = batch.CommitAsync(null!); });
 
         var commit = batch.CommitAsync();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => commit.AsTask());
-        var withSession = batch.CommitAsync(new LatticeSession());
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => withSession.AsTask());
         Assert.Equal(empty ? 0 : 1, batch.Count);
         Assert.Equal(before, database.Position);
         Assert.Equal("Ada", users.Get(1L)?.Name);
@@ -92,7 +89,7 @@ public sealed class WriteBatchTests
         batch.Insert(new User { Id = 1, Name = "Ada" });
         batch.Upsert(new Tag { Name = "admin", Color = "red" });
         batch.Upsert(setting);
-        batch.Delete<User>(2);
+        batch.Delete<User, int>(2);
         batch.Delete("Setting", "language");
 
         Assert.Equal(5, batch.Count);
@@ -112,7 +109,7 @@ public sealed class WriteBatchTests
 
         // The same entity again, whatever the operation and however the key is written.
         Assert.Throws<ArgumentException>(() => batch.Upsert(new User { Id = 1, Name = "Ada Lovelace" }));
-        Assert.Throws<ArgumentException>(() => batch.Delete<User>(1));
+        Assert.Throws<ArgumentException>(() => batch.Delete<User, int>(1));
         Assert.Throws<ArgumentException>(() => batch.Delete("User", 1L));
         Assert.Throws<ArgumentException>(() => batch.Delete("Setting", "theme"));
 
@@ -138,7 +135,7 @@ public sealed class WriteBatchTests
         TestData.ExpectError(LatticeErrorEnum.ValidationFailed, () => batch.Insert(new User { Id = 1, Name = null! }));
 
         // A key of another type than the schema declares.
-        Assert.Throws<ArgumentException>(() => batch.Delete<User>("one"));
+        Assert.Throws<ArgumentException>(() => batch.Delete<User, string>("one"));
 
         // A record of another schema.
         var otherSchema = LatticeSchema.Compile(TestData.SchemaJson);
@@ -160,7 +157,6 @@ public sealed class WriteBatchTests
         var batch = database.CreateWriteBatch();
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await batch.CommitAsync());
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await batch.CommitAsync(new LatticeSession()));
     }
 
     [Fact]
@@ -212,47 +208,12 @@ public sealed class WriteBatchTests
     }
 
     [Fact]
-    public async Task Batch_checks_expected_revisions_when_it_is_executed()
-    {
-        await using var database = await TestData.OpenMasterAsync();
-        var users = database.Set<User>();
-        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
-        await users.InsertAsync(new User { Id = 2, Name = "Grace" });
-        Assert.True(users.TryGet(1, out var ada, out var adaRevision));
-        Assert.True(users.TryGet(2, out _, out var graceRevision));
-
-        // Someone else changes Ada after she was read.
-        await users.ReplaceAsync(new User { Id = 1, Name = "Ada Lovelace" });
-
-        ada.Enabled = true;
-        var stale = database.CreateWriteBatch();
-        stale.Replace(ada, adaRevision);
-        stale.Delete<User>(2, graceRevision);
-
-        var exception = await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stale.CommitAsync());
-        Assert.Equal(0, exception.OperationIndex);
-        Assert.Equal("Ada Lovelace", users.Get(1)!.Name);
-        Assert.NotNull(users.Get(2));
-
-        // Read again, build a new batch, and it goes through.
-        Assert.True(users.TryGet(1, out ada, out adaRevision));
-        ada.Enabled = true;
-        var fresh = database.CreateWriteBatch();
-        fresh.Replace(ada, adaRevision);
-        fresh.Delete<User>(2, graceRevision);
-        await fresh.CommitAsync();
-
-        Assert.True(users.Get(1)!.Enabled);
-        Assert.Null(users.Get(2));
-    }
-
-    [Fact]
     public async Task Deleting_an_absent_key_in_a_batch_is_not_a_failure()
     {
         await using var database = await TestData.OpenMasterAsync();
 
         var mixed = database.CreateWriteBatch();
-        mixed.Delete<User>(404);
+        mixed.Delete<User, int>(404);
         mixed.Insert(new User { Id = 1, Name = "Ada" });
         var written = await mixed.CommitAsync();
 
@@ -261,7 +222,7 @@ public sealed class WriteBatchTests
 
         // A batch in which no operation had anything to do changes nothing, and says so.
         var nothing = database.CreateWriteBatch();
-        nothing.Delete<User>(404);
+        nothing.Delete<User, int>(404);
         nothing.Delete("Setting", "absent");
         var unchanged = await nothing.CommitAsync();
 
@@ -310,7 +271,7 @@ public sealed class WriteBatchTests
         Assert.Throws<ObjectDisposedException>(() => batch.Insert(new User { Id = 2, Name = "Grace" }));
         Assert.Throws<ObjectDisposedException>(() => batch.Replace(new User { Id = 3, Name = "Linus" }));
         Assert.Throws<ObjectDisposedException>(() => batch.Upsert(setting));
-        Assert.Throws<ObjectDisposedException>(() => batch.Delete<User>(4));
+        Assert.Throws<ObjectDisposedException>(() => batch.Delete<User, int>(4));
         Assert.Throws<ObjectDisposedException>(() => batch.Delete("Setting", "language"));
         Assert.Equal(1, batch.Count);
     }
@@ -322,12 +283,13 @@ public sealed class WriteBatchTests
         var settings = database.Set("Setting");
         await settings.InsertAsync(Setting(database, "language", "en"));
         await settings.InsertAsync(Setting(database, "obsolete", "x"));
-        Assert.True(settings.TryGet("language", out var language, out var languageRevision));
+        Assert.True(settings.TryGet("language", out _, out var languageRevision));
 
-        language["Value"] = "de";
         var batch = database.CreateWriteBatch();
         batch.Insert(Setting(database, "theme", "dark"));
-        batch.Replace(language, languageRevision);
+        var language = settings.CreateUpdate("language");
+        language.Assign("Value", "de");
+        batch.Update(language, languageRevision);
         batch.Delete("Setting", "obsolete");
         batch.Upsert(new User { Id = 1, Name = "Ada" });
         await batch.CommitAsync();
@@ -354,26 +316,6 @@ public sealed class WriteBatchTests
         Assert.NotNull(child.Set<User>().Get(1));
         Assert.NotNull(child.Set<Tag>().Get("admin"));
         Assert.Equal(result.Position, child.Position);
-    }
-
-    [Fact]
-    public async Task Batch_follows_a_session_and_moves_it_forward()
-    {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
-        await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-
-        var batch = master.CreateWriteBatch();
-        batch.Insert(new User { Id = 1, Name = "Ada" });
-        batch.Insert(new Tag { Name = "admin", Color = "red" });
-        var result = await batch.CommitAsync(session);
-        Assert.Equal(result.Position, session.MinPosition);
-
-        // A read with the session on another node sees the whole batch or waits for it.
-        var user = await child.Set<User>().GetAsync(1, session);
-        var tag = await child.Set<Tag>().GetAsync("admin", session);
-        Assert.True(user.Found);
-        Assert.True(tag.Found);
     }
 
     private static LatticeRecord Setting(ILatticeDatabase database, string name, string value) =>

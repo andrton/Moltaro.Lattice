@@ -55,7 +55,7 @@ internal static class OperationMaster
         Assert.Equal(LatticeOperationStateEnum.Expired, (await node.GetOperationStatusAsync(id)).State);
         var position = node.Position;
         var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-            node.Set("Piece").DeleteAsync(key, LatticeSession.ForRetry(id)).AsTask().WaitAsync(Bound));
+            node.Set("Piece").DeleteAsync(key, id).AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.OperationExpired, failure.Error);
         Assert.Equal(position, node.Position);
     }

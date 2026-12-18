@@ -29,7 +29,7 @@ public sealed class LatticeEntityType
     // take them as a span (FieldsByOrdinal).
     private readonly LatticeField[] _fields;
 
-    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, ReferenceTarget target, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
+    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, ReferenceTarget target, LatticeIndex[] indexes, LatticeField? version, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
     {
         Id = id;
         Name = name;
@@ -40,6 +40,7 @@ public sealed class LatticeEntityType
         Target = target;
         PrimaryKey = target.PrimaryKey;
         Indexes = new ReadOnlyArray<LatticeIndex>(indexes);
+        Version = version;
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;
         _fieldsByName = fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
@@ -100,6 +101,41 @@ public sealed class LatticeEntityType
     /// <summary>The declared secondary indexes, in declaration order.</summary>
     public IReadOnlyList<LatticeIndex> Indexes { get; }
 
+    /// <summary>
+    /// The field the schema names as the version of this entity type, or <see langword="null"/>
+    /// when it names none. The database owns its value.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The version is declared in the JSON schema as <c>"Version": "ConcurrencyStamp"</c>: one
+    /// top-level field of type <c>Int64</c> or <c>String</c>, not a key field, in no index and not
+    /// inside an owned value. Every read fills it with the revision of the state it read, in a
+    /// class, a <see cref="Access.LatticeRecord"/> and a view alike, and a successful insert,
+    /// replace or upsert writes the new version into the object that was passed. An insert and an
+    /// upsert ignore the value they are given, and a partial update may not assign it.
+    /// </para>
+    /// <para>
+    /// A replace, and a delete given the entity, succeed only when the version is the current one:
+    /// a stale version, a missing entity, an unset version (0, <see langword="null"/> or empty)
+    /// and any value the database did not assign fail with
+    /// <see cref="LatticeErrorEnum.RevisionConflict"/> and change nothing. A delete by key and an
+    /// upsert check no version.
+    /// </para>
+    /// <para>
+    /// A <c>String</c> version holds the text of <see cref="LatticeRevision.ToString"/>, the whole
+    /// revision, which <see cref="LatticeRevision.Parse"/> reads back. An <c>Int64</c> version holds
+    /// 64 of the 128 bits of the revision: two states of one entity in one history always have
+    /// different values, 0 is never assigned, and a value of another history or another entity
+    /// matches only by chance, about once in 2^63. It does not convert to a revision; a partial
+    /// update takes its expected revision from <c>TryGet</c>.
+    /// </para>
+    /// <para>
+    /// The declaration is part of <see cref="LatticeSchema.Fingerprint"/>, not of
+    /// <see cref="LayoutFingerprint"/>: it changes no storage.
+    /// </para>
+    /// </remarks>
+    public LatticeField? Version { get; }
+
     // The encoding of the schema, in which the text of an entity is stored: a write counts a String
     // value against the bound of one value in it (ValueBound).
     internal LatticeStringEncodingEnum StringEncoding { get; }
@@ -126,7 +162,7 @@ public sealed class LatticeEntityType
     /// referenced entity type changes, and when the key fields or their order change.
     /// </para>
     /// <para>
-    /// It does not change when a comparison, an index, a name or the .NET class changes, or
+    /// It does not change when a comparison, an index, a name, the version or the .NET class changes, or
     /// when another entity type changes in a way that does not alter what this one stores.
     /// The identity of the entity type is not part of it either: layout fingerprints are
     /// compared for one entity type in two versions of a schema, and two entity types with

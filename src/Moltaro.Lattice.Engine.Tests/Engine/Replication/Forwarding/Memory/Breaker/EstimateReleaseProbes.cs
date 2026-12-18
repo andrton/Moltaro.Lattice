@@ -46,7 +46,7 @@ public sealed class EstimateReleaseProbes
         Assert.Equal(position, master.Position);
         ExpectAtRest(master, nodes.Allocator);
 
-        var written = await Update(pieces).CommitAsync(LatticeSession.ForRetry(id)).AsTask().WaitAsync(Bound);
+        var written = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
 
         Assert.True(written.Changed);
         Assert.Equal(id, written.OperationId);
@@ -54,7 +54,7 @@ public sealed class EstimateReleaseProbes
         Assert.Equal("updated", master.Set<PieceSchema.Piece>().Get(1L)?.Name);
         ExpectAtRest(master, nodes.Allocator);
 
-        var replayed = await Update(pieces).CommitAsync(LatticeSession.ForRetry(id)).AsTask().WaitAsync(Bound);
+        var replayed = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
 
         Assert.Equal(written, replayed);
         Assert.Equal(written.Position, master.Position);

@@ -337,7 +337,7 @@ public sealed class LatticeDatabaseOptions
     /// Partial bytes do not extend a wait. Time spent applying changes or waiting
     /// for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
     /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
-    /// session's <see cref="SynchronizationTimeout"/>.
+    /// wait under <see cref="SynchronizationTimeout"/>.
     /// </para>
     /// <para>
     /// A shorter interval detects a stalled stream sooner but can disconnect a
@@ -356,20 +356,17 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan MasterSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long an operation may wait for this instance to reach a position: the position
-    /// required by a <see cref="LatticeSession"/>, or, on a child, the position of a write
-    /// it has just submitted. A session can set its own value. The wait is always finite.
+    /// How long an operation may wait for this instance to reach a position: the position given
+    /// to <see cref="ILatticeDatabase.WaitForPositionAsync"/> without a timeout of its own, or, on
+    /// a child, the position of a write it has just submitted. The wait is always finite.
     /// The default is 10 seconds. This wait is separate from the time allowed for a
     /// forwarded write under <see cref="SlowPeerTimeout"/>.
     /// </summary>
     /// <remarks>
-    /// When an operation takes a session that sets its own value, that value bounds the waits of
-    /// the operation on this instance instead of this one: the wait for the position of the
-    /// session and, on a child, the wait of a write until the child has applied it. This value
-    /// does not travel with a write through a child: the master orders the write after the
-    /// position of the session and bounds that wait with its own value. On a child that has lost its master
-    /// the wait ends at once, because the position cannot arrive; so does the wait of a write
-    /// through a child that has faulted after its master committed the write.
+    /// This value does not travel with a write through a child: the master orders the write by
+    /// what it has itself. On a child that has lost its master the wait ends at once, because the
+    /// position cannot arrive; so does the wait of a write through a child that has faulted after
+    /// its master committed the write.
     /// </remarks>
     public TimeSpan SynchronizationTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -444,14 +441,14 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// For a search through an index it counts what the search holds: the identities it has
     /// returned or passed over, with the text of their keys, and the indexed values it stands
-    /// after; and, for <see cref="ILatticeIndex{TEntity}.FindAsync"/> until it returns, its
+    /// after; and, for <see cref="ILatticeIndex{TEntity}.Find(IndexKey, LatticeFindOptions)"/> until it returns, its
     /// result, the list by its capacity and each entity, checked when it is added, by the bytes
     /// stored for it. Those are its stored lengths, not an account of the memory that holds them:
     /// the bytes of its root block and the encoded bytes of every value kept outside it, a value
     /// in chunks with 16 bytes for each chunk, and a text of
     /// <see cref="LatticeStringStorageEnum.Dictionary"/> storage by the bytes of its shared
     /// entry, once for each entity that refers to it. The lazy
-    /// <see cref="ILatticeIndex{TEntity}.Find"/> counts no entity it returned. An answer of one
+    /// <see cref="ILatticeIndex{TEntity}.Find(IndexKey)"/> counts no entity it returned. An answer of one
     /// entity whose step saw the end of the search and that passed over no match is not counted,
     /// as a read by key is not; once the search remembers anything, an entity returned without
     /// seeing the end or a match passed over by Offset, everything the answer holds counts, the
@@ -474,8 +471,8 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// <para>
     /// It counts the time inside the steps of the enumeration, added up over the pass, a wait
-    /// inside the engine included. It does not count the wait for the position of a session,
-    /// which <see cref="SynchronizationTimeout"/> or the timeout of the session bounds, nor the
+    /// inside the engine included. It does not count a wait for a position, which
+    /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> bounds, nor the
     /// time between two steps: a caller that is slow between two entities does not use it up.
     /// The engine checks it at the points of a step where it can stop safely, so a step may
     /// end shortly after the limit is reached.

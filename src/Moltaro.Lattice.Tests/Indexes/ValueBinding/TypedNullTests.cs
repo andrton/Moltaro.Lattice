@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 // Decimal, Float32, Float64 and Exact, a String; Count, an Int32 that is never null; and ByTriple over
 // Int32, Exact and Decimal.
 // - A null that binds finds the entities without a value in the part, through the class and by name, by
-//   Find and by FindAsync; one that is refused is the ArgumentException of a key the index cannot serve.
+//   both forms of Find; one that is refused is the ArgumentException of a key the index cannot serve.
 // - In ByTriple a null stands in every position, given with the type of its part and as an object, and
 //   finds the one entity with that null.
 // IndexKeyArgumentTests holds a null for a part that is never null; ExactSearchTests a null part before a
@@ -135,8 +135,8 @@ public sealed class TypedNullTests
             {
                 Assert.Equal(combination, Assert.Single(items.Index("ByTriple").Find(key)).Id);
                 Assert.Equal((long)combination, Assert.Single(records.Index("ByTriple").Find(key)).Get<long>("Id"));
-                Assert.Equal(combination, Assert.Single((await items.Index("ByTriple").FindAsync(key, new LatticeFindOptions())).Items).Id);
-                Assert.Equal((long)combination, Assert.Single((await records.Index("ByTriple").FindAsync(key, new LatticeFindOptions())).Items).Get<long>("Id"));
+                Assert.Equal(combination, Assert.Single(items.Index("ByTriple").Find(key, new LatticeFindOptions()).Items).Id);
+                Assert.Equal((long)combination, Assert.Single(records.Index("ByTriple").Find(key, new LatticeFindOptions()).Items).Get<long>("Id"));
             }
         }
     }

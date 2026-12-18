@@ -67,6 +67,13 @@ internal sealed class ClassBinder
     {
         var (property, getAccessor, setAccessor) = ClassAgreement.FindProperty(type, type.Name, field.Name, owner,
             static item => item.BaseType, DeclaredMembers);
+        if (Attribute.IsDefined(property, typeof(LatticeNotStoredAttribute)))
+        {
+            throw new LatticeException(
+                LatticeErrorEnum.BindingFailed,
+                $"Property '{field.Name}' of {type.Name} is marked [LatticeNotStored], but field '{field.Name}' of '{owner}' is stored in it. Remove the mark, or the field from the schema.");
+        }
+
         var place = new Place(type, property, field, owner);
         var conversion = ConversionOf(property.PropertyType, field.Declaration, place);
 
@@ -83,6 +90,47 @@ internal sealed class ClassBinder
         var get = Expression.Lambda<Func<object, object?>>(read, instance).Compile();
 
         return new BoundProperty(field, property, getAccessor, setAccessor, get, conversion.ToRecord, take, conversion.FromRecord, conversion.Update);
+    }
+
+    // The schema is the only source of stored fields, so that a whole-object write drops no value quietly:
+    // a public property with a set accessor of any accessibility, as C# sees it, and no field is refused
+    // unless it is marked not stored (ILatticeDatabase.Set<TEntity>()). A get-only property is skipped.
+    public static void CheckUnstored(Type type, IReadOnlyList<LatticeField> fields, string owner)
+    {
+        const BindingFlags Visible = BindingFlags.Public | BindingFlags.Instance;
+
+        var unstored = type.GetProperties(Visible)
+            .Where(property => property.GetIndexParameters().Length == 0)
+            .GroupBy(property => property.Name, StringComparer.Ordinal)
+            .Select(MostDerived)
+            .Where(property => !fields.Any(field => field.Name == property.Name))
+            .Where(property => !Attribute.IsDefined(property, typeof(LatticeNotStoredAttribute)))
+            .Where(property => AccessorsSeen(property).Set is not null)
+            .Select(property => $"'{property.Name}'")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        if (unstored.Length != 0)
+        {
+            throw new LatticeException(
+                LatticeErrorEnum.BindingFailed,
+                $"{type.Name} has settable properties with no field in '{owner}': {string.Join(", ", unstored)}. A write would not store them. Add the field to the schema, or mark the property [LatticeNotStored].");
+        }
+    }
+
+    // Of the properties of one name C# finds the one of the most derived class; the others are hidden.
+    private static PropertyInfo MostDerived(IEnumerable<PropertyInfo> properties) =>
+        properties.MaxBy(property => Depth(property.DeclaringType!))!;
+
+    private static int Depth(Type type)
+    {
+        var depth = 0;
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            depth++;
+        }
+
+        return depth;
     }
 
     private static ClassMember<PropertyInfo, MethodInfo>[] DeclaredMembers(Type type, string name)
@@ -226,6 +274,7 @@ internal sealed class ClassBinder
 
         var constructor = Constructor(type, $"the class of owned type '{ownedType.Name}'");
         var properties = ownedType.Fields.Select(field => Bind(type, field, ownedType.Name)).ToArray();
+        CheckUnstored(type, ownedType.Fields, ownedType.Name);
         var entityTypeName = _entityType.Name;
         var encoding = _entityType.StringEncoding;
 

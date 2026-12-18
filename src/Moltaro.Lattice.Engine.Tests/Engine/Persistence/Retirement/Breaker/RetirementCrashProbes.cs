@@ -194,7 +194,7 @@ public sealed class RetirementCrashProbes
         Assert.False(provider.Receipts.ContainsKey(first.OperationId));
         Assert.True(provider.Receipts.ContainsKey(second.OperationId), "The receipt of a write promised ten minutes was removed after five.");
         var journaled = provider.Journal.Count;
-        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), LatticeSession.ForRetry(second.OperationId));
+        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), second.OperationId);
         Assert.Equal(second.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Empty(guard.Violations);
@@ -240,7 +240,7 @@ public sealed class RetirementCrashProbes
         var journaled = provider.Journal.Count;
         var id = old[write];
 
-        await FailureAsync(pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write)), LatticeSession.ForRetry(id)).AsTask(),
+        await FailureAsync(pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write)), id).AsTask(),
             LatticeErrorEnum.OperationExpired, id);
 
         Assert.Equal(journaled, provider.Journal.Count);
@@ -259,7 +259,7 @@ public sealed class RetirementCrashProbes
         Assert.Equal(0, ReceiptsOf(provider, old[0].Generation));
         Assert.True(provider.Receipts.ContainsKey(recent.OperationId));
         var journaled = provider.Journal.Count;
-        var repeat = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4), LatticeSession.ForRetry(recent.OperationId));
+        var repeat = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4), recent.OperationId);
         Assert.Equal(recent.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
     }

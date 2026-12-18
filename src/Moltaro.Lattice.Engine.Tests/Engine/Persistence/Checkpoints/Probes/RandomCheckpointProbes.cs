@@ -221,7 +221,7 @@ public sealed class RandomCheckpointProbes
                         batch.Replace(NewAccount(name));
                         break;
                     default:
-                        batch.Delete<Account>(Spell(name));
+                        batch.Delete<Account, string>(Spell(name));
                         break;
                 }
             }
@@ -233,7 +233,7 @@ public sealed class RandomCheckpointProbes
             }
             else
             {
-                batch.Delete<Entry>((long)id);
+                batch.Delete<Entry, long>((long)id);
             }
 
             await batch.CommitAsync();

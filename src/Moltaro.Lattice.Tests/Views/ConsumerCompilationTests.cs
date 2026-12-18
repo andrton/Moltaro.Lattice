@@ -11,7 +11,7 @@ public sealed class ConsumerCompilationTests
     public void A_consumer_can_traverse_each_view_and_return_owned_results()
     {
         Assert.Empty(ErrorsFrom("""
-            public static void Read(ILatticeSet set, LatticeSession session)
+            public static void Read(ILatticeSet set)
             {
                 set.TryView("store", static view => view["Title"].GetString(), out string? title);
                 set.TryView("store", 10, static (view, extra) =>
@@ -43,8 +43,7 @@ public sealed class ConsumerCompilationTests
                     var part = view["Title"].GetPart(0);
                     return sum + part.Length;
                 }, out int total);
-                _ = set.ViewAsync("store", session, static view => view["Title"].GetString());
-                _ = set.ViewAsync("store", session, "Title", static (view, field) => view[field].GetPart(0).ToArray());
+                set.TryView("store", "Title", static (view, field) => view[field].GetPart(0).ToArray(), out byte[]? bytes);
             }
             """));
     }
@@ -64,7 +63,6 @@ public sealed class ConsumerCompilationTests
     [InlineData("private ReadOnlySpan<byte> _stored;", "CS8345")]
     [InlineData("public static void ReturnView(ILatticeSet set) => set.TryView(\"store\", static view => view, out LatticeRecordView result);", "CS9244")]
     [InlineData("public static void UseState(ILatticeSet set, scoped LatticeRecordView state) => set.TryView(\"store\", state, static (_, saved) => 0, out int result);", "CS9244")]
-    [InlineData("public static void ReturnViewAsync(ILatticeSet set, LatticeSession session) => _ = set.ViewAsync(\"store\", session, static view => view[\"Title\"].GetPart(0));", "CS9244")]
     [InlineData("public static LatticeValueView Escape(scoped LatticeRecordView view) => view[\"Nested\"].Owned[\"Items\"].List[0];", "CS8352")]
     [InlineData("public static LatticeValueView Escape(scoped LatticeRecordView view) => view[\"Order\"].GetKeyPart(0);", "CS8352")]
     [InlineData("public static LatticeListView.Enumerator Escape(scoped LatticeRecordView view) => view[\"Items\"].List.GetEnumerator();", "CS8352")]

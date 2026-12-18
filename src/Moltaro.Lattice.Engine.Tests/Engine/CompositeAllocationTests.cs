@@ -80,8 +80,8 @@ public sealed class CompositeAllocationTests
             {
                 var control = Measure(() => Count(byId.Find(scalar)), 1);
                 Assert.Equal(control, Measure(() => Count(byTarget.Find(reference)), 1));
-                var page = Measure(() => OwnThread.Wait(byId.FindAsync(scalar, options)).Items.Count, 1);
-                Assert.Equal(page, Measure(() => OwnThread.Wait(byTarget.FindAsync(reference, options)).Items.Count, 1));
+                var page = Measure(() => byId.Find(scalar, options).Items.Count, 1);
+                Assert.Equal(page, Measure(() => byTarget.Find(reference, options).Items.Count, 1));
             }
         }
     }

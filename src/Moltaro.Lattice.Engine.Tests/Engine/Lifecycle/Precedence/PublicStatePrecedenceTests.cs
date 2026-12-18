@@ -6,11 +6,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 
 // The public state during a fault: Faulted from the moment the instance marks the fault, on a master and on
 // a child alike and also before the instance is Ready, and Closed over it. The tests of the maintenance
-// state it at the fault of a Ready instance (MaintenanceAdmissionTests, MaintenanceLifetimeTests), and the
-// tests of a read with a session state Closed over it (SessionReadAdmissionTests); this one states it before
-// Ready. A link holds the load of a child (HeldLink) until the test has armed the publication of the next
-// root of the load to fail, and the fault is held before the instance finishes it (EngineTestInputs,
-// BeforeFaultNotification).
+// state it at the fault of a Ready instance (MaintenanceAdmissionTests, MaintenanceLifetimeTests); this one
+// states it before Ready. A link holds the load of a child (HeldLink) until the test has armed the
+// publication of the next root of the load to fail, and the fault is held before the instance finishes it
+// (EngineTestInputs, BeforeFaultNotification).
 public sealed class PublicStatePrecedenceTests
 {
     [Fact]

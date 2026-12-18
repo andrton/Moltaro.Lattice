@@ -66,7 +66,7 @@ public sealed class BatchAdditionOrderTests
         var batch = node.CreateWriteBatch();
         byte[] earlier = [53, 91];
         batch.Insert(Record(node, 70L, [earlier], "kept"));
-        batch.Delete<Snapshot>(71L);
+        batch.Delete<Snapshot, long>(71L);
         byte[] prefix = [174, 193];
         byte[][] lateInvalid = [prefix, new byte[4_096], null!];
         var reads = new List<int>();
@@ -82,7 +82,7 @@ public sealed class BatchAdditionOrderTests
             Assert.Equal([0, 1, 2], reads);
             Assert.Equal((1, 1, 0), invalidElement.Reads);
             ExpectValidation("Name", () => batch.Update(update));
-            Assert.Throws<ArgumentException>(() => batch.Delete<Snapshot>(70L));
+            Assert.Throws<ArgumentException>(() => batch.Delete<Snapshot, long>(70L));
             ExpectMemory(() => batch.Insert(valid));
             ExpectMemory(() => batch.Update(validUpdate));
             Assert.Throws<InvalidOperationException>(() => assigned.Changed);
@@ -127,7 +127,7 @@ public sealed class BatchAdditionOrderTests
         var open = node.CreateWriteBatch();
         open.Insert(PieceSchema.Of(1, 8));
         var submitted = node.CreateWriteBatch();
-        submitted.Delete<PieceSchema.Piece>(20L);
+        submitted.Delete<PieceSchema.Piece, long>(20L);
         await submitted.CommitAsync();
         var valid = pieces.CreateUpdate(1L);
         valid.Assign("Name", "modified");

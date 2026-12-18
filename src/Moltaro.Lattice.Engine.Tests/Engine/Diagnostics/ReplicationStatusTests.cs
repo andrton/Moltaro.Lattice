@@ -55,9 +55,16 @@ public sealed class ReplicationStatusTests
         using var cancellation = new CancellationTokenSource();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
-        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromSeconds(7) };
-        var write = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), session, cancellation.Token).AsTask();
+        var synchronizationTimeout = TimeSpan.FromSeconds(7);
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = relay.Address,
+            SynchronizationTimeout = synchronizationTimeout,
+        };
+        await using var child = await ReplicationNodes.OpenChildAsync(childOptions, new EngineTestInputs { PositionWaitTime = time });
+        var write = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), cancellation.Token).AsTask();
         await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The confirmed commit did not begin its local wait.");
         var committed = master.Position;
         Assert.NotEqual(child.Position, committed);
@@ -78,19 +85,18 @@ public sealed class ReplicationStatusTests
         }
         else
         {
-            time.Advance(session.SynchronizationTimeout!.Value);
+            time.Advance(synchronizationTimeout);
             Assert.Equal(1, time.DeliverDueTimers());
         }
 
-        await ExpectCommittedAsync(write, session, committed, end);
+        await ExpectCommittedAsync(write, committed, end);
     }
 
-    internal static async Task ExpectCommittedAsync(Task write, LatticeSession session, LatticePosition position, string end)
+    internal static async Task ExpectCommittedAsync(Task write, LatticePosition position, string end)
     {
         var error = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, error.Error);
         Assert.Equal(position, error.CommittedPosition);
-        Assert.Equal(position, session.MinPosition);
         Assert.Contains(position.ToString(), error.Message);
         Assert.Contains("Do not submit", error.Message, StringComparison.OrdinalIgnoreCase);
         var cause = Assert.IsType<LatticeException>(error.InnerException);

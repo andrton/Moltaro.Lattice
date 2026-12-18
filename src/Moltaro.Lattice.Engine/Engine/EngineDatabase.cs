@@ -232,13 +232,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         return WaitAfterChecksAsync(position, timeout ?? _options.SynchronizationTimeout, cancellationToken);
     }
 
-    public ValueTask WaitForPositionAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-
-        return WaitAfterChecksAsync(session, cancellationToken);
-    }
-
     // The wait of WaitForPositionAsync for a position, once the call has checked its arguments: every
     // failure, also one that needs no wait, comes through the task (WaitForPositionAsync). In a Release build
     // an asynchronous method allocates nothing when it completes within its call: its state machine is a
@@ -246,12 +239,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private async ValueTask WaitAfterChecksAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         await ClockOfWait(cancellationToken).WaitAsync(position, timeout, cancellationToken).ConfigureAwait(false);
-    }
-
-    // The same for the position a session depends on, with the timeout of the session or of the options.
-    private async ValueTask WaitAfterChecksAsync(LatticeSession session, CancellationToken cancellationToken)
-    {
-        await ClockOfWait(cancellationToken).WaitAsync(session, _options.SynchronizationTimeout, cancellationToken).ConfigureAwait(false);
     }
 
     // The clock that decides a wait for a position (PositionClock.WaitAsync). Before the parts are made,
@@ -1153,7 +1140,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             foreach (var table in tables.InSchemaOrder)
             {
-                var forType = new SetOperations(this, table, coordinator, forwarder, clock, _options, reads, views);
+                var forType = new SetOperations(this, table, coordinator, forwarder, reads, views);
 
                 operations.Add(table.EntityType, forType);
                 recordSets.Add(table.EntityType, new RecordSet(forType));

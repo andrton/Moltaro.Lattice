@@ -42,15 +42,15 @@ internal static class BasicCrudSample
         Console.WriteLine($"Read: {ada}");
 
         // Update. Editing the copy changes nothing in the database until it is submitted.
-        // The revision makes the write fail if somebody changed the user in between.
         ada.Department = "Engineering";
-        await users.ReplaceAsync(ada, revision);
+        await users.ReplaceAsync(ada);
 
-        // The same revision is now stale: a second write based on it is a conflict.
+        // The revision read with the user is now stale: a partial update that requires it is a conflict.
         try
         {
-            ada.Department = "Sales";
-            await users.ReplaceAsync(ada, revision);
+            var move = users.CreateUpdate(1);
+            move.Assign("Department", "Sales");
+            await move.CommitAsync(revision);
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.RevisionConflict)
         {

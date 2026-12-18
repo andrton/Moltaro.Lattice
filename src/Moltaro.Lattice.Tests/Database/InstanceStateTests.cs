@@ -28,8 +28,6 @@ public sealed class InstanceStateTests
         TestData.ExpectError(LatticeErrorEnum.Unavailable, () => database.Set("User"));
         TestData.ExpectError(LatticeErrorEnum.Unavailable, () => database.CreateWriteBatch());
         await ExpectUnavailableAsync(() => database.WaitForPositionAsync(position));
-        await ExpectUnavailableAsync(() => database.WaitForPositionAsync(new LatticeSession()));
-        await ExpectUnavailableAsync(() => database.WaitForPositionAsync(new LatticeSession(position)));
 
         Assert.Equal(LatticeDatabaseStateEnum.Created, database.State);
     }
@@ -56,24 +54,25 @@ public sealed class InstanceStateTests
         Assert.Throws<ObjectDisposedException>(() => database.Set("User"));
         Assert.Throws<ObjectDisposedException>(() => database.CreateWriteBatch());
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await database.WaitForPositionAsync(position));
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await database.WaitForPositionAsync(new LatticeSession(position)));
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await database.OpenAsync());
 
         // Through a class, with a set obtained before the close.
         Assert.Throws<ObjectDisposedException>(() => users.Get(1));
         Assert.Throws<ObjectDisposedException>(() => users.TryGet(1, out _, out _));
         Assert.Throws<ObjectDisposedException>(() => users.Enumerate().ToList());
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.GetAsync(1, new LatticeSession()));
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.EnumerateAsync(new LatticeSession()).ToListAsync());
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.InsertAsync(new User { Id = 2, Name = "Grace" }));
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.ReplaceAsync(user, revision));
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+        {
+            var update = users.CreateUpdate(1);
+            update.Assign("Name", "Grace");
+            await update.CommitAsync(revision);
+        });
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.UpsertAsync(user));
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await users.DeleteAsync(1));
 
         // By name, likewise.
         Assert.Throws<ObjectDisposedException>(() => userRecords.Get(1L));
         Assert.Throws<ObjectDisposedException>(() => userRecords.Enumerate().ToList());
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await userRecords.GetAsync(1L, new LatticeSession()));
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await userRecords.ReplaceAsync(record));
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await userRecords.DeleteAsync(1L));
 
@@ -93,8 +92,6 @@ public sealed class InstanceStateTests
 
         Assert.Throws<ObjectDisposedException>(() => persons.Get("ada"));
         Assert.Throws<ObjectDisposedException>(() => persons.Enumerate().ToList());
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await persons.GetAsync("ada", new LatticeSession()));
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await persons.EnumerateAsync(new LatticeSession()).ToListAsync());
     }
 
     [Fact]
@@ -179,10 +176,8 @@ public sealed class InstanceStateTests
         Assert.Throws<ObjectDisposedException>(() => holders.Get(1L));
         Assert.Throws<ObjectDisposedException>(() => holders.TryGet(1L, out _, out _));
         Assert.Throws<ObjectDisposedException>(() => holders.Enumerate().ToList());
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await holders.GetAsync(1L, new LatticeSession()));
         Assert.Throws<ObjectDisposedException>(() => holderRecords.Get(1L));
         Assert.Throws<ObjectDisposedException>(() => holderRecords.Enumerate().ToList());
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await holderRecords.EnumerateAsync(new LatticeSession()).ToListAsync());
     }
 
     private static LatticeDatabaseOptions MemoryOnly() =>

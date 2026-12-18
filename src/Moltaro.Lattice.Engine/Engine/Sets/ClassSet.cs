@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Binding;
+using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Sets;
@@ -58,14 +59,6 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
         return entity is not null;
     }
 
-    public ValueTask<LatticeReadResult<TEntity>> GetAsync<TKey>(TKey key, LatticeSession session, CancellationToken cancellationToken = default)
-        where TKey : notnull
-    {
-        ArgumentNullException.ThrowIfNull(session);
-
-        return _operations.ReadAsync<TKey, ClassCopy<TEntity>, TEntity>(key, new ClassCopy<TEntity>(_copier), session, cancellationToken);
-    }
-
     public bool TryView<TKey, TView, TResult>(TKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TKey : notnull
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
@@ -87,30 +80,6 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
             static (operations, input) => (operations.BindView<TView, TEntity>(), input.state, input.viewer), out result);
     }
 
-    public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TView, TResult>(TKey key, LatticeSession session,
-        LatticeViewFunc<TView, TResult> viewer, CancellationToken cancellationToken = default)
-        where TKey : notnull
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(viewer);
-
-        return _operations.ViewAsync(key, session, viewer, CallViewer<TView, TResult>,
-            static (operations, callback) => (operations.BindView<TView, TEntity>(), callback), cancellationToken);
-    }
-
-    public ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TView, TState, TResult>(TKey key, LatticeSession session, TState state,
-        LatticeViewFunc<TView, TState, TResult> viewer, CancellationToken cancellationToken = default)
-        where TKey : notnull
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(viewer);
-
-        return _operations.ViewAsync(key, session, (state, viewer), CallViewer<TView, TState, TResult>,
-            static (operations, input) => (operations.BindView<TView, TEntity>(), input.state, input.viewer), cancellationToken);
-    }
-
     private static TResult CallViewer<TView, TResult>(scoped LatticeRecordView record, (LatticeField[] Fields, LatticeViewFunc<TView, TResult> Viewer) call)
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct =>
         call.Viewer(TView.Create(record, call.Fields));
@@ -123,63 +92,41 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     public IEnumerable<TEntity> Enumerate() =>
         _operations.Enumerate<ClassCopy<TEntity>, TEntity>(new ClassCopy<TEntity>(_copier));
 
-    public IAsyncEnumerable<TEntity> EnumerateAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-
-        return _operations.EnumerateAsync<ClassCopy<TEntity>, TEntity>(new ClassCopy<TEntity>(_copier), session, cancellationToken);
-    }
-
     public ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Insert, entity, null, null, cancellationToken);
+        Save(WriteKindEnum.Insert, entity, null, cancellationToken);
 
-    public ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Insert, entity, null, Required(session), cancellationToken);
+    public ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Save(WriteKindEnum.Insert, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, null, null, cancellationToken);
+        Save(WriteKindEnum.Replace, entity, null, cancellationToken);
 
-    public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, null, Required(session), cancellationToken);
-
-    public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeRevision expectedRevision, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, expectedRevision, null, cancellationToken);
-
-    public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeRevision expectedRevision, LatticeSession session, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, expectedRevision, Required(session), cancellationToken);
+    public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Save(WriteKindEnum.Replace, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Upsert, entity, null, null, cancellationToken);
+        Save(WriteKindEnum.Upsert, entity, null, cancellationToken);
 
-    public ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Upsert, entity, null, Required(session), cancellationToken);
+    public ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Save(WriteKindEnum.Upsert, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
+
+    public ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, CancellationToken cancellationToken = default) =>
+        DeleteEntity(entity, null, cancellationToken);
+
+    public ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        DeleteEntity(entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, CancellationToken cancellationToken = default)
         where TKey : notnull =>
-        Delete(key, null, null, cancellationToken);
+        _operations.DeleteAsync(key, null, null, cancellationToken);
 
-    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeSession session, CancellationToken cancellationToken = default)
+    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeOperationId repeatOf, CancellationToken cancellationToken = default)
         where TKey : notnull =>
-        Delete(key, null, Required(session), cancellationToken);
-
-    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision expectedRevision, CancellationToken cancellationToken = default)
-        where TKey : notnull =>
-        Delete(key, expectedRevision, null, cancellationToken);
-
-    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision expectedRevision, LatticeSession session, CancellationToken cancellationToken = default)
-        where TKey : notnull =>
-        Delete(key, expectedRevision, Required(session), cancellationToken);
-
-    private static LatticeSession Required(LatticeSession session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-
-        return session;
-    }
+        _operations.DeleteAsync(key, null, LatticeSession.ForRetry(repeatOf), cancellationToken);
 
     // The arguments are checked first and the entity validated against the schema, its collections against
     // their bound included, before anything else can refuse the write.
-    private ValueTask<LatticeWriteResult> Save(WriteKindEnum kind, TEntity entity, LatticeRevision? expectedRevision, LatticeSession? session, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> Save(WriteKindEnum kind, TEntity entity, LatticeSession? session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
@@ -195,10 +142,16 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
             return ValueTask.FromException<LatticeWriteResult>(exception);
         }
 
-        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision, keyWidths: null, session, cancellationToken);
+        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision: null, keyWidths: null, session, cancellationToken);
     }
 
-    private ValueTask<LatticeWriteResult> Delete<TKey>(TKey key, LatticeRevision? expectedRevision, LatticeSession? session, CancellationToken cancellationToken)
-        where TKey : notnull =>
-        _operations.DeleteAsync(key, expectedRevision, session, cancellationToken);
+    // Without a version an entity given to a delete is deleted by its key; the database refuses to open a
+    // schema with a version until a delete checks it (Storage.Roots.RootLayout.Compile).
+    private ValueTask<LatticeWriteResult> DeleteEntity(TEntity entity, LatticeSession? session, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        var key = FieldValues.KeyOfEntity(EntityType, _binding.KeyValues(entity), nameof(entity));
+        return _operations.DeleteAsync(key, null, session, cancellationToken);
+    }
 }

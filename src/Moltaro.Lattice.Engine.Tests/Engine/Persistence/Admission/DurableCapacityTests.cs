@@ -16,8 +16,8 @@ public sealed class DurableCapacityTests
         using var held = new HeldEngineCallback();
         var writes = await FillAsync(master, provider, held);
         var pieces = master.Set("Piece");
-        var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(ids[0])).AsTask();
-        var conflicting = pieces.DeleteAsync(2L, LatticeSession.ForRetry(ids[0])).AsTask();
+        var retry = pieces.DeleteAsync(1L, ids[0]).AsTask();
+        var conflicting = pieces.DeleteAsync(2L, ids[0]).AsTask();
 
         using var caller = new CancellationTokenSource();
         var cancelled = pieces.DeleteAsync(100L, caller.Token).AsTask();

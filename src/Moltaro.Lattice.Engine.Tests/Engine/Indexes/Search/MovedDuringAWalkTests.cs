@@ -2,10 +2,10 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
-// FindAsync returns a row at most once, also when the row's key moves ahead of its walk after the walk
+// Find with options returns a row at most once, also when the row's key moves ahead of its walk after the walk
 // returned it or passed over it by Offset, and when the row is deleted and created again under its key
 // (docs/decisions/queries.md, Q07.3.5: "The same key must not be counted once in the skipped prefix and
-// returned again after it moves in the index"). FindAsync takes every step in one call, so the test holds
+// returned again after it moves in the index"). Find with options takes every step in one call, so the test holds
 // it inside its steps at the roots it takes (HeldSearch) and writes meanwhile. Rows 1 to 10 of Counted
 // (IndexSchema) have the Number of their id, and the walk is of the range of Number from 1 to 20 through
 // ByNumber:
@@ -93,11 +93,11 @@ public sealed class MovedDuringAWalkTests
         return database;
     }
 
-    // FindAsync of the range with the options, held at the first root it takes.
+    // A search of the range with the options, held at the first root it takes.
     private static Task<HeldSearch<LatticeFindResult<IndexSchema.Counted>>> StartAsync(EngineDatabase database, LatticeFindOptions options)
     {
         var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
 
-        return HeldSearch<LatticeFindResult<IndexSchema.Counted>>.StartAsync(database, () => OwnThread.Wait(byNumber.FindAsync(Range, options)));
+        return HeldSearch<LatticeFindResult<IndexSchema.Counted>>.StartAsync(database, () => byNumber.Find(Range, options));
     }
 }

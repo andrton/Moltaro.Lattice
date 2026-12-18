@@ -41,6 +41,10 @@ namespace Moltaro.Lattice.Schema.Compilation;
 //   uint32   owned type count; per owned type, by identity:
 //              uint32 identity,
 //              uint32 field count; per field, by identity: uint32 identity, declaration
+//   only when an entity type declares a version:
+//   uint32   zero, which no owned type count is, so that the part cannot be taken for one
+//   uint32   versioned entity type count; per such entity type, by identity:
+//              uint32 identity, uint32 identity of its version field
 //   declaration: byte type, byte nullable mark, then by type
 //                  String:    byte comparison, byte string storage
 //                  Enum:      uint32 identity of the enum type
@@ -135,6 +139,18 @@ internal static class SchemaFingerprints
         if (ownedTypes.Count > 0)
         {
             WriteOwnedTypes(encoding, ownedTypes, WriteDeclaration);
+        }
+
+        var versioned = entityTypes.Where(entityType => entityType.Version is not null).OrderBy(entityType => entityType.Id).ToArray();
+        if (versioned.Length > 0)
+        {
+            encoding.Count(0);
+            encoding.Count(versioned.Length);
+            foreach (var entityType in versioned)
+            {
+                encoding.Identity(entityType.Id);
+                encoding.Identity(entityType.Version!.Id);
+            }
         }
 
         return encoding.Digest();

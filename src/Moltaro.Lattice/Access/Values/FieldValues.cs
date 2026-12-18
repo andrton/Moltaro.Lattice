@@ -104,23 +104,33 @@ internal static class FieldValues
     public static ArgumentException CannotBeUsed(LatticeValueDeclaration declaration, string fieldName, object value, string parameterName) =>
         new($"Field '{fieldName}' is {declaration.Type}; the {value.GetType().Name} value '{value}' cannot be used for it.", parameterName);
 
-    // The full save already owns these values in their declared types.
-    public static object KeyOfValues(LatticeEntityType entityType, object?[] values)
+    // The key of the values of a whole entity that a save already validated, so every key field has one.
+    public static object KeyOfValues(LatticeEntityType entityType, object?[] values) =>
+        KeyOfEntity(entityType, values, nameof(values));
+
+    // The key of a whole entity given to a delete, from its values by ordinal, in the form a caller supplies a
+    // key: the value of its one key field, or a PrimaryKey of several in key order. A key field without a value
+    // is an ArgumentException; the rest is checked as a key given by itself is (NormalizeKey).
+    public static object KeyOfEntity(LatticeEntityType entityType, object?[] values, string parameterName)
     {
         var fields = entityType.PrimaryKey;
         if (fields.Count == 1)
         {
-            return values[fields[0].Ordinal]!;
+            return values[fields[0].Ordinal] ?? throw NoKeyValue(entityType, fields[0], parameterName);
         }
 
         var parts = new LatticeKeyPart[fields.Count];
         for (var index = 0; index < parts.Length; index++)
         {
-            parts[index] = LatticeKeyPart.From(values[fields[index].Ordinal]!);
+            var value = values[fields[index].Ordinal] ?? throw NoKeyValue(entityType, fields[index], parameterName);
+            parts[index] = LatticeKeyPart.From(value);
         }
 
         return PrimaryKey.FromOwned(parts);
     }
+
+    private static ArgumentException NoKeyValue(LatticeEntityType entityType, LatticeField field, string parameterName) =>
+        new($"Key field '{entityType.Name}.{field.Name}' has no value; an entity is deleted by its key.", parameterName);
 
     // A fitting integer is sufficient for lookup. A retry also has to
     // reproduce the type supplied by the caller before normalization.

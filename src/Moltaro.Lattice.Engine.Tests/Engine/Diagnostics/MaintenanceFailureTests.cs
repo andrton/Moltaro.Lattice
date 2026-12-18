@@ -172,8 +172,7 @@ public sealed class MaintenanceFailureTests
             var clock = child.Parts!.Clock;
             var pieces = child.Set<PieceSchema.Piece>();
             using var paused = child.SuspendApplying();
-            var session = new LatticeSession(applied);
-            var confirmed = pieces.InsertAsync(PieceSchema.Of(2, 8), session).AsTask();
+            var confirmed = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
             await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The child did not wait for the confirmed commit.");
             await suspended.Task.WaitAsync(Bound);
             var committed = master.Position;
@@ -187,7 +186,7 @@ public sealed class MaintenanceFailureTests
             await trial.FaultAsync(child, LatticeRoleEnum.Child);
             Assert.False(sender.HasContinued);
             sender.Release();
-            await ReplicationStatusTests.ExpectCommittedAsync(confirmed, session, committed, "fault");
+            await ReplicationStatusTests.ExpectCommittedAsync(confirmed, committed, "fault");
             await ExpectFailureAsync(possible, LatticeErrorEnum.IndeterminateOutcome);
             await ExpectFailureAsync(taken, LatticeErrorEnum.Unavailable);
             await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);

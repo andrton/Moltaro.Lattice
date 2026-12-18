@@ -11,8 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // - a step that passes over more entries than a round walks leaves the protection between its rounds, and
 //   so does a step that walks again: what a write retired while one round was inside is freed by a drain
 //   while the next round is inside, so retired memory is not held for as long as a writer keeps publishing;
-// - before a round that walks again, the step looks at the token and then at the time limit, so a caller
-//   can always end it: cancelled, it ends in OperationCanceledException, and without a cancellation a step
+// - before a round that walks again, the step looks at the time limit, so a caller can always end it: a step
 //   that has spent longer than ReadTimeLimit fails with ReadTime.
 // The test holds the step at the roots it takes (HeldSearch) and writes meanwhile, an entity outside the
 // search replaced with the values it has, which retires its old root and moves the sequence. A retired
@@ -101,10 +100,8 @@ public sealed class RoundsOfAStepTests
         Assert.Equal(moved + 1, returned.Distinct().Count());
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Step_that_walks_again_after_the_database_published_looks_at_the_token_and_then_at_the_time_limit(bool cancelled)
+    [Fact]
+    public async Task Step_that_walks_again_after_the_database_published_looks_at_the_token_and_then_at_the_time_limit()
     {
         var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
@@ -129,12 +126,11 @@ public sealed class RoundsOfAStepTests
             var byNumber = counted.Index("ByNumber");
             var options = new LatticeFindOptions { Offset = 2 };
 
-            Assert.Empty((await byNumber.FindAsync(IndexKey.Equal(7L), options)).Items);
+            Assert.Empty(byNumber.Find(IndexKey.Equal(7L), options).Items);
 
-            using var cancellation = new CancellationTokenSource();
             using var held = await HeldSearch<LatticeFindResult<IndexSchema.Counted>>.StartAsync(
                 database,
-                () => OwnThread.Wait(byNumber.FindAsync(IndexKey.Equal(7L), options, cancellation.Token)));
+                () => byNumber.Find(IndexKey.Equal(7L), options));
 
             // Held at the second root of the second round: the write moves the sequence while it is inside,
             // and the round spends longer than the time limit.
@@ -142,24 +138,11 @@ public sealed class RoundsOfAStepTests
             await ReplaceOutsideAsync(counted);
             await Task.Delay(ReadTimes.BeyondTheLimit);
 
-            if (cancelled)
-            {
-                await cancellation.CancelAsync();
-            }
-
             var failure = await Record.ExceptionAsync(held.FinishAsync);
+            var exception = Assert.IsType<LatticeException>(failure);
 
-            if (cancelled)
-            {
-                Assert.True(failure is OperationCanceledException, $"The step ended in {failure?.GetType().Name}: {failure?.Message}");
-            }
-            else
-            {
-                var exception = Assert.IsType<LatticeException>(failure);
-
-                Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, exception.Error);
-                Assert.Equal(LatticeLimitEnum.ReadTime, exception.Limit);
-            }
+            Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, exception.Error);
+            Assert.Equal(LatticeLimitEnum.ReadTime, exception.Limit);
         }
     }
 

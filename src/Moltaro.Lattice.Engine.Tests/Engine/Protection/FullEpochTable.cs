@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 
@@ -18,16 +17,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
 // A test that needs one slot given back to a waiting call lets the read held longest go
 // (ReleaseOneAsync) and can hold the slot again once it is free (HoldOneAsync). Dispose lets every held
 // read go, also when a test fails before.
-//
-// For the tests of a cancellation inside that wait, ExpectCancelledWhileHeldAsync runs a call on a
-// thread of its own, lets it wait for the time given, cancels its token and states that it ends in
-// OperationCanceledException while every slot is still held: within ten seconds, far longer than a
-// wait that looks at its token takes to see it. A call that does not end is let go with the slots, and
-// waited for within the bound, before the failure is reported.
 internal sealed class FullEpochTable : IDisposable
 {
-    private static readonly TimeSpan EndBound = TimeSpan.FromSeconds(10);
-
     // The held reads, the one held longest first.
     private readonly List<HeldRead> _held = [];
 
@@ -96,43 +87,6 @@ internal sealed class FullEpochTable : IDisposable
 
     // States that a call that waits for a slot has not ended while every slot is held.
     public void ExpectWaiting<T>(Task<T> call) => Assert.False(call.IsCompleted, EndedWhileHeld(call));
-
-    // The call waits for a slot on a thread of its own; after the wait given, the token is cancelled.
-    // The wait lets the call look at its token before it waits: from outside nothing shows that it
-    // waits, and a call that saw the cancellation before it began to wait would not state the wait.
-    public async Task ExpectCancelledWhileHeldAsync(Func<object?> call, CancellationTokenSource cancellation, TimeSpan wait)
-    {
-        using var started = new ManualResetEventSlim();
-        var running = OwnThread.Run(
-            () =>
-            {
-                started.Set();
-
-                return call();
-            });
-
-        try
-        {
-            Assert.True(started.Wait(Bound), "The call did not start.");
-            await Task.Delay(wait);
-            ExpectWaiting(running);
-
-            await cancellation.CancelAsync();
-
-            var failure = await Record.ExceptionAsync(() => running.WaitAsync(EndBound));
-
-            Assert.False(failure is TimeoutException, "The cancelled call did not end while every slot of the epoch table was held.");
-            Assert.True(failure is OperationCanceledException, $"The cancelled call ended with {(failure is null ? "a result" : failure.GetType().Name)}, not OperationCanceledException.");
-        }
-        finally
-        {
-            if (!running.IsCompleted)
-            {
-                Dispose();
-                await Record.ExceptionAsync(() => running.WaitAsync(Bound));
-            }
-        }
-    }
 
     // The failure of a call that ended while every slot was held: how it ended, how many held reads had
     // left their slots, and how many of those went on by themselves at the bound of their hold.

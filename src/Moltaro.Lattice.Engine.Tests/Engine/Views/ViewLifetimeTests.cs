@@ -19,26 +19,29 @@ public sealed class ViewLifetimeTests
         var firstKey = StampSchema.NameOf(1);
         var otherKey = StampSchema.NameOf(2);
         await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 1, 0));
-        var initial = await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 2, 0));
+        await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 2, 0));
         Assert.True(stamps.TryGet(firstKey, out var copy, out var revision));
         database.DrainRetired();
         var twoRoots = database.Counters.Arena.LiveBytes + database.Counters.Arena.ClassSlackBytes;
-        var session = new LatticeSession();
-
         using var pause = new ViewerPause();
         var state = (Pause: pause, Set: stamps, Other: otherKey);
-        var reading = OwnThread.Run(() => OwnThread.Wait(stamps.ViewAsync(firstKey, session, state, static (view, context) =>
+        var reading = OwnThread.Run(() =>
         {
-            Assert.Equal(0L, view["Number"].Get<long>());
-            Assert.Equal(0L, context.Set.Get(context.Other)!.Get<long>("Number"));
-            context.Pause.Hold();
+            var found = stamps.TryView(firstKey, state, static (view, context) =>
+            {
+                Assert.Equal(0L, view["Number"].Get<long>());
+                Assert.Equal(0L, context.Set.Get(context.Other)!.Get<long>("Number"));
+                context.Pause.Hold();
 
-            return (view.Revision,
-                Number: view["Number"].Get<long>(),
-                Label: view["Label"].GetString(),
-                Text: view["Text"].GetString(),
-                Data: view["Data"].GetPart(0).ToArray());
-        })));
+                return (view.Revision,
+                    Number: view["Number"].Get<long>(),
+                    Label: view["Label"].GetString(),
+                    Text: view["Text"].GetString(),
+                    Data: view["Data"].GetPart(0).ToArray());
+            }, out var result);
+
+            return (Found: found, Result: result);
+        });
         await pause.EnteredAsync(reading);
 
         await OwnThread.Run(() => OwnThread.Wait(stamps.ReplaceAsync(StampSchema.RecordOf(stamps.EntityType, 1, 1)))).WaitAsync(Bound);
@@ -54,9 +57,6 @@ public sealed class ViewLifetimeTests
         Assert.True(answer.Found);
         Assert.Equal((revision, 0L, copy.Get<string>("Label"), copy.Get<string>("Text")), (answer.Result.Revision, answer.Result.Number, answer.Result.Label, answer.Result.Text));
         Assert.Equal(copy.Get<byte[]>("Data"), answer.Result.Data);
-        Assert.Equal(initial.Position, answer.Position);
-        Assert.Equal(answer.Position, session.MinPosition);
-        Assert.NotEqual(database.Position, answer.Position);
         database.DrainRetired();
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
     }

@@ -36,6 +36,19 @@ internal sealed class EntityBinding<TEntity>
 
     public static EntityBinding<TEntity> For(LatticeSchema schema) => Cache.GetValue(schema, Create);
 
+    // The values of the key fields of the entity by ordinal, the rest null, as the class holds them: what a
+    // delete given the entity takes of it (FieldValues.KeyOfEntity).
+    public object?[] KeyValues(TEntity entity)
+    {
+        var values = new object?[_properties.Length];
+        foreach (var field in EntityType.PrimaryKey)
+        {
+            values[field.Ordinal] = _properties[field.Ordinal].Get(entity);
+        }
+
+        return values;
+    }
+
     private static EntityBinding<TEntity> Create(LatticeSchema schema)
     {
         var type = typeof(TEntity);
@@ -51,6 +64,7 @@ internal sealed class EntityBinding<TEntity>
 
         // The fields are in the order of their ordinals.
         var properties = entityType.Fields.Select(field => binder.Bind(type, field, entityType.Name)).ToArray();
+        ClassBinder.CheckUnstored(type, entityType.Fields, entityType.Name);
 
         var create = Expression.Lambda<Func<TEntity>>(Expression.New(constructor)).Compile();
         return new EntityBinding<TEntity>(entityType, create, properties);

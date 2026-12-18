@@ -27,33 +27,33 @@ public sealed class CompositeChildTests
         Assert.Equal(text, forwarded.Get(key)!.Zone);
         Assert.Equal(code, Assert.Single(records.Index("ByLabel").Find(IndexKey.Equal("Before")))["Code"]);
 
-        var session = new LatticeSession();
         var update = stocks.CreateUpdate(key);
         update.Assign("Rank", 2);
-        await update.CommitAsync(session);
-        Assert.Equal(2, (await records.GetAsync(key, session)).Entity!["Rank"]);
+        var updated = await update.CommitAsync();
+        await child.WaitForPositionAsync(updated.Position);
+        Assert.Equal(2, records.Get(key)!["Rank"]);
 
         var sparse = records.CreateUpdate((object)key);
         sparse.Assign("Label", "Changed");
-        await sparse.CommitAsync(session);
+        await sparse.CommitAsync();
         Assert.Empty(stocks.Index("ByLabel").Find(IndexKey.Equal("Before")));
         Assert.Equal(text, Assert.Single(stocks.Index("ByLabel").Find(IndexKey.Equal("Changed"))).Zone);
         existing.Zone = other;
         existing.Rank = 3;
-        await forwarded.ReplaceAsync(existing, session);
+        await forwarded.ReplaceAsync(existing);
         Assert.Equal(text, records.Get(key)!["Zone"]);
         Assert.Equal(text, stocks.Get(key)!.Zone);
         Assert.Equal(code, Assert.Single(forwarded.Index("ByRank").Find(IndexKey.Equal(3))).Code);
 
-        var revision = (await forwarded.GetAsync(key, session)).Revision;
-        Assert.True((await forwarded.DeleteAsync((object)key, revision, session)).Changed);
+        Assert.True((await forwarded.DeleteAsync((object)key)).Changed);
         Assert.Null(stocks.Get(key));
         Assert.Null(records.Get(key));
         await forwarded.InsertAsync(existing);
         Assert.Equal(other, stocks.Get(key)!.Zone);
         Assert.Equal(other, records.Get(key)!["Zone"]);
-        await stocks.DeleteAsync(key, session);
-        Assert.False((await records.GetAsync(key, session)).Found);
+        var deleted = await stocks.DeleteAsync(key);
+        await child.WaitForPositionAsync(deleted.Position);
+        Assert.False(records.TryGet(key, out _));
         Assert.Empty(forwarded.Index("ByRank").Find(IndexKey.All));
     }
 
@@ -99,7 +99,7 @@ public sealed class CompositeChildTests
         Assert.Equal("ByName", single.IndexName);
         Assert.Null(single.OperationIndex);
         using var mixed = node.CreateWriteBatch();
-        mixed.Delete<Stock>(expected);
+        mixed.Delete<Stock, PrimaryKey>(expected);
         mixed.Insert(bin);
         var violation = await TestData.ExpectErrorAsync(LatticeErrorEnum.UniqueConstraintViolation, () => mixed.CommitAsync());
         Assert.Equal(1, violation.OperationIndex);

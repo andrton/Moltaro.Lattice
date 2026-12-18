@@ -204,10 +204,11 @@ addressed by name. The class of `User` above is an ordinary class with `Id`, `Na
 var users = database.Set<User>();
 await users.InsertAsync(new User { Id = 1, Name = "Ada" });
 
-if (users.TryGet(1L, out var user, out var revision))
+if (users.TryGet(1L, out _, out var revision))
 {
-    user.Name = "Ada Lovelace";
-    await users.ReplaceAsync(user, revision);   // fails if someone changed Ada meanwhile
+    var rename = users.CreateUpdate(1L);
+    rename.Assign("Name", "Ada Lovelace");
+    await rename.CommitAsync(revision);   // fails if someone changed Ada meanwhile
 }
 
 var settings = database.Set("Setting");
@@ -294,22 +295,23 @@ its master it keeps answering local reads; open a new child to resume.
 [Master and children](docs/guide/replication.md) covers delivery settings, local status and
 what to do when a child falls behind.
 
-## Sessions: reading your own writes
+## Reading your own writes
 
-A `LatticeSession` carries what you have already seen from one operation to the next. An
-operation that takes a session waits until its node has caught up, or fails with
-`SynchronizationTimeout`; it never answers from older data.
+Every write returns the position at which it took effect. Carry that position to the next
+request and wait for it once on the node that serves it. The wait ends when the node has
+the write, or fails with `SynchronizationTimeout`; it never lets you read older data as
+current.
 
 ```csharp
-var session = new LatticeSession();
-await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Edsger" }, session);
+var written = await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Edsger" });
 
-// On another node: the read waits until that node has the write.
-var read = await child.Set<User>().GetAsync(2L, session);
+// On another node: wait once for the write, then read as usual.
+await child.WaitForPositionAsync(written.Position);
+User? read = child.Set<User>().Get(2L);
 ```
 
-The synchronous reads take no session and answer at once from what the node has. A write
-through a child completes after the child has applied it, so its next read sees it.
+Reads answer at once from what the node has. A write through a child completes after the
+child has applied it, so its next read sees it.
 
 ## More
 

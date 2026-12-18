@@ -40,7 +40,7 @@ public sealed class OperationReplayTests
         }
 
         var changed = await Edit(key).CommitAsync(revision);
-        var repeat = LatticeSession.ForRetry(changed.OperationId);
+        var repeat = changed.OperationId;
         Assert.True(stocks.TryGet(key, out _, out var next));
         Assert.NotEqual(revision, next);
         Assert.Equal(changed, await Edit(key).CommitAsync(revision, repeat));
@@ -51,7 +51,7 @@ public sealed class OperationReplayTests
         Assert.Equal(changed.Position, master.Position);
 
         var removed = byClass ? await stocks.DeleteAsync(key) : await records.DeleteAsync(key);
-        var retry = LatticeSession.ForRetry(removed.OperationId);
+        var retry = removed.OperationId;
         ValueTask<LatticeWriteResult> DeleteAsync(PrimaryKey target) =>
             byClass ? stocks.DeleteAsync(target, retry) : records.DeleteAsync(target, retry);
 
@@ -82,7 +82,7 @@ public sealed class OperationReplayTests
         first.SetAdd("Tags", "MEMBER");
         first.ListAppend("Scores", (short)30);
         var result = await first.CommitAsync();
-        var retry = LatticeSession.ForRetry(result.OperationId);
+        var retry = result.OperationId;
         var status = await node.GetOperationStatusAsync(result.OperationId);
         Assert.Equal(result, status.Result);
         Assert.Equal([false, true], status.CommandChanges);
@@ -127,19 +127,18 @@ public sealed class OperationReplayTests
         await stocks.InsertAsync(new Stock { Label = "Held" });
         await using var child = await TestDatabases.OpenChildAsync(master);
         var node = forwarded ? child : master;
-        var session = new LatticeSession();
         ILatticeWriteBatch Batch(LatticeKeyPart absent, string label)
         {
             var batch = node.CreateWriteBatch();
-            batch.Delete<Stock>(PrimaryKey.Create("South", absent, "A"));
+            batch.Delete<Stock, PrimaryKey>(PrimaryKey.Create("South", absent, "A"));
             batch.Insert(new Stock { Number = 8, Label = label }.Record(node.Set("Stock")));
             return batch;
         }
 
         using var original = Batch(404L, "Held");
-        var error = await TestData.ExpectErrorAsync(LatticeErrorEnum.UniqueConstraintViolation, () => original.CommitAsync(session));
+        var error = await TestData.ExpectErrorAsync(LatticeErrorEnum.UniqueConstraintViolation, () => original.CommitAsync());
         var id = Assert.IsType<LatticeOperationId>(error.OperationId);
-        var released = await stocks.DeleteAsync(PrimaryKey.Create("South", 7, "A"), session);
+        var released = await stocks.DeleteAsync(PrimaryKey.Create("South", 7, "A"));
         var status = await node.GetOperationStatusAsync(id);
         Assert.Equal(LatticeOperationStateEnum.Rejected, status.State);
         Assert.Equal(error.Error, status.Error);
@@ -148,7 +147,7 @@ public sealed class OperationReplayTests
         Assert.Null(status.CommandChanges);
         Assert.Null(status.Result);
 
-        var retry = LatticeSession.ForRetry(id, session);
+        var retry = id;
         using var other = Batch(404L, "Free");
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => other.CommitAsync(retry));
         using var width = Batch(404, "Held");

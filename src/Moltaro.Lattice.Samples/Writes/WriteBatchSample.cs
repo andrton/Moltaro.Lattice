@@ -48,15 +48,17 @@ internal static class WriteBatchSample
         // A change that depends on what was read: hand the lead over from Ada to Grace,
         // provided nobody has changed the setting in the meantime. Disabling Ada and
         // moving the lead happen together or not at all.
-        users.TryGet(1, out var ada, out var adaRevision);
-        settings.TryGet("research.lead", out var lead, out var leadRevision);
+        users.TryGet(1, out _, out var adaRevision);
+        settings.TryGet("research.lead", out _, out var leadRevision);
 
-        ada!.Enabled = false;
-        lead!["Value"] = "2";
+        var disableAda = users.CreateUpdate(1);
+        disableAda.Assign("Enabled", false);
+        var moveLead = settings.CreateUpdate("research.lead");
+        moveLead.Assign("Value", "2");
 
         using var handover = database.CreateWriteBatch();
-        handover.Replace(ada, adaRevision);
-        handover.Replace(lead, leadRevision);
+        handover.Update(disableAda, adaRevision);
+        handover.Update(moveLead, leadRevision);
 
         try
         {

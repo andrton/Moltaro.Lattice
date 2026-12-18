@@ -1,3 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+
 namespace Moltaro.Lattice;
 
 /// <summary>
@@ -18,9 +21,17 @@ namespace Moltaro.Lattice;
 /// different tokens do not prove that the entity contents differ. The default value
 /// matches no stored entity.
 /// </para>
+/// <para>
+/// The text of <see cref="ToString"/> is the whole revision. It is what the version field of an
+/// entity type with a <c>String</c> version holds (<see cref="Schema.LatticeEntityType.Version"/>),
+/// and <see cref="Parse"/> reads it back for a partial update.
+/// </para>
 /// </remarks>
 public readonly struct LatticeRevision : IEquatable<LatticeRevision>
 {
+    // Two halves of sixteen hexadecimal digits each, as ToString writes them.
+    private const int TextLength = 32;
+
     private readonly ulong _high;
     private readonly ulong _low;
 
@@ -36,6 +47,39 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
 
     internal ulong Low => _low;
 
+    /// <summary>
+    /// Reads a revision written by <see cref="ToString"/>: 32 hexadecimal digits, in either case.
+    /// Returns <see langword="false"/> and the default value if the text is missing or malformed.
+    /// </summary>
+    /// <param name="text">The text of a revision, such as the value of a <c>String</c> version field.</param>
+    /// <param name="revision">The revision the text holds, when it holds one.</param>
+    /// <returns><see langword="true"/> when the text is a revision.</returns>
+    public static bool TryParse([NotNullWhen(true)] string? text, out LatticeRevision revision)
+    {
+        revision = default;
+        if (text is not { Length: TextLength } || !IsHexadecimal(text))
+        {
+            return false;
+        }
+
+        var high = ulong.Parse(text.AsSpan(0, TextLength / 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        var low = ulong.Parse(text.AsSpan(TextLength / 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        revision = new LatticeRevision(high, low);
+        return true;
+    }
+
+    /// <summary>Reads a revision written by <see cref="ToString"/>.</summary>
+    /// <param name="text">The text of a revision, such as the value of a <c>String</c> version field.</param>
+    /// <returns>The revision the text holds.</returns>
+    /// <exception cref="ArgumentNullException">The text is <see langword="null"/>.</exception>
+    /// <exception cref="FormatException">The text is not a revision.</exception>
+    public static LatticeRevision Parse(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        return TryParse(text, out var revision) ? revision : throw new FormatException("The text is not a Lattice revision.");
+    }
+
     /// <inheritdoc />
     public bool Equals(LatticeRevision other) => _high == other._high && _low == other._low;
 
@@ -45,7 +89,10 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     /// <inheritdoc />
     public override int GetHashCode() => HashCode.Combine(_high, _low);
 
-    /// <summary>Returns a diagnostic representation. Its format is not a contract.</summary>
+    /// <summary>
+    /// Returns the whole revision as 32 lowercase hexadecimal digits, which <see cref="Parse"/>
+    /// reads back. A different revision never has the same text.
+    /// </summary>
     public override string ToString() => $"{_high:x16}{_low:x16}";
 
     /// <summary>Tests whether two tokens identify the same entity state.</summary>
@@ -53,4 +100,18 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
 
     /// <summary>Tests whether two tokens identify different entity states.</summary>
     public static bool operator !=(LatticeRevision left, LatticeRevision right) => !left.Equals(right);
+
+    // Integer parsing alone would accept a sign, white space or a NUL, so every digit is checked.
+    private static bool IsHexadecimal(string text)
+    {
+        foreach (var character in text)
+        {
+            if (!char.IsAsciiHexDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

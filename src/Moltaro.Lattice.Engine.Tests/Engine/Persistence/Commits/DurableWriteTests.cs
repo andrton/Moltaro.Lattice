@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -37,7 +38,6 @@ public sealed class DurableWriteTests
         var sender = forwarded ? child : master;
         var initial = master.Position;
         var id = new LatticeOperationId(initial.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
-        var session = retry ? LatticeSession.ForRetry(id) : new LatticeSession();
         var records = sender.Set("Piece");
         var piece = PieceSchema.RecordOf(records.EntityType, 1, 10);
         using var writes = sender.CreateWriteBatch();
@@ -47,14 +47,22 @@ public sealed class DurableWriteTests
             writes.Insert(PieceSchema.RecordOf(records.EntityType, 2, 10));
         }
 
-        var submitted = batch ? writes.CommitAsync(session) : records.InsertAsync(piece, session);
+        ValueTask<LatticeWriteResult> submitted;
+        if (batch)
+        {
+            submitted = retry ? writes.CommitAsync(id) : writes.CommitAsync();
+        }
+        else
+        {
+            submitted = retry ? records.InsertAsync(piece, id) : records.InsertAsync(piece);
+        }
+
         var result = await submitted.AsTask().WaitAsync(Bound);
         var operation = retry ? id : submittedId;
         Assert.True(operation.IsValid);
         Assert.Equal(operation, result.OperationId);
         Assert.True(result.Changed);
         Assert.Equal(new LatticePosition(initial.History, 1), result.Position);
-        Assert.Equal(result.Position, session.MinPosition);
         Assert.Equal(result.Position, master.Position);
         Assert.Equal(result.Position, sender.Position);
         Assert.Equal(batch ? 2 : 1, records.Enumerate().Count());

@@ -184,7 +184,7 @@ public sealed class OwnedValueBindingTests
         ExpectBindingFailed(() => database.Set<THolder>());
         ExpectBindingFailed(() => batch.Insert(new THolder()));
         ExpectBindingFailed(() => batch.Upsert(new THolder()));
-        ExpectBindingFailed(() => batch.Delete<THolder>(1L));
+        ExpectBindingFailed(() => batch.Delete<THolder, long>(1L));
         Assert.Equal(0, batch.Count);
 
         void ExpectBindingFailed(Action bind)

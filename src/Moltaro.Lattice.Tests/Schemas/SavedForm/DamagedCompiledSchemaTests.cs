@@ -306,7 +306,8 @@ public sealed class DamagedCompiledSchemaTests
     // Earlier formats and the next, still unknown format.
     [InlineData(4)]
     [InlineData(5)]
-    [InlineData(7)]
+    [InlineData(6)]
+    [InlineData(8)]
     public void Form_of_another_format_version_is_refused_also_with_its_digest_fitted(int formatVersion)
     {
         var form = FitLengthAndDigest(Save());
@@ -454,6 +455,7 @@ public sealed class DamagedCompiledSchemaTests
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
         writeField?.Invoke(writer);
         writer.Write(indexCount);
+        writer.Write((byte)0); // no version
     }));
 
     // The body of a schema with one owned type Node, whose one field Child has the declaration
@@ -480,6 +482,7 @@ public sealed class DamagedCompiledSchemaTests
         writer.Write(1); // fields
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
         writer.Write(0); // indexes
+        writer.Write((byte)0); // no version
     });
 
     // A declaration without an enum type; a policy is the value of its public enum, 0 for none.

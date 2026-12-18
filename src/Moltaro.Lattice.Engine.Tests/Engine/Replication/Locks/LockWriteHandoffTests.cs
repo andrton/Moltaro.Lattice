@@ -215,7 +215,7 @@ public sealed class LockWriteHandoffTests
             Assert.True(id.IsValid);
             var arms = nodes.Time.ArmCount;
             var repeated = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(
-                PieceSchema.Of(1, 8), LatticeSession.ForRetry(id)).AsTask();
+                PieceSchema.Of(1, 8), id).AsTask();
             await nodes.ExpectDeadlineArmedAsync(repeated, arms);
             Advance(nodes.Time, timeout);
             await ErrorAsync(repeated, LatticeErrorEnum.IndeterminateOutcome);

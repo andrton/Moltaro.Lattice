@@ -50,7 +50,7 @@ public sealed class DefiniteRollbackTests
         {
             again.Insert(PieceSchema.Of(2, 5));
             again.Replace(PieceSchema.Of(1, 6));
-            var retried = await again.CommitAsync(LatticeSession.ForRetry(ids[1]));
+            var retried = await again.CommitAsync(ids[1]);
             Assert.Equal(ids[1], retried.OperationId);
             Assert.Equal(3UL, retried.Position.Sequence);
         }

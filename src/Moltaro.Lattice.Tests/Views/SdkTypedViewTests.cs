@@ -285,7 +285,6 @@ public sealed class SdkTypedViewTests
         [
             ("public static void Return(ILatticeSet<Entry> rows) => rows.TryView(1, static (EntryView v) => v, out EntryView result);", "CS9244"),
             ("public static void State(ILatticeSet<Entry> rows, scoped EntryView v) => rows.TryView(1, v, static (EntryView _, EntryView saved) => 0, out int result);", "CS9244"),
-            ("public static void ReturnAsync(ILatticeSet<Entry> rows, LatticeSession session) => _ = rows.ViewAsync(1, session, static (EntryView v) => v.Data.GetPart(0));", "CS9244"),
             ("public static Func<int> Capture(scoped EntryView v) => () => v.Age;", "CS9108"),
             ("public static ReadOnlySpan<byte> Escape(scoped EntryView v) => v.Data.GetPart(0);", "CS8352"),
             ("public static LatticeListView Collection(scoped EntryView v) => v.Weights;", "CS8352"),

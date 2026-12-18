@@ -226,7 +226,7 @@ public sealed class HeldInventoryTests
         var deletes = node.CreateWriteBatch();
         for (var key = 100L; key < 132; key++)
         {
-            deletes.Delete<PieceSchema.Piece>(key);
+            deletes.Delete<PieceSchema.Piece, long>(key);
         }
 
         ExpectInFlight(node, allocator, BuilderEstimate + 32 * BatchInputCharge.PerMemberBytes);

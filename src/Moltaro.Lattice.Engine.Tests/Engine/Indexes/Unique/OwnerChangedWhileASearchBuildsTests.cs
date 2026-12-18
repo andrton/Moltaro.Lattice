@@ -5,14 +5,14 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Unique;
 
 // A search by a full non-null key of a unique index returns at most one entity, also when the value changes
-// owner while it runs, in every form that steps: FindAsync without a Limit and with one, whose look for a
-// match after its Limit says that none follows, and the lazy search (docs/decisions/unique-indexes.md,
+// owner while it runs, in every form that steps: Find with options without a Limit and with one, whose look
+// for a match after its Limit says that none follows, and the lazy search (docs/decisions/unique-indexes.md,
 // "Non-null full-key equality has at most one matching root"; docs/design/ordered-index.md, "The search by a
 // full key"). The owner is entity 1 in the layout of ValueAtTheEndOfALeaf, where the step that returns it
 // cannot see the end of the run. A search builds each entity it returns after the step that found it and
 // before the next step, and here the setter of Number moves the value meanwhile: entity 1 moves away and a
-// new entity takes the value, so that FindAsync, which runs its steps in one call, meets the change between
-// two of them.
+// new entity takes the value, so that Find with options, which runs its steps in one call, meets the change
+// between two of them.
 public sealed class OwnerChangedWhileASearchBuildsTests
 {
     private const long NewOwner = 1_000_000;
@@ -39,10 +39,10 @@ public sealed class OwnerChangedWhileASearchBuildsTests
         var set = database.Set<Hooked>();
         var value = await ArmAsync(database, set);
 
-        var found = await set.Index("ByNumber").FindAsync(IndexKey.Equal(value), new LatticeFindOptions { Limit = limit });
+        var found = set.Index("ByNumber").Find(IndexKey.Equal(value), new LatticeFindOptions { Limit = limit });
 
         Assert.True(Hooked.Moved, "The premise: the value changed owner while the search ran.");
-        Assert.True(found.Items.Count <= 1, $"FindAsync by the full key {value} returned {IdsOf(found.Items)}.");
+        Assert.True(found.Items.Count <= 1, $"Find with options by the full key {value} returned {IdsOf(found.Items)}.");
     }
 
     [Fact]
@@ -52,11 +52,11 @@ public sealed class OwnerChangedWhileASearchBuildsTests
         var set = database.Set<Hooked>();
         var value = await ArmAsync(database, set);
 
-        var found = await set.Index("ByNumber").FindAsync(IndexKey.Equal(value), new LatticeFindOptions { Limit = 1 });
+        var found = set.Index("ByNumber").Find(IndexKey.Equal(value), new LatticeFindOptions { Limit = 1 });
 
         Assert.True(Hooked.Moved, "The premise: the value changed owner while the search ran.");
         Assert.Equal(1L, Assert.Single(found.Items).Id);
-        Assert.False(found.HasMore, $"FindAsync with a Limit of one by the full key {value} says that a match follows its owner.");
+        Assert.False(found.HasMore, $"Find with a Limit of one by the full key {value} says that a match follows its owner.");
     }
 
     [Fact]

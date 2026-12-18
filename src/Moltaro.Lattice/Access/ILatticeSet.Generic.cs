@@ -15,17 +15,15 @@ namespace Moltaro.Lattice.Access;
 /// a Binary value or of a List, which is the one empty array of its type,
 /// <see cref="Array.Empty{T}"/>, that no caller can change. Each returned entity is coherent;
 /// separate reads do not share a snapshot. Only the fields declared in the schema are stored, each in the property that
-/// <see cref="ILatticeDatabase.Set{TEntity}"/> binds to it; other properties of the class
-/// are ignored.
+/// <see cref="ILatticeDatabase.Set{TEntity}"/> binds to it; the database neither reads nor writes
+/// the other properties of the class, which are get-only or marked <see cref="LatticeNotStoredAttribute"/>.
 /// </para>
 /// <para>
-/// There are two kinds of reads. The synchronous ones, <see cref="Get"/>,
-/// <see cref="TryGet{TKey}(TKey, out TEntity)"/> and <see cref="Enumerate"/>, return what
-/// this node has at the moment; on a child that can be older than the master. The
-/// asynchronous ones, <see cref="GetAsync"/> and <see cref="EnumerateAsync"/>, take a
-/// <see cref="LatticeSession"/>: they first wait until this node has applied the position
-/// the session depends on, and fail with
-/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> rather than return older data.
+/// Every read answers at once from what this node has at the moment; on a child that can be
+/// older than the master. To read on any node what an earlier write left, carry the
+/// <see cref="LatticeWriteResult.Position"/> of that write and wait for it once with
+/// <see cref="ILatticeDatabase.WaitForPositionAsync"/>; the reads that follow on that node
+/// see that position or a later one.
 /// </para>
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
@@ -42,11 +40,33 @@ namespace Moltaro.Lattice.Access;
 /// A confirmed refusal stands.
 /// </para>
 /// <para>
-/// Every ordinary write gets its own <see cref="LatticeWriteResult.OperationId"/>.
-/// To repeat the same request use <see cref="LatticeSession.ForRetry"/>. A different
-/// request with the same ID gives <see cref="LatticeErrorEnum.OperationConflict"/>.
-/// An expired ID gives <see cref="LatticeErrorEnum.OperationExpired"/>. A successful
-/// repeat returns the original position, even if the session requires a later one.
+/// <b>Versions.</b> An entity type may name one of its fields as its version in the schema,
+/// see <see cref="LatticeEntityType.Version"/>. The database owns its value. Every read fills
+/// the property of that field with the revision of the state it read. An insert and an upsert
+/// ignore the value they are given. After a successful insert, replace or upsert the database
+/// writes the new version into the entity that was passed, before the call completes; on
+/// failure the entity is not changed, and a delete does not touch it. A replace, and a delete
+/// given the entity, compare its version with the current revision on the master, in the same
+/// ordered write: a stale version, an unset one (0, <see langword="null"/> or empty), a value
+/// the database did not assign, or a missing entity fails with
+/// <see cref="LatticeErrorEnum.RevisionConflict"/> and changes nothing. An upsert and a delete by
+/// key check no version. An entity type without a version replaces and deletes unconditionally,
+/// and its entities get no write-back.
+/// </para>
+/// <para>
+/// <b>Repeat.</b> Every ordinary write submits a new write with its own
+/// <see cref="LatticeWriteResult.OperationId"/>, even when the request is identical to an
+/// earlier one. To repeat a write whose outcome is unknown, pass its ID as <c>repeatOf</c>
+/// with the original inputs, the same spelling and numeric representation included. The
+/// version a replace or a delete given the entity checks is part of the inputs; the version an
+/// insert or an upsert ignores is not. The master returns a retained commit or refusal without
+/// executing the write again; a repeat that finds the original committed writes back the version
+/// that write produced. A changed input gives <see cref="LatticeErrorEnum.OperationConflict"/>,
+/// an expired ID <see cref="LatticeErrorEnum.OperationExpired"/> and an ID of another database
+/// history <see cref="LatticeErrorEnum.HistoryMismatch"/>. A repeat never extends the window of
+/// <see cref="LatticeDatabaseOptions.OperationRetention"/>. On
+/// <see cref="LatticeErrorEnum.OperationExpired"/>, reconcile the outcome before deciding on a
+/// new write.
 /// </para>
 /// <para>
 /// An uncancelled write with valid arguments called after the database reaches
@@ -56,35 +76,29 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// Writes to one entity are executed in the order their calls were made: a call that is made
 /// after an earlier call has returned its task is executed after it, whether or not the earlier
-/// task was awaited. A write that first waits for the position of its session takes its place in
-/// that order when the wait ends, so a later call may be executed before it. Calls that race on
-/// different threads have no order between them. Writes to different entities have no order
-/// beyond their positions.
-/// </para>
-/// <para>
-/// A write that takes a <see cref="LatticeSession"/> is executed by the master after the
-/// position the session depends on. On a confirmed commit the session advances to the
-/// write's position.
+/// task was awaited. Calls that race on different threads have no order between them. Writes
+/// to different entities have no order beyond their positions.
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application, so the
 /// next read sees the write or a later change. If the child cannot confirm application
 /// before the synchronization wait expires, or because it closes, faults or loses its
 /// master, the call reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
-/// <see cref="LatticeException.CommittedPosition"/> set. The session advances even in
-/// this case. The message explains why the wait ended when known. Do not repeat the write.
+/// <see cref="LatticeException.CommittedPosition"/> set. The message explains why the wait
+/// ended when known. Do not repeat the write.
 /// </para>
 /// <para>
 /// Do not change the entity, its collections or its byte arrays until the write completes:
-/// the database reads them while the call runs. The primary key of an entity never changes;
-/// writing an entity with another key addresses another entity.
+/// the database reads them while the call runs, and writes the version back before it
+/// completes. The primary key of an entity never changes; writing an entity with another key
+/// addresses another entity.
 /// </para>
 /// <para>
 /// Supply a scalar for one key field or a <see cref="PrimaryKey"/> for several fields in
 /// schema order. Both may also be supplied as an <see cref="object"/>. Each integer must
 /// fit its field. A default composite key, wrong count or type, an out-of-range integer or
 /// malformed text gives <see cref="ArgumentException"/> at the call, even on an asynchronous
-/// lookup. Nothing is parsed. Saving an equal key preserves the stored spelling of every
+/// write. Nothing is parsed. Saving an equal key preserves the stored spelling of every
 /// key field. A different key addresses a different entity.
 /// </para>
 /// <para>
@@ -99,10 +113,8 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// Every member throws <see cref="LatticeException"/> with
-/// <see cref="LatticeErrorEnum.Unavailable"/> when the database cannot serve the operation,
-/// and every member that takes a session with <see cref="LatticeErrorEnum.HistoryMismatch"/>
-/// when the session belongs to another database history. Every write additionally throws
-/// it with <see cref="LatticeErrorEnum.ValidationFailed"/>,
+/// <see cref="LatticeErrorEnum.Unavailable"/> when the database cannot serve the operation.
+/// Every write additionally throws it with <see cref="LatticeErrorEnum.ValidationFailed"/>,
 /// <see cref="LatticeErrorEnum.WriteRejected"/> or
 /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, and a write that creates or replaces
 /// an entity with <see cref="LatticeErrorEnum.UniqueConstraintViolation"/> when another
@@ -130,7 +142,7 @@ namespace Moltaro.Lattice.Access;
 /// the runtime would read as other values, and that an array of a class derived from the
 /// declared element type is valid, is stated at <see cref="LatticeRecord.this[string]"/>,
 /// which refuses such arrays in the same way. Validation precedes the conditions of the
-/// write, including whether the key exists and whether the entity has the expected revision.
+/// write, including whether the key exists and whether the entity has the version it carries.
 /// Whether a unique index already holds a
 /// value of the entity is decided after the conditions of the write, by the master, as
 /// <see cref="LatticeIndex.IsUnique"/> states.
@@ -182,38 +194,16 @@ public interface ILatticeSet<TEntity>
     /// Reads the entity with the given primary key, together with its revision, from what
     /// this node has now.
     /// </summary>
+    /// <remarks>
+    /// The revision is what a partial update takes as its expected revision. On an entity type
+    /// with a version it is the revision the version of the returned entity shows.
+    /// </remarks>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key.</param>
     /// <param name="entity">An owned copy of the entity, when found.</param>
     /// <param name="revision">The revision of exactly the returned state, when found.</param>
     /// <returns><see langword="true"/> when the entity exists.</returns>
     bool TryGet<TKey>(TKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision)
-        where TKey : notnull;
-
-    /// <summary>
-    /// Reads the entity with the given primary key after this node has applied the position
-    /// the session depends on. Moves the session forward to the position of the answer.
-    /// </summary>
-    /// <remarks>
-    /// If close interrupts a registered position wait, the task reports <see cref="LatticeErrorEnum.Unavailable"/>.
-    /// </remarks>
-    /// <typeparam name="TKey">The type of the key value.</typeparam>
-    /// <param name="key">The primary key.</param>
-    /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the wait.</param>
-    /// <returns>
-    /// The entity, when it exists, its revision and the position of the answer. "Not found"
-    /// is an answer with a position as well.
-    /// </returns>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>: this node did not reach the
-    /// required position in time; nothing was read.
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> when the session belongs to another history.
-    /// </exception>
-    /// <exception cref="ObjectDisposedException">
-    /// The database reports Closed when an uncancelled read begins. The failure comes through the returned task.
-    /// </exception>
-    ValueTask<LatticeReadResult<TEntity>> GetAsync<TKey>(TKey key, LatticeSession session, CancellationToken cancellationToken = default)
         where TKey : notnull;
 
     /// <inheritdoc cref="ILatticeSet.TryView{TKey, TResult}"/>
@@ -238,33 +228,6 @@ public interface ILatticeSet<TEntity>
     /// with the set's schema. The viewer is skipped.
     /// </exception>
     bool TryView<TKey, TView, TState, TResult>(TKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
-        where TKey : notnull
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
-
-    /// <inheritdoc cref="ILatticeSet.ViewAsync{TKey, TResult}"/>
-    /// <typeparam name="TKey">The type of primary key supplied.</typeparam>
-    /// <typeparam name="TView">The generated view of the set's entity class.</typeparam>
-    /// <typeparam name="TResult">The type of result, independent of the view's lifetime.</typeparam>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.BindingFailed"/> if a field of the generated view disagrees
-    /// with the set's schema. The task fails before the viewer runs.
-    /// </exception>
-    ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TView, TResult>(TKey key, LatticeSession session,
-        LatticeViewFunc<TView, TResult> viewer, CancellationToken cancellationToken = default)
-        where TKey : notnull
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
-
-    /// <inheritdoc cref="ILatticeSet.ViewAsync{TKey, TState, TResult}"/>
-    /// <typeparam name="TKey">The type of primary key supplied.</typeparam>
-    /// <typeparam name="TView">The generated view of the set's entity class.</typeparam>
-    /// <typeparam name="TState">The type of state supplied to the viewer.</typeparam>
-    /// <typeparam name="TResult">The type of result, independent of the view's lifetime.</typeparam>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.BindingFailed"/> if a field of the generated view disagrees
-    /// with the set's schema. The task fails before the viewer runs.
-    /// </exception>
-    ValueTask<LatticeViewResult<TResult>> ViewAsync<TKey, TView, TState, TResult>(TKey key, LatticeSession session, TState state,
-        LatticeViewFunc<TView, TState, TResult> viewer, CancellationToken cancellationToken = default)
         where TKey : notnull
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
 
@@ -307,40 +270,9 @@ public interface ILatticeSet<TEntity>
     IEnumerable<TEntity> Enumerate();
 
     /// <summary>
-    /// Enumerates owned copies of all entities of the entity type after this node has
-    /// applied the position the session depends on, within the read limits of the database
-    /// options. The traversal and the limits follow the rules of <see cref="Enumerate"/>; it
-    /// is not a snapshot.
+    /// Creates a new entity and submits a new write. The primary key is taken from the entity.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The session moves forward to cover everything the enumeration returns, also when it
-    /// returns nothing. The wait for the position of the session is not counted against
-    /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/>; the timeout of the session bounds
-    /// it.
-    /// </para>
-    /// <para>
-    /// If close interrupts a registered position wait, the step's task reports
-    /// <see cref="LatticeErrorEnum.Unavailable"/>. An uncancelled read step begun after Closed
-    /// reports <see cref="ObjectDisposedException"/> through its task, including the first step.
-    /// </para>
-    /// </remarks>
-    /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">
-    /// Cancels the wait and the enumeration, with <see cref="OperationCanceledException"/>,
-    /// never with <see cref="LatticeErrorEnum.ReadLimitExceeded"/>.
-    /// </param>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>: this node did not reach the
-    /// required position in time; nothing was returned.
-    /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the step would have exceeded a read
-    /// limit of the options, which <see cref="LatticeException.Limit"/> names.
-    /// </exception>
-    /// <exception cref="ObjectDisposedException">A step came after the database was closed.</exception>
-    IAsyncEnumerable<TEntity> EnumerateAsync(LatticeSession session, CancellationToken cancellationToken = default);
-
-    /// <summary>Creates a new entity. The primary key is taken from the entity.</summary>
-    /// <param name="entity">The complete entity.</param>
+    /// <param name="entity">The complete entity. Its version, if the entity type has one, is ignored and then written back.</param>
     /// <param name="cancellationToken">
     /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
@@ -350,102 +282,126 @@ public interface ILatticeSet<TEntity>
     ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Creates a new entity, after the position the session depends on. Moves the session
-    /// forward to the position of the write.
+    /// Repeats an insert whose outcome is unknown, under the ID of the original write.
+    /// Otherwise as <see cref="InsertAsync(TEntity, CancellationToken)"/>.
     /// </summary>
-    /// <param name="entity">The complete entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="entity">The original entity. Its version is not part of the inputs.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.DuplicateKey"/>: an entity with this key already exists.
+    /// As for <see cref="InsertAsync(TEntity, CancellationToken)"/>, and
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default);
+    ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Replaces an existing entity as a whole. Nothing of the previous state is merged into
-    /// the new one.
+    /// Replaces an existing entity as a whole and submits a new write. Nothing of the previous
+    /// state is merged into the new one. On an entity type with a version, the version of the
+    /// entity must be the current one.
     /// </summary>
     /// <param name="entity">The complete new state of the entity.</param>
     /// <param name="cancellationToken">
     /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.NotFound"/>: no entity with this key exists.
+    /// <see cref="LatticeErrorEnum.NotFound"/>: no entity with this key exists, on an entity type
+    /// without a version. <see cref="LatticeErrorEnum.RevisionConflict"/>: on an entity type with a
+    /// version, the version is stale, unset or not assigned by the database, or no entity with
+    /// this key exists.
     /// </exception>
     ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Replaces an existing entity as a whole, after the position the session depends on.
-    /// Moves the session forward to the position of the write.
+    /// Repeats a replace whose outcome is unknown, under the ID of the original write.
+    /// Otherwise as <see cref="ReplaceAsync(TEntity, CancellationToken)"/>.
     /// </summary>
-    /// <param name="entity">The complete new state of the entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="entity">The original entity, with the version it carried.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.NotFound"/>: no entity with this key exists.
+    /// As for <see cref="ReplaceAsync(TEntity, CancellationToken)"/>, and
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Replaces an existing entity as a whole, provided it still has the expected revision.
-    /// </summary>
-    /// <param name="entity">The complete new state of the entity.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
-    /// </param>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
-    /// no longer exists.
-    /// </exception>
-    ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeRevision expectedRevision, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Replaces an existing entity as a whole, provided it still has the expected revision,
-    /// after the position the session depends on. Moves the session forward to the position
-    /// of the write.
-    /// </summary>
-    /// <param name="entity">The complete new state of the entity.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
-    /// </param>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
-    /// no longer exists.
-    /// </exception>
-    ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeRevision expectedRevision, LatticeSession session, CancellationToken cancellationToken = default);
+    ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Creates the entity when its key is absent, otherwise replaces the existing entity
-    /// as a whole.
+    /// as a whole, and submits a new write. It checks no version.
     /// </summary>
-    /// <param name="entity">The complete entity.</param>
+    /// <param name="entity">The complete entity. Its version, if the entity type has one, is ignored and then written back.</param>
     /// <param name="cancellationToken">
     /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
     ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Creates the entity when its key is absent, otherwise replaces the existing entity as
-    /// a whole, after the position the session depends on. Moves the session forward to the
-    /// position of the write.
+    /// Repeats an upsert whose outcome is unknown, under the ID of the original write.
+    /// Otherwise as <see cref="UpsertAsync(TEntity, CancellationToken)"/>.
     /// </summary>
-    /// <param name="entity">The complete entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="entity">The original entity. Its version is not part of the inputs.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// </exception>
+    ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the given entity and submits a new write. On an entity type with a version, the
+    /// version of the entity must be the current one; without a version the entity is deleted by
+    /// its key, unconditionally, and an absent key is an ordinary result.
+    /// </summary>
+    /// <param name="entity">The entity to delete, as read. The database does not change it.</param>
     /// <param name="cancellationToken">
     /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
-    ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeSession session, CancellationToken cancellationToken = default);
+    /// <returns>
+    /// A result whose <see cref="LatticeWriteResult.Changed"/> is <see langword="true"/>
+    /// when an entity was deleted.
+    /// </returns>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.RevisionConflict"/>: on an entity type with a version, the
+    /// version is stale, unset or not assigned by the database, or no entity with this key exists;
+    /// nothing is deleted.
+    /// </exception>
+    ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes the entity with the given primary key. An absent key is an ordinary result,
-    /// not a failure.
+    /// Repeats a delete of an entity whose outcome is unknown, under the ID of the original
+    /// write. Otherwise as <see cref="DeleteAsync(TEntity, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="entity">The original entity, with the version it carried.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
+    /// <param name="cancellationToken">
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
+    /// </param>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
+    /// <exception cref="LatticeException">
+    /// As for <see cref="DeleteAsync(TEntity, CancellationToken)"/>, and
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// </exception>
+    ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the entity with the given primary key and submits a new write. It checks no
+    /// version. An absent key is an ordinary result, not a failure.
     /// </summary>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
     /// <param name="key">The primary key.</param>
@@ -460,55 +416,23 @@ public interface ILatticeSet<TEntity>
         where TKey : notnull;
 
     /// <summary>
-    /// Deletes the entity with the given primary key, after the position the session
-    /// depends on. An absent key is an ordinary result. Moves the session forward to the
-    /// position of the answer.
+    /// Repeats a delete by key whose outcome is unknown, under the ID of the original write.
+    /// Otherwise as <see cref="DeleteAsync{TKey}(TKey, CancellationToken)"/>: a repeat of a delete
+    /// that found the key absent never deletes an entity created under that key since.
     /// </summary>
     /// <typeparam name="TKey">The type of the key value.</typeparam>
-    /// <param name="key">The primary key.</param>
-    /// <param name="session">The consistency context of the caller.</param>
+    /// <param name="key">The original primary key.</param>
+    /// <param name="repeatOf">The <see cref="LatticeWriteResult.OperationId"/> of the write being repeated.</param>
     /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
+    /// On a child, cancels this attempt until the sender takes it. On a master, cancels it until dispatch.
     /// </param>
-    /// <returns>
-    /// A result whose <see cref="LatticeWriteResult.Changed"/> is <see langword="true"/>
-    /// when an entity was deleted and <see langword="false"/> when the key was already absent.
-    /// </returns>
-    ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeSession session, CancellationToken cancellationToken = default)
-        where TKey : notnull;
-
-    /// <summary>
-    /// Deletes the entity with the given primary key, provided it still has the expected revision.
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key value.</typeparam>
-    /// <param name="key">The primary key.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
-    /// </param>
+    /// <returns>The original result.</returns>
+    /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
-    /// no longer exists.
+    /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
-    ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision expectedRevision, CancellationToken cancellationToken = default)
-        where TKey : notnull;
-
-    /// <summary>
-    /// Deletes the entity with the given primary key, provided it still has the expected
-    /// revision, after the position the session depends on. Moves the session forward to
-    /// the position of the write.
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key value.</typeparam>
-    /// <param name="key">The primary key.</param>
-    /// <param name="expectedRevision">The revision read together with the entity.</param>
-    /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">
-    /// On a child, cancels the write until the sender takes it. On a master, cancels it until dispatch.
-    /// </param>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.RevisionConflict"/>: the entity has another revision or
-    /// no longer exists.
-    /// </exception>
-    ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision expectedRevision, LatticeSession session, CancellationToken cancellationToken = default)
+    ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeOperationId repeatOf, CancellationToken cancellationToken = default)
         where TKey : notnull;
 }

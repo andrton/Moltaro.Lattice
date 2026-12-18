@@ -43,7 +43,7 @@ public sealed class KeptBatchTests
     private static List<WeakReference> WatchInputs(ILatticeDatabase database, ILatticeWriteBatch batch, out LatticeCommandResult command)
     {
         batch.Insert(UpdateSchema.Item("new"));
-        batch.Delete<UpdateItem>(new string('k', 32));
+        batch.Delete<UpdateItem, string>(new string('k', 32));
         var update = database.Set<UpdateItem>().CreateUpdate("existing");
         var data = new byte[128];
         command = update.Assign("Data", data);

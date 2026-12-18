@@ -59,14 +59,16 @@ public sealed class RevisionTests
         // Deleted and created again by an upsert.
         await users.DeleteAsync(1);
         await users.UpsertAsync(new User { Id = 1, Name = "Ada" });
-        Assert.True(users.TryGet(1, out var user, out var upserted));
+        Assert.True(users.TryGet(1, out _, out var upserted));
 
         Assert.NotEqual(original, upserted);
         Assert.NotEqual(reinserted, upserted);
         await ExpectConflictsAsync(database, 1, reinserted);
 
         // The revision of the entity as it is now satisfies the condition.
-        await users.ReplaceAsync(user, upserted);
+        var update = users.CreateUpdate(1);
+        update.Assign("Name", "Ada Lovelace");
+        await update.CommitAsync(upserted);
     }
 
     [Fact]
@@ -77,13 +79,11 @@ public sealed class RevisionTests
         var userRecords = database.Set("User");
         await users.InsertAsync(new User { Id = 1, Name = "Ada" });
 
-        // One state, read through the class, by name and with a session.
+        // One state, read through the class and by name.
         Assert.True(users.TryGet(1, out var user, out var byClass));
         Assert.True(userRecords.TryGet(1L, out _, out var byName));
-        var withSession = await users.GetAsync(1, new LatticeSession());
 
         Assert.Equal(byClass, byName);
-        Assert.Equal(byClass, withSession.Revision);
 
         // A replace is a new state even when it writes the same values.
         await users.ReplaceAsync(user);
@@ -110,8 +110,10 @@ public sealed class RevisionTests
         await ExpectConflictsAsync(second, 1, fromFirst);
 
         // Its own revision satisfies the condition.
-        Assert.True(second.Set<User>().TryGet(1, out var user, out var fromSecond));
-        await second.Set<User>().ReplaceAsync(user, fromSecond);
+        Assert.True(second.Set<User>().TryGet(1, out _, out var fromSecond));
+        var update = second.Set<User>().CreateUpdate(1);
+        update.Assign("Name", "Ada King");
+        await update.CommitAsync(fromSecond);
     }
 
     [Fact]
@@ -121,29 +123,32 @@ public sealed class RevisionTests
 
         // No order: it implements no comparison and has no comparison operator. No conversion: it
         // has no public property, no public constructor and no conversion operator, so nothing,
-        // a position included, can be taken from it.
+        // a position included, can be taken from it. Its text, from ToString, is read back by
+        // Parse and TryParse.
         Assert.Equal([typeof(IEquatable<LatticeRevision>)], type.GetInterfaces());
         Assert.Empty(type.GetProperties());
         Assert.Empty(type.GetConstructors());
         Assert.Equal(
-            ["Equals", "Equals", "GetHashCode", "ToString", "op_Equality", "op_Inequality"],
+            ["Equals", "Equals", "GetHashCode", "Parse", "ToString", "TryParse", "op_Equality", "op_Inequality"],
             type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 .Select(method => method.Name)
                 .Order(StringComparer.Ordinal));
     }
 
     // A condition on user key with the given revision is refused, through the class and by name, by
-    // a replace and by a delete.
+    // an update.
     private static async Task ExpectConflictsAsync(ILatticeDatabase database, long key, LatticeRevision revision)
     {
         var users = database.Set<User>();
         var userRecords = database.Set("User");
-        Assert.True(users.TryGet(key, out var user));
-        Assert.True(userRecords.TryGet(key, out var record));
+        Assert.True(users.TryGet(key, out _));
+        Assert.True(userRecords.TryGet(key, out _));
+        var byClass = users.CreateUpdate(key);
+        byClass.Assign("Name", "Grace");
+        var byName = userRecords.CreateUpdate(key);
+        byName.Assign("Name", "Grace");
 
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => users.ReplaceAsync(user, revision));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => users.DeleteAsync(key, revision));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => userRecords.ReplaceAsync(record, revision));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => userRecords.DeleteAsync(key, revision));
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => byClass.CommitAsync(revision));
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => byName.CommitAsync(revision));
     }
 }

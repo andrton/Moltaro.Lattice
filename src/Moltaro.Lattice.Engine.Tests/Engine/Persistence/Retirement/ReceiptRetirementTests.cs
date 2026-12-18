@@ -105,7 +105,7 @@ public sealed class ReceiptRetirementTests
         Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
         Assert.Equal(recent.Position, status.Result?.Position);
         var journaled = provider.Journal.Count;
-        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), LatticeSession.ForRetry(recent.OperationId));
+        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), recent.OperationId);
         Assert.Equal(recent.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
     }
@@ -208,7 +208,7 @@ public sealed class ReceiptRetirementTests
         await master.RetireReceiptsAsync();
         Assert.True(provider.Receipts.ContainsKey(written.OperationId));
         var journaled = provider.Journal.Count;
-        var repeat = await pieces.InsertAsync(PieceSchema.Of(1, 4), LatticeSession.ForRetry(written.OperationId));
+        var repeat = await pieces.InsertAsync(PieceSchema.Of(1, 4), written.OperationId);
         Assert.Equal(written.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
 
@@ -320,7 +320,7 @@ public sealed class ReceiptRetirementTests
         Assert.Null(pieces.Get(piece.Id));
         var journaled = provider.Journal.Count;
 
-        await FailureAsync(pieces.InsertAsync(piece, LatticeSession.ForRetry(id)).AsTask(), LatticeErrorEnum.OperationExpired, id);
+        await FailureAsync(pieces.InsertAsync(piece, id).AsTask(), LatticeErrorEnum.OperationExpired, id);
 
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Null(pieces.Get(piece.Id));

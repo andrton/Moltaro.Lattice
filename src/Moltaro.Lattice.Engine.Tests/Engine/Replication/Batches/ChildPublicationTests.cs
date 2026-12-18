@@ -19,17 +19,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Batches;
 // master writes the members of a batch. The child's publication of it is held at a place between its steps
 // (HeldPublication), and readers on the child, each provably inside the engine before the publication goes
 // on (the read switch):
-// - a read by key of a member returns its state after the transaction at s or later, its state before it
-//   before s; a read of a member that waits returns once the publication goes on;
-// - a search of the new tag and a walk of the range of group 2 find no member before s, and at s or later
-//   some of the members in their state after the transaction, in the order of the index, since a search
-//   that runs across the publication may return some members as they were before it and others as after;
-//   begun once the child has applied the transaction, they find every member; a lazy walk of every group
-//   that returned entities before the transaction returns none twice;
-// - an enumeration with a session returns each member in its state after the transaction once the session
-//   is at s or later;
-// - a read that waits for a publication that fails ends with Unavailable, and an asynchronous one ends with
-//   its token while the publication is held.
+// - a read of a member that waits returns its state after the transaction once the publication goes on;
+// - a search of the new tag and a walk of the range of group 2 find some of the members in their state
+//   after the transaction, in the order of the index, since a search that runs across the publication may
+//   return some members as they were before it and others as after; begun once the child has applied the
+//   transaction, they find every member; a lazy walk of every group that returned entities before the
+//   transaction returns none twice;
+// - a read that waits for a publication that fails ends with Unavailable.
 // A read of the item that is no member returns at once while the publication is held.
 public sealed class ChildPublicationTests
 {
@@ -54,40 +50,35 @@ public sealed class ChildPublicationTests
         await nodes.WriteMembersAsync();
         await held.ReachedAsync();
 
-        var byKey = new Dictionary<long, Task<LatticeReadResult<Item>>>();
+        var byKey = new List<Task<Item?>>();
 
         foreach (var id in Replaced.Concat(Inserted).Concat(Deleted))
         {
-            byKey[id] = await StartAsync(nodes.Child, () => OwnThread.Wait(items.GetAsync(id, new LatticeSession())));
+            byKey.Add(await StartAsync(nodes.Child, () => items.Get(id)));
         }
 
-        var newTag = await StartAsync(nodes.Child, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions())));
-        var newGroup = await StartAsync(nodes.Child, () => OwnThread.Wait(items.Index("ByGroup").FindAsync(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions())));
-        var enumeration = OwnThread.Run(() => Enumerate(items));
+        var newTag = await StartAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
+        var newGroup = await StartAsync(nodes.Child, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
+        var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
 
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
 
         held.Release();
         await nodes.AppliedAsync();
 
-        foreach (var (id, read) in byKey)
+        foreach (var read in byKey)
         {
-            var answer = await read.WaitAsync(Bound);
-
-            Assert.Equal(PositionSequence.Of(answer.Position) >= nodes.S ? After(id) : Before(id), StateOf(answer.Entity));
+            await read.WaitAsync(Bound);
         }
 
-        ExpectNoMemberBeforeThePosition(await newTag.WaitAsync(Bound), nodes.S, InNewTag);
-        ExpectNoMemberBeforeThePosition(await newGroup.WaitAsync(Bound), nodes.S, InNewTag);
+        ExpectMembersInTheirOrder(await newTag.WaitAsync(Bound), InNewTag);
+        ExpectMembersInTheirOrder(await newGroup.WaitAsync(Bound), InNewTag);
 
-        foreach (var (item, sequence) in await enumeration.WaitAsync(Bound))
-        {
-            Assert.Equal(sequence >= nodes.S ? After(item.Id) : Before(item.Id), StateOf(item));
-        }
+        await enumeration.WaitAsync(Bound);
 
         // A search and a walk that begin once the child has applied the transaction.
-        Assert.Equal(InNewTag, (await items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions())).Items.Select(item => item.Id));
-        Assert.Equal(InNewTag, (await items.Index("ByGroup").FindAsync(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions())).Items.Select(item => item.Id));
+        Assert.Equal(InNewTag, items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()).Items.Select(item => item.Id));
+        Assert.Equal(InNewTag, items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()).Items.Select(item => item.Id));
     }
 
     [Fact]
@@ -100,7 +91,7 @@ public sealed class ChildPublicationTests
         await nodes.WriteMembersAsync();
         await held.ReachedAsync();
 
-        var read = await StartAsync(nodes.Child, () => OwnThread.Wait(items.GetAsync(1L, new LatticeSession())));
+        var read = await StartAsync(nodes.Child, () => items.Get(1L));
 
         Assert.False(read.IsCompleted, "A read of a member returned while the position of its transaction was not published.");
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
@@ -109,8 +100,7 @@ public sealed class ChildPublicationTests
 
         var answer = await read.WaitAsync(Bound);
 
-        Assert.Equal(After(1), StateOf(answer.Entity));
-        Assert.True(PositionSequence.Of(answer.Position) >= nodes.S);
+        Assert.Equal(After(1), StateOf(answer));
     }
 
     [Fact]
@@ -124,38 +114,13 @@ public sealed class ChildPublicationTests
         await held.ReachedAsync();
 
         var byKey = await StartAsync(nodes.Child, () => items.Get(2L));
-        var search = await StartAsync(nodes.Child, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions())));
+        var search = await StartAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
 
         held.Fail();
 
         Assert.Equal(LatticeErrorEnum.Unavailable, (await Assert.ThrowsAsync<LatticeException>(() => byKey.WaitAsync(Bound))).Error);
         Assert.Equal(LatticeErrorEnum.Unavailable, (await Assert.ThrowsAsync<LatticeException>(() => search.WaitAsync(Bound))).Error);
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, nodes.Child.State);
-    }
-
-    [Fact]
-    public async Task Asynchronous_read_that_waits_for_the_position_of_a_transaction_of_a_child_ends_with_its_token()
-    {
-        await using var nodes = await ForgedNodes.OpenAsync();
-        var items = nodes.Child.Set<Item>();
-
-        using var held = HeldPublication.Arm(nodes.Child, PublicationPointEnum.BeforePosition);
-        await nodes.WriteMembersAsync();
-        await held.ReachedAsync();
-
-        using var cancellation = new CancellationTokenSource();
-        var byKey = await StartAsync(nodes.Child, () => OwnThread.Wait(items.GetAsync(1L, new LatticeSession(), cancellation.Token)));
-        var search = await StartAsync(nodes.Child, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions(), cancellation.Token)));
-
-        await cancellation.CancelAsync();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => byKey.WaitAsync(Bound));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search.WaitAsync(Bound));
-
-        held.Release();
-        await nodes.AppliedAsync();
-
-        Assert.Equal(After(1), StateOf(items.Get(1L)));
     }
 
     // The walk of every group, lazy, has returned items before the transaction; it goes on while the
@@ -211,28 +176,6 @@ public sealed class ChildPublicationTests
         await Task.WhenAny(inside.Task, started).WaitAsync(Bound);
 
         return started;
-    }
-
-    // Each item of an enumeration with a session, with the sequence of the session once it has the item.
-    private static List<(Item Item, ulong Sequence)> Enumerate(ILatticeSet<Item> items)
-    {
-        var session = new LatticeSession();
-        var seen = new List<(Item, ulong)>();
-        var enumerator = items.EnumerateAsync(session).GetAsyncEnumerator();
-
-        try
-        {
-            while (OwnThread.Wait(enumerator.MoveNextAsync()))
-            {
-                seen.Add((enumerator.Current, PositionSequence.Of(session.MinPosition!.Value)));
-            }
-        }
-        finally
-        {
-            enumerator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-
-        return seen;
     }
 
     // A master that holds the state before the batch of BatchSchema and a child of it through a relay that

@@ -34,9 +34,10 @@ namespace Moltaro.Lattice.Access;
 /// with the same indexed values come in no particular order among themselves.
 /// </para>
 /// <para>
-/// As with the other reads there are two forms. <see cref="Find"/> answers at once from
-/// what this node has. <see cref="FindAsync"/> can first wait, through the session in its
-/// options, until this node has applied a position.
+/// Both forms answer at once from what this node has. <see cref="Find(IndexKey)"/> produces the
+/// matches as they are enumerated; <see cref="Find(IndexKey, LatticeFindOptions)"/> returns them
+/// together, in either direction and with paging. To search on any node what an earlier write
+/// left, wait for its position once with <see cref="ILatticeDatabase.WaitForPositionAsync"/>.
 /// </para>
 /// <para>
 /// The object is safe to keep and to share between threads.
@@ -79,34 +80,22 @@ public interface ILatticeIndex<TEntity>
     IEnumerable<TEntity> Find(IndexKey key);
 
     /// <summary>
-    /// Finds the entities that match the key, as the options say: after the position of a
-    /// session, in the index order or its reverse, all of them or a part.
+    /// Finds the entities that match the key in what this node has now, as the options say: in
+    /// the index order or its reverse, all of them or a part. Answers at once, as
+    /// <see cref="Find(IndexKey)"/> does, and returns every match it was asked for.
     /// </summary>
     /// <param name="key">What to look for.</param>
-    /// <param name="options">Consistency, direction and paging of the search.</param>
-    /// <param name="cancellationToken">Cancels the wait for the session's position and the search.</param>
-    /// <returns>The matches and the position of the answer.</returns>
-    /// <exception cref="ArgumentNullException">
-    /// The options are <see langword="null"/>; thrown by the call.
-    /// </exception>
+    /// <param name="options">Direction and paging of the search.</param>
+    /// <returns>The matches, and whether more follow.</returns>
+    /// <exception cref="ArgumentNullException">The options are <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// The index cannot serve the key, or the key is the default of <see cref="IndexKey"/>, which
-    /// is no key; thrown by the call.
+    /// is no key.
     /// </exception>
     /// <exception cref="LatticeException">
-    /// Through the returned task, also when the search needs no wait:
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>: this node did not reach the
-    /// position of the session in time; nothing was searched.
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>: the session belongs to another
-    /// database history.
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the search would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names; it returns nothing.
     /// </exception>
-    /// <exception cref="OperationCanceledException">
-    /// The token was cancelled, before a read limit is looked at; through the returned task.
-    /// </exception>
-    /// <exception cref="ObjectDisposedException">
-    /// The database was closed; through the returned task.
-    /// </exception>
-    ValueTask<LatticeFindResult<TEntity>> FindAsync(IndexKey key, LatticeFindOptions options, CancellationToken cancellationToken = default);
+    /// <exception cref="ObjectDisposedException">The database was closed.</exception>
+    LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options);
 }

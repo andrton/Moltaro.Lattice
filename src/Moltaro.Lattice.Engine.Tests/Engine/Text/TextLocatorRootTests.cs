@@ -50,7 +50,7 @@ public sealed class TextLocatorRootTests
         var remove = node.CreateWriteBatch();
         for (var id = Anchor + 1; id <= Anchor + Extra; id++)
         {
-            remove.Delete<TextSchema.Depot>(id);
+            remove.Delete<TextSchema.Depot, long>(id);
         }
 
         await remove.CommitAsync();

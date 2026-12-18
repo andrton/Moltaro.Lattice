@@ -15,11 +15,6 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 //   another entity made between them are not touched by it. Through the class and by name.
 // - Writes submitted faster than they complete are not refused: ten thousand at once all complete,
 //   and those to one entity in the order of their calls.
-// - A write that first waits for the position of its session takes its place in that order when the
-//   wait ends, so a later call may be executed before it: an insert whose session depends on a
-//   position ahead of the database waits,
-//   an insert of the same entity without a session made after it completes, its write reaches that
-//   position, and the first then meets the entity the second inserted and is DuplicateKey.
 // What a write that changed an entity returns is a position; of one entity, later calls have later
 // positions (PositionSequence), and every write takes a position of its own; that a delete of an
 // absent key does so as well is stated by ConsistencyTests.Every_result_carries_a_position.
@@ -44,11 +39,11 @@ public sealed class WriteOrderTests
         (long Key, string Expected, Task<LatticeWriteResult> Write)[] calls =
         [
             (1, Changed, users.InsertAsync(UserOf(1, "inserted")).AsTask()),
-            (2, Changed, records.ReplaceAsync(RecordOf(records, 2, "replaced"), revision).AsTask()),
+            (2, Changed, UpdateOf(records, 2, "replaced").CommitAsync(revision).AsTask()),
             (1, nameof(LatticeErrorEnum.DuplicateKey), users.InsertAsync(UserOf(1, "inserted again")).AsTask()),
-            (2, nameof(LatticeErrorEnum.RevisionConflict), records.ReplaceAsync(RecordOf(records, 2, "replaced with the first revision"), revision).AsTask()),
+            (2, nameof(LatticeErrorEnum.RevisionConflict), UpdateOf(records, 2, "replaced with the first revision").CommitAsync(revision).AsTask()),
             (1, Changed, users.ReplaceAsync(UserOf(1, "replaced")).AsTask()),
-            (2, nameof(LatticeErrorEnum.RevisionConflict), records.DeleteAsync(2L, revision).AsTask()),
+            (2, nameof(LatticeErrorEnum.RevisionConflict), UpdateOf(records, 2, "updated with the first revision").CommitAsync(revision).AsTask()),
             (1, Changed, users.DeleteAsync(1L).AsTask()),
             (1, nameof(LatticeErrorEnum.NotFound), users.ReplaceAsync(UserOf(1, "replaced after the delete")).AsTask()),
             (1, Unchanged, users.DeleteAsync(1L).AsTask()),
@@ -130,29 +125,16 @@ public sealed class WriteOrderTests
         Assert.Equal(start + (ulong)(Rounds * Entities), PositionSequence.Of(database.Position));
     }
 
-    [Fact]
-    public async Task Write_that_waits_for_the_position_of_its_session_takes_its_place_when_the_wait_ends_and_a_later_call_runs_before_it()
-    {
-        await using var database = await TestDatabases.OpenMasterAsync();
-        var users = database.Set<User>();
-        await users.InsertAsync(UserOf(1, "first"));
-
-        // A position the next write reaches, and a session that waits for it longer than the test needs.
-        var session = new LatticeSession(TestData.Ahead(database.Position)) { SynchronizationTimeout = Bound };
-        var waiting = users.InsertAsync(UserOf(2, "inserted after its wait"), session).AsTask();
-
-        Assert.False(waiting.IsCompleted, "The write completed before the position of its session was reached.");
-
-        var later = await users.InsertAsync(UserOf(2, "inserted by the later call")).AsTask().WaitAsync(Bound);
-        var duplicate = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
-
-        Assert.True(later.Changed);
-        Assert.Equal(LatticeErrorEnum.DuplicateKey, duplicate.Error);
-        Assert.Equal("inserted by the later call", users.Get(2L)?.Name);
-    }
-
     private static User UserOf(long key, string name, int? age = null) => new() { Id = key, Name = name, Age = age };
 
     private static LatticeRecord RecordOf(ILatticeSet records, long key, string name) =>
         new(records.EntityType) { ["Id"] = key, ["Name"] = name, ["Enabled"] = false };
+
+    private static LatticeUpdate UpdateOf(ILatticeSet records, long key, string name)
+    {
+        var update = records.CreateUpdate(key);
+        update.Assign("Name", name);
+
+        return update;
+    }
 }

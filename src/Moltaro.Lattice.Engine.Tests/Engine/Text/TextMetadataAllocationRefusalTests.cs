@@ -86,7 +86,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
             var delete = node.CreateWriteBatch();
             for (var key = 2; key <= Distinct; key++)
             {
-                delete.Delete<TextSchema.Depot>((long)key);
+                delete.Delete<TextSchema.Depot, long>((long)key);
             }
 
             var deleted = await delete.CommitAsync();

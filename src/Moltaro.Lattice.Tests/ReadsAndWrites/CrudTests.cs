@@ -150,33 +150,6 @@ public sealed class CrudTests
     }
 
     [Fact]
-    public async Task Replace_with_a_stale_revision_conflicts()
-    {
-        await using var database = await TestDatabases.OpenMasterAsync();
-        var users = database.Set<User>();
-        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
-
-        // Two callers read the same state.
-        Assert.True(users.TryGet(1, out var first, out var firstRevision));
-        Assert.True(users.TryGet(1, out var second, out var secondRevision));
-        Assert.Equal(firstRevision, secondRevision);
-
-        // The first one wins.
-        first.Name = "first";
-        await users.ReplaceAsync(first, firstRevision);
-
-        // The second one is told that the entity changed, and nothing is written.
-        second.Name = "second";
-        await TestData.ExpectErrorAsync(
-            LatticeErrorEnum.RevisionConflict,
-            () => users.ReplaceAsync(second, secondRevision));
-
-        Assert.True(users.TryGet(1, out var stored, out var currentRevision));
-        Assert.Equal("first", stored.Name);
-        Assert.NotEqual(firstRevision, currentRevision);
-    }
-
-    [Fact]
     public async Task Upsert_creates_a_missing_entity_and_replaces_an_existing_one()
     {
         await using var database = await TestDatabases.OpenMasterAsync();
@@ -203,37 +176,21 @@ public sealed class CrudTests
     }
 
     [Fact]
-    public async Task Delete_with_a_stale_revision_conflicts()
-    {
-        await using var database = await TestDatabases.OpenMasterAsync();
-        var users = database.Set<User>();
-        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
-        Assert.True(users.TryGet(1, out var user, out var staleRevision));
-        await users.ReplaceAsync(user);
-
-        await TestData.ExpectErrorAsync(
-            LatticeErrorEnum.RevisionConflict,
-            () => users.DeleteAsync(1, staleRevision));
-        Assert.True(users.TryGet(1, out _, out var currentRevision));
-
-        await users.DeleteAsync(1, currentRevision);
-        Assert.False(users.TryGet(1, out _));
-    }
-
-    [Fact]
     public async Task Revision_of_a_deleted_entity_does_not_match_its_recreation()
     {
         await using var database = await TestDatabases.OpenMasterAsync();
         var users = database.Set<User>();
         await users.InsertAsync(new User { Id = 1, Name = "Ada" });
-        Assert.True(users.TryGet(1, out var user, out var oldRevision));
+        Assert.True(users.TryGet(1, out _, out var oldRevision));
 
         await users.DeleteAsync(1);
         await users.InsertAsync(new User { Id = 1, Name = "Ada" });
 
+        var update = users.CreateUpdate(1);
+        update.Assign("Name", "Ada Lovelace");
         await TestData.ExpectErrorAsync(
             LatticeErrorEnum.RevisionConflict,
-            () => users.ReplaceAsync(user, oldRevision));
+            () => update.CommitAsync(oldRevision));
     }
 
     [Fact]

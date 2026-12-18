@@ -33,14 +33,17 @@ public sealed class BatchEdgeTests
         Assert.True(result.Changed);
         Assert.Equal(PositionSequence.Of(before.Position) + 1, PositionSequence.Of(result.Position));
         Assert.Equal(result.Position, database.Position);
-        Assert.True(users.TryGet(1L, out var ada, out var revision));
+        Assert.True(users.TryGet(1L, out _, out var revision));
 
         // The revision of the member is a condition on it, and its next state has another.
-        ada.Name = "Ada Lovelace";
-        var replaced = await users.ReplaceAsync(ada, revision);
+        var update = users.CreateUpdate(1L);
+        update.Assign("Name", "Ada Lovelace");
+        var replaced = await update.CommitAsync(revision);
 
         Assert.Equal(PositionSequence.Of(result.Position) + 1, PositionSequence.Of(replaced.Position));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => users.ReplaceAsync(ada, revision));
+        var stale = users.CreateUpdate(1L);
+        stale.Assign("Name", "Ada King");
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stale.CommitAsync(revision));
     }
 
     [Theory]
@@ -147,7 +150,7 @@ public sealed class BatchEdgeTests
                 break;
 
             default:
-                batch.Delete<User>(user.Id);
+                batch.Delete<User, long>(user.Id);
                 break;
         }
     }

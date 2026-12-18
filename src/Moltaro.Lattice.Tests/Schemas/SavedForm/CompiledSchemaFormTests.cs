@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 namespace Moltaro.Lattice.Tests.Schemas.SavedForm;
 
 // The binary form of a compiled schema, as far as it is fixed from outside: the four bytes
-// MLSC, the format version 6 and the length of the body, each an Int32 in little-endian order,
+// MLSC, the format version 7 and the length of the body, each an Int32 in little-endian order,
 // then the body, then 32 bytes of digest, SHA-256 over every byte before it. The encoding of
-// the body is the format's own. A form of another format, the earlier formats 4 and 5 included,
+// the body is the format's own. A form of another format, the earlier formats 4, 5 and 6 included,
 // is not loaded: nothing was released, so such a schema is compiled again.
 public sealed class CompiledSchemaFormTests
 {
@@ -26,7 +26,7 @@ public sealed class CompiledSchemaFormTests
         var saved = Save(ValueSchema.Compile());
 
         Assert.Equal("MLSC"u8.ToArray(), saved[..4]);
-        Assert.Equal(6, BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(4)));
+        Assert.Equal(7, BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(4)));
 
         var bodyLength = BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(8));
         Assert.InRange(bodyLength, 1, int.MaxValue);
@@ -60,7 +60,7 @@ public sealed class CompiledSchemaFormTests
             }
             """);
         var bytes = Save(schema);
-        Assert.Equal(6, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)));
+        Assert.Equal(7, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)));
         using var input = new BinaryReader(new MemoryStream(bytes, HeaderLength, bytes.Length - HeaderLength));
         Assert.Equal(schema.Version, input.ReadInt32());
         Assert.Equal((byte)schema.StringEncoding, input.ReadByte());

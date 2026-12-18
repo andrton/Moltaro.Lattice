@@ -72,13 +72,13 @@ public sealed class BatchUniqueValueTests
 
         if (deleteFirst)
         {
-            reclaim.Delete<Account>(1L);
+            reclaim.Delete<Account, long>(1L);
             reclaim.Insert(AccountOf(2, "ada"));
         }
         else
         {
             reclaim.Insert(AccountOf(2, "ada"));
-            reclaim.Delete<Account>(1L);
+            reclaim.Delete<Account, long>(1L);
         }
 
         await reclaim.CommitAsync();
@@ -230,8 +230,8 @@ public sealed class BatchUniqueValueTests
         Assert.Single(profiles.Enumerate());
     }
 
-    // The earlier member takes the value of a published owner, and the later one deletes that owner under a
-    // revision that no longer matches: the delete fails its own condition, so it frees nothing and is the
+    // The earlier member takes the value of a published owner, and the later one gives that owner another value
+    // under a revision that no longer matches: the update fails its own condition, so it frees nothing and is the
     // failing member.
     [Fact]
     public async Task Delete_of_the_owner_under_a_stale_revision_is_named_before_the_member_that_takes_its_value()
@@ -247,7 +247,9 @@ public sealed class BatchUniqueValueTests
 
         var batch = database.CreateWriteBatch();
         batch.Insert(Profile(profiles, 2, "ada", "other-nick"));
-        batch.Delete("Profile", 1L, staleRevision);
+        var freeing = profiles.CreateUpdate(1L);
+        freeing.Assign("Login", "grace");
+        batch.Update(freeing, staleRevision);
 
         var refused = await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => batch.CommitAsync());
 

@@ -145,7 +145,7 @@ public sealed class TextWriterPageReuseTests
             var write = node.CreateWriteBatch();
             foreach (var key in keys)
             {
-                write.Delete<TextSchema.Depot>(key);
+                write.Delete<TextSchema.Depot, long>(key);
                 Assert.True(expected.Remove(key));
             }
 

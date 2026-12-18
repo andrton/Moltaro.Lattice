@@ -45,7 +45,7 @@ public sealed class WriteBatchEntityTests
         // An insert by class, then a delete by key, an operation by record and a delete by name under
         // other spellings; outside ASCII, an upsert by record, then a replace by class.
         batch.Insert(new Account { Login = "Main", Name = "first" });
-        Assert.Throws<ArgumentException>(() => batch.Delete<Account>("MAIN"));
+        Assert.Throws<ArgumentException>(() => batch.Delete<Account, string>("MAIN"));
         Assert.Throws<ArgumentException>(() => batch.Upsert(new LatticeRecord(accounts.EntityType) { ["Login"] = "main", ["Name"] = "second" }));
         Assert.Throws<ArgumentException>(() => batch.Delete("Account", "mAIN"));
 
@@ -54,7 +54,7 @@ public sealed class WriteBatchEntityTests
 
         // The batch is as it was: two operations, the entities still refused, another one taken.
         Assert.Equal(2, batch.Count);
-        Assert.Throws<ArgumentException>(() => batch.Delete<Account>("main"));
+        Assert.Throws<ArgumentException>(() => batch.Delete<Account, string>("main"));
         Assert.Throws<ArgumentException>(() => batch.Delete("Account", "été"));
         batch.Delete("Account", "Mains");
         Assert.Equal(3, batch.Count);
@@ -71,7 +71,7 @@ public sealed class WriteBatchEntityTests
         // operation by record with an Int16.
         batch.Insert(new Counter { Id = 5, Value = 1 });
         Assert.Throws<ArgumentException>(() => batch.Delete("Counter", 5L));
-        Assert.Throws<ArgumentException>(() => batch.Delete<Counter>((byte)5));
+        Assert.Throws<ArgumentException>(() => batch.Delete<Counter, byte>((byte)5));
         Assert.Throws<ArgumentException>(() => batch.Upsert(new LatticeRecord(counters.EntityType) { ["Id"] = (short)5, ["Value"] = 2L }));
 
         // The batch is as it was: one operation, the entity still refused, another one taken.
@@ -89,7 +89,7 @@ public sealed class WriteBatchEntityTests
         var batch = database.CreateWriteBatch();
 
         batch.Insert(new Note { Title = "Main", Body = "first" });
-        batch.Delete<Note>("MAIN");
+        batch.Delete<Note, string>("MAIN");
         batch.Upsert(new LatticeRecord(notes.EntityType) { ["Title"] = "main", ["Body"] = "third" });
 
         // The spelling given first is still one entity.

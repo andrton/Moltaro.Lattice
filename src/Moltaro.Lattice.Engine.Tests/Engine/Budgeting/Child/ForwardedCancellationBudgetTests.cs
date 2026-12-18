@@ -82,7 +82,7 @@ public sealed class ForwardedCancellationBudgetTests
                 {
                     var writes = child.CreateWriteBatch();
                     writes.Update(update);
-                    writes.Delete<PieceSchema.Piece>(2L);
+                    writes.Delete<PieceSchema.Piece, long>(2L);
                     Assert.Equal(before + input, budget.Charged);
                     writing = writes.CommitAsync(cancellation.Token).AsTask();
                 }

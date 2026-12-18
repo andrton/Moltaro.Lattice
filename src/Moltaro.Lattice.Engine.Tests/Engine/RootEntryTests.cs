@@ -40,8 +40,8 @@ public sealed class RootEntryTests
         await pieces.DeleteAsync(1L);
         await pieces.DeleteAsync(2L);
         await records.DeleteAsync(3L);
-        Assert.True(records.TryGet(4L, out _, out var revision));
-        await records.DeleteAsync(4L, revision);
+        Assert.True(records.TryGet(4L, out _));
+        await records.DeleteAsync(4L);
         await pieces.DeleteAsync(1L);
         database.DrainRetired();
 

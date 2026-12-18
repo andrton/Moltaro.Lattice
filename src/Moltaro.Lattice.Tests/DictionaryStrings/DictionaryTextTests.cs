@@ -45,10 +45,8 @@ public sealed class DictionaryTextTests
         {
             ExpectText(places, records, id, Texts[id], Texts[^(id + 1)]);
 
-            var read = await places.GetAsync(id, new LatticeSession());
-
-            Assert.True(read.Found);
-            Assert.Equal(Texts[id], read.Entity!.Region);
+            Assert.True(places.TryGet(id, out var read));
+            Assert.Equal(Texts[id], read.Region);
         }
     }
 
@@ -69,7 +67,7 @@ public sealed class DictionaryTextTests
         Assert.Equal(Texts, records.Enumerate().OrderBy(record => record.Get<long>("Id")).Select(record => record.Get<string>("Region")));
         Assert.All(places.Enumerate(), place => Assert.Equal(Texts[0], place.Zone));
 
-        var enumerated = await places.EnumerateAsync(new LatticeSession()).ToListAsync();
+        var enumerated = places.Enumerate().ToList();
 
         Assert.Equal(Texts, enumerated.OrderBy(place => place.Id).Select(place => place.Region));
     }

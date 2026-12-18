@@ -60,7 +60,7 @@ public sealed class LockReleaseRaceTests
             var original = pieces.DeleteAsync(1L).AsTask();
             await storage.NextAsync();
             using var cancel = new CancellationTokenSource();
-            var joined = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id), cancel.Token).AsTask();
+            var joined = pieces.DeleteAsync(1L, id, cancel.Token).AsTask();
             Assert.False(joined.IsCompleted);
             await cancel.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => joined.WaitAsync(Bound));

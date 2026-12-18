@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Model;
 // index while it follows (docs/design/ordered-index.md, "A child"); the even ids through the class, the
 // odd ones by name. When the child has applied the last write, every search is made on the master and on
 // the child and held against the model:
-// - through the class and by name, by FindAsync in both directions and by the lazy Find in the index
+// - through the class and by name, by Find with options in both directions and by the lazy Find in the index
 //   order; HasMore is false without a Limit;
 // - the pages after an Offset and within a Limit of each page search, through the class and by name in
 //   both directions, with HasMore true exactly when a match follows the page;
@@ -107,7 +107,7 @@ internal static class ModelRun
     private static object? ValueOf(LatticeRecord record, string name) =>
         name.Split('.') is [var owner, var field] ? (record[owner] as LatticeOwnedValue)?[field] : record[name];
 
-    private static async Task ExpectAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
+    private static Task ExpectAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
         where TEntity : class
     {
         var byClass = database.Set<TEntity>().Index(table.Index);
@@ -116,11 +116,11 @@ internal static class ModelRun
         var options = new LatticeFindOptions { Reverse = search.Reverse };
         var expected = table.Model.Answer(stored, search);
 
-        var throughClass = await byClass.FindAsync(key, options);
-        var byRecord = await byName.FindAsync(key, options);
+        var throughClass = byClass.Find(key, options);
+        var byRecord = byName.Find(key, options);
 
-        Expect(table, expected, Read(table, throughClass.Items), $"{name}, by FindAsync through the class");
-        Expect(table, expected, Read(table, byRecord.Items), $"{name}, by FindAsync by name");
+        Expect(table, expected, Read(table, throughClass.Items), $"{name}, by Find with options through the class");
+        Expect(table, expected, Read(table, byRecord.Items), $"{name}, by Find with options by name");
         Assert.False(throughClass.HasMore || byRecord.HasMore, $"{name} has more, which only a search with a limit can have.");
 
         if (!search.Reverse)
@@ -128,9 +128,11 @@ internal static class ModelRun
             Expect(table, expected, Read(table, byClass.Find(key)), $"{name}, by the lazy Find through the class");
             Expect(table, expected, Read(table, byName.Find(key)), $"{name}, by the lazy Find by name");
         }
+
+        return Task.CompletedTask;
     }
 
-    private static async Task ExpectPagesAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
+    private static Task ExpectPagesAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
         where TEntity : class
     {
         var byClass = database.Set<TEntity>().Index(table.Index);
@@ -145,14 +147,16 @@ internal static class ModelRun
             var page = $"{name} after {offset} with a limit of {limit?.ToString() ?? "none"}";
             var hasMore = limit is { } most && offset + most < all.Count;
 
-            var throughClass = await byClass.FindAsync(key, options);
-            var byRecord = await byName.FindAsync(key, options);
+            var throughClass = byClass.Find(key, options);
+            var byRecord = byName.Find(key, options);
 
             table.Model.ExpectPage($"{page}, through the class", all, offset, limit, Read(table, throughClass.Items));
             table.Model.ExpectPage($"{page}, by name", all, offset, limit, Read(table, byRecord.Items));
             IndexModel.Check(throughClass.HasMore == hasMore, () => $"{page}, through the class, has more: {throughClass.HasMore}, where the model has {hasMore}.");
             IndexModel.Check(byRecord.HasMore == hasMore, () => $"{page}, by name, has more: {byRecord.HasMore}, where the model has {hasMore}.");
         }
+
+        return Task.CompletedTask;
     }
 
     private static void Expect<TEntity>(ModelTable<TEntity> table, List<ModelEntry> expected, List<ModelEntry> actual, string name)

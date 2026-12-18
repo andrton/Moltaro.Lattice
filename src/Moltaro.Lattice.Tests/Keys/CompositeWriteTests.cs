@@ -10,24 +10,25 @@ public sealed class CompositeWriteTests
         var records = database.Set("Stock");
         var key = PrimaryKey.Create("sOUTH", 7L, "A");
         object boxed = PrimaryKey.Create("ſouth", (short)7, "A");
-        var session = new LatticeSession();
 
         var stock = new Stock { Rank = 1 };
-        await records.InsertAsync(stock.Record(records), session);
-        var original = (await stocks.GetAsync(key, session)).Revision;
+        await records.InsertAsync(stock.Record(records));
+        Assert.True(stocks.TryGet(key, out _, out var original));
         stock.Zone = "SOUTH";
         stock.Rank = 2;
         var duplicate = await TestData.ExpectErrorAsync(LatticeErrorEnum.DuplicateKey, () => stocks.InsertAsync(stock));
         Assert.Null(duplicate.AttemptedKey);
-        await stocks.ReplaceAsync(stock, original, session);
+        await stocks.ReplaceAsync(stock);
+        var outdated = records.CreateUpdate(boxed);
+        outdated.Assign("Rank", 2);
         var conflict = await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict,
-            () => records.ReplaceAsync(stock.Record(records), original));
+            () => outdated.CommitAsync(original));
         Assert.Null(conflict.AttemptedKey);
-        var replaced = await records.GetAsync(boxed, session);
-        Assert.Equal("South", replaced.Entity!["Zone"]);
-        Assert.Equal(2, replaced.Entity["Rank"]);
+        Assert.True(records.TryGet(boxed, out var replaced));
+        Assert.Equal("South", replaced["Zone"]);
+        Assert.Equal(2, replaced["Rank"]);
         stock.Rank = 3;
-        await records.ReplaceAsync(stock.Record(records), replaced.Revision, session);
+        await records.ReplaceAsync(stock.Record(records));
 
         var typed = stocks.CreateUpdate(boxed);
         var named = records.CreateUpdate(key);
@@ -39,30 +40,28 @@ public sealed class CompositeWriteTests
             Assert.Equal(0, update.Count);
         }
 
-        var before = (await stocks.GetAsync(key, session)).Revision;
+        Assert.True(stocks.TryGet(key, out _, out var before));
         var result = typed.Assign("Rank", 4);
-        await typed.CommitAsync(before, session);
+        await typed.CommitAsync(before);
         Assert.True(result.Changed);
         named.Assign("Rank", 5);
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => named.CommitAsync(before));
         var last = records.CreateUpdate(boxed);
         last.Assign("Label", "Last");
-        await last.CommitAsync(session);
+        await last.CommitAsync();
         Assert.Equal(4, stocks.Get(key)!.Rank);
         Assert.Equal("Last", stocks.Get(key)!.Label);
         Assert.Equal("South", records.Get(boxed)!["Zone"]);
 
         stock.Code = "a";
         await TestData.ExpectErrorAsync(LatticeErrorEnum.NotFound, () => stocks.ReplaceAsync(stock));
-        await records.UpsertAsync(stock.Record(records), session);
+        await records.UpsertAsync(stock.Record(records));
         stock.Rank = 6;
-        await stocks.UpsertAsync(stock, session);
+        await stocks.UpsertAsync(stock);
         Assert.Equal(6, records.Get(PrimaryKey.Create("South", 7, "a"))!["Rank"]);
         Assert.Equal(4, stocks.Get(key)!.Rank);
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stocks.DeleteAsync(key, original));
-        var current = (await stocks.GetAsync(key, session)).Revision;
-        Assert.True((await records.DeleteAsync(boxed, current, session)).Changed);
-        Assert.False((await stocks.DeleteAsync(key, session)).Changed);
+        Assert.True((await records.DeleteAsync(boxed)).Changed);
+        Assert.False((await stocks.DeleteAsync(key)).Changed);
         var absent = stocks.CreateUpdate(key);
         absent.Assign("Rank", 7);
         await TestData.ExpectErrorAsync(LatticeErrorEnum.NotFound, () => absent.CommitAsync());
@@ -80,7 +79,6 @@ public sealed class CompositeWriteTests
         var database = forwarded ? child : master;
         var stocks = database.Set<Stock>();
         var records = database.Set("Stock");
-        var session = new LatticeSession();
         var key = PrimaryKey.Create("ſOUTH", 7UL, "A");
         object other = PrimaryKey.Create("south", (short)7, "B");
 
@@ -95,14 +93,13 @@ public sealed class CompositeWriteTests
         insert.Insert(new Stock { Code = "B", Rank = 2 }.Record(records));
         insert.Upsert(new Stock { Code = "C" });
         insert.Upsert(new Stock { Code = "D" }.Record(records));
-        await insert.CommitAsync(session);
+        await insert.CommitAsync();
 
-        var first = await stocks.GetAsync(key, session);
-        var second = await records.GetAsync(other, session);
+        Assert.True(records.TryGet(other, out _, out var second));
         using var replacement = database.CreateWriteBatch();
-        replacement.Replace(new Stock { Zone = "SOUTH", Rank = 3 }, first.Revision);
-        replacement.Replace(new Stock { Code = "B", Rank = 4 }.Record(records), second.Revision);
-        await replacement.CommitAsync(session);
+        replacement.Replace(new Stock { Zone = "SOUTH", Rank = 3 });
+        replacement.Replace(new Stock { Code = "B", Rank = 4 }.Record(records));
+        await replacement.CommitAsync();
         Assert.Equal("South", records.Get(key)!["Zone"]);
         Assert.Equal(3, stocks.Get(key)!.Rank);
         Assert.Equal(4, records.Get(other)!["Rank"]);
@@ -112,74 +109,36 @@ public sealed class CompositeWriteTests
         typed.Assign("Rank", 5);
         named.Assign("Rank", 6);
         using var edit = database.CreateWriteBatch();
-        edit.Update(typed, (await records.GetAsync(key, session)).Revision);
+        Assert.True(records.TryGet(key, out _, out var current));
+        edit.Update(typed, current);
         edit.Update(named);
-        edit.Delete<Stock>(PrimaryKey.Create("South", 7, "C"));
+        edit.Delete<Stock, PrimaryKey>(PrimaryKey.Create("South", 7, "C"));
         edit.Delete("Stock", PrimaryKey.Create("South", 7, "D"));
-        await edit.CommitAsync(session);
+        var edited = await edit.CommitAsync();
 
         using var stale = database.CreateWriteBatch();
         stale.Delete("Stock", key);
-        stale.Delete<Stock>(other, second.Revision);
+        var outdated = stocks.CreateUpdate(other);
+        outdated.Assign("Rank", 7);
+        stale.Update(outdated, second);
         var error = await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stale.CommitAsync());
         Assert.Equal(1, error.OperationIndex);
         Assert.Null(error.AttemptedKey);
 
+        await child.WaitForPositionAsync(edited.Position);
+
         foreach (var node in new[] { master, child })
         {
-            Assert.Equal(5, (await node.Set<Stock>().GetAsync(key, session)).Entity!.Rank);
+            Assert.Equal(5, node.Set<Stock>().Get(key)!.Rank);
             Assert.Equal(6, node.Set("Stock").Get(other)!["Rank"]);
             Assert.Equal(2, node.Set<Stock>().Enumerate().Count());
         }
 
         using var delete = database.CreateWriteBatch();
-        delete.Delete<Stock>(key, (await stocks.GetAsync(key, session)).Revision);
-        delete.Delete("Stock", other, (await records.GetAsync(other, session)).Revision);
-        await delete.CommitAsync(session);
+        delete.Delete<Stock, PrimaryKey>(key);
+        delete.Delete("Stock", other);
+        await delete.CommitAsync();
         Assert.Empty(stocks.Enumerate());
         Assert.Empty(master.Set("Stock").Enumerate());
-    }
-
-    [Fact]
-    public async Task A_wait_observes_the_write_or_cancellation_and_a_close_is_reported_by_the_task()
-    {
-        var database = await TestData.OpenMasterAsync(schema: Stock.Schema());
-        var stocks = database.Set<Stock>();
-        var records = database.Set("Stock");
-        var key = PrimaryKey.Create("SOUTH", 7L, "A");
-        await using (database)
-        {
-            var initial = await stocks.InsertAsync(new Stock());
-            var ahead = new LatticeSession(TestData.Ahead(initial.Position)) { SynchronizationTimeout = TestWait.Bound };
-            var read = stocks.GetAsync(key, ahead);
-            var view = records.ViewAsync(key, ahead, static row => row["Rank"].Get<int>());
-            Assert.False(read.IsCompleted);
-            Assert.False(view.IsCompleted);
-            await records.ReplaceAsync(new Stock { Rank = 3 }.Record(records));
-            Assert.Equal(3, (await read).Entity!.Rank);
-            Assert.Equal(3, (await view).Result);
-
-            var future = new LatticeSession(TestData.Ahead(ahead.MinPosition!.Value)) { SynchronizationTimeout = TestWait.Bound };
-            using var cancel = new CancellationTokenSource();
-            var waiting = records.GetAsync(key, future, cancel.Token);
-            var viewing = stocks.ViewAsync(key, future, static (StockView row) => row.Rank, cancel.Token);
-            var deletion = stocks.DeleteAsync(key, future, cancel.Token);
-            Assert.False(waiting.IsCompleted);
-            Assert.False(viewing.IsCompleted);
-            Assert.False(deletion.IsCompleted);
-            cancel.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.AsTask());
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => viewing.AsTask());
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => deletion.AsTask());
-            var cancelled = records.DeleteAsync(key, cancel.Token);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.AsTask());
-            Assert.NotNull(stocks.Get(key));
-        }
-
-        var closedRead = stocks.GetAsync(key, new LatticeSession());
-        var closedWrite = records.DeleteAsync(key);
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => closedRead.AsTask());
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => closedWrite.AsTask());
-        Assert.Throws<ArgumentException>(() => { _ = stocks.GetAsync(default(PrimaryKey), new LatticeSession()); });
     }
 }

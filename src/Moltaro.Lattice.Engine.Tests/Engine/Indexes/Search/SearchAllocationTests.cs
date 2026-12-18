@@ -10,8 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // allocates nothing and boxes none of its values). Measured as the read by key is, with
 // GC.GetAllocatedBytesForCurrentThread, in the test collection of the tests that measure managed
 // allocation.
-// - A search through a class and by name, by Find and by FindAsync, that returns one entity allocates as
-//   many bytes in an index of 3,000 entries, whose descent passes inner nodes, as in an index of that
+// - A search through a class and by name, by Find and by Find with options, that returns one entity
+//   allocates as many bytes in an index of 3,000 entries, whose descent passes inner nodes, as in an index of that
 //   entity alone: the comparisons of the descent and of the run allocate nothing. A search that finds
 //   nothing allocates the same in both, too. Each is measured after a first search of its form, which may
 //   reserve what a comparison of a key of its length needs.
@@ -29,7 +29,7 @@ public sealed class SearchAllocationTests
 
     private static readonly LatticeFindOptions Options = new();
 
-    private static readonly string[] Forms = ["Find through a class", "Find by name", "FindAsync through a class", "FindAsync by name"];
+    private static readonly string[] Forms = ["Find through a class", "Find by name", "Find with options through a class", "Find with options by name"];
 
     public static IEnumerable<TheoryDataRow<string, string, int>> TextCases =>
         from encoding in new[] { "Utf8", "Utf16" }
@@ -161,16 +161,16 @@ public sealed class SearchAllocationTests
     {
         "Find through a class" => Count(database.Set<IndexSchema.Counted>().Index("ByNumber").Find(IndexKey.Equal(number))),
         "Find by name" => Count(database.Set("Counted").Index("ByNumber").Find(IndexKey.Equal(number))),
-        "FindAsync through a class" => OwnThread.Wait(database.Set<IndexSchema.Counted>().Index("ByNumber").FindAsync(IndexKey.Equal(number), Options)).Items.Count,
-        _ => OwnThread.Wait(database.Set("Counted").Index("ByNumber").FindAsync(IndexKey.Equal(number), Options)).Items.Count,
+        "Find with options through a class" => database.Set<IndexSchema.Counted>().Index("ByNumber").Find(IndexKey.Equal(number), Options).Items.Count,
+        _ => database.Set("Counted").Index("ByNumber").Find(IndexKey.Equal(number), Options).Items.Count,
     };
 
     private static int SearchNote(EngineDatabase database, string form, string title) => form switch
     {
         "Find through a class" => Count(database.Set<Note>().Index("ByTitle").Find(IndexKey.Equal(title))),
         "Find by name" => Count(database.Set("Note").Index("ByTitle").Find(IndexKey.Equal(title))),
-        "FindAsync through a class" => OwnThread.Wait(database.Set<Note>().Index("ByTitle").FindAsync(IndexKey.Equal(title), Options)).Items.Count,
-        _ => OwnThread.Wait(database.Set("Note").Index("ByTitle").FindAsync(IndexKey.Equal(title), Options)).Items.Count,
+        "Find with options through a class" => database.Set<Note>().Index("ByTitle").Find(IndexKey.Equal(title), Options).Items.Count,
+        _ => database.Set("Note").Index("ByTitle").Find(IndexKey.Equal(title), Options).Items.Count,
     };
 
     // The numbers 0 to 2,999 in an order that is neither ascending nor descending.

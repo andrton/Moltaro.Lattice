@@ -54,7 +54,8 @@ internal sealed class RootLayout
     // - an entity type whose FixedSize would exceed Arena.MaxBlockSize, its owned values included, or that
     //   holds a collection whose entry does not fit one chunk, with LatticeException,
     //   InvalidSchema, that names the entity type: two rules of the schema language, which the milestone
-    //   contract asks to be reported before data is admitted (StructureLayout).
+    //   contract asks to be reported before data is admitted (StructureLayout);
+    // - an entity type with a version, with NotSupportedException.
     public static RootLayout Compile(LatticeEntityType entityType, LatticeSchema schema)
     {
         ArgumentNullException.ThrowIfNull(entityType);
@@ -64,6 +65,14 @@ internal sealed class RootLayout
         if (!schema.EntityTypes.Contains(entityType))
         {
             throw new ArgumentException($"The entity type {entityType.Name} is not an entity type of the given schema.", nameof(entityType));
+        }
+
+        // Every open compiles the layout of every entity type before data is admitted, so a schema with a
+        // version is refused here, until reads fill it and writes check it (LatticeEntityType.Version).
+        if (entityType.Version is not null)
+        {
+            throw new NotSupportedException(
+                $"Entity type '{entityType.Name}' names a version, and versions on the entity are not built yet. Remove \"Version\" from the schema to open the database.");
         }
 
         // The places that are part of an index, by their paths: a field of the entity type, or a field inside

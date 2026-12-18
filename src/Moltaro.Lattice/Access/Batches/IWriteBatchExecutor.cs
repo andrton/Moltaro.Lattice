@@ -32,8 +32,8 @@ internal interface IWriteBatchExecutor
     // Returns bytes that TryReserveInput reserved.
     void ReleaseInput(long bytes);
 
-    // Executes the operations, of which there is at least one, as one write after the position the session
-    // depends on, if one is given, and moves the session to its position: the outcome of
+    // Executes the operations, of which there is at least one, as one write; a session given carries the ID of
+    // the batch it repeats: the outcome of
     // ILatticeWriteBatch.CommitAsync. Everything the database decides comes through the task, its close
     // included. It reads the operations before it returns, and keeps nothing of the array. The charge of
     // the input may be returned before the outcome, once nothing of the input is needed any more, or taken in

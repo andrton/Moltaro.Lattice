@@ -72,9 +72,7 @@ public sealed class CancellationTests
         await link.HeldAsync();
 
         using var cancellation = new CancellationTokenSource();
-        var session = new LatticeSession(child.Position);
-        var waiting = pieces.InsertAsync(PieceSchema.Of(2, name: 8), session, cancellation.Token).AsTask();
-        var previous = session.MinPosition;
+        var waiting = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
         using var held = new HeldCancellation(cancellation.Token);
         var cancelling = cancellation.CancelAsync();
         try
@@ -87,7 +85,6 @@ public sealed class CancellationTests
             Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
             var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
             Assert.Equal(cancellation.Token, cancelled.CancellationToken);
-            Assert.Equal(previous, session.MinPosition);
             Assert.False(cancelling.IsCompleted);
         }
         finally
@@ -169,10 +166,9 @@ public sealed class CancellationTests
         }
 
         Assert.Equal(2, sender.QueuedCount);
-        var session = new LatticeSession();
         var batch = child.CreateWriteBatch();
         batch.Insert(PieceSchema.Of(6, name: 8));
-        var fence = batch.CommitAsync(session).AsTask();
+        var fence = batch.CommitAsync().AsTask();
         Assert.Equal(3, sender.QueuedCount);
         link.Release();
         await ApplicationWait.WithCaptureAsync(taken.WaitAsync(Bound), child);
@@ -182,7 +178,6 @@ public sealed class CancellationTests
         Assert.True(inserted.Position.Sequence < updated.Position.Sequence);
         Assert.True(updated.Position.Sequence < last.Position.Sequence);
         Assert.True(changed.Changed);
-        Assert.Equal(last.Position, session.MinPosition);
         Assert.Equal(last.Position, child.Position);
         Assert.Equal(last.Position, master.Position);
         Assert.Equal("new", pieces.Get(3L)?.Name);
