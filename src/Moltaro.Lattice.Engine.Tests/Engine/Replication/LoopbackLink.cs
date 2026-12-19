@@ -226,9 +226,15 @@ internal sealed class LoopbackLink : IAsyncDisposable
             {
                 Reset(await _listener.AcceptSocketAsync(_ended.Token));
             }
-            catch (Exception exception) when (EndsTheLink(exception))
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsTheLink(exception))
             {
-                // The link ended, or an attempt ended before it was accepted.
+                // The link ended (a listener stopped between the check and the accept throws
+                // InvalidOperationException), or an attempt ended before it was accepted. A pause keeps a
+                // failure that persists from spinning.
+                if (!_ended.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(10), CancellationToken.None);
+                }
             }
         }
     }

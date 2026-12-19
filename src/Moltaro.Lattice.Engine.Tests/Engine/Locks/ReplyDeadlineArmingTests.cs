@@ -14,9 +14,11 @@ public sealed class ReplyDeadlineArmingTests
         var peer = new LockPeer(childTime: time => gate = new FirstTimerGate(time));
         var arms = peer.Time.ArmCount;
         var pending = Task.Run(() => peer.Request());
-        var next = peer.NextArmedAsync(arms);
 
+        // The child is held where it arms the deadline. A request it has sent by then is in the outbox, and a
+        // helper that did not wait for the arm would return it at once.
         await gate!.Entered.Task.WaitAsync(Bound);
+        var next = peer.NextArmedAsync(arms);
         Assert.False(next.IsCompleted);
         gate.Proceed.SetResult();
         Assert.Equal(Acquire(1), await next.WaitAsync(Bound));
