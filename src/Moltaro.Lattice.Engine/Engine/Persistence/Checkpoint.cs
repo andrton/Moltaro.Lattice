@@ -53,6 +53,9 @@ internal sealed class Checkpoint
     // For the measurement program: the position of the base, read without the lock.
     public ulong Position => Volatile.Read(ref _position);
 
+    // For the tests of the engine: the changes since the base that the checkpoint saves.
+    public UnsavedChanges Unsaved => _store.Unsaved;
+
     // The checkpoints the worker started that failed in a row since the last that succeeded, for the local
     // status. Written by the worker only.
     public int Failures => _failures;

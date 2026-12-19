@@ -205,6 +205,53 @@ internal static class ProviderWrites
         });
     }
 
+    // A read of the journal held open between two entries while the same session commits the next one.
+    public static async Task CommitDuringReadAsync(ILatticePersistenceProvider provider)
+    {
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            LatticePersistenceDecision[] group = [Entry(1), Entry(2), Entry(3)];
+            Assert.Equal(3ul, await session.CommitAsync(0, 3, new byte[] { 1 }, group, token));
+
+            var sequence = 0ul;
+            await using (var entries = session.ReadJournalAsync(0, 3, token).GetAsyncEnumerator(token))
+            {
+                Assert.True(await entries.MoveNextAsync());
+                ExpectEntry(entries.Current, ++sequence);
+                Assert.Equal(4ul, await session.CommitAsync(3, 4, new byte[] { 2 }, new[] { Entry(4) }, token));
+                while (await entries.MoveNextAsync())
+                {
+                    ExpectEntry(entries.Current, ++sequence);
+                }
+            }
+
+            Assert.Equal(3ul, sequence);
+        }, create: true);
+
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            AssertHead(session, 4, 4, [2]);
+            var sequence = 3ul;
+            await foreach (var entry in session.ReadJournalAsync(3, 4, token))
+            {
+                ExpectEntry(entry, ++sequence);
+            }
+
+            Assert.Equal(4ul, sequence);
+        });
+
+        // Entry n carries n bytes of value n, so that a gap or a repeat shows.
+        static LatticePersistenceDecision Entry(byte n) =>
+            new(Admission(n), new byte[] { n }, new ReadOnlySequence<byte>(Enumerable.Repeat(n, n).ToArray()));
+
+        static void ExpectEntry(LatticeJournalEntry entry, ulong sequence)
+        {
+            Assert.Equal(sequence, entry.Sequence);
+            Assert.Equal(Admission((byte)sequence).OperationId, entry.OperationId);
+            Assert.Equal(Enumerable.Repeat((byte)sequence, (int)sequence).ToArray(), entry.Effects.ToArray());
+        }
+    }
+
     public static LatticePersistenceAdmission Admission(byte suffix)
     {
         var id = LatticeOperationId.Parse($"ffffffffffffffff-0000000000000001-{suffix:x32}");

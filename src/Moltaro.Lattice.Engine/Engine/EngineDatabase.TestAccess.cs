@@ -529,4 +529,9 @@ internal sealed partial class EngineDatabase
 
     // For the measurement program: the position of the saved base of a Durable master that is Ready.
     internal ulong? CheckpointPosition => _checkpoint?.Position;
+
+    // For the tests of the engine: UnsavedChanges.UnlistedSince of a Durable master that is Ready, read under the
+    // lock of the writes.
+    internal ulong? UnlistedSince => InTestWriteLock(_ =>
+        (_checkpoint ?? throw new InvalidOperationException("Only a Durable master lists its unsaved changes.")).Unsaved.UnlistedSince);
 }

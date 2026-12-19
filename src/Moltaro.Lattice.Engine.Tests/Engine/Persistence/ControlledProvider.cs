@@ -5,8 +5,8 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 // One store, reopened by the same test. The engine serializes session calls, except that
-// it saves the base while other calls may run: base calls have a flag of their own, and
-// the gate keeps the head and the base whole between the two kinds of call.
+// it saves the base and reads the journal for it while other calls may run: those calls
+// have a flag of their own, and the gate keeps the head, the journal and the base whole.
 // Hooks pause before a transaction or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
@@ -68,6 +68,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public int BaseImagesRead { get; private set; }
     public (ulong After, ulong Through) JournalRead { get; private set; }
     public int JournalEntriesRead { get; private set; }
+
+    // Every read of the journal, by an open or a checkpoint, in call order.
+    public List<(ulong After, ulong Through)> JournalReads { get; } = [];
 
     public Func<CancellationToken, Task>? Reading { get; set; }
     public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
@@ -221,24 +224,44 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
+    // Returns the entries committed before the call, outside the gate of serialized calls, so that a commit
+    // on the session completes while the engine reads. Entries at or below the base position may be
+    // discarded, as a store does: an interval that starts below it cannot be read in full. An entry past
+    // the head exists only where a test damaged the store, and is returned as that store would return it.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        Enter();
+        EnterSaving();
         try
         {
-            Assert.Equal(HeadAtOpen.BaseSequence, afterSequence);
-            Assert.Equal(HeadAtOpen.Sequence, throughSequence);
+            List<LatticeJournalEntry> committed;
+            ulong baseSequence;
+            ulong headSequence;
+            lock (_gate)
+            {
+                committed = [.. Journal];
+                baseSequence = _head.BaseSequence;
+                headSequence = _head.Sequence;
+                Assert.True(throughSequence <= headSequence);
+                JournalReads.Add((afterSequence, throughSequence));
+            }
+
             JournalRead = (afterSequence, throughSequence);
+            JournalEntriesRead = 0;
+            if (afterSequence < baseSequence)
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The journal below the base position is discarded.");
+            }
+
             if (Reading is not null)
             {
                 await Reading(cancellationToken);
             }
 
-            foreach (var entry in BorrowedJournal ?? Journal.ToList())
+            foreach (var entry in BorrowedJournal ?? committed)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (entry.Sequence > afterSequence)
+                if (entry.Sequence > afterSequence && (entry.Sequence <= throughSequence || entry.Sequence > headSequence))
                 {
                     JournalEntriesRead++;
                     yield return entry;
@@ -247,7 +270,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
         finally
         {
-            Leave();
+            LeaveSaving();
         }
     }
 
