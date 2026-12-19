@@ -124,6 +124,8 @@ revision from `TryGet`. Its bounds:
 
 A batch of any size is still accepted; only these statements narrow beyond the bounds.
 
+See the [versions sample](../../src/Moltaro.Lattice.Samples/Writes/VersionSample.cs).
+
 ## When the reply is lost
 
 Suppose you delete a user and lose the reply. The key may have been absent at the time. If
