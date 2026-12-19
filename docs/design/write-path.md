@@ -475,6 +475,19 @@ everything it prepared (`WriteExecutor.TryPrepare`). It frees what is
 retired and tries again. If refused again, it proceeds alone and holds
 no prepared memory.
 
+On a MemoryOnly master a fresh write also needs a place in the table of operation results
+(`OperationReceipts`). When that place needs a page the budget refuses, the write is
+admitted all the same and takes its place at the start of its first try, before its
+estimate (`OperationReceipts.TryPlace`), so that a refusal of the page is a refusal for
+memory like that of the arena and goes through the same resolution. Receipt storage counts
+against the budget once a receipt has its place; until then the receipt is part of the
+waiting write, like its other bookkeeping, and the number of such receipts is the number of
+writes waiting. A repeat finds it and joins the write. A write that ends without its place
+leaves no receipt and is not bound to its operation ID, like a refusal before admission: a
+refusal for memory after the resolution, a cancellation or a deadline. Its ID is then
+Unknown, and a repeat joined while it waited gets its outcome, or `Unavailable` when the write
+was withdrawn. Once the receipt has its place, a transient refusal stays bound to its request.
+
 Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.

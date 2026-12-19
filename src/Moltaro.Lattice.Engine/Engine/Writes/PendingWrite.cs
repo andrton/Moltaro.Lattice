@@ -51,6 +51,9 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // The members of a write batch, in their order, and their entities as one set; null for a single write.
     public BatchMember[]? Members { get; private set; }
 
+    // A single delete, as WriteSubmission.IsDelete.
+    public bool IsDelete => Members is null && Kind == WriteKindEnum.Delete;
+
     public BatchEntities? Keys { get; private set; }
 
     // The values of a complete entity for an insert, a replace and an upsert; null for a delete, and for

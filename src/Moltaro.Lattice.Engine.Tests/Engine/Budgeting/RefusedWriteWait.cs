@@ -28,7 +28,11 @@ internal static class RefusedWriteWait
     {
         await Task.WhenAny(waits, write).WaitAsync(Bound);
 
-        Assert.True(waits.IsCompleted, "The write ended without waiting for what holds the memory it needs.");
-        Assert.False(write.IsCompleted, "The write ended while what holds the memory it needs was in progress.");
+        Assert.True(waits.IsCompleted, $"The write ended without waiting for what holds the memory it needs: {Outcome(write)}.");
+        Assert.False(write.IsCompleted, $"The write ended while what holds the memory it needs was in progress: {Outcome(write)}.");
     }
+
+    // How a task ended, for the message of a failed assertion.
+    public static string Outcome(Task task) =>
+        task.IsCompleted ? task.Exception?.InnerException?.ToString() ?? "it completed" : "it had not ended";
 }

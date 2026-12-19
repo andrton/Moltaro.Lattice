@@ -70,7 +70,13 @@ but a repeat cannot start effects. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
 nondecreasing UTC floor for expiry and elapsed time for wait deadlines.
 
-Receipt storage counts against the instance budget. Keep space for
+Receipt storage counts against the instance budget once a receipt has its
+place. A fresh write whose place needs a page the budget refuses is admitted
+and takes its place at its first try, through the resolution of a refused write
+([write path](write-path.md#the-refusal)); until then its receipt is part of
+that waiting write, like its other bookkeeping, and the number of such
+receipts is the number of writes waiting. A repeat joins it; if it ends
+without a place, it leaves no receipt. Keep space for
 single-delete receipts separate from temporary delete workspace. At
 saturation a fresh direct delete waits for space before taking an ID.
 A repeat looks up the existing entry before paying for another.
@@ -79,7 +85,11 @@ write, waiting for a receipt or joining an active attempt. A timeout before exec
 that attempt. A join that times out reports `IndeterminateOutcome`
 and leaves the original running. A withdrawn attempt never runs in
 the background. An admitted transient refusal remains bound to its
-request for explicit resubmission within the window. A terminal refusal
+request for explicit resubmission within the window, once its receipt has
+its place. A write that ends before its receipt has its place is not bound
+to its operation ID, like a refusal before admission: a refusal for memory
+after the resolution, a cancellation or a deadline. Its ID is then Unknown,
+and a repeat joined while it waited gets its outcome. A terminal refusal
 is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.
