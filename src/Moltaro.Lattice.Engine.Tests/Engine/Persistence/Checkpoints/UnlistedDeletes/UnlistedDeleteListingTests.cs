@@ -82,4 +82,45 @@ public sealed class UnlistedDeleteListingTests
         Assert.Equal(Stored - deleted.Count, provider.Base.Count);
         Assert.Null(master.UnlistedSince);
     }
+
+    // The first deletes of the batch fill the page, the others are unlisted from the position of the batch.
+    [Fact]
+    public async Task A_write_batch_whose_deletes_go_past_a_full_page_lists_some_and_leaves_the_rest_unlisted_and_one_checkpoint_removes_every_row()
+    {
+        var provider = new ControlledProvider();
+        var deleted = new List<long>();
+        await using (var master = await OpenAsync(provider))
+        {
+            deleted.AddRange((await DeleteAsync(master, provider, 1, Page - 8)).RootIds);
+
+            // The batch is built first: its builder charges its members.
+            using var batch = master.CreateWriteBatch();
+            for (var key = Page - 7; key <= Page + 8; key++)
+            {
+                batch.Delete("Piece", key);
+            }
+
+            ulong position;
+            using (FillTheBudget(master))
+            {
+                var committed = await batch.CommitAsync().AsTask().WaitAsync(Bound);
+                Assert.True(committed.Changed);
+                position = committed.Position.Sequence;
+            }
+
+            var rootIds = RootIdsAt(provider, position);
+            Assert.Equal(16, rootIds.Length);
+            deleted.AddRange(rootIds);
+            Assert.Equal(position, master.UnlistedSince);
+
+            await master.CheckpointAsync().WaitAsync(Bound);
+
+            Assert.Null(master.UnlistedSince);
+            Assert.Equal(0, RowsOf(provider, deleted));
+            Assert.Equal(Stored - deleted.Count, provider.Base.Count);
+        }
+
+        await using var reopened = await ReopenAsync(provider);
+        Assert.Equal(Stored - deleted.Count, StoredKeys(reopened).Length);
+    }
 }

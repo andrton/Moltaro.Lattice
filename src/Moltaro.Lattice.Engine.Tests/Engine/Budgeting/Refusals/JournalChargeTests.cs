@@ -6,6 +6,9 @@ using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
+using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Replication.Load;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
@@ -17,7 +20,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 // the resolution of a refused write (docs/design/write-path.md, "The refusal"). Reused was inserted and deleted and
 // Kept updated, so that an insert of Reused or that update needs only its estimate, and its record of outcomes, beside
 // its journal entry. A read held inside the protection (HeldRead) keeps Retired after its delete, so that a refused
-// write waits for it in its resolution, which the switch of a refused write tells (RefusedWriteWait).
+// write waits for it in its resolution, which the switch of a refused write tells (RefusedWriteWait). The tests
+// that end with the budget at rest (HeldInventory.ExpectAtRest) store only Kept and Retired, on a counting allocator.
 public sealed class JournalChargeTests
 {
     private const int Mebibyte = 1024 * 1024;
@@ -162,6 +166,185 @@ public sealed class JournalChargeTests
         Assert.Equal(charged, master.Budget.Charged);
     }
 
+    // A write batch over two entity types, with an insert of a piece whose entry needs two pieces, an insert of a
+    // holder and a delete, waits in its resolution for a held read; with room for all it needs but its journal entry
+    // it is then refused and leaves nothing behind; with room for that entry too it commits without waiting.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_write_batch_over_two_types_refused_for_its_journal_entry_after_the_resolution_leaves_nothing_and_with_room_for_it_commits(bool room)
+    {
+        const int Room = 32 * 1024;
+        var provider = new ControlledProvider();
+        var allocator = new CountingNativeAllocator();
+        await using var master = await DurableMaster.OpenWithFourSegmentsAsync(provider, PieceSchema.Schema, allocator);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var holders = master.Set("Holder");
+        await StoreKeptAndRetiredAsync(master);
+        var position = master.Position;
+        var journal = provider.Journal.Count;
+        var receipts = provider.Receipts.Count;
+
+        using (var batch = master.CreateWriteBatch())
+        {
+            batch.Insert(PieceSchema.Patterned(1, 100_000));
+            batch.Insert(new LatticeRecord(holders.EntityType) { ["Id"] = 1L, ["Lines"] = new Dictionary<string, string> { ["a"] = "line" } });
+            batch.Delete("Piece", Kept);
+            using var read = await HoldRetiredAsync(master);
+            using (LeaveAbout(master, room ? Room + (4L * TransferBuffer.PieceSize) : Room, out _))
+            {
+                var charged = master.Budget.Charged;
+                var waits = RefusedWriteWait.Begins(master);
+                var commit = Task.Run(() => batch.CommitAsync().AsTask());
+                if (room)
+                {
+                    Assert.True((await commit.WaitAsync(Bound)).Changed);
+                    Assert.False(waits.IsCompleted, "The batch waited for the held read.");
+                }
+                else
+                {
+                    await RefusedWriteWait.ExpectWaitingAsync(waits, commit);
+                    await read.ReleaseAsync();
+                    await RefusedAsync(commit, LatticeLimitEnum.Memory);
+                    Assert.True(master.Budget.Charged <= charged, "The refused batch left a charge in the budget.");
+                }
+            }
+
+            await read.ReleaseAsync();
+        }
+
+        if (room)
+        {
+            Assert.Null(pieces.Get(Kept));
+            Assert.Equal(100_000, pieces.Get(1L)?.Data?.Length);
+        }
+        else
+        {
+            Assert.Equal(8, pieces.Get(Kept)?.Name.Length);
+            Assert.Null(pieces.Get(1L));
+            Assert.Null(holders.Get(1L));
+            Assert.Equal(position.Sequence + 1, master.Position.Sequence);
+            Assert.Equal(journal + 1, provider.Journal.Count);
+            Assert.Equal(receipts + 1, provider.Receipts.Count);
+            Assert.Null(master.UnlistedSince);
+        }
+
+        Assert.Equal(0, master.Counters.QueuedWrites);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+    }
+
+    // Writes racing at the edge of the budget, each with an entry of two pieces: each one either commits, with its
+    // entry in the journal, or is refused for memory and absent; none spends a reservation twice, so at rest the
+    // charge is the inventory.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(5)]
+    public async Task Inserts_racing_at_the_edge_of_the_budget_commit_or_are_refused_whole_and_leave_the_budget_at_rest(int entries)
+    {
+        const int Writers = 12;
+        const int Data = 70_000;
+        var provider = new ControlledProvider();
+        var allocator = new CountingNativeAllocator();
+        await using var master = await DurableMaster.OpenWithFourSegmentsAsync(provider, PieceSchema.Schema, allocator);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Patterned(100, Data)).AsTask().WaitAsync(Bound);
+        var charge = JournalCharge(provider.EffectsAt(master.Position.Sequence).Length);
+        var journal = provider.Journal.Count;
+
+        var outcomes = new Task<LatticeWriteResult>[Writers];
+        using (LeaveAbout(master, (32 * 1024) + (entries * charge), out _))
+        {
+            using var start = new ManualResetEventSlim();
+            for (var index = 0; index < Writers; index++)
+            {
+                var key = index + 1L;
+                outcomes[index] = Task.Run(() =>
+                {
+                    start.Wait(Bound);
+                    return pieces.InsertAsync(PieceSchema.Patterned(key, Data)).AsTask();
+                });
+            }
+
+            start.Set();
+            await Task.WhenAll(outcomes.Select(outcome => outcome.ContinueWith(_ => { }, TaskScheduler.Default))).WaitAsync(Bound);
+        }
+
+        var committed = 0;
+        for (var index = 0; index < Writers; index++)
+        {
+            if (outcomes[index].IsCompletedSuccessfully)
+            {
+                committed++;
+                Assert.Equal(Data, pieces.Get(index + 1L)?.Data?.Length);
+            }
+            else
+            {
+                await RefusedAsync(outcomes[index], LatticeLimitEnum.Memory);
+                Assert.Null(pieces.Get(index + 1L));
+            }
+        }
+
+        // With room for one entry the last try of each resolution, made with no other write prepared, succeeds.
+        Assert.Equal(entries == 0 ? 0 : Writers, committed);
+        Assert.Equal(journal + committed, provider.Journal.Count);
+        Assert.Equal(0, master.Counters.QueuedWrites);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+    }
+
+    // While the commit of a delete is held, inserts with entries of two pieces are prepared until the budget holds no
+    // more journal entries; the others are refused at their preparation and wait in their resolution. Once the commit
+    // is released, the prepared writes commit as a group and each waiting one commits after them.
+    [Fact]
+    public async Task A_group_whose_later_writes_were_refused_at_their_preparation_commits_the_prepared_ones_and_the_others_commit_after_it()
+    {
+        const int Writers = 6;
+        const int Data = 70_000;
+        var provider = new ControlledProvider();
+        var allocator = new CountingNativeAllocator();
+        await using var master = await DurableMaster.OpenWithFourSegmentsAsync(provider, PieceSchema.Schema, allocator);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await StoreKeptAndRetiredAsync(master);
+        await pieces.InsertAsync(PieceSchema.Patterned(100, Data)).AsTask().WaitAsync(Bound);
+        var charge = JournalCharge(provider.EffectsAt(master.Position.Sequence).Length);
+        var journal = provider.Journal.Count;
+
+        using var held = new HeldEngineCallback();
+        provider.Committing = _ => held.HoldAsync();
+        var delete = pieces.DeleteAsync(Kept).AsTask();
+        await held.ReachedAsync(delete);
+        provider.Committing = null;
+
+        var inserts = new Task<LatticeWriteResult>[Writers];
+        using (LeaveAbout(master, (32 * 1024) + (2 * charge), out _))
+        {
+            var waits = RefusedWriteWait.Begins(master);
+            for (var index = 0; index < Writers; index++)
+            {
+                var key = index + 10L;
+                inserts[index] = Task.Run(() => pieces.InsertAsync(PieceSchema.Patterned(key, Data)).AsTask());
+            }
+
+            await Eventually.HoldsAsync(() => master.Counters.QueuedWrites >= Writers + 1, "The inserts were not admitted.");
+            await waits.WaitAsync(Bound);
+
+            // The budget stays held: each refused insert commits once the group before it gave its entries back.
+            held.Release();
+            Assert.True((await delete.WaitAsync(Bound)).Changed);
+            foreach (var insert in inserts)
+            {
+                Assert.True((await insert.WaitAsync(Bound)).Changed);
+            }
+        }
+
+        Assert.Equal(journal + 1 + Writers, provider.Journal.Count);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+    }
+
     // Reused is inserted and deleted, first of all, so that its insert is the entry at position 1; Kept is stored
     // and updated once, and Retired stored with the data given. What these writes retired is freed.
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider, int? retiredData = null)
@@ -262,11 +445,29 @@ public sealed class JournalChargeTests
     // that of the insert of Reused at position 1, the same entity.
     private static long InsertJournalCharge(ControlledProvider provider)
     {
-        var entry = provider.Journal.Single(entry => entry.Sequence == 1).Effects.ToArray();
+        var entry = provider.EffectsAt(1).ToArray();
         var image = BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(64 + 25, 8));
         var length = 64 + 25 + 8 + image + 32;
         Assert.Equal(entry.Length, length);
         return RuntimeLayout.ArrayBytes(typeof(byte), checked((int)length));
+    }
+
+    // What the pieces of an entry of the length charge: the first what full pieces leave over, every later one a
+    // full piece (docs/design/write-path.md, "The refusal").
+    private static long JournalCharge(long length)
+    {
+        var later = (length - 1) / TransferBuffer.PieceSize;
+        return RuntimeLayout.ArrayBytes(typeof(byte), checked((int)(length - (later * TransferBuffer.PieceSize)))) +
+            (later * RuntimeLayout.ArrayBytes(typeof(byte), TransferBuffer.PieceSize));
+    }
+
+    // Kept and Retired alone, on a master opened with nothing stored; what the writes retired is freed.
+    private static async Task StoreKeptAndRetiredAsync(EngineDatabase master)
+    {
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(Kept, 8)).AsTask().WaitAsync(Bound);
+        await pieces.InsertAsync(PieceSchema.Of(Retired, 8)).AsTask().WaitAsync(Bound);
+        master.DrainRetired();
     }
 
     // An insert of Reused prepared while the commit of a delete is held, so that it waits for the next group, and

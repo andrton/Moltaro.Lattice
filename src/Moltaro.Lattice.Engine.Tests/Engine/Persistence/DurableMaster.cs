@@ -44,21 +44,39 @@ internal static class DurableMaster
     }
 
     // A Durable master, not opened, of four segments and one MiB whose arena keeps no empty segment, so that a
-    // test can fill its budget.
+    // test can fill its budget; on the allocator given, and with the attempt timeout given or the default.
     public static EngineDatabase WithFourSegments(ControlledProvider provider, LatticeSchema? schema,
-        Func<CancellationToken, Task>? beforeRemovals = null) =>
+        Func<CancellationToken, Task>? beforeRemovals = null, NativeAllocator? allocator = null, TimeSpan? attempt = null) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             PersistenceProvider = provider,
             Schema = schema,
             OpenTimeout = Bound,
+            PersistenceAttemptTimeout = attempt ?? new LatticeDatabaseOptions().PersistenceAttemptTimeout,
         }, new EngineTestInputs
         {
             Arena = new ArenaOptions { MemoryLimit = (4L * Segment) + (1024 * 1024), ReservedSegments = 0 },
-            Allocator = new NativeAllocator(),
+            Allocator = allocator ?? new NativeAllocator(),
             DisableBackgroundMaintenance = true,
             BeforeCheckpointRemovals = beforeRemovals,
         });
+
+    // A master of WithFourSegments, opened; without a schema, as a restart opens the store.
+    public static async Task<EngineDatabase> OpenWithFourSegmentsAsync(ControlledProvider provider, LatticeSchema? schema,
+        NativeAllocator? allocator = null)
+    {
+        var master = WithFourSegments(provider, schema, allocator: allocator);
+        try
+        {
+            await master.OpenAsync().AsTask().WaitAsync(Bound);
+            return master;
+        }
+        catch
+        {
+            await master.DisposeAsync();
+            throw;
+        }
+    }
 
     // The master's own work on its store arms its first waits on the operation clock after the open returns
     // (WriteCoordinator.WatchStoreAsync): the rotation, the retirement and, when it shares that clock, the check of

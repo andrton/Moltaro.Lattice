@@ -447,6 +447,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
+    // The effects of the journal entry at the position.
+    public ReadOnlySequence<byte> EffectsAt(ulong position) => Journal.Single(entry => entry.Sequence == position).Effects;
+
     // The row of a key, by the bytes the engine gave for it.
     public SavedRow? RowOf(int typeId, ReadOnlySpan<byte> key)
     {

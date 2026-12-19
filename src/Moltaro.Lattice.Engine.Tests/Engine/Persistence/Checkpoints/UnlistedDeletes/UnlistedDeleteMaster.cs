@@ -18,23 +18,29 @@ internal static class UnlistedDeleteMaster
     // The room a full budget leaves: a delete's estimate and what it retires, less than a page of IDs.
     public const long Room = 6 * 1024;
 
-    // Pieces 1 to Stored saved in the base by a checkpoint.
+    // Pieces 1 to the count given, Stored unless given, saved in the base by a checkpoint. They are inserted by write
+    // batches of at most 4096 pieces, which the budget holds.
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
-        Func<CancellationToken, Task>? beforeRemovals = null)
+        Func<CancellationToken, Task>? beforeRemovals = null, int stored = Stored, TimeSpan? attempt = null)
     {
-        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals);
+        const int PerBatch = 4096;
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals, attempt: attempt);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);
-            var batch = master.CreateWriteBatch();
-            for (var key = 1L; key <= Stored; key++)
+            for (var first = 1L; first <= stored; first += PerBatch)
             {
-                batch.Insert(PieceSchema.Of(key, 10));
+                var batch = master.CreateWriteBatch();
+                for (var key = first; key <= Math.Min(first + PerBatch - 1, stored); key++)
+                {
+                    batch.Insert(PieceSchema.Of(key, 10));
+                }
+
+                await batch.CommitAsync().AsTask().WaitAsync(Bound);
             }
 
-            await batch.CommitAsync().AsTask().WaitAsync(Bound);
             await master.CheckpointAsync().WaitAsync(Bound);
-            Assert.Equal(Stored, provider.Base.Count);
+            Assert.Equal(stored, provider.Base.Count);
             return master;
         }
         catch
@@ -45,20 +51,8 @@ internal static class UnlistedDeleteMaster
     }
 
     // The store opened again without a schema, as a restart opens it.
-    public static async Task<EngineDatabase> ReopenAsync(ControlledProvider provider)
-    {
-        var master = DurableMaster.WithFourSegments(provider, null);
-        try
-        {
-            await master.OpenAsync().AsTask().WaitAsync(Bound);
-            return master;
-        }
-        catch
-        {
-            await master.DisposeAsync();
-            throw;
-        }
-    }
+    public static Task<EngineDatabase> ReopenAsync(ControlledProvider provider) =>
+        DurableMaster.OpenWithFourSegmentsAsync(provider, null);
 
     // Deletes the pieces of the keys from first to last: one alone by a single delete, more by one write batch.
     // Returns the position of the write and the stored root IDs its journal entry removes.
@@ -110,7 +104,7 @@ internal static class UnlistedDeleteMaster
     // The stored root IDs of the effects of the journal entry at the position, read as recovery reads them.
     public static long[] RootIdsAt(ControlledProvider provider, ulong position)
     {
-        var bytes = provider.Journal.Single(entry => entry.Sequence == position).Effects;
+        var bytes = provider.EffectsAt(position);
         var count = BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(Journal.HeaderSize - sizeof(int), sizeof(int)).ToArray());
         var reader = new SequenceReader<byte>(bytes.Slice(Journal.HeaderSize));
         var rootIds = new long[count];
@@ -130,12 +124,12 @@ internal static class UnlistedDeleteMaster
         return provider.Base.Values.Count(row => wanted.Contains(row.RootId));
     }
 
-    // The keys of 1 to Stored the node holds.
-    public static long[] StoredKeys(EngineDatabase node)
+    // The keys of 1 to the count given, Stored unless given, the node holds.
+    public static long[] StoredKeys(EngineDatabase node, int stored = Stored)
     {
         var pieces = node.Set<PieceSchema.Piece>();
         var keys = new List<long>();
-        for (var key = 1L; key <= Stored; key++)
+        for (var key = 1L; key <= stored; key++)
         {
             if (pieces.Get(key) is not null)
             {

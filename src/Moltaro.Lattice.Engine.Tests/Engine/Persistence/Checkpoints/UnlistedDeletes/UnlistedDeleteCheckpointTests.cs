@@ -158,4 +158,50 @@ public sealed class UnlistedDeleteCheckpointTests
         Assert.Equal(Stored - deleted.Count, StoredKeys(reopened).Length);
         Assert.Null(reopened.Set<PieceSchema.Piece>().Get(Page + 1));
     }
+
+    // Every removal read from the journal is in the base once the last save committed. A reopen before another
+    // checkpoint replays the deletes over a base that lost their rows.
+    [Fact]
+    public async Task A_move_that_fails_definitely_after_the_last_save_gives_back_nothing_and_a_reopen_before_another_checkpoint_holds_no_deleted_entity()
+    {
+        var provider = new ControlledProvider();
+        var deleted = new List<long>();
+        ulong based;
+        await using (var master = await OpenAsync(provider))
+        {
+            based = provider.Head.BaseSequence;
+            deleted.AddRange(await FillThePageAsync(master, provider));
+            using (FillTheBudget(master))
+            {
+                deleted.AddRange((await DeleteAsync(master, provider, Page + 1, Page + 1)).RootIds);
+                deleted.AddRange((await DeleteAsync(master, provider, Page + 2, Page + 2)).RootIds);
+            }
+
+            provider.Moving = _ =>
+            {
+                provider.Moving = null;
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the move.");
+            };
+
+            await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+            Assert.Equal(based, provider.Head.BaseSequence);
+            Assert.Null(master.UnlistedSince);
+            Assert.Equal(0, RowsOf(provider, deleted));
+        }
+
+        await using (var reopened = await ReopenAsync(provider))
+        {
+            Assert.Equal(Stored - deleted.Count, StoredKeys(reopened).Length);
+            Assert.Null(reopened.Set<PieceSchema.Piece>().Get(Page + 2));
+
+            await reopened.CheckpointAsync().WaitAsync(Bound);
+
+            Assert.Equal(0, RowsOf(provider, deleted));
+            Assert.Equal(Stored - deleted.Count, provider.Base.Count);
+        }
+
+        await using var again = await ReopenAsync(provider);
+        Assert.Equal(Stored - deleted.Count, StoredKeys(again).Length);
+    }
 }
