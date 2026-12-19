@@ -11,12 +11,13 @@ when the database changes, and editing a copy changes nothing until you write it
 coherent for one entity; several reads are not a snapshot.
 
 When the entity type declares a [version](schema.md#versions), every read fills it with the
-version of the state it read: in a class, a `LatticeRecord` and a view alike. Replace or
-delete the copy, and the write fails with `RevisionConflict` if the entity changed since you
-read it ([versions](writes-and-outcomes.md#versions)).
+version of the state it read in a class and a `LatticeRecord`, and a view shows it. Replace
+the copy, or delete it given the copy, and the write fails with `RevisionConflict` if the
+entity changed since you read it ([versions](writes-and-outcomes.md#versions)).
 
-`TryGet` also returns the entity's revision. Pass it to a partial update's `CommitAsync`, and
-the update fails with `RevisionConflict` if the entity changed since you read it.
+`TryGet` also returns the entity's revision, which identifies the state you read; every change
+gives the entity a new one. Pass it to a partial update's `CommitAsync`, and the update fails
+with `RevisionConflict` if the entity changed since you read it.
 
 ## Reading in place
 
@@ -142,6 +143,11 @@ User? read = child.Set<User>().Get(ada.Id);
   current. It is bounded by the timeout you pass, otherwise by the database's
   `SynchronizationTimeout`, 10 seconds by default. A position of another database history
   fails with `HistoryMismatch`.
+
+  When the wait fails, do not read anyway: answer with an error the caller can retry, or
+  serve the request from a node that has caught up. `HistoryMismatch` means the database was
+  replaced since that write, for example a MemoryOnly master restarted, and the write is not
+  part of it.
 - A write through a child completes once the child has applied it, so its next read on that
   child sees it without a wait.
 

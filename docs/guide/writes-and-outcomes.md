@@ -11,8 +11,10 @@ write depend on what you read, give the entity type a [version](#versions) and r
 delete the copy you read, or pass the revision from `TryGet` to a partial update: if the
 entity changed in between, the write fails with `RevisionConflict` and changes nothing.
 
-A successful write returns a `LatticeWriteResult`: its operation ID, its position and
-whether it changed any data. `Changed` can be false on success.
+A successful write returns a `LatticeWriteResult`: its operation ID, which names this write if
+you need to look it up or repeat it; its position, the point in the database history where it
+took effect, which a later read can [wait for](reading.md#reading-your-own-writes); and whether
+it changed any data. `Changed` can be false on success.
 
 ## Several entities together
 
@@ -91,12 +93,15 @@ await users.ReplaceAsync(ada);             // RevisionConflict if Ada changed si
 Console.WriteLine(ada.ConcurrencyStamp);   // the new version, written back
 ```
 
+When the save fails with `RevisionConflict`, read the entity again, show the current values or
+merge the change into them, and save the new copy.
+
 - **The database owns the value.** An insert and an upsert ignore the version they are
   given. A partial update that assigns it is an `ArgumentException`.
-- **Replace checks it.** The master compares the version in the same ordered write. A stale
-  version, an unset one (0, `null` or empty), a value the database did not assign, or a
-  missing entity fails with `RevisionConflict` and changes nothing; in a batch the whole
-  batch is refused.
+- **Replace checks it.** The master compares the version as it executes the replace, so no
+  other write comes between the check and the change. A stale version, an unset one (0,
+  `null` or empty), a value the database did not assign, or a missing entity fails with
+  `RevisionConflict` and changes nothing; in a batch the whole batch is refused.
 - **Delete given the entity checks it too.** `DeleteAsync(entity)` and `batch.Delete(entity)`
   check the version as a replace does. A delete by key checks nothing, and an absent key is an
   ordinary result. On a type without a version, a delete given the entity deletes by its key,
@@ -112,17 +117,20 @@ Console.WriteLine(ada.ConcurrencyStamp);   // the new version, written back
   `await edit.CommitAsync(LatticeRevision.Parse(ada.ConcurrencyStamp!))`.
 
 The two forms differ in what they can promise. A `String` version is the text of the whole
-revision, `LatticeRevision.ToString()`, and has no bounds. An `Int64` version keeps 64 of the
-revision's 128 bits and does not convert back to a revision: a partial update takes its
-revision from `TryGet`. Its bounds:
+revision, 32 characters, and has no bounds: `LatticeRevision.Parse` gives the revision back.
+Choose it unless you want a number. An `Int64` version creates no string, but it keeps 64 of
+the revision's 128 bits and does not convert back to a revision: a partial update takes its
+revision from `TryGet`. Its promises have bounds:
 
 - Two states of one entity have different values, and no state has the value 0, while its
-  history has fewer than 2^48 positions.
-- The states of two entities of one history never have the same value while a batch has
-  fewer than 65,536 members; beyond that, members 65,536 apart share a value.
-- A value of another history is equal only by chance.
+  history has fewer than 2^48 positions: about nine years at a million writes a second. A
+  history is the sequence of writes of one store; a new MemoryOnly master starts a new one.
+- Within that bound, two entities share a value only when one batch of 65,536 or more members
+  wrote them. Do not use an `Int64` version to tell entities apart.
+- A value of another history matches only by chance.
 
-A batch of any size is still accepted; only these statements narrow beyond the bounds.
+Past these bounds nothing is refused, a larger batch included; only these promises stop
+holding. If a store may reach them, choose `String`.
 
 See the [versions sample](../../src/Moltaro.Lattice.Samples/Writes/VersionSample.cs).
 
@@ -139,7 +147,7 @@ before your next read.
 
 | Outcome | What to do |
 | --- | --- |
-| Success | Use the returned position. `Changed` can be false. |
+| Success | Keep the returned position for a dependent read. `Changed` can be false. |
 | `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
 | `Unavailable` | This attempt could not execute. Read `State` and act as [below](#when-a-write-is-unavailable). An earlier attempt with the same ID may still have run. |
 | `IndeterminateOutcome` | Look up the `OperationId` on the master or a connected child. Keep the original request for a possible repeat. |

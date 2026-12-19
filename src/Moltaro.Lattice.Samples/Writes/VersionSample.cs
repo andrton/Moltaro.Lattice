@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Samples.Writes;
 // Two people edit the same profile in a form: each reads it, changes a field and saves the whole
 // object. The version on the entity type keeps the second save from undoing the first: every read
 // fills it, a replace succeeds only from the current version, and a successful replace writes the new
-// version back into the object it saved.
+// version back into the object it saved. A save that fails is made again from a copy read anew.
 internal static class VersionSample
 {
     private static readonly string SchemaJson = $$"""
@@ -55,6 +55,14 @@ internal static class VersionSample
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.RevisionConflict)
         {
             Console.WriteLine($"The second save failed with {exception.Error}: the profile changed since it was read.");
+
+            // The second person reads the profile again, sees the first change, makes theirs on the
+            // current copy and saves it; this replace succeeds.
+            var current = profiles.Get("ada")!;
+            Console.WriteLine($"The current display name is {current.DisplayName}.");
+            current.DisplayName = "Ada Lovelace, Countess of Lovelace";
+            await profiles.ReplaceAsync(current);
+            Console.WriteLine("The second save from the current copy succeeded.");
         }
 
         Console.WriteLine($"Display name: {profiles.Get("ada")!.DisplayName}.");

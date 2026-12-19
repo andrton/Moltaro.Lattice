@@ -190,8 +190,9 @@ item has a stable `Id`, which a rename keeps. An entity type may name its .NET c
 ```
 
 Compile it once with `LatticeSchema.Compile`, save the compiled form with `Save`, and load it
-at startup with `LatticeSchema.Load`. The [schema guide](docs/guide/schema.md) covers text
-settings, nested values, keys with several fields, open enums and unique indexes.
+at startup with `LatticeSchema.Load`. The [schema guide](docs/guide/schema.md) covers binding a
+class, text settings, nested values, keys with several fields, versions, open enums and unique
+indexes.
 
 ## Using the database
 
