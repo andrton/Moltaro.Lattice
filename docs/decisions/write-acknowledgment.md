@@ -28,6 +28,11 @@ must additionally wait for that calling child's coherent local application befor
 its own success response. [Related requests propagate a minimum applied position](session-consistency.md)
 with bounded waiting on any serving node; there is no all-replica barrier.
 
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+The position a related request propagates is the `Position` of the last write, which the
+application passes to `WaitForPositionAsync` before it reads; a write carries none.
+
 Master authority permits concurrent callers; it does not restrict the API to one
 calling thread. Internal scheduling is covered by the [engine foundation](../design/engine-foundation.md).
 

@@ -20,12 +20,17 @@ The public contract declares this access as `ILatticeIndex`, `IndexKey`, `IndexB
 `LatticeFindOptions`, and the engine implements the search behind it. The calls below show the shape:
 
 ```csharp
-users.Index("ByEmail").Find(
-    IndexKey.Equal(email), findOptions);
+await users.Index("ByEmail").FindAsync(
+    IndexKey.Equal(email), readOptions);
 
-settings.Index("BySectionAndName").Find(
-    IndexKey.Equal("mail", "sender"), findOptions);
+await settings.Index("BySectionAndName").FindAsync(
+    IndexKey.Equal("mail", "sender"), readOptions);
 ```
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+A search is synchronous, `Find(key)` or `Find(key, findOptions)`, and its options carry no position:
+an application that depends on a write waits once with `WaitForPositionAsync` before it.
 
 The first index covers Email. The second covers the ordered pair (Section, Name).
 Named or typed handles can be resolved once and reused.
@@ -49,10 +54,17 @@ First-milestone capability set:
   null-order and tie rules. No hidden primary-key tie breaker or stored-list reordering.
 - Existing Limit/Offset and execution/memory budgets, without eager materialization
   of all matches. Exact page/iterator/result signatures await facade integration.
-- The accepted consistency rule: a search answers at once from the node, and an
+- The accepted consistency context (`MinPosition`, finite waiting and response token),
+  with no-copy access protected only after consistency waiting has completed. An
   explicit [position wait](session-consistency.md#explicit-local-position-wait)
-  precedes it when it depends on a write; the search that follows sees that position or
-  a later one.
+  can precede indexed reads; the following access retains the dependency in its
+  options or request context and revalidates current readiness/history.
+
+  **Amended on 18 December 2026:** there is no session object; see
+  [session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+  A search takes no `MinPosition` and returns no token: the application waits once with
+  `WaitForPositionAsync` and the `Position` of its last write, and the search then sees
+  that position or a later one.
 
 **Several values and several indexes, the owner, 5 December 2026.** Two capabilities
 join this set:

@@ -73,28 +73,65 @@ access equivalent.
    absence checks, enumeration/query, protected access and writes, including whole
    WriteBatch. It is a required capability of the facade, not a mandatory non-null
    argument at every call site.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   No read or write takes a consistency context: the application passes the `Position`
+   of its last write to `WaitForPositionAsync` once, and the calls after it take none.
+
 2. Use `MinPosition = null` to request ordinary local reads without an additional
    freshness constraint. Do not use -1 or a bare zero as an absence sentinel. Position
    zero with a valid history identifies an initial prefix; a default/invalid token
    must not masquerade as a valid history. A supplied constraint is never ignored.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   No read takes a `MinPosition`, so every read is an ordinary local read; the position
+   the application supplies is the `Position` of its last write, passed to
+   `WaitForPositionAsync`.
+
 3. A constrained read waits **before** evaluating or exposing data, outside arena,
    object and index protection. Use asynchronous entry points or an explicit
    asynchronous request-context admission step; do not hide potentially long network
    waits in the synchronous protected-view callback. Capture the target once.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   The wait before the reads is the application's one call to `WaitForPositionAsync`
+   with the `Position` of its last write; a read itself never waits for a position.
+
 4. A write carries the dependency to the authoritative master and is ordered after
    that history/prefix before its state-dependent execution. It does not require
    refreshing the receiving child's whole arena before merely forwarding a command.
    Success through a child requires local application through both the dependency
    and the committed operation, without waiting for unrelated replicas.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   A write carries no dependency, because the master is never behind a position it
+   issued; a write through a child still succeeds only once that child has applied it.
+
 5. Successful data-operation results expose an observed/applied token, including
    not-found, empty results and successful no-op outcomes. Write results identify
    their operation boundary as needed for result recovery; the session watermark
    must also cover any newer incoming dependency. A replayed old operation receipt
    must not move a session backwards.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   A read returns no position; the `Position` of a write is the one position the
+   application carries to its next request.
+
 6. Advance session context monotonically: merge returned and existing positions
    using the greater position **within the same history**, including when concurrent
    responses arrive out of order. Export that context to the next related request
    regardless of which pod receives it. No external session database is required.
+
+   **Amended on 18 December 2026:** there is no session object; see
+   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+   There is no context to merge: the application keeps the `Position` of its last write
+   and passes it to `WaitForPositionAsync` on the node that serves its next request.
+
 7. Return an explicit timeout/history-mismatch outcome when the constraint cannot
    be satisfied. No stale-success fallback is implied. After a write commits on the
    master, a timeout waiting for the child does **not** roll the write back. Preserve
@@ -106,6 +143,11 @@ later rows were read. Streaming must carry/update context as results are exposed
 including a final context for an empty result. It must not claim all returned rows
 belong to one snapshot. Exact result wrappers/context ownership are implementation
 work; the request context must not be global mutable state shared by unrelated users.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+An enumeration or a search reports no position: the application waits once with
+`WaitForPositionAsync` before it, and what it returns is at that position or later.
 
 Keep three identities distinct:
 
@@ -127,6 +169,10 @@ wait for a supplied position, declared in the public contract as `WaitForPositio
 can admit a request by waiting once, then perform local ID/index reads using the same
 request consistency context. This exposes the existing minimum-position mechanism;
 it does not introduce another synchronization protocol or change write completion.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+The reads after the wait take no context: they are ordinary local reads.
 
 - Capture a valid history/position target once. Complete only when this instance is
   ready and its coherently applied prefix covers that target, including all affected
@@ -151,12 +197,23 @@ it does not introduce another synchronization protocol or change write completio
   or an explicit failure where appropriate, never an unconstrained stale read. Within
   one uninterrupted ready lifecycle, the already-satisfied check adds no new wait.
 
+  **Amended on 18 December 2026:** there is no session object; see
+  [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+  The following reads take no `MinPosition`; after a wait with the `Position` of the last
+  write, a reload or a change of history before a read still may not give that read older
+  or unrelated data as current.
+
 For example, the host receives a token covering position 120, waits locally through
 120, then searches `Users.ByEmail`. It may find the value from 120 or a later committed
 value, including later deletion; it must not query an index that is still at 117.
 An explicit wait is useful before several operations. Passing `MinPosition` directly
 to an individual indexed operation provides the same admission guarantee without
 requiring a separate call. Typed and dynamic access share these rules.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+No operation takes a position: the wait with `WaitForPositionAsync` before the search is
+the only form of this admission.
 
 ## Costs and implementation boundary
 
@@ -165,6 +222,11 @@ for replication. A child-facing write additionally waits for that child's applic
 not the slowest child in the deployment. Retained state is a small request/session
 token and bounded waiter bookkeeping, not another arena or historical data versions.
 Exact wait/count/memory defaults remain Q14/Q08.1.3 measurement work.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+The state an application retains is the `Position` of its last write; there is no session
+token.
 
 The existing ordered stream, complete-WriteBatch application and applied-prefix
 tracking provide the foundation. Verify delayed/out-of-order responses, a pending
@@ -182,3 +244,8 @@ under its read/write-concern requirements. These are examples of the approach, n
 dependencies or a claim that Lattice implements those products' complete guarantees.
 With one authoritative master and an ordered database stream, Lattice uses one
 history-scoped position rather than introducing multi-master vector clocks.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
+The dependency token the application propagates is the `Position` of its last write,
+which it passes to `WaitForPositionAsync` on the node that serves the next request.

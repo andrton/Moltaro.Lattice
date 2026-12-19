@@ -710,6 +710,11 @@ all-serving-replica completion barrier and mandatory sticky routing are excluded
 The linked contract owns facade input/output context and its distinction from object
 revisions. Ordinary reads without a constraint keep their local-state semantics.
 
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+What a related request propagates is the `Position` of the application's last write, which
+it passes once to `WaitForPositionAsync` on the serving node; no read or write takes a position.
+
 ### Read option A: local reads continue, with explicit replication status — accepted
 
 Once initialized, the child serves the latest state it has completely applied.
@@ -1441,6 +1446,11 @@ the later [calling-child requirement](#completion-of-a-write-forwarded-through-a
 also makes that child-facing call wait for local application before success.
 Related requests use the accepted [minimum-position context](session-consistency.md)
 for cross-child visibility, without an all-replica completion barrier.
+
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+Related requests carry the `Position` of the last write and pass it to `WaitForPositionAsync`
+on the serving node; there is no minimum-position context.
 
 Caller concurrency, internal preparation parallelism and commit/publication ordering
 are distinct. Earlier references to a single writer describe the authority/order
