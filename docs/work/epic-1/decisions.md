@@ -165,6 +165,27 @@ During the review of part 5, the planner decided three more points the same day:
   caller's `OperationCanceledException` means that its own call was withdrawn and nothing
   was executed. The same holds on the master and through a child, in both modes.
 
+## S33F step 3: a write refused for memory before the resolution
+
+On 19 December 2026 a failure of `OwnershipAfterChurnTests` on Windows, in the pull request
+of S33F to `main`, showed that a MemoryOnly master refused a write for memory at once when its
+receipt needed a page of results the budget could not hold, before the resolution of a refused
+write. That breaks [write admission](../../decisions/write-admission.md), the amendment of 16
+November 2026. The planner decided:
+
+- **Fixed in S33F, as step 3.** The write is admitted and takes its place at its first try,
+  through the resolution.
+- **A write that ends before its place is not bound to its operation ID**, like a refusal
+  before admission: after a refusal for memory, a cancellation or a deadline its ID is
+  Unknown, and a repeat that joined it gets its outcome. A transient refusal after the place
+  is taken stays bound. The binding was promised only in `operation-retry-protocol.md`;
+  keeping a receipt with no room would have put memory outside the budget.
+- **The same refusal of a durable write, when its group is encoded, is
+  [Q93](../open-questions.md) and a sprint of its own, S33G,** after S33F and before S33FR:
+  a broken accepted guarantee goes before a refactoring. Routing it where it is would make a
+  group wait, so S33G starts from a reservation at the write's first try. What pays for the
+  page of IDs of a single delete on a full master is settled in its planning.
+
 ## S33F part 4: the cost of removing receipts
 
 On 19 December 2026 the planner accepted part 4 at its measured cost. No stated requirement
