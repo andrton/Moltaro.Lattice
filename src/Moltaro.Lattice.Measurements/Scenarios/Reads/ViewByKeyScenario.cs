@@ -12,6 +12,11 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 // alone, one, and all six, so that the difference between the series gives the cost of one view of a value.
 // A field is addressed by its LatticeField, found without a search by name, and read without a copy: a
 // scalar through Get, a text through its ByteLength.
+//
+// The same users with an Int64 and with a String version (VersionedUsers) are viewed the same way, and with
+// their version as well, read as an application reads it: an Int64 one through Get, a String one through
+// GetString, which allocates its text. A view of a type without a version is in the series as well, so that
+// what every view of a value pays is told apart from what only the view of a version pays.
 internal static class ViewByKeyScenario
 {
     public const string Name = "view-by-key";
@@ -25,7 +30,7 @@ internal static class ViewByKeyScenario
 
         var keys = users.Keys(ReadByKeyScenario.KeySeed, ReadSeries.Reads);
 
-        return
+        List<string> lines =
         [
             users.Fixture,
             users.Loaded,
@@ -33,19 +38,42 @@ internal static class ViewByKeyScenario
             "",
             .. Lines("Unversioned", users.ByName, keys),
         ];
+
+        // The same users with a version, each form in a database of its own, loaded once the series above
+        // have run, so that they take nothing from them.
+        lines.AddRange(VersionLines<Int64VersionedUser>("Int64", keys));
+        lines.AddRange(VersionLines<StringVersionedUser>("String", keys));
+
+        return lines;
     }
 
-    // The views of the users of the set, of no field, of one and of all six.
-    private static string[] Lines(string type, ILatticeSet users, long[] keys)
+    private static List<string> VersionLines<TUser>(string form, long[] keys)
+        where TUser : class
+    {
+        using var users = VersionedUsers<TUser>.Load();
+
+        return ["", users.Loaded, .. Lines($"{form} version", users.ByName, keys)];
+    }
+
+    // The views of the users of the set, of no field, of one and of all six; of a type with a version, also
+    // of the six and the version.
+    private static List<string> Lines(string type, ILatticeSet users, long[] keys)
     {
         var six = SixFields.Select(users.EntityType.GetField).ToArray();
 
-        return
+        List<string> lines =
         [
             ReadSeries.Run($"{type}, view of no field, alone", count => Views(users, [], keys, count), writer: null),
             ReadSeries.Run($"{type}, view of one field, alone", count => Views(users, six[..1], keys, count), writer: null),
             ReadSeries.Run($"{type}, view of six fields, alone", count => Views(users, six, keys, count), writer: null),
         ];
+
+        if (users.EntityType.Version is { } version)
+        {
+            lines.Add(ReadSeries.Run($"{type}, view of six fields and the version, alone", count => Views(users, [.. six, version], keys, count), writer: null));
+        }
+
+        return lines;
     }
 
     // The ticks of each of the first count views, each of which reads the fields given.
@@ -83,6 +111,7 @@ internal static class ViewByKeyScenario
             {
                 LatticeFieldTypeEnum.Int64 => value.Get<long>(),
                 LatticeFieldTypeEnum.Boolean => value.Get<bool>() ? 1 : 0,
+                _ when field == view.EntityType.Version => value.GetString().Length,
                 _ => value.ByteLength,
             };
         }

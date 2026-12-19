@@ -78,7 +78,7 @@ internal static class ReadByKeyScenario
 
     // The line of the managed bytes one read allocates on its thread, on average over the keys, after the
     // warm-up reads.
-    internal static string Allocated(string title, Func<long, object?> read, long[] keys)
+    private static string Allocated(string title, Func<long, object?> read, long[] keys)
     {
         for (var index = 0; index < ReadSeries.WarmUp; index++)
         {
