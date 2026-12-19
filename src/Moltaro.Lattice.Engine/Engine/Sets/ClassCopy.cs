@@ -7,7 +7,8 @@ namespace Moltaro.Lattice.Engine.Sets;
 
 // The copy of one root as an object of a bound class, for one read (ClassCopier). Its scratch is
 // rented from the shared pools when the root is copied and given back by Return: an array of bytes for
-// the fixed part and an array of the values that lie outside it or beneath it. A pool gives an array it
+// the fixed part, followed for an entity type with a version by the state copied, and an array of the
+// values that lie outside it or beneath it. A pool gives an array it
 // holds without allocating, so a read of an entity type without owned values and Lists allocates the
 // returned object, its strings and arrays, and nothing else; one with them allocates besides the form a
 // record holds of each, from which the objects are made.
@@ -27,8 +28,6 @@ internal struct ClassCopy<TEntity> : IRootCopy<TEntity>
 
     private object?[]? _values;
 
-    private RevisionParts _state;
-
     public ClassCopy(ClassCopier<TEntity> copier)
     {
         _copier = copier;
@@ -36,13 +35,12 @@ internal struct ClassCopy<TEntity> : IRootCopy<TEntity>
 
     public void Copy(in RootReader reader, in RevisionParts state)
     {
-        _fixedPart = ArrayPool<byte>.Shared.Rent(_copier.FixedPartLength);
+        _fixedPart = ArrayPool<byte>.Shared.Rent(_copier.ScratchLength);
         _values = _copier.ValueCount == 0 ? [] : ArrayPool<object?>.Shared.Rent(_copier.ValueCount);
-        _copier.Copy(reader, _fixedPart, _values);
-        _state = state;
+        _copier.Copy(reader, state, _fixedPart, _values);
     }
 
-    public readonly TEntity Build() => _copier.Build(_fixedPart.AsSpan(0, _copier.FixedPartLength), _values!, _state);
+    public readonly TEntity Build() => _copier.Build(_fixedPart.AsSpan(0, _copier.ScratchLength), _values!);
 
     public void Return()
     {

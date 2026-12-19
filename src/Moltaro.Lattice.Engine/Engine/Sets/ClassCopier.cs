@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
@@ -71,14 +73,25 @@ internal sealed class ClassCopier<TEntity>
     // The bytes of the copy of the fixed part of a root.
     public int FixedPartLength => RootReader.FixedPartLength(_layout);
 
+    // The bytes of the scratch of a copy: the fixed part, then, for an entity type with a version, the parts
+    // of the state copied, which Build makes the version from. They travel in the scratch so that the copy,
+    // which every search holds, is no larger for a version.
+    public int ScratchLength => _hasVersion ? FixedPartLength + Unsafe.SizeOf<RevisionParts>() : FixedPartLength;
+
     // The slots of the values of String and Binary fields and of nested fields.
     public int ValueCount { get; }
 
-    // Under the protection of the root: copies its fixed part into fixedPart and makes its String and
-    // Binary values, and its nested fields in the form a record holds them, into their slots.
-    public void Copy(in RootReader root, Span<byte> fixedPart, object?[] values)
+    // Under the protection of the root: copies its fixed part into the scratch, with the state copied for an
+    // entity type with a version, and makes its String and Binary values, and its nested fields in the form
+    // a record holds them, into their slots.
+    public void Copy(in RootReader root, in RevisionParts state, Span<byte> scratch, object?[] values)
     {
-        root.CopyFixedPart(fixedPart);
+        root.CopyFixedPart(scratch);
+
+        if (_hasVersion)
+        {
+            MemoryMarshal.Write(scratch[FixedPartLength..], in state);
+        }
 
         foreach (ref readonly var field in _fields.AsSpan())
         {
@@ -95,10 +108,11 @@ internal sealed class ClassCopier<TEntity>
     }
 
     // After the protection: a new object with the values of the copy, and the version of the state copied.
-    public TEntity Build(ReadOnlySpan<byte> fixedPart, object?[] values, in RevisionParts state)
+    public TEntity Build(ReadOnlySpan<byte> scratch, object?[] values)
     {
+        var fixedPartLength = FixedPartLength;
         var entity = _binding.CreateObject();
-        var copied = new RootReader(_layout, fixedPart);
+        var copied = new RootReader(_layout, scratch[..fixedPartLength]);
 
         foreach (ref readonly var field in _fields.AsSpan())
         {
@@ -112,7 +126,7 @@ internal sealed class ClassCopier<TEntity>
 
         if (_hasVersion)
         {
-            _binding.SetVersion(entity, state);
+            _binding.SetVersion(entity, MemoryMarshal.Read<RevisionParts>(scratch[fixedPartLength..]));
         }
 
         return entity;
