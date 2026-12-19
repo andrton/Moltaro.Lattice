@@ -108,8 +108,8 @@ internal sealed class SetOperations : IUpdateExecutor
         Func<SetOperations, TInput, TState> prepare, [MaybeNullWhen(false)] out TResult result)
         where TKey : notnull =>
         Table.Keys.KeyKind == KeyKindEnum.Composite
-            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result, default)
-            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result, default);
+            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result)
+            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result);
 
     // The lazy enumeration of EntityTable.TryReadNext (Enumeration), a new copy for every item, each
     // built outside the protection of reads before it is returned.

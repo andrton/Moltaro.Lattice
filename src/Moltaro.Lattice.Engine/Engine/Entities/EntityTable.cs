@@ -283,15 +283,13 @@ internal sealed class EntityTable
     // state copied; false when it does not. One lookup is enough: an insert publishes its entry before
     // the position (arena-protocol.md, "What a read sees"), so a read that begins once its node has
     // reached a position finds every entity inserted up to it. ObjectDisposedException after the close.
-    // The token of an asynchronous read ends its wait for a slot of the protection, with
-    // OperationCanceledException (ReadEpochs.Enter).
-    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision, CancellationToken cancellationToken = default)
+    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         var hash = LookupHash(key);
-        var protection = _epochs.Enter(cancellationToken);
+        var protection = _epochs.Enter();
 
         try
         {
@@ -307,7 +305,7 @@ internal sealed class EntityTable
             // The switch of the tests, after the read found its root and before it copies it.
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
 
-            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, cancellationToken);
+            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, CancellationToken.None);
         }
         finally
         {
@@ -321,20 +319,19 @@ internal sealed class EntityTable
 
     // Takes one stamped root under its own epoch and holds that epoch while the viewer runs.
     public bool TryView<TLookup, TState, TResult>(in TLookup key, ResidentViews views, TState state,
-        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result,
-        CancellationToken cancellationToken)
+        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TLookup : struct
     {
         var hash = LookupHash(key);
-        var protection = _epochs.Enter(cancellationToken);
+        var protection = _epochs.Enter();
         Exception failure;
 
         try
         {
             var found = TryFindSlot(key, hash, out var slot);
 
-            // Kept because the engine tests state it (Views.ViewPositionTests), though no answer reports the sequence:
-            // a miss is confirmed at an unchanged sequence.
+            // A view confirms a miss against a write published while it looked (arena-protocol.md, "What a read
+            // sees"); a read by key does not need to.
             while (!found)
             {
                 var before = _clock.Sequence;
@@ -355,7 +352,7 @@ internal sealed class EntityTable
 
             ref var entry = ref _roots.EntryOfSlot(slot);
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
-            var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var rootState, out var root, out var member, out _);
+            var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out var root, out var member, out _);
             if (rootState != RootStateEnum.Live)
             {
                 result = default;
@@ -781,8 +778,8 @@ internal sealed class EntityTable
                         return true;
                     }
 
-                    // The walk has no entry left: the end, when the database published nothing over it, as for
-                    // an absent key; otherwise the next round walks again from where the search stands. That is a
+                    // The walk has no entry left: the end, when the database published nothing over it, as at the
+                    // end of an enumeration; otherwise the next round walks again from where the search stands. That is a
                     // round like any other: at most EntriesPerRound entries, after the token and the time limit.
                     if (exhausted && _clock.Sequence == before)
                     {
@@ -926,8 +923,7 @@ internal sealed class EntityTable
 
     // Steps 2 and 3 of a read, inside the protection: takes the state, the root and the sequence of the
     // last mutation of the entry as one state, by the stamp of the entry (arena-protocol.md, "The stamp
-    // of a root entry"), and copies a live root. False, with the sequence of its delete, for a deleted
-    // root.
+    // of a root entry"), and copies a live root. False for a deleted root.
     //
     // Why the triple, and the member read with the state, is never torn. Every load here has acquire
     // semantics and every store of the publishing thread release semantics (ChangePublisher), so a load that

@@ -343,8 +343,7 @@ reads that could see it have left. A read cannot follow an old entry to a recrea
 A close waits for reads in progress before freeing memory. An owned copy is taken in one
 step inside the epoch. Application code that builds an owned result runs after the
 read leaves. A read that meets an unpublished stamp waits for that publication in memory.
-A read of an absent key repeats its lookup when a write was published
-during it; the step ends with the first lookup no write crossed. The publishing thread
+A read by key looks its key up once, and a view confirms a miss ("What a read sees"). The publishing thread
 looks at the readers when the items retired since its last look reach the number of slots
 or their bytes reach one segment, and whenever memory is short, a drain is asked for or
 the database closes; an array a structure handed over to wait for the reads counts as an
@@ -584,6 +583,14 @@ the first read of the entry's sequence, so the state it copies is the entity's a
 the database has published. Once a node has reached a position, a read that begins then
 finds every entity inserted up to it with one lookup, in its state at that position or a
 later one; an absent key is absent at that position or later.
+
+A view does one thing more. When its lookup misses, it loads the sequence of the database,
+looks again, and answers that the key is absent only when the sequence is unchanged after
+that lookup; otherwise it looks again. So a view whose lookup a write crossed finds an
+entity that write inserted. A read by key does not need this: the guarantee above holds
+with one lookup. The view keeps the confirmation because the engine's tests of views state
+it; no other guarantee rests on it. It costs only a miss: a second lookup and two loads of
+the sequence.
 
 ### An enumeration
 
