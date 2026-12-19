@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -30,20 +29,20 @@ public sealed class DurableNameTests
     public Task A_store_reopened_under_the_name_it_was_created_with_opens_with_its_data(string databaseName) =>
         DurableNaming.SameNameAsync(new ControlledProvider(), databaseName);
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public Task A_name_of_63_characters_of_every_kind_crosses_the_catalog_unchanged() =>
         DurableNaming.NameRoundTripAsync(new ControlledProvider(), DatabaseNames.LongestOfEveryKind);
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [MemberData(nameof(OtherNames))]
     public Task A_store_opened_under_another_name_is_refused_naming_both_and_is_left_as_it_was(string stored, string opening, bool withSchema) =>
         DurableNaming.OtherNameAsync(new ControlledProvider(), stored, opening, withSchema);
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public Task A_store_opened_under_another_name_with_another_schema_is_refused_for_its_name() =>
         DurableNaming.OtherNameAndSchemaAsync(new ControlledProvider());
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
     [InlineData("a name that starts with a digit")]
@@ -54,7 +53,7 @@ public sealed class DurableNameTests
 
     // The test provider has no leadership number to show that a running master keeps leading; it shows where the
     // refusal ends the open.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("another name")]
     [InlineData("another schema")]
     public async Task A_refused_open_ends_inside_the_check_of_the_catalog_before_the_provider_gives_a_session(string refusal)

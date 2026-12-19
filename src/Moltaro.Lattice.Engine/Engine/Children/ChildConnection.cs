@@ -186,6 +186,17 @@ internal sealed class ChildConnection
                 return;
             }
 
+            // A child of another database has its reply at once, before a turn, and refuses this master for its name
+            // (Child.MasterLink). The connection ends in order, so that no reset overtakes the reply.
+            if (peer.DatabaseName != _capture.Hello.DatabaseName)
+            {
+                _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
+                await _connection.SendAsync(finishing).ConfigureAwait(false);
+                inOrder = true;
+
+                return;
+            }
+
             _heartbeatInterval = TimeSpan.FromMilliseconds(peer.HeartbeatIntervalMilliseconds);
 
             watch = WatchAsync(watching.Token);

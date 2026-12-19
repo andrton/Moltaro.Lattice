@@ -3,7 +3,8 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Replication;
 
 // The body of Hello and of HelloReply: what a node is and what it holds. An empty child sends an empty database identity,
-// history zero and an empty schema fingerprint: it has no schema before it loads one. WireFormat,
+// history zero and an empty schema fingerprint: it has no schema before it loads one. Both name their database, which
+// is configured, so a child has its name before it holds anything. WireFormat,
 // LayoutFormat and CaseTableVersion are those of the sender (Protocol, Schema.CaseTable); HelloCheck says
 // what a master and a child require of each other. Only the child requests
 // a heartbeat interval. The master's reply carries zero.
@@ -15,4 +16,5 @@ internal readonly record struct HelloBody(
     int LayoutFormat,
     int CaseTableVersion,
     LatticeRoleEnum Role,
-    int HeartbeatIntervalMilliseconds);
+    int HeartbeatIntervalMilliseconds,
+    string DatabaseName);

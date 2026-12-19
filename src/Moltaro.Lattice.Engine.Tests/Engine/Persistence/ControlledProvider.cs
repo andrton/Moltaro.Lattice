@@ -127,7 +127,23 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
 
         Released = false;
-        _catalog ??= Saved ?? Candidate;
+        var stored = _catalog ?? Saved;
+
+        // A refusal of the check releases the store and gives no session.
+        if (stored is not null)
+        {
+            try
+            {
+                checkCatalog(stored);
+            }
+            catch
+            {
+                Released = true;
+                throw;
+            }
+        }
+
+        _catalog = stored ?? Candidate;
         HeadAtOpen = Head;
         BaseImagesRead = 0;
         JournalEntriesRead = 0;

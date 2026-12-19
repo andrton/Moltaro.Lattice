@@ -9,25 +9,29 @@ namespace Moltaro.Lattice.Replication;
 // - Format: the wire format, the layout format with its byte order, and the version of the case table
 //   are this node's. Two nodes whose case tables differ would hold different keys equal; two whose
 //   layouts or byte orders differ would read each other's roots wrongly. They are compared for equality
-//   only; nothing is converted.
+//   only; nothing is converted. A name outside the rule of LatticeDatabaseOptions.DatabaseName is no name a node
+//   of this format sends.
 // - Role: a master accepts only a child, and a child only a master.
 // - Database, History, Schema: a child that holds nothing sends an empty identity, history zero and an
 //   empty fingerprint, and holds no data of another database; a child that holds a database has to hold
 //   the master's, in the master's history, with the master's schema. Every child opens empty, since the
 //   engine does not reconnect or reload yet, so a refusal for these comes only from a Hello a test makes.
 //   A child requires of its master that it names a database, a history and a schema.
+// A name that differs is not refused here: the master answers it with its HelloReply alone, and the child, which
+// compares the names, ends its open with both in the message (Engine.Child.MasterLink).
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
     // process.
     public static HelloBody Of(Guid databaseId, ulong history, LatticeFingerprint schemaFingerprint, LatticeRoleEnum role,
-        int heartbeatIntervalMilliseconds) =>
-        new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds);
+        int heartbeatIntervalMilliseconds, string databaseName) =>
+        new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds,
+            databaseName);
 
     // Why the master whose Hello is given refuses the peer, or null when it accepts it.
     public static RefuseReasonEnum? RefusalOfChild(in HelloBody master, in HelloBody child)
     {
-        if (!SameFormats(master, child))
+        if (!SameFormats(master, child) || !LatticeDatabaseOptions.IsDatabaseName(child.DatabaseName))
         {
             return RefuseReasonEnum.Format;
         }
@@ -74,6 +78,11 @@ internal static class HelloCheck
         if (master.Role != LatticeRoleEnum.Master)
         {
             return $"The peer at the address of the master replied as {master.Role}, not as a master.";
+        }
+
+        if (!LatticeDatabaseOptions.IsDatabaseName(master.DatabaseName))
+        {
+            return $"The master named its database in its reply by a name outside the rule of {nameof(LatticeDatabaseOptions.DatabaseName)}.";
         }
 
         if (master.DatabaseId == Guid.Empty || master.History == 0 || master.SchemaFingerprint == default)

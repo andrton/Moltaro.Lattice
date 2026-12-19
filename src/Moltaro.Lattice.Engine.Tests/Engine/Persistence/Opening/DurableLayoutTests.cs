@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 
@@ -21,7 +20,7 @@ public sealed class DurableLayoutTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_saved_layout_that_cannot_open_is_unavailable_even_with_a_supplied_schema(bool supply)

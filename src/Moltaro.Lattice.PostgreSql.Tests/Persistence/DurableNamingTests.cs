@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Persistence;
@@ -37,25 +36,25 @@ public sealed class DurableNamingTests(PostgreSqlDatabase database) : IClassFixt
     public Task A_store_reopened_under_the_name_it_was_created_with_opens_with_its_data(string store, string databaseName) =>
         DurableNaming.SameNameAsync(database.Provider(store), databaseName);
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public Task A_name_of_63_characters_of_every_kind_crosses_the_catalog_unchanged() =>
         DurableNaming.NameRoundTripAsync(database.Provider("every_kind"), DatabaseNames.LongestOfEveryKind);
 
-    [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlTheory]
     [MemberData(nameof(OtherNames))]
     public Task A_store_opened_under_another_name_is_refused_naming_both_and_is_left_as_it_was(string store, string stored, string opening, bool withSchema) =>
         DurableNaming.OtherNameAsync(database.Provider(store), stored, opening, withSchema);
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public Task A_store_opened_under_another_name_with_another_schema_is_refused_for_its_name() =>
         DurableNaming.OtherNameAndSchemaAsync(database.Provider("other_name_and_schema"));
 
-    [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlTheory]
     [MemberData(nameof(FieldsOutsideTheRule))]
     public Task A_catalog_whose_name_field_is_outside_the_rule_is_refused_as_an_unreadable_catalog(string store, string field) =>
         DurableNaming.NameFieldOutsideTheRuleAsync(part => database.Provider($"{store}_{part}"), field);
 
-    [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlTheory]
     [InlineData("orders_with_schema", "billing_with_schema", true)]
     [InlineData("orders_without_schema", "billing_without_schema", false)]
     public async Task A_master_given_the_PostgreSQL_schema_of_another_database_beside_its_own_is_refused(string orders, string billing, bool withSchema)

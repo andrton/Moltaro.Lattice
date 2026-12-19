@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Buffers.Binary;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -46,7 +45,7 @@ public sealed class HeartbeatHandshakeTests
     }
 
     // The Hello and the HelloReply carry the current protocol version.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
     [InlineData(89_999, 2)]

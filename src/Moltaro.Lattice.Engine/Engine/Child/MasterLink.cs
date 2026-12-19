@@ -25,7 +25,8 @@ namespace Moltaro.Lattice.Engine.Child;
 // its master and be accepted by it. A Waiting frame, which a master sends a child that waits for a turn to
 // load each time a turn frees for another, starts that time again (Engine.Children.LoadTurns); the clock is
 // the clock of delivery. A Refuse, a reply that is not valid, no reply in that time, and a master the child
-// cannot load from (Replication.HelloCheck) end the open at once.
+// cannot load from (Replication.HelloCheck) end the open at once; so does a master of another database name, with
+// InvalidConfiguration and both names.
 //
 // The load (ReceiveSchemaAsync, ReceiveRootsAsync). Every receive waits for the next frame at most
 // OpenTimeout: a load that keeps arriving is not ended by the timeout, however long it takes. The
@@ -62,8 +63,9 @@ internal sealed class MasterLink : IDisposable
     // Reaches the master at the address and is accepted by it (see the class). Unavailable when it
     // could not be reached within OpenTimeout, when it refused the child, or when the child cannot load
     // from it, also when it accepted the connection and replied nothing within the time left;
-    // ValidationFailed for a reply that is not valid; OperationCanceledException for the token. The open
-    // clock runs on the clock given, and a Waiting frame starts it again.
+    // InvalidConfiguration when it serves a database of another name; ValidationFailed for a reply that is
+    // not valid; OperationCanceledException for the token. The open clock runs on the clock given, and a
+    // Waiting frame starts it again.
     public static async Task<MasterLink> ConnectAsync(Uri masterUri, TimeSpan openTimeout, HelloBody hello, MemoryBudget budget,
         TimeProvider time, CancellationToken cancellationToken)
     {
@@ -274,6 +276,13 @@ internal sealed class MasterLink : IDisposable
                 if (HelloCheck.RefusalOfMaster(child, master) is { } refusal)
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, $"This child cannot load from the peer at {masterUri}: {refusal}");
+                }
+
+                // Not retried: the same master at that address answers the same.
+                if (master.DatabaseName != child.DatabaseName)
+                {
+                    throw new LatticeException(LatticeErrorEnum.InvalidConfiguration,
+                        $"The master at {masterUri} serves the database '{master.DatabaseName}', and this child is configured for '{child.DatabaseName}'. Check {nameof(LatticeDatabaseOptions.MasterUri)} and {nameof(LatticeDatabaseOptions.DatabaseName)} of this child.");
                 }
 
                 return master;

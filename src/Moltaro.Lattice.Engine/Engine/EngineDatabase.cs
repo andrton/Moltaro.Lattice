@@ -854,7 +854,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (_options.ListenUri is { } listenUri)
         {
-            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0);
+            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0, _options.DatabaseName!);
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = Listen(listenUri, resolved, capture, forwarded);
@@ -930,9 +930,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var masterUri = _options.MasterUri!;
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
-            // fingerprint (Replication.HelloBody).
+            // fingerprint; it names the database it was given (Replication.HelloBody).
             var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat, _options.DatabaseName!);
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
                 _testInputs?.DeliveryTime ?? TimeProvider.System, token).ConfigureAwait(false);
 

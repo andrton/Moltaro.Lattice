@@ -2,7 +2,6 @@ using System.Buffers;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.TestSupport;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 
@@ -12,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 // (Refuse with Format).
 public sealed class DatabaseNameHandshakeTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task The_Hello_of_a_child_carries_its_name()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
@@ -25,7 +24,7 @@ public sealed class DatabaseNameHandshakeTests
 
     // A relay puts the field in the HelloReply of a master of the child's name. The codec reports a malformed
     // reply as ValidationFailed, inside the Unavailable of the open.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("a name of length zero", false)]
     [InlineData("a name that breaks the rule", false)]
     [InlineData("a name that starts with a digit", false)]
@@ -46,7 +45,7 @@ public sealed class DatabaseNameHandshakeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
     [InlineData("a name that starts with a digit")]

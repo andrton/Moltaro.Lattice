@@ -5,7 +5,6 @@ using System.Text;
 using Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
@@ -118,7 +117,7 @@ public sealed class FrameCodecTests
     }
 
     // Version 4 is the protocol before the Hello carried the name of the database.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public void Hello_of_protocol_version_4_is_malformed()
     {
         var hello = new WireFrame(Written(FrameKindEnum.Hello, PayloadOf(Protocol.HelloPayloadSize)));
@@ -128,7 +127,7 @@ public sealed class FrameCodecTests
 
     // ReadHelloBody reads the values as they are and leaves them to HelloCheck, so any bytes stand for the fields before
     // the name (HelloName).
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("a length of 64")]
     [InlineData("a byte after the name that is not zero")]
     public void Hello_body_whose_name_field_does_not_have_the_form_of_one_is_malformed(string field)
@@ -173,7 +172,7 @@ public sealed class FrameCodecTests
         Assert.Equal(Crc32C.Of(frame.Bytes.AsSpan(0, frame.Bytes.Length - Protocol.CheckSize)), frame.Check);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
     {
         byte[] header =
@@ -196,7 +195,7 @@ public sealed class FrameCodecTests
         Assert.Equal([.. header, .. check], output.WrittenSpan.ToArray());
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public void Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
     {
         var fingerprint = LatticeSchema.Compile("""{ "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }""").Fingerprint;
@@ -208,7 +207,8 @@ public sealed class FrameCodecTests
             LayoutFormat: 0x05060708,
             CaseTableVersion: 1,
             LatticeRoleEnum.Child,
-            HeartbeatIntervalMilliseconds: 0x01060708);
+            HeartbeatIntervalMilliseconds: 0x01060708,
+            DatabaseName: "orders");
         byte[] expected =
         [
             0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes

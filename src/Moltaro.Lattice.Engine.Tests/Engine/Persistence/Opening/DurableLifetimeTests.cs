@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
@@ -119,7 +118,7 @@ public sealed class DurableLifetimeTests
 
     // The check of the stored catalog (ILatticePersistenceProvider.OpenAsync) refuses it inside the provider's
     // open: the provider lets the store go, and no session is given, so none is closed.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_failed_validation_ends_the_open_before_a_session_is_given_and_no_session_is_closed()
     {
         var releasing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
