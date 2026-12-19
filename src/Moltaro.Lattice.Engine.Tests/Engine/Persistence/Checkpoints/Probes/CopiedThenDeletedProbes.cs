@@ -40,7 +40,12 @@ public sealed class CopiedThenDeletedProbes
         await using (var master = await CheckpointMaster.OpenAsync(provider, PieceSchema.Schema, batchRoots: 4 * Others,
             beforeCopy: _ =>
             {
-                release.Set();
+                // The checkpoint of the setup copies too; only the one that starts while the delete is held releases it.
+                if (held.Task.IsCompleted)
+                {
+                    release.Set();
+                }
+
                 return Task.CompletedTask;
             }))
         {
