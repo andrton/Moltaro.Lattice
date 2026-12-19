@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
@@ -361,7 +362,9 @@ internal sealed class OperationReceipts
 
     public bool HasUnplaced => _unplaced.Count != 0;
 
-    // The refusal of a write whose page the budget still refuses after its resolution.
+    // The refusal of a write whose page the budget still refuses after its resolution. Never inlined: it is cold,
+    // and TryPrepare, which calls it, is inlined into the path every write runs (TryPrepareTwice).
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static LatticeException RefusalForMemory() => new(LatticeErrorEnum.WriteRejected,
         "The memory budget cannot hold the results of operations.")
     {

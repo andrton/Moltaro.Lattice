@@ -1062,6 +1062,8 @@ internal sealed partial class WriteCoordinator
     // makes the one call of the executor it made before there were unique indexes: left out of line, this
     // try is a call of its own on every write (JIT listing at full optimization).
     //
+    // The first try of a write whose receipt waits for its place first takes that place
+    // (OperationReceipts.TryPlace): a refusal of its page is a refusal for memory.
     // The first try of an ordinary write reserves its estimate in the budget (Estimate), which its end
     // releases (MarkCompleted): a refusal of the estimate is a refusal for memory, before anything is
     // prepared. A structure that cannot grow in the budget refuses with BudgetRefusedException, after the

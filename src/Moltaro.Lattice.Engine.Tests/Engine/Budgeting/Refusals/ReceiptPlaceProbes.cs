@@ -21,8 +21,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 // Every wait is bounded.
 public sealed class ReceiptPlaceProbes
 {
-    private const int Mebibyte = 1024 * 1024;
-
     [Fact]
     public async Task Repeats_before_the_first_try_during_the_resolution_and_after_the_place_is_taken_join_the_one_execution()
     {
@@ -33,7 +31,7 @@ public sealed class ReceiptPlaceProbes
 
         try
         {
-            var (updating, heldUpdate, full) = await HoldAnUpdateInFlightAsync(database, storage);
+            var (updating, heldUpdate, full) = await ReceiptPages.HoldAnUpdateInFlightAsync(database, storage);
             using var budget = full;
 
             var waits = Begins(database);
@@ -103,7 +101,7 @@ public sealed class ReceiptPlaceProbes
         var captured = new List<LatticeOperationId>();
         await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
         var pieces = database.Set<PieceSchema.Piece>();
-        var (read, full) = await HoldARefusingReadAsync(database);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
         var charged = database.InspectHeld().Charged;
         var position = database.Position;
 
@@ -143,7 +141,7 @@ public sealed class ReceiptPlaceProbes
     {
         var captured = new List<LatticeOperationId>();
         await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
-        var (read, full) = await HoldARefusingReadAsync(database);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
         using var budget = full;
         using var held = read;
         using var cancel = new CancellationTokenSource();
@@ -181,7 +179,7 @@ public sealed class ReceiptPlaceProbes
 
         try
         {
-            var (updating, heldUpdate, full) = await HoldAnUpdateInFlightAsync(database, storage);
+            var (updating, heldUpdate, full) = await ReceiptPages.HoldAnUpdateInFlightAsync(database, storage);
             using var budget = full;
             using var cancel = new CancellationTokenSource();
 
@@ -243,7 +241,7 @@ public sealed class ReceiptPlaceProbes
         var captured = new List<LatticeOperationId>();
         await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
         var pieces = database.Set<PieceSchema.Piece>();
-        var (read, full) = await HoldARefusingReadAsync(database);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
         using var budget = full;
         using var held = read;
 
@@ -262,51 +260,6 @@ public sealed class ReceiptPlaceProbes
         await ExpectEndedForCloseAsync(first);
         await ExpectEndedForCloseAsync(second);
         await ExpectEndedForCloseAsync(joinedSecond);
-    }
-
-    // The update of entity 1 that the persistence step holds with an estimate of 1 MiB in the budget, the first page
-    // full but for its last place, and the charged array that leaves no room in the budget.
-    private static async Task<(Task<LatticeWriteResult> Updating, HeldCommit Held, IDisposable Full)> HoldAnUpdateInFlightAsync(
-        EngineDatabase database, HeldPersistence storage)
-    {
-        var pieces = database.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-        await ReceiptPages.FillTheFirstAsync(database, made: 1);
-        storage.Hold();
-
-        var update = database.Set("Piece").CreateUpdate(1L);
-        update.Assign("Data", new byte[Mebibyte]);
-        var updating = update.CommitAsync().AsTask();
-        var held = await storage.NextAsync();
-        Assert.Equal(1, ReceiptPages.Count(database));
-
-        return (updating, held, LeaveAbout(database, 0, out _));
-    }
-
-    // A read held inside the protection that keeps entity 2, deleted by the 127th write, which frees no room for a
-    // page; and the charged array that leaves no room in the budget. Entity 1 stays stored. The read tolerates the close.
-    private static async Task<(HeldRead Read, IDisposable Full)> HoldARefusingReadAsync(EngineDatabase database)
-    {
-        var pieces = database.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-        await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
-        await ReceiptPages.FillTheFirstAsync(database, made: 2);
-
-        var read = await HeldRead.StartAsync(database, () =>
-        {
-            try
-            {
-                return pieces.Get(2L)?.Name.Length;
-            }
-            catch (ObjectDisposedException)
-            {
-                return -1;
-            }
-        });
-        Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages.Count(database));
-
-        return (read, LeaveAbout(database, 0, out _));
     }
 
     // The write ended without its place: its ID is unknown, and it left no page, no charge, no position and no write.

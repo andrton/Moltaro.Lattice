@@ -85,17 +85,9 @@ public sealed class ReceiptTableGrowthTests
 
         try
         {
-            await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-            await ReceiptPages.FillTheFirstAsync(database, made: 1);
-            storage.Hold();
-
             // The 127th write: an update whose estimate holds the bytes of its command until it completes.
-            var update = database.Set("Piece").CreateUpdate(1L);
-            update.Assign("Data", new byte[Mebibyte]);
-            var updating = update.CommitAsync().AsTask();
-            var heldUpdate = await storage.NextAsync();
-            Assert.Equal(1, ReceiptPages.Count(database));
-            using var full = LeaveAbout(database, 0, out _);
+            var (updating, heldUpdate, full) = await ReceiptPages.HoldAnUpdateInFlightAsync(database, storage);
+            using var budget = full;
 
             var waits = RefusedWriteWait.Begins(database);
             var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10)).AsTask());
@@ -124,15 +116,11 @@ public sealed class ReceiptTableGrowthTests
     {
         await using var database = await OperationMaster.OpenAsync(new ControlledTime());
         var pieces = database.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-        await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
-        await ReceiptPages.FillTheFirstAsync(database, made: 2);
 
         // The held read keeps the entity the 127th write deletes, which frees no room for a page.
-        using var read = await HeldRead.StartAsync(database, () => pieces.Get(2L)?.Name.Length);
-        Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages.Count(database));
-        using var full = LeaveAbout(database, 0, out _);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
+        using var held = read;
+        using var budget = full;
         var charged = database.InspectHeld().Charged;
         var position = database.Position;
 
@@ -167,15 +155,8 @@ public sealed class ReceiptTableGrowthTests
 
         try
         {
-            await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-            await ReceiptPages.FillTheFirstAsync(database, made: 1);
-            storage.Hold();
-
-            var update = database.Set("Piece").CreateUpdate(1L);
-            update.Assign("Data", new byte[Mebibyte]);
-            var updating = update.CommitAsync().AsTask();
-            var heldUpdate = await storage.NextAsync();
-            using var full = LeaveAbout(database, 0, out _);
+            var (updating, heldUpdate, full) = await ReceiptPages.HoldAnUpdateInFlightAsync(database, storage);
+            using var budget = full;
 
             var waits = RefusedWriteWait.Begins(database);
             var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 10)).AsTask());
@@ -211,8 +192,9 @@ public sealed class ReceiptTableGrowthTests
         var captured = new List<LatticeOperationId>();
         await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
         var pieces = database.Set<PieceSchema.Piece>();
-        using var read = await HoldTheSecondInARefusingReadAsync(database);
-        using var full = LeaveAbout(database, 0, out _);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
+        using var held = read;
+        using var budget = full;
         var position = database.Position;
 
         var waits = Begins(database);
@@ -241,8 +223,9 @@ public sealed class ReceiptTableGrowthTests
         var captured = new List<LatticeOperationId>();
         await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
         var pieces = database.Set<PieceSchema.Piece>();
-        using var read = await HoldTheSecondInARefusingReadAsync(database);
-        using var full = LeaveAbout(database, 0, out _);
+        var (read, full) = await ReceiptPages.HoldARefusingReadAsync(database);
+        using var held = read;
+        using var budget = full;
         using var cancel = new CancellationTokenSource();
         var position = database.Position;
 
@@ -262,28 +245,5 @@ public sealed class ReceiptTableGrowthTests
         Assert.Equal(LatticeErrorEnum.Unavailable, repeated.Error);
         Assert.Equal(position, database.Position);
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await database.GetOperationStatusAsync(id)).State);
-    }
-
-    // Entities 1 and 2 stored, the first page filled, and a read held inside the protection that keeps entity 2,
-    // deleted by the 127th write, which frees no room for a page.
-    private static async Task<HeldRead> HoldTheSecondInARefusingReadAsync(EngineDatabase database)
-    {
-        var pieces = database.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-        await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
-        await ReceiptPages.FillTheFirstAsync(database, made: 2);
-
-        var read = await HeldRead.StartAsync(database, () => pieces.Get(2L)?.Name.Length);
-        try
-        {
-            Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-            Assert.Equal(1, ReceiptPages.Count(database));
-            return read;
-        }
-        catch
-        {
-            read.Dispose();
-            throw;
-        }
     }
 }

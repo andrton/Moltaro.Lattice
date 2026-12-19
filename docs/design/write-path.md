@@ -485,8 +485,8 @@ waiting write, like its other bookkeeping, and the number of such receipts is th
 writes waiting. A repeat finds it and joins the write. A write that ends without its place
 leaves no receipt and is not bound to its operation ID, like a refusal before admission: a
 refusal for memory after the resolution, a cancellation or a deadline. Its ID is then
-Unknown, and a repeat joined while it waited gets the same outcome. Once the receipt has its
-place, a transient refusal stays bound to its request.
+Unknown, and a repeat joined while it waited gets its outcome, or `Unavailable` when the write
+was withdrawn. Once the receipt has its place, a transient refusal stays bound to its request.
 
 Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
