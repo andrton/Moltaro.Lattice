@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Build;
@@ -81,7 +82,7 @@ public sealed class ReopenBuildTests
         OwnershipAudit.Expect(reopened);
     }
 
-    [Theory]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Reopen_of_a_journal_that_leaves_a_value_of_a_unique_index_with_two_owners_fails_as_damaged_and_releases_the_store(bool twice)

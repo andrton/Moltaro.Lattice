@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
@@ -10,7 +11,8 @@ public sealed class DurableCatalogTests
 {
     private const int IdentityOffset = 4;
     private const int HistoryOffset = IdentityOffset + 16;
-    internal const int SchemaOffset = HistoryOffset + 8;
+    private const int NameOffset = HistoryOffset + 8;
+    internal const int SchemaOffset = NameOffset + DatabaseNames.FieldSize;
     private const int Digest = SHA256.HashSizeInBytes;
 
     [Fact]
@@ -30,7 +32,7 @@ public sealed class DurableCatalogTests
         Assert.Equal(BinaryPrimitives.ReadUInt64LittleEndian(saved.AsSpan(HistoryOffset)), handshake.Master.History);
     }
 
-    [Fact]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task Only_open_with_a_schema_supplies_a_candidate_and_the_saved_history_wins()
     {
         var first = new ControlledProvider();
@@ -40,7 +42,7 @@ public sealed class DurableCatalogTests
         await master.OpenAsync();
         Assert.Equal(1, first.OpenCalls);
         var catalog = Assert.IsType<byte[]>(first.Candidate);
-        Assert.Equal(1, BinaryPrimitives.ReadInt32LittleEndian(catalog));
+        Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(catalog));
         Assert.NotEqual(Guid.Empty, new Guid(catalog.AsSpan(IdentityOffset, 16), bigEndian: true));
         var history = BinaryPrimitives.ReadUInt64LittleEndian(catalog.AsSpan(HistoryOffset));
         Assert.NotEqual(0UL, history);
@@ -61,7 +63,7 @@ public sealed class DurableCatalogTests
         }
     }
 
-    [Theory]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData("rename", 1)]
     [InlineData("Note", 2)]
     public async Task Equal_layout_does_not_authorize_a_different_catalog(string name, int version)
@@ -74,7 +76,7 @@ public sealed class DurableCatalogTests
             LatticeDatabase.OpenAsync(provider.Options(changed)).AsTask());
         Assert.Equal(LatticeErrorEnum.InvalidSchema, failure.Error);
         Assert.True(provider.Released);
-        Assert.Equal(1, provider.CloseCalls);
+        Assert.Equal(0, provider.CloseCalls);
 
         static LatticeSchema Schema(string name, int version) => LatticeSchema.Compile($$"""
             { "SchemaVersion": {{version}}, "EntityTypes": [
@@ -83,7 +85,7 @@ public sealed class DurableCatalogTests
             """);
     }
 
-    [Fact]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task Every_byte_is_protected_and_a_valid_digest_cannot_hide_invalid_metadata()
     {
         var catalog = await CatalogAsync(PieceSchema.Schema);
@@ -124,7 +126,7 @@ public sealed class DurableCatalogTests
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
             Assert.Equal(LatticeDatabaseStateEnum.Closed, database.State);
             Assert.True(provider.Released);
-            Assert.Equal(1, provider.CloseCalls);
+            Assert.Equal(0, provider.CloseCalls);
         }
     }
 

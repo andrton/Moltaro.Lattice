@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
@@ -65,54 +66,31 @@ public sealed class DurableLifetimeTests
         Assert.Equal(0, provider.CloseCalls);
     }
 
-    [Fact]
-    public async Task A_failed_validation_leaves_only_the_unspent_open_budget_for_release()
+    // The check of the stored catalog (ILatticePersistenceProvider.OpenAsync) refuses it inside the provider's
+    // open: the provider lets the store go, and no session is given, so none is closed.
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public async Task A_failed_validation_ends_the_open_before_a_session_is_given_and_no_session_is_closed()
     {
-        var time = new ControlledTime();
         var releasing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new ControlledProvider
         {
             Saved = [],
-            Acquiring = _ =>
-            {
-                time.Advance(TimeSpan.FromSeconds(7));
-                return Task.CompletedTask;
-            },
             Releasing = token =>
             {
                 releasing.SetResult(token);
-                return finish.Task.WaitAsync(Bound, token);
+                return Task.CompletedTask;
             },
         };
-        await using var master = EngineDatabase.Create(provider.Options(timeout: TimeSpan.FromSeconds(10)),
-            new EngineTestInputs { DeliveryTime = time });
-        var opening = master.OpenAsync().AsTask();
-        try
-        {
-            var token = await releasing.Task.WaitAsync(Bound);
-            time.Advance(TimeSpan.FromMilliseconds(2999));
-            time.DeliverDueTimers();
-            Assert.False(token.IsCancellationRequested);
-            Assert.False(opening.IsCompleted);
-
-            time.Advance(TimeSpan.FromMilliseconds(1));
-            time.DeliverDueTimers();
-            Assert.True(token.IsCancellationRequested);
-        }
-        finally
-        {
-            finish.TrySetResult();
-        }
-
-        var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+        await using var master = LatticeDatabase.Create(provider.Options(timeout: TimeSpan.FromSeconds(10)));
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => master.OpenAsync().AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.False(releasing.Task.IsCompleted);
         Assert.True(provider.Released);
-        Assert.Equal(1, provider.CloseCalls);
+        Assert.Equal(0, provider.CloseCalls);
     }
 
-    [Fact]
-    public async Task Validation_failure_survives_a_stalled_release_that_runs_out_of_open_time()
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public async Task A_validation_failure_ends_the_open_before_a_session_is_given_so_no_stalled_release_holds_it()
     {
         var provider = new ControlledProvider
         {
@@ -127,7 +105,7 @@ public sealed class DurableLifetimeTests
         Assert.Equal(LatticeErrorEnum.InvalidSchema, failure.Error);
         Assert.False(provider.CancelledAtClose);
         Assert.True(provider.Released);
-        Assert.Equal(1, provider.CloseCalls);
+        Assert.Equal(0, provider.CloseCalls);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 

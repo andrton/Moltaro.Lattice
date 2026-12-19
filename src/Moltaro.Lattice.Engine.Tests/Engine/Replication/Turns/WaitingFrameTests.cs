@@ -1,12 +1,13 @@
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
 // The frame Waiting (Replication.FrameKindEnum.Waiting): sent at each freed turn to every child that still
-// waits, and only then. It is empty, with no flags and the correlation id 0, in protocol version 4, and
+// waits, and only then. It is empty, with no flags and the correlation id 0, in protocol version 5, and
 // comes only before HelloReply; a child refuses any other at once with Unavailable. A child sends nothing
 // before its turn: any frame from a waiting child ends its connection and its place.
 public sealed class WaitingFrameTests
@@ -15,7 +16,7 @@ public sealed class WaitingFrameTests
 
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
-    [Fact]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public async Task Each_freed_turn_sends_Waiting_to_every_child_still_waiting_and_none_to_the_child_granted_the_turn()
     {
         var time = new ControlledTime();
@@ -154,7 +155,7 @@ public sealed class WaitingFrameTests
     private static WireFrame Waiting(ulong sequence, uint flags, ulong correlationId, byte[] payload) =>
         WireFrame.Make(FrameKindEnum.Waiting, flags, correlationId, sequence, payload);
 
-    // Every frame the child was sent before its HelloReply is an empty Waiting in protocol version 4, and
+    // Every frame the child was sent before its HelloReply is an empty Waiting in protocol version 5, and
     // none comes after it.
     private static void ExpectEmptyWaitingFramesBeforeHelloReply(TurnChild child)
     {
@@ -165,7 +166,7 @@ public sealed class WaitingFrameTests
         Assert.All(frames.Take(reply), frame =>
         {
             Assert.Equal(FrameKindEnum.Waiting, frame.Kind);
-            Assert.Equal(4, frame.ProtocolVersion);
+            Assert.Equal(5, frame.ProtocolVersion);
             Assert.Equal(0u, frame.Flags);
             Assert.Equal(0ul, frame.CorrelationId);
             Assert.Empty(frame.Payload);

@@ -156,13 +156,13 @@ public sealed class FrameCodecTests
         Assert.Equal(Crc32C.Of(frame.Bytes.AsSpan(0, frame.Bytes.Length - Protocol.CheckSize)), frame.Check);
     }
 
-    [Fact]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
     {
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x04, 0x00,                                             // the protocol version, 4
+            0x05, 0x00,                                             // the protocol version, 5
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
@@ -179,7 +179,7 @@ public sealed class FrameCodecTests
         Assert.Equal([.. header, .. check], output.WrittenSpan.ToArray());
     }
 
-    [Fact]
+    [Fact(Skip = NotBuiltYet.Reason)]
     public void Hello_body_is_the_same_little_endian_bytes_on_every_machine_and_reads_back_as_written()
     {
         var fingerprint = LatticeSchema.Compile("""{ "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }""").Fingerprint;
@@ -203,6 +203,9 @@ public sealed class FrameCodecTests
             0x01, 0x00, 0x00, 0x00,                                 // the version of the case table
             0x01, 0x00, 0x00, 0x00,                                 // the role, Child
             0x08, 0x07, 0x06, 0x01,                                 // the heartbeat interval in milliseconds
+            0x06,                                                   // the length of the database name
+            .. "orders"u8,                                          // the name, in ASCII
+            .. new byte[63 - 6],                                    // zeros after it, to 63 bytes
         ];
         var output = new ArrayBufferWriter<byte>();
 

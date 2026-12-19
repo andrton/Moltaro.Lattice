@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
+using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.ReplicationNodes;
 using static Moltaro.Lattice.Engine.Tests.Replication.Locks.LockCodecTests;
@@ -48,7 +49,7 @@ public sealed class LockFrameTests
         Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload).Id);
     }
 
-    [Theory]
+    [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task One_maximum_size_request_fits_a_frame_and_write_ids_stay_contiguous(bool supplementary)
@@ -87,7 +88,7 @@ public sealed class LockFrameTests
         Assert.Equal(Protocol.MaxFrame, requests[2].Bytes.Length);
         foreach (var frame in requests.Concat(replies))
         {
-            Assert.Equal(4, frame.ProtocolVersion);
+            Assert.Equal(5, frame.ProtocolVersion);
             Assert.Equal(0U, frame.Flags);
             Assert.Equal(0UL, frame.CorrelationId);
         }
