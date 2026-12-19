@@ -29,7 +29,15 @@ public sealed class ArenaCounterTests
         // Replaced with values of other sizes, also through a condition on the revision.
         await WrittenAsync(pieces.ReplaceAsync, PieceSchema.Of(1, name: 4_097, note: 65, data: 0));
         Assert.True(pieces.TryGet(2L, out _, out var revision));
-        await WrittenAsync((piece, cancellationToken) => pieces.ReplaceAsync(piece, revision, cancellationToken), PieceSchema.Of(2, name: 1));
+        await WrittenAsync(
+            (piece, cancellationToken) =>
+            {
+                var update = pieces.CreateUpdate(piece.Id);
+                update.Assign("Name", piece.Name);
+
+                return update.CommitAsync(revision, cancellationToken);
+            },
+            PieceSchema.Of(2, name: 1, note: 5_000, data: 64));
         await WrittenAsync(pieces.UpsertAsync, PieceSchema.Of(3, name: 64, note: 64, data: 64));
 
         // By name.
@@ -51,8 +59,8 @@ public sealed class ArenaCounterTests
 
         await WrittenAsync(pieces.InsertAsync, PieceSchema.Of(2, name: 5));
 
-        Assert.True(records.TryGet(4L, out _, out var recordRevision));
-        await records.DeleteAsync(4L, recordRevision);
+        Assert.True(records.TryGet(4L, out _));
+        await records.DeleteAsync(4L);
         tally.Deleted(4);
         tally.ExpectHeldBy(database);
 

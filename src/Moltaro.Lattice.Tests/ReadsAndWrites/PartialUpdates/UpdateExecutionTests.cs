@@ -42,11 +42,9 @@ public sealed class UpdateExecutionTests
         item.Label = "written after building the update";
         await typed.ReplaceAsync(item);
         Assert.True(typed.TryGet("ada", out _, out var previousRevision));
-        var session = new LatticeSession();
-        var result = await update.CommitAsync(previousRevision, session);
+        var result = await update.CommitAsync(previousRevision);
 
         Assert.True(result.Changed);
-        Assert.Equal(result.Position, session.MinPosition);
         Assert.Equal(new[] { true, true, true, true, true, true, false, false, true, true, false },
             new[] { changedCity.Changed, replaced.Changed, inserted.Changed, removed.Changed, appended.Changed, mapSet.Changed, missingKey.Changed, duplicate.Changed, added.Changed, removedMember.Changed, missingMember.Changed });
         Assert.True(typed.TryGet("ada", out var stored, out var revision));

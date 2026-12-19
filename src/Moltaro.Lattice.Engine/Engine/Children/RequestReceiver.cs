@@ -16,8 +16,8 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // What a master does with the writes one child forwards: it puts each request together from its frames, checks it
 // and submits it to its write path, in the order the requests arrive (docs/design/write-path.md, "Forwarded
-// writes"). Only the task that receives on the connection uses it, and it holds no lock while a piece waits for
-// memory. docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is
+// writes"). Only the task that receives on the connection uses it, and it holds no lock while a piece or a charge
+// waits for memory. docs/design/milestone-1-engine-contract.md, "The requests of a child on the master", says what is
 // checked, how a request is answered and what it charges.
 internal sealed class RequestReceiver : IDisposable
 {
@@ -60,6 +60,10 @@ internal sealed class RequestReceiver : IDisposable
     private long? _pausedSince;
 
     private long _pauseEnds;
+
+    // What the request being submitted holds of the budget: its pieces and its registration, the charge of the count
+    // of a batch and its decoded commands (TryChargeAsync). Its record takes it, and it is 0 then.
+    private long _charged;
 
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
@@ -154,24 +158,20 @@ internal sealed class RequestReceiver : IDisposable
         switch (step)
         {
             case MessageStepEnum.Refused:
-                Refuse(correlationId, new LatticeException(
-                    LatticeErrorEnum.WriteRejected,
-                    $"The forwarded write takes more bytes than the memory budget of the master, {memoryLimit} bytes, can hold.")
-                {
-                    Limit = LatticeLimitEnum.Memory,
-                });
+                Refuse(correlationId, TooLarge(memoryLimit));
                 break;
 
             case MessageStepEnum.Whole:
-                var charged = _requests.TakeCharge();
+                _charged = _requests.TakeCharge();
                 try
                 {
-                    Submit(correlationId, body, ref charged);
+                    await SubmitAsync(correlationId, body, ending, finishing).ConfigureAwait(false);
                 }
                 finally
                 {
                     // A request that did not reach its record, refused or not valid, keeps no charge.
-                    _writes.Budget.Release(charged);
+                    _writes.Budget.Release(_charged);
+                    _charged = 0;
                 }
 
                 break;
@@ -284,92 +284,105 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Checks the request and submits it (docs/design/milestone-1-engine-contract.md, "The requests of a child
-    // on the master"). The charge given passes to the record of the write, and is 0 then.
-    private void Submit(ulong correlationId, ReadOnlySequence<byte> body, ref long charged)
+    // on the master"). The count a batch announces is charged right after its head, and the decoded commands
+    // before the request registers (TryChargeAsync); the record of the write takes the charge (_charged).
+    private async ValueTask SubmitAsync(ulong correlationId, ReadOnlySequence<byte> body, CancellationToken ending, CancellationToken finishing)
     {
-        var reader = new SequenceReader<byte>(body);
-
-        var (id, timeLeft, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
+        var (id, timeLeft, status, write) = ReadHead(body);
         if (status)
         {
             _replies.Observe(correlationId, id);
             return;
         }
 
-        var fingerprint = RequestEncoding.Fingerprint(_writes.Coordinator.SchemaFingerprint, reader.UnreadSequence);
-        var operation = new OperationIdentity(id, fingerprint);
+        var operation = new OperationIdentity(id, RequestEncoding.Fingerprint(_writes.Coordinator.SchemaFingerprint, write));
         var deadline = new ForwardedDeadline(_arrival, timeLeft);
-        if (ForwardEncoding.IsBatch(reader))
+        if (BatchCount(ref write) is { } count)
         {
-            SubmitBatch(correlationId, operation, deadline, minimum, ref reader, ref charged);
+            if (!await TryChargeAsync(correlationId, BatchInputCharge.UnitBytes(count), timeLeft, ending, finishing).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            var (members, keys, estimate, decoded) = ReadMembers(count, write);
+            if (!await TryChargeAsync(correlationId, decoded, timeLeft, ending, finishing).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (Register(correlationId, default, estimate, operation, deadline) is { } batch)
+            {
+                _writes.Coordinator.Forward(members, keys, batch);
+            }
 
             return;
         }
 
-        var request = ForwardEncoding.ReadMemberHead(ref reader);
-        var table = TableOf(request.TypeId);
-        var key = RequestEncoding.ReadKey(table, request.Kind, ref reader);
-        var update = UpdateOf(table, request.Kind, ref reader);
+        var single = ReadWrite(write);
+        if (!await TryChargeAsync(correlationId, DecodedBytes(single.Update), timeLeft, ending, finishing).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        if (Register(correlationId, single.Root, single.Estimate, operation, deadline) is { } origin)
+        {
+            _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.Expected, single.Update);
+        }
+    }
+
+    // The head of a request, and the write after it, which its fingerprint covers.
+    private static (LatticeOperationId Id, TimeSpan TimeLeft, bool Status, ReadOnlySequence<byte> Write) ReadHead(ReadOnlySequence<byte> body)
+    {
+        var reader = new SequenceReader<byte>(body);
+        var (id, timeLeft, status) = ForwardEncoding.ReadRequestHead(ref reader);
+
+        return (id, timeLeft, status, reader.UnreadSequence);
+    }
+
+    // The count of members a batch announces, the write then standing at its first member; null for a single write.
+    private static int? BatchCount(ref ReadOnlySequence<byte> write)
+    {
+        var reader = new SequenceReader<byte>(write);
+        if (!ForwardEncoding.IsBatch(reader))
+        {
+            return null;
+        }
+
+        var count = ForwardEncoding.ReadBatchHead(ref reader);
+        write = reader.UnreadSequence;
+
+        return count;
+    }
+
+    // A single write, checked: its estimate is a write unit of one member with its composite key and its encoded
+    // commands.
+    private (ForwardedWrite Head, EntityTable Table, EntityKey Key, UpdateInput? Update, ReadOnlySequence<byte> Root, long Estimate) ReadWrite(
+        ReadOnlySequence<byte> write)
+    {
+        var reader = new SequenceReader<byte>(write);
+        var head = ForwardEncoding.ReadMemberHead(ref reader);
+        var table = TableOf(head.TypeId);
+        var key = RequestEncoding.ReadKey(table, head.Kind, ref reader);
+        var update = UpdateOf(table, head.Kind, ref reader);
 
         var estimate = BatchInputCharge.WriteBytes(InputBytes(table, key, update));
-        var root = update is null ? RootOf(table, request, key, ref reader) : default;
+        var root = update is null ? RootOf(table, head, key, ref reader) : default;
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = Register(correlationId, root, ref charged, estimate, operation, deadline);
-        if (origin is not null)
-        {
-            _writes.Coordinator.Forward(table, request.Kind, key, origin, request.ExpectedRevision, SessionOf(minimum), update);
-        }
+        return (head, table, key, update, root, estimate);
     }
 
-    private ForwardedOrigin? Register(ulong correlationId, ReadOnlySequence<byte> root, ref long charged,
-        long estimate, OperationIdentity operation, ForwardedDeadline deadline)
+    // The members of a write batch after its head, every member and the batch as a whole checked (see the class), the
+    // roots slices of the body of the request. The estimate holds the composite keys and encoded commands of each: the
+    // charge of the count was taken at the head.
+    private (BatchMember[] Members, BatchEntities Keys, long Estimate, long Decoded) ReadMembers(int count, ReadOnlySequence<byte> write)
     {
-        var inPlace = charged == 0;
-        var input = inPlace ? 0 : charged - LockBudget.RegistrationBytes;
-        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, input, estimate, operation, deadline);
-        _inputs?.BeforeForwardedRegistration?.Invoke(_reset);
-        var accepted = _locks.TryRegister(origin);
-        if (accepted)
-        {
-            charged = 0;
-        }
-
-        _inputs?.AfterForwardedRegistration?.Invoke(accepted, _reset);
-        return accepted ? origin : null;
-    }
-
-    // The decoded key and commands live beside the encoded body until the write ends.
-    private static long InputBytes(EntityTable table, in EntityKey key, UpdateInput? update)
-    {
-        var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
-        return checked(commands + key.CompositeBytes());
-    }
-
-    // The reply of a request the budget of the master cannot hold. That refusal is the lowest condition of
-    // the request (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"), so it is read
-    // first and the word after it: a master that is Closed or Faulted answers as its write path would, the
-    // barrier of the close or the fault (Writes.ForwardedOrigin.RefusalOf), and the closed charge of the
-    // budget never decides the outcome alone.
-    private void Refuse(ulong correlationId, LatticeException memory)
-    {
-        var state = _writes.Lifecycle.Read();
-
-        _replies.Refuse(correlationId, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
-    }
-
-    // Checks a write batch, every member and the batch as a whole, and submits it as one write (see the
-    // class). The members' roots are slices of the body of the request.
-    private void SubmitBatch(ulong correlationId, OperationIdentity operation, ForwardedDeadline deadline, LatticePosition? minimumPosition,
-        ref SequenceReader<byte> reader, ref long charged)
-    {
-        var count = ForwardEncoding.ReadBatchHead(ref reader);
-
-        // The estimate of a batch of that many members, and the composite keys and encoded commands of each.
-        var estimate = BatchInputCharge.UnitBytes(count);
+        var reader = new SequenceReader<byte>(write);
         var members = new BatchMember[count];
         var keys = new BatchEntities(count);
+        var estimate = 0L;
+        var decoded = 0L;
         var commands = 0L;
 
         for (var place = 0; place < count; place++)
@@ -379,6 +392,7 @@ internal sealed class RequestReceiver : IDisposable
             var key = RequestEncoding.ReadKey(table, member.Kind, ref reader);
             var update = UpdateOf(table, member.Kind, ref reader);
             estimate = checked(estimate + InputBytes(table, key, update));
+            decoded = checked(decoded + DecodedBytes(update));
 
             var root = update is null ? RootOf(table, member, key, ref reader) : default;
 
@@ -393,16 +407,110 @@ internal sealed class RequestReceiver : IDisposable
                 throw Protocol.Invalid($"A forwarded write batch names {table.EntityType.Name} '{key}' in two members.");
             }
 
-            members[place] = new BatchMember(member.Kind, table, key, member.ExpectedRevision, root, update);
+            members[place] = new BatchMember(member.Kind, table, key, member.Expected, root, update);
         }
 
         ForwardEncoding.ExpectEnd(reader);
 
-        var origin = Register(correlationId, default, ref charged, estimate, operation, deadline);
-        if (origin is not null)
+        return (members, keys, estimate, decoded);
+    }
+
+    // Takes bytes more for the request being submitted (_charged), by the rule of a write: a request is refused for
+    // memory only when it does not fit beside the stored data (docs/design/write-path.md, "The refusal"). At once if
+    // they fit, or once what is retired and no read can reach is freed; while writes in flight or reads of retired
+    // memory hold memory that will be released, they wait for it in the line of memory as a piece does. Otherwise,
+    // and at once when the request can never fit in MemoryLimit, the request is refused with Memory. False then.
+    private async ValueTask<bool> TryChargeAsync(ulong correlationId, long bytes, TimeSpan timeLeft, CancellationToken ending,
+        CancellationToken finishing)
+    {
+        // A write with no update has nothing decoded to charge.
+        if (bytes == 0)
         {
-            _writes.Coordinator.Forward(members, keys, origin, SessionOf(minimumPosition));
+            return true;
         }
+
+        var budget = _writes.Budget;
+        if (budget.TryReserve(bytes))
+        {
+            _charged += bytes;
+            return true;
+        }
+
+        if (_charged + bytes > _writes.MemoryLimit)
+        {
+            Refuse(correlationId, TooLarge(_writes.MemoryLimit));
+            return false;
+        }
+
+        _writes.Coordinator.FreeRetired();
+        if (budget.TryReserve(bytes))
+        {
+            _charged += bytes;
+            return true;
+        }
+
+        if (!_writes.Coordinator.ReleasesMemory())
+        {
+            Refuse(correlationId, WriteRejection.Of(LatticeLimitEnum.Memory));
+            return false;
+        }
+
+        if (!await WaitForPieceAsync(bytes, timeLeft, ending, finishing).ConfigureAwait(false))
+        {
+            Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
+            return false;
+        }
+
+        _charged += bytes;
+        return true;
+    }
+
+    private static LatticeException TooLarge(long memoryLimit) => new(
+        LatticeErrorEnum.WriteRejected,
+        $"The forwarded write takes more bytes than the memory budget of the master, {memoryLimit} bytes, can hold.")
+    {
+        Limit = LatticeLimitEnum.Memory,
+    };
+
+    private ForwardedOrigin? Register(ulong correlationId, ReadOnlySequence<byte> root, long estimate, OperationIdentity operation,
+        ForwardedDeadline deadline)
+    {
+        var inPlace = _charged == 0;
+        var input = inPlace ? 0 : _charged - LockBudget.RegistrationBytes;
+        var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, input, estimate, operation, deadline);
+        _inputs?.BeforeForwardedRegistration?.Invoke(_reset);
+        var accepted = _locks.TryRegister(origin);
+        if (accepted)
+        {
+            _charged = 0;
+        }
+
+        _inputs?.AfterForwardedRegistration?.Invoke(accepted, _reset);
+        return accepted ? origin : null;
+    }
+
+    // The decoded key and the encoded commands live beside the encoded body until the write ends.
+    private static long InputBytes(EntityTable table, in EntityKey key, UpdateInput? update)
+    {
+        var commands = update is null ? 0 : UpdateCommands.Length(table.Layout.Structure, update.Commands);
+        return checked(commands + key.CompositeBytes());
+    }
+
+    // The array of the decoded commands of an update, which the master holds beside the encoded body; a caller on the
+    // master holds its own.
+    private static long DecodedBytes(UpdateInput? update) =>
+        update is null ? 0 : MemoryBudget.ArrayBytes<UpdateCommand>(update.Commands.Length);
+
+    // The reply of a request the budget of the master cannot hold. That refusal is the lowest condition of
+    // the request (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"), so it is read
+    // first and the word after it: a master that is Closed or Faulted answers as its write path would, the
+    // barrier of the close or the fault (Writes.ForwardedOrigin.RefusalOf), and the closed charge of the
+    // budget never decides the outcome alone.
+    private void Refuse(ulong correlationId, LatticeException memory)
+    {
+        var state = _writes.Lifecycle.Read();
+
+        _replies.Refuse(correlationId, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
     }
 
     private static UpdateInput? UpdateOf(EntityTable table, WriteKindEnum kind, ref SequenceReader<byte> reader)
@@ -425,10 +533,6 @@ internal sealed class RequestReceiver : IDisposable
     // The root of the write after its key, checked; empty for a delete, which has none.
     private ReadOnlySequence<byte> RootOf(EntityTable table, in ForwardedWrite write, in EntityKey key, ref SequenceReader<byte> reader) =>
         write.Kind == WriteKindEnum.Delete ? ReadOnlySequence<byte>.Empty : CheckRoot(table, write.TypeId, key, ForwardEncoding.ReadRoot(ref reader));
-
-    // The session a forwarded write is ordered after, of the position the child gave; none when it gave none.
-    private static LatticeSession? SessionOf(LatticePosition? minimumPosition) =>
-        minimumPosition is { } position ? new LatticeSession(position) : null;
 
     // The root of an insert, a replace or an upsert, with its envelope: its type id is the one of the
     // request, its last mutation is 0, and the rest passes the check of a received root and holds the key

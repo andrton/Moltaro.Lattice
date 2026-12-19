@@ -76,14 +76,14 @@ internal static class IndexSample
         Console.WriteLine($"Research, names B to G: {string.Join(", ", fromBToG)}");
 
         // Options: the reverse order and a page of two.
-        var page = await byDepartmentAndName.FindAsync(
+        var page = byDepartmentAndName.Find(
             IndexKey.Equal("Research"),
             new LatticeFindOptions { Reverse = true, Limit = 2 });
         Console.WriteLine($"Research, last two by name: {string.Join(", ", page.Items.Select(user => user.Name))}; more: {page.HasMore}");
 
         // The next page: Offset skips the two already shown. Each page is a search of its own, so a
         // write between two pages can shift what a later page shows.
-        var nextPage = await byDepartmentAndName.FindAsync(
+        var nextPage = byDepartmentAndName.Find(
             IndexKey.Equal("Research"),
             new LatticeFindOptions { Reverse = true, Offset = 2, Limit = 2 });
         Console.WriteLine($"Research, the two before them: {string.Join(", ", nextPage.Items.Select(user => user.Name))}; more: {nextPage.HasMore}");
@@ -99,7 +99,7 @@ internal static class IndexSample
             ["Priority"] = 1,
         });
 
-        var found = await settings.Index("BySectionAndName").FindAsync(IndexKey.Equal("mail", "sender"), new LatticeFindOptions());
+        var found = settings.Index("BySectionAndName").Find(IndexKey.Equal("mail", "sender"), new LatticeFindOptions());
         Console.WriteLine($"Setting mail/sender: {found.Items[0]["Value"]}");
 
         await SearchOnReplicaAsync(master, address);
@@ -128,8 +128,8 @@ internal static class IndexSample
         Console.WriteLine($"Shipped orders, by the integer of the member: {string.Join(", ", shipped)}");
     }
 
-    // On a replica the indexes follow the master with a small delay. Two ways to search
-    // an index that is guaranteed to include a particular write.
+    // On a replica the indexes follow the master with a small delay. To search an index that is
+    // guaranteed to include a particular write, wait once for the position of that write.
     private static async Task SearchOnReplicaAsync(ILatticeDatabase master, Uri address)
     {
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
@@ -141,15 +141,9 @@ internal static class IndexSample
 
         var childByEmail = child.Set<User>().Index("ByEmail");
 
-        // 1. Wait once for the position of the write, then read as often as needed.
+        // Wait once for the position of the write, then read as often as needed.
         var written = await master.Set<User>().InsertAsync(new User { Id = 6, Name = "Edsger", Email = "edsger@example.org", Enabled = true });
         await child.WaitForPositionAsync(written.Position);
         Console.WriteLine($"Replica after waiting for the position: {childByEmail.Find(IndexKey.Equal("edsger@example.org")).Single()}");
-
-        // 2. Give the session to the search itself; it waits when it has to.
-        var session = new LatticeSession();
-        await master.Set<User>().InsertAsync(new User { Id = 7, Name = "Tim", Email = "tim@example.org", Enabled = true }, session);
-        var result = await childByEmail.FindAsync(IndexKey.Equal("tim@example.org"), new LatticeFindOptions { Session = session });
-        Console.WriteLine($"Replica through the session: {result.Items[0]}");
     }
 }

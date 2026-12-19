@@ -48,6 +48,9 @@ internal sealed class StructureLayout
     // Each place beneath a nullable owned value, with the null bit of the owned value right above it.
     private readonly (int Position, int Above)[] _beneath;
 
+    // The positions of the places whose bytes can hold a value their type refuses (StoredScalars.CanRefuse).
+    private readonly int[] _valuesToCheck;
+
     private StructureLayout(
         int start,
         StoredField[] places,
@@ -71,6 +74,7 @@ internal sealed class StructureLayout
         _elements = elements;
         _descriptors = descriptors;
         _beneath = beneath;
+        _valuesToCheck = [.. Enumerable.Range(0, places.Length).Where(position => StoredScalars.CanRefuse(declarations[position]))];
         NullableCount = nullableCount;
         DescriptorOffset = descriptorOffset;
         Size = size;
@@ -239,6 +243,10 @@ internal sealed class StructureLayout
     // when it is present the bit of a place that is not nullable is clear. Empty for a structure that holds no
     // nullable owned value, a root of scalar fields among them.
     public ReadOnlySpan<(int Position, int Above)> Beneath => _beneath;
+
+    // The places a structure received from another node or read from storage has its values checked at
+    // (StoredScalars.Holds), in the order of their positions.
+    public ReadOnlySpan<int> ValuesToCheck => _valuesToCheck;
 
     // The layout of the structure of the fields of an entity type, after the header of its root block. The
     // places the paths indexed lead to, as LatticeIndexPart.Path gives them, are parts of a secondary index:

@@ -710,6 +710,11 @@ all-serving-replica completion barrier and mandatory sticky routing are excluded
 The linked contract owns facade input/output context and its distinction from object
 revisions. Ordinary reads without a constraint keep their local-state semantics.
 
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+What a related request propagates is the `Position` of the application's last write, which
+it passes once to `WaitForPositionAsync` on the serving node; no read or write takes a position.
+
 ### Read option A: local reads continue, with explicit replication status — accepted
 
 Once initialized, the child serves the latest state it has completely applied.
@@ -1442,6 +1447,11 @@ also makes that child-facing call wait for local application before success.
 Related requests use the accepted [minimum-position context](session-consistency.md)
 for cross-child visibility, without an all-replica completion barrier.
 
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+Related requests carry the `Position` of the last write and pass it to `WaitForPositionAsync`
+on the serving node; there is no minimum-position context.
+
 Caller concurrency, internal preparation parallelism and commit/publication ordering
 are distinct. Earlier references to a single writer describe the authority/order
 boundary, not a one-thread public API restriction. The master must coordinate conflicting
@@ -1538,8 +1548,25 @@ entities, each at its least size, fit its memory limit. It does not validate the
 validates an entity against the schema before it forwards the write, and a child trusts
 the values its master sends in a load and in the stream.
 
-**Consequence, accepted.** A peer that sends values this engine never produces — an
-out-of-range date, text that is not well-formed — can make a node hold an entity whose
+**Amended on 18 December 2026.** Every root a node receives has the values of its
+fixed-width fields checked, as the operands of a partial update already are
+(`UpdateOperands`): an enum value its enum type declares, a Boolean of 0 or 1, a Decimal
+with valid flags, a DateTimeOffset, DateOnly or TimeOnly within its range. One check of
+the import of a root covers the root, its owned records and the packed entries of its
+collections, and it runs wherever a whole root is received: on the master, the roots of a
+request a child forwards; on a child, the roots of its load and of its stream; in
+recovery, the roots of the base and of the journal. A value its type refuses refuses the
+root before any of it is placed. The reason, found by the review of 18 December 2026: an
+ordered index compares these values when a write is published, so an invalid value a
+child forwarded faulted the master, and on a durable master, whose journal already held
+it, made every reopen fail. Text and other variable-length values are still not checked
+again. The cost: allocation per forwarded write does not grow. `ForwardedAllocationTests`
+in Release, before and after the check, single writes and batches from 0 B to 256 KiB,
+moves no figure up by more than 38 bytes (0.1 %); a single write of 0 B went from 4,192
+to 4,000 bytes, a batch of 256 KiB from 600,155 to 600,100.
+
+**Consequence, accepted.** A peer that sends text or another variable-length value this
+engine never produces — text that is not well-formed — can make a node hold an entity whose
 read throws or shows replacement characters, and that entity is replicated like any
 other. It cannot make a node read or write outside its memory.
 
@@ -1549,6 +1576,6 @@ a peer that the design does not admit. The replication port authenticates nobody
 milestone; what a hostile peer can do is decided with the authentication of the port,
 not before.
 
-**For a reviewer.** A finding that a node accepts invalid field values from a peer
-restates this decision. A finding that a peer can make a node touch memory outside what
+**For a reviewer.** A finding that a node accepts invalid text or another variable-length value
+from a peer restates this decision. A finding that a peer can make a node touch memory outside what
 it received, or allocate by an announced length beyond that stated exception, is a defect.

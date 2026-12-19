@@ -84,7 +84,7 @@ public sealed class PublishedRetirementTrimTests
         Assert.Equal(1, await reading.WaitAsync(Bound));
 
         replacement.Count++;
-        var writing = pieces.ReplaceAsync(replacement, oldRevision).AsTask();
+        var writing = pieces.ReplaceAsync(replacement).AsTask();
         if (await Task.WhenAny(trim.Task, writing).WaitAsync(Bound) == writing && !trim.Task.IsCompleted)
         {
             // Explain a refusal before the trim instead of waiting for an event it cannot reach.
@@ -115,7 +115,9 @@ public sealed class PublishedRetirementTrimTests
 
         // Reuse the published revision in a real new write, including forwarding on a child.
         replacement.Count++;
-        var later = await pieces.ReplaceAsync(replacement, revision).AsTask().WaitAsync(Bound);
+        var update = pieces.CreateUpdate(2L);
+        update.Assign("Count", replacement.Count);
+        var later = await update.CommitAsync(revision).AsTask().WaitAsync(Bound);
         Assert.True(later.Changed);
         Assert.Equal(applied.Position.Sequence + 1, later.Position.Sequence);
         Assert.Equal(later.Position, subject.Position);

@@ -87,7 +87,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // store an hour, so that no attempt ends while its clock moves to a deadline.
     public static async Task<ForwardingNodes> OpenAsync(LatticeSchema? schema = null, IPersistence? persistence = null,
         TimeSpan? admissionTimeout = null, bool relay = false, long limit = Limit, ControlledProvider? store = null,
-        TimeSpan? timeLeft = null, ControlledTime? delivery = null, Func<LockReply, ValueTask>? lockReply = null)
+        TimeSpan? timeLeft = null, ControlledTime? delivery = null, Func<LockReply, ValueTask>? lockReply = null,
+        TimeSpan? synchronizationTimeout = null)
     {
         var nodes = new ForwardingNodes { Durable = store is not null };
         try
@@ -103,6 +104,11 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
             }, nodes.Inputs(persistence, delivery, lockReply));
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
+            if (store is not null)
+            {
+                await DurableMaster.WatchingAsync(nodes.Time);
+            }
+
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
             {
@@ -111,7 +117,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
                 MemoryLimit = limit,
                 SlowPeerTimeout = timeLeft ?? TimeLeft,
-                SynchronizationTimeout = Bound,
+                SynchronizationTimeout = synchronizationTimeout ?? Bound,
                 OperationSubmitting = nodes._operations.Enqueue,
             }, new EngineTestInputs
             {

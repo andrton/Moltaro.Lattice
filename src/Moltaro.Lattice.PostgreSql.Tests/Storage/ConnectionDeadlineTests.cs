@@ -15,6 +15,16 @@ public sealed class ConnectionDeadlineTests
         _ = new LatticePostgreSqlProvider("Host=localhost;Timeout=1", "inventory");
     }
 
+    // A command without a deadline would hold the maintenance of the base for as long as the network is silent.
+    [Fact]
+    public void Every_command_must_have_a_finite_deadline()
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+            new LatticePostgreSqlProvider("Host=localhost;Command Timeout=0", "inventory"));
+        Assert.Contains("Command Timeout", error.Message);
+        _ = new LatticePostgreSqlProvider("Host=localhost;Command Timeout=1", "inventory");
+    }
+
     [PostgreSqlFact]
     public async Task A_late_negotiation_reply_after_cancellation_closes_the_socket_without_sending_store_commands()
     {

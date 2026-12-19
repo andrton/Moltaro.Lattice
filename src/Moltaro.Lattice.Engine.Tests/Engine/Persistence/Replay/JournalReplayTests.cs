@@ -109,7 +109,7 @@ public sealed class JournalReplayTests
         Assert.Equal(new Guid(provider.Catalog.Span.Slice(4, 16), bigEndian: true), handshake.Master.DatabaseId);
         Assert.Equal(position.History, handshake.Master.History);
 
-        var next = await reopened.Set<UpdateItem>().DeleteAsync("ada", first);
+        var next = await reopened.Set<UpdateItem>().DeleteAsync("ada");
         Assert.Equal(position.Sequence + 1, next.Position.Sequence);
         await child.WaitForPositionAsync(next.Position);
         Assert.Null(child.Set("Item").Get("ADA"));

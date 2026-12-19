@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Lifecycle;
@@ -8,17 +10,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md).
-// Writes protects every transition, including retirement. Slots may move on
-// retirement, so a pending write keeps its ID and shares the receipt's update bitmap.
-// Bucket links find the receipt. Admission links order reclamation.
-// Retiring a settled entry requires both expiry and closure
-// of its generation, so even a short promise never permits re-execution.
-//
-// Only a single delete may take the last place. A fresh delete reserves a
-// place before capturing its operation ID outside Writes. At saturation the
-// oldest caller tries again after reclamation, the expected expiry, or a
-// release. Waiting and application callbacks always run outside Writes.
+// The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md, "MemoryOnly").
+// Writes protects every transition, retirement included; waits and callbacks run outside it. Slots may move, so a
+// write keeps its ID. Placement links order reclamation, which needs expiry and the close of the generation.
+// A receipt whose page the budget refuses waits in _unplaced until its write's first try places it (TryPlace;
+// docs/design/write-path.md, "The refusal").
 internal sealed class OperationReceipts
 {
     private const int PageSize = 128;
@@ -29,6 +25,7 @@ internal sealed class OperationReceipts
     private readonly TimeProvider _time;
     private readonly TimeSpan _timeout;
     private readonly LinkedList<TaskCompletionSource> _waiting = [];
+    private readonly List<OperationReceipt> _unplaced = [];
     private volatile TaskCompletionSource? _wake;
     private OperationReceipt[][] _pages;
     private int[] _buckets;
@@ -116,7 +113,7 @@ internal sealed class OperationReceipts
                 return new LatticeOperationStatus(Open(id.Generation) ? LatticeOperationStateEnum.Unknown : LatticeOperationStateEnum.Expired);
             }
 
-            ref var receipt = ref Entry(slot);
+            ref var receipt = ref Receipt(slot);
             if (receipt.Expires <= _floor)
             {
                 return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
@@ -267,6 +264,7 @@ internal sealed class OperationReceipts
 
     // Under Writes. A duplicate joins the active execution or takes its recorded answer.
     // A new or resumed execution gets the receipt's bitmap. Its slot stays private.
+    // A fresh receipt whose page the budget refuses waits for its place (TryPlace).
     public ValueTask<OperationAnswer>? Admit(in OperationIdentity operation, in WriteSubmission submission,
         out UpdateBitmap updates)
     {
@@ -277,7 +275,7 @@ internal sealed class OperationReceipts
         var fingerprint = new LatticeFingerprint(operation.Fingerprint);
         if (slot != 0)
         {
-            ref var existing = ref Entry(slot);
+            ref var existing = ref Receipt(slot);
             if (_floor >= existing.Expires)
             {
                 throw Expired(id);
@@ -311,10 +309,8 @@ internal sealed class OperationReceipts
             throw Expired(id);
         }
 
-        updates = EnsureRoom(submission.IsDelete, submission.CommandCount());
-        slot = ++_count;
-        ref var entry = ref Entry(slot);
-        entry = new OperationReceipt
+        updates = new UpdateBitmap(submission.CommandCount(), null);
+        var receipt = new OperationReceipt
         {
             Value = id.Value,
             Generation = id.Generation,
@@ -322,8 +318,66 @@ internal sealed class OperationReceipts
             Fingerprint = fingerprint,
             Active = true,
             Updates = updates,
-            Earlier = _newest,
         };
+
+        try
+        {
+            EnsureRoom(submission.IsDelete);
+        }
+        catch (BudgetRefusedException)
+        {
+            _unplaced.Add(receipt);
+            return null;
+        }
+
+        Place(receipt);
+        return null;
+    }
+
+    // Under Writes, at each try of a write until its receipt has its place: false while the budget still refuses
+    // the page, which the write's resolution then tries again.
+    public bool TryPlace(PendingWrite write)
+    {
+        var slot = Find(write.OperationId);
+        if (slot > 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            EnsureRoom(write.IsDelete);
+        }
+        catch (BudgetRefusedException)
+        {
+            return false;
+        }
+
+        var index = -slot - 1;
+        var receipt = _unplaced[index];
+        _unplaced.RemoveAt(index);
+        Place(receipt);
+        return true;
+    }
+
+    public bool HasUnplaced => _unplaced.Count != 0;
+
+    // The refusal of a write whose page the budget still refuses after its resolution. Never inlined: it is cold,
+    // and TryPrepare, which calls it, is inlined into the path every write runs (TryPrepareTwice).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static LatticeException RefusalForMemory() => new(LatticeErrorEnum.WriteRejected,
+        "The memory budget cannot hold the results of operations.")
+    {
+        Limit = LatticeLimitEnum.Memory,
+    };
+
+    // Under Writes, with room for one more receipt: links it newest in order of placement.
+    private void Place(in OperationReceipt receipt)
+    {
+        var slot = ++_count;
+        ref var entry = ref Entry(slot);
+        entry = receipt;
+        entry.Earlier = _newest;
         Link(slot);
         if (_oldest == 0)
         {
@@ -335,7 +389,6 @@ internal sealed class OperationReceipts
         }
 
         _newest = slot;
-        return null;
     }
 
     public static async ValueTask<OperationAnswer> JoinAsync(ValueTask<OperationAnswer> duplicate,
@@ -401,12 +454,30 @@ internal sealed class OperationReceipts
     public bool IsExpired(LatticeOperationId id)
     {
         AdvanceTime();
-        return Entry(Find(id)).Expires <= _floor;
+        return Receipt(Find(id)).Expires <= _floor;
     }
 
+    // A write that ends without its place leaves no receipt, as a write refused before admission.
     public void Complete(PendingWrite write)
     {
         var slot = Find(write.OperationId);
+        if (slot < 0)
+        {
+            var unplaced = _unplaced[-slot - 1];
+            _unplaced.RemoveAt(-slot - 1);
+            if (write.Failure is LatticeException failure)
+            {
+                failure.OperationId = write.OperationId;
+            }
+
+            unplaced.Joined?.SetResult(unplaced.Answer(write.OperationId) with
+            {
+                CompletedAt = _time.GetTimestamp(),
+                Transient = write.Failure,
+            });
+            return;
+        }
+
         ref var entry = ref Entry(slot);
         entry.Active = false;
         Exception? transient = write.Failure;
@@ -464,13 +535,14 @@ internal sealed class OperationReceipts
     {
         _pages = [];
         _buckets = [];
+        _unplaced.Clear();
     }
 
     private bool HasDeleteRoom()
     {
         try
         {
-            EnsureRoom(delete: true, commands: 0);
+            EnsureRoom(delete: true);
             return true;
         }
         catch (BudgetRefusedException)
@@ -481,19 +553,17 @@ internal sealed class OperationReceipts
 
     // The record of the outcomes of the commands of an update comes later, at its first try
     // (WriteCoordinator.TryMakeUpdates).
-    private UpdateBitmap EnsureRoom(bool delete, int commands)
+    private void EnsureRoom(bool delete)
     {
         Retire();
         if (_pageCount * PageSize - _count <= _reserved + (delete ? 0 : 1))
         {
             AddPage();
         }
-
-        return new UpdateBitmap(commands, null);
     }
 
     // Under Writes, once the write has made the record of the outcomes of its commands: its receipt shares it.
-    public void ShareUpdates(PendingWrite write) => Entry(Find(write.OperationId)).Updates = write.Updates;
+    public void ShareUpdates(PendingWrite write) => Receipt(Find(write.OperationId)).Updates = write.Updates;
 
     private void Retire()
     {
@@ -595,8 +665,27 @@ internal sealed class OperationReceipts
             }
         }
 
+        return _unplaced.Count == 0 ? 0 : FindUnplaced(id);
+    }
+
+    // -(index + 1) of a receipt still waiting for its place; 0 when there is none. A linear scan, made only while
+    // writes wait without a place.
+    private int FindUnplaced(LatticeOperationId id)
+    {
+        for (var index = 0; index < _unplaced.Count; index++)
+        {
+            if (_unplaced[index].Value == id.Value && _unplaced[index].Generation == id.Generation)
+            {
+                return -index - 1;
+            }
+        }
+
         return 0;
     }
+
+    // The receipt Find gave: in the table, or one still waiting for its place.
+    private ref OperationReceipt Receipt(int slot) =>
+        ref slot > 0 ? ref Entry(slot) : ref CollectionsMarshal.AsSpan(_unplaced)[-slot - 1];
 
     private ref int Bucket(Guid value) => ref _buckets[HashCode.Combine(value) & (_buckets.Length - 1)];
 

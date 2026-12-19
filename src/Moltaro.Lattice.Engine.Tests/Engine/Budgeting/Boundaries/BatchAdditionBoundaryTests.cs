@@ -46,7 +46,7 @@ public sealed class BatchAdditionBoundaryTests
         var node = onChild ? child : master;
         var set = node.Set<PieceSchema.Piece>();
         var batch = node.CreateWriteBatch();
-        batch.Delete<PieceSchema.Piece>(1_000L);
+        batch.Delete<PieceSchema.Piece, long>(1_000L);
         Assert.Equal(1, batch.Count);
 
         var above = Aligned(node, update, extra: 0);

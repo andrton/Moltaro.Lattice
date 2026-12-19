@@ -3,9 +3,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites.Batches;
 // How CommitAsync reports a failure, by the rule of every asynchronous member (AGENTS.md, "Shape of the
 // public API"): what the caller can know from its own arguments is thrown at the call — a batch submitted a
 // second time, or with no operation —, and everything the database decides comes through the task: the
-// refusal of a member, the close of the database, a token cancelled before the batch is executed, a session
-// of another history. A failing member refuses the
-// whole batch and carries its number (the remarks of ILatticeWriteBatch, "Executing").
+// refusal of a member, the close of the database, a token cancelled before the batch is executed. A failing
+// member refuses the whole batch and carries its number (the remarks of ILatticeWriteBatch, "Executing").
 public sealed class BatchCommitFailureTests
 {
     [Fact]
@@ -18,7 +17,6 @@ public sealed class BatchCommitFailureTests
         await batch.CommitAsync();
 
         Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(new LatticeSession()); });
     }
 
     [Fact]
@@ -28,7 +26,6 @@ public sealed class BatchCommitFailureTests
         var batch = database.CreateWriteBatch();
 
         Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(new LatticeSession()); });
     }
 
     [Fact]
@@ -75,24 +72,6 @@ public sealed class BatchCommitFailureTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => commit.AsTask());
         Assert.Null(database.Set<User>().Get(1L));
         Assert.Equal(before, database.Position);
-    }
-
-    [Fact]
-    public async Task Session_of_another_history_comes_through_the_task_and_nothing_is_written()
-    {
-        await using var other = await TestData.OpenMasterAsync();
-        var session = new LatticeSession();
-        await other.Set<User>().InsertAsync(new User { Id = 9, Name = "Elsewhere" }, session);
-
-        await using var database = await TestData.OpenMasterAsync();
-        var batch = database.CreateWriteBatch();
-        batch.Insert(new User { Id = 1, Name = "Ada" });
-        var commit = batch.CommitAsync(session);
-
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => commit.AsTask());
-
-        Assert.Equal(LatticeErrorEnum.HistoryMismatch, refused.Error);
-        Assert.Null(database.Set<User>().Get(1L));
     }
 
     [Fact]

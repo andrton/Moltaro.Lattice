@@ -31,7 +31,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
             await ExecuteAsync("DROP TRIGGER refuse ON rolled_back.receipts");
             Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1])).State);
             await items.InsertAsync(Item(items, 3, 3));
-            var again = await items.InsertAsync(Item(items, 2, 2), LatticeSession.ForRetry(ids[1]));
+            var again = await items.InsertAsync(Item(items, 2, 2), ids[1]);
             Assert.Equal(ids[1], again.OperationId);
         }
 

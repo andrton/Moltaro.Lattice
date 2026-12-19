@@ -21,7 +21,7 @@ public sealed class CompositeWalkTests
         var index = rows.Index("ByRank");
         var options = new LatticeFindOptions { Offset = offset };
         using var held = await HeldSearch<LatticeFindResult<CompositeRow>>.StartAsync(database,
-            () => OwnThread.Wait(index.FindAsync(IndexKey.All, options)));
+            () => index.Find(IndexKey.All, options));
         await held.NextAsync();
 
         var key = PrimaryKey.Create(1, "ſOUTH", 2L, Guid.Empty, 1);

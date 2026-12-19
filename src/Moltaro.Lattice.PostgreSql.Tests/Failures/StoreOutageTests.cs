@@ -46,7 +46,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
         var items = master.Set("Item");
         var original = await items.InsertAsync(Item(items, 1, 1));
         proxy.Cut();
-        var retry = items.InsertAsync(Item(items, 1, 1), LatticeSession.ForRetry(original.OperationId)).AsTask();
+        var retry = items.InsertAsync(Item(items, 1, 1), original.OperationId).AsTask();
 
         // The outage is real: give the lookup of the retry time to find the server gone.
         await Task.WhenAny(retry, Task.Delay(TimeSpan.FromMilliseconds(500)));

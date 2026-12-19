@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Ownership;
 // place a write can fail and leave nothing behind:
 // - refused for memory: an arena of three segments of 4 MiB refuses a tree of shape 3, about 6 MB, while
 //   another one is held, and refuses some batches of large trees whole;
-// - refused by their condition: an insert of a key that exists, a replace of a key that does not, a replace
+// - refused by their condition: an insert of a key that exists, a replace of a key that does not, an update
 //   with a revision another write has replaced;
 // - refused by the validation of the entity at depth, before they reach the engine;
 // - a write batch refused whole for one failing member;
@@ -158,7 +158,9 @@ public sealed class OwnershipAfterChurnTests
                     if (items.TryGet(key, out _, out var revision))
                     {
                         await items.UpsertAsync(TreeSchema.RecordOf(items, key, 1, number));
-                        await items.ReplaceAsync(TreeSchema.RecordOf(items, key, shape, number), revision);
+                        var stale = items.CreateUpdate(key);
+                        stale.Assign("Name", $"stale-{number}");
+                        await stale.CommitAsync(revision);
                     }
 
                     return "written";

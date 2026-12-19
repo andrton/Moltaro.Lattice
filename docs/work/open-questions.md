@@ -146,4 +146,34 @@ in the meantime.
 | **Until answered** | Keep the existing per-part encoding. At the master `WriteExecutor.TryPrepare` accepts a missing, unconditional delete as a no-change write. A child first calls `Forwarder.Request`. The UTF-8 byte count in `PrimaryKeys.WriteKey` cannot represent this input, and the reader requires a nonnegative Int32 count. The child can therefore fail before sending. This is a source and size analysis. No multi-gigabyte input was allocated. |
 | **Decides** | The owner with the planner. A new public limit needs the owner's approval. |
 
+### Q91. Should recovery detect a base row replaced by another with the same count?
+
+| | |
+| --- | --- |
+| **Found** | 18 December 2026, by the breaker of [S33F](epic-1/sprints/s33f.md) step 1. |
+| **Question** | Recovery compares the count of each entity type after the replay with the count saved at the base position, plus the inserts and less the deletes of the replayed journal. A store that loses the row of one entity and keeps the row of one deleted before the position leaves every count right, and the master opens Ready with the wrong entities. Should recovery detect that too? |
+| **Until answered** | Accepted as the limit of S33F part 1 (the planner, 18 December 2026): the brief prescribed the count and named this case as the one it cannot catch. `docs/decisions/checkpoint-and-journal.md` says a base that lost or gained a row that changes the count of its entity type never opens, and that a substitution which keeps every count is not detected yet. `SubstitutedRowProbes` stays in the tree, skipped with that reason. |
+| **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
+| **Decides** | The planner, at the architect's review at the end of stage 7: a place in the plan, or a written refusal. |
+
+### Q92. Does a view confirm a miss, or only a test say so?
+
+| | |
+| --- | --- |
+| **Found** | 19 December 2026, by the code review of [S33F](epic-1/sprints/s33f.md) step 2. |
+| **Question** | After a wait for a position, a read by key looks its key up once: an insert publishes its index entry before its position, so one lookup finds every key inserted up to that position. `TryView` still looks again when a write was published during its lookup, so it also finds a key inserted after it began. `ViewPositionTests.A_view_retries_a_negative_lookup_if_the_position_changes_before_it_can_confirm_a_miss` asserts that retry, and no decision record or the engine contract states it; an engine test has to state an invariant of one of them. Is the view's stronger rule a guarantee? |
+| **Until answered** | Nothing changes (the planner, 19 December 2026). The retry stays, and `docs/design/arena-protocol.md` says that the test is its only reason. |
+| **Answers** | Either a decision record states the stronger rule, and a read by key gets it too, which costs a read of an absent key a second lookup when a write was published during the first; or the test and the retry go, in a sprint that changes behavior, and a view and a read by key look up once alike. |
+| **Decides** | The planner, at the architect's review at the end of stage 7. |
+
+### Q93. A durable write refused for memory when its group is encoded
+
+| | |
+| --- | --- |
+| **Found** | 19 December 2026, by the implementer of [S33F](epic-1/sprints/s33f.md) step 3. |
+| **Question** | On a Durable master, `WriteCoordinator.EncodeGroup` reserves room under the write lock, after the writes of the group were prepared. It reserves room for the IDs of deleted roots in `UnsavedChanges`, pages of 1,024 IDs freed only by a checkpoint, and it charges the journal buffer of every entry but one with no changes or a single delete (`Journal.Encode`). When the budget refuses either, the write ends at once with `WriteRejected` and `Memory`, without the resolution of a refused write. For the record of IDs that takes about 1,024 deletes in a row with a full budget and no checkpoint, and it refuses a single delete too. This breaks `docs/decisions/write-admission.md`, the amendments of 16 November and 4 December 2026. |
+| **Until answered** | `DeletesSinceTheSavedBaseTests` states the rule and stays skipped with this reason. |
+| **Planned** | Its own behavior sprint, S33G, after S33F and before S33FR (the planner, 19 December 2026). It starts from a reservation at the write's first try: a Durable master promises one place in `UnsavedChanges` per delete the write can make, a refusal there goes through `MemoryRefusal`, and the end of the write gives back what it did not use, so nothing waits inside a group. The journal buffer is reserved the same way, still to be designed. What pays for the page of IDs of a single delete on a full master is settled in its planning; the planner reads the 4 December amendment as a delete reserve that also covers one page of IDs, made whole by the next checkpoint. |
+| **Decides** | The planner, in the planning of S33G; a real choice goes to the owner. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

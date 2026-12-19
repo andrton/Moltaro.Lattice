@@ -129,8 +129,8 @@ internal static class NestedIndexReadScenario
             var low = ranges[_next] + 1L;
             _next = _next + 1 == ranges.Length ? 0 : _next + 1;
             var key = IndexKey.All.Range(IndexBound.Inclusive(low), IndexBound.Inclusive(low + RangeCount - 1));
-            var result = index.FindAsync(key, _options);
-            if (!result.IsCompletedSuccessfully || result.Result.Items.Count != RangeCount || result.Result.Items[0].Get<long>("Id") != low)
+            var result = index.Find(key, _options);
+            if (result.Items.Count != RangeCount || result.Items[0].Get<long>("Id") != low)
             {
                 WrongRange(low);
             }

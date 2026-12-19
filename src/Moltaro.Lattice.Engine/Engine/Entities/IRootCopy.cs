@@ -9,7 +9,8 @@ namespace Moltaro.Lattice.Engine.Entities;
 //
 // An owned read has two steps (docs/design/arena-protocol.md, "Deferred reclamation").
 // Copy runs inside the epoch. It copies the root into engine memory without waiting or running
-// application code. The reader is valid only during that step.
+// application code. The reader is valid only during that step. The state is that of the root, whose
+// version the result holds on an entity type with one (LatticeEntityType.Version).
 // Build runs after the read has left the protection, and only when there is something to return:
 // it makes the result from the copy, and the constructor and the set accessors of a class run there.
 // Return gives back whatever Copy rented, and the read calls it in a finally, so that a constructor
@@ -17,7 +18,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 internal interface IRootCopy<out TResult>
     where TResult : class
 {
-    void Copy(in RootReader reader);
+    void Copy(in RootReader reader, in RevisionParts state);
 
     TResult Build();
 

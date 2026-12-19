@@ -30,7 +30,7 @@ public sealed class ForwardedReceiptSlotTests
         var local = await OperationMaster.FillUntilWaitingAsync(nodes.Master.Set<PieceSchema.Piece>(), cancellation.Token);
         var arms = await ArmedAsync(nodes);
 
-        var replayed = await records.DeleteAsync(5L, LatticeSession.ForRetry(original.OperationId)).AsTask().WaitAsync(Bound);
+        var replayed = await records.DeleteAsync(5L, original.OperationId).AsTask().WaitAsync(Bound);
 
         Assert.Equal(original, replayed);
         Assert.Equal(arms, nodes.Time.ArmCount);
@@ -62,7 +62,7 @@ public sealed class ForwardedReceiptSlotTests
             // An ID of the open generation that the master never received.
             var unreceipted = new LatticeOperationId(original.OperationId.History, original.OperationId.Generation, Guid.NewGuid());
             var waiting = repeated
-                ? records.DeleteAsync(6L, LatticeSession.ForRetry(unreceipted)).AsTask()
+                ? records.DeleteAsync(6L, unreceipted).AsTask()
                 : records.DeleteAsync(6L).AsTask();
             await nodes.ExpectDeadlineArmedAsync(waiting, arms);
             await nodes.ExpectEndedAtTheDeadlineAsync(waiting);

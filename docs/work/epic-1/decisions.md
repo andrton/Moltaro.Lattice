@@ -131,6 +131,84 @@ keys a receipt by generation, so it must be able to read it. The
 [contract of part 5](sprints/s33f.md#contract-of-part-5) was approved by the owner the same day,
 before its tests.
 
+While the tests of part 5 were written, the planner settled three readings on 19 December:
+
+- **Owned classes.** The binding rule covers an owned class too. The owner's reason is that
+  a settable property with no field loses data quietly, and an owned class carries data as
+  an entity class does. Tests that stated such a property as ignored now mark it.
+- **Revision text.** `LatticeRevision.Parse` and `TryParse` read exactly the text
+  `ToString` gives, in lower case. Another spelling would be a version the database never
+  assigned.
+- **Int64 version.** The approved wording, "only by chance", cannot hold in 64 bits. The
+  version is the low 48 bits of the position's sequence and 16 bits of the batch member,
+  mixed one-to-one and multiplied by an odd number taken from the history, so it is never 0.
+  Two states of one entity differ while its history has fewer than 2^48 positions. Two
+  entities of one history differ while a batch has fewer than 65,536 members; members
+  65,536 apart share a value. Another history matches only by chance. The `String` form
+  has no such bound, and no batch is refused for it.
+
+During the review of part 5, the planner decided three more points the same day:
+
+- **A version has no bytes.** The value view of a version refuses its byte accessors with
+  `InvalidOperationException`: the version is not stored, and a requested form is refused,
+  not replaced. Its typed accessors work as for any field. Generic code recognises the
+  field by comparing it with `LatticeEntityType.Version`.
+- **A generated view leaves out an unstored property.** Without a schema file, the
+  generator gives a view no member for a property marked `[LatticeNotStored]`, so the
+  property needs no second mark. A view whose projection has no field can then come only
+  from a class that is refused at `Set<T>()`, so the test of a view refused for it at its
+  first binding was deleted. With a schema file, the view's member is still checked at
+  first binding.
+- **A repeat is never cancelled by another caller.** If the attempt a repeat joined is
+  withdrawn before dispatch, the repeat ends with `Unavailable`: nothing was executed, and
+  the application repeats with the same operation ID, which executes at most once. A
+  caller's `OperationCanceledException` means that its own call was withdrawn and nothing
+  was executed. The same holds on the master and through a child, in both modes.
+
+## S33F step 3: a write refused for memory before the resolution
+
+On 19 December 2026 a failure of `OwnershipAfterChurnTests` on Windows, in the pull request
+of S33F to `main`, showed that a MemoryOnly master refused a write for memory at once when its
+receipt needed a page of results the budget could not hold, before the resolution of a refused
+write. That breaks [write admission](../../decisions/write-admission.md), the amendment of 16
+November 2026. The planner decided:
+
+- **Fixed in S33F, as step 3.** The write is admitted and takes its place at its first try,
+  through the resolution.
+- **A write that ends before its place is not bound to its operation ID**, like a refusal
+  before admission: after a refusal for memory, a cancellation or a deadline its ID is
+  Unknown, and a repeat that joined it gets its outcome. A transient refusal after the place
+  is taken stays bound. The binding was promised only in `operation-retry-protocol.md`;
+  keeping a receipt with no room would have put memory outside the budget.
+- **The same refusal of a durable write, when its group is encoded, is
+  [Q93](../open-questions.md) and a sprint of its own, S33G,** after S33F and before S33FR:
+  a broken accepted guarantee goes before a refactoring. Routing it where it is would make a
+  group wait, so S33G starts from a reservation at the write's first try. What pays for the
+  page of IDs of a single delete on a full master is settled in its planning.
+
+## S33F part 4: the cost of removing receipts
+
+On 19 December 2026 the planner accepted part 4 at its measured cost. No stated requirement
+sets a durable write figure; S40 measures one. Three interleaved series on the ARM64
+machine, durable writes from 32 callers against the build before part 4:
+
+- **Cost.** Throughput is 0.912–0.915 of the build before, p99 7.4 ms against 6.0 ms. About
+  2.9 points are the generation column, its index and the commit counter (0.971 with
+  nothing removed). The counter rewrites a row each commit already rewrote, so it costs
+  almost nothing. About 5.7 points are the removal, 1,000 receipts per turn of the store.
+- **What it buys.** Receipts stay at 0.55–0.83 million rows, about 420 MB with their index.
+  Before, they grew without end: 2.3 million rows in five and a half minutes. A commit lost
+  in a failover is detected.
+- **Rejected by measurement.** A primary key of generation and operation ID in place of the
+  separate index: 0.968 of part 4. A ring of 64 partitions emptied by `TRUNCATE`: 0.449,
+  slow from the first insert. The cause is suspected, not proven: a statement that cannot
+  be narrowed to one partition when it is planned locks all 64, more than PostgreSQL's
+  fast-path locks of one connection.
+- **Carried.** A ring whose every statement names its partition, or that has far fewer
+  partitions, goes to [S40](sprints/s40.md). It changes what the limit of
+  `RemoveReceiptsAsync` means, and one shared provider test with it, so that question goes
+  to the owner with its figures.
+
 ## S37 schema migration by an offline tool
 
 On 15 December 2026 the owner decided that a schema migration is a

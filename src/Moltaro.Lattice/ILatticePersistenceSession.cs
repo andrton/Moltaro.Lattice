@@ -183,6 +183,31 @@ public interface ILatticePersistenceSession
     ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Removes at most <paramref name="limit"/> receipts of operations whose ID belongs to a
+    /// generation at or below <paramref name="throughGeneration"/>, in one transaction that
+    /// checks leadership, and returns how many it removed.
+    /// </summary>
+    /// <remarks>
+    /// Never remove a receipt of a later generation. The engine calls it only for generations
+    /// it has first made durable as retired, so that a receipt missing at or below that
+    /// boundary always means an expired operation; the engine guarantees that order, and the
+    /// provider only obeys the bound.
+    /// </remarks>
+    /// <param name="throughGeneration">The last retired generation, inclusive.</param>
+    /// <param name="limit">The most receipts this call removes.</param>
+    /// <param name="cancellationToken">Bounds this attempt.</param>
+    /// <returns>The number of receipts removed.</returns>
+    /// <exception cref="ArgumentException"><paramref name="limit"/> is below 1.</exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing was removed.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction may have committed.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing was removed because the session
+    /// no longer leads.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing was removed.</exception>
+    ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Confirms that this session leads the store. When its connection to the store has ended,
     /// connects again and takes the leadership back, but only while the store's leadership
     /// number is still the one this session took.

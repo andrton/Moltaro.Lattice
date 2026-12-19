@@ -85,7 +85,7 @@ public sealed class AppliedBatchProbes
         using var child = await ConnectAsync(master);
         var s = await WriteAsync(master, child);
         var next = child.Peer.NextStreamSequence;
-        var status = new byte[] { 2 };
+        var status = new byte[] { ForwardPayload.Status };
         var frames = new List<WireFrame>
         {
             Peer.AppliedFrame(s[0], next),

@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // The read limits of the options for a search through an index, as for an enumeration
 // (LatticeDatabaseOptions.ReadMemoryLimit and ReadTimeLimit; docs/decisions/queries.md, Q07.1.1):
 // - ReadMemoryLimit counts what a search holds: the keys of the rows it has returned or passed over, which
-//   it remembers so that it returns none twice, and, until FindAsync returns, its result, the list by its
+//   it remembers so that it returns none twice, and, until Find with options returns, its result, the list by its
 //   capacity and each entity by the bytes stored for it; the lazy Find counts no entity it returned. A
 //   search that would exceed the limit fails with LatticeException, ReadLimitExceeded and Limit
 //   ReadMemory. What the lazy Find returned before stays valid, and every further step fails with the
@@ -15,14 +15,12 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 //   entity returned without seeing the end or a match passed over by Offset, everything the answer holds
 //   counts, the first entity included. Under a limit smaller than one entity, a search that finds exactly
 //   one succeeds, and one that finds two fails with the error of the limit. And by the smallest limit under
-//   which FindAsync returns one entity, for a value of that entity one byte longer: it does not move for
+//   which Find with options returns one entity, for a value of that entity one byte longer: it does not move for
 //   the one match of a key, and moves by that byte for the second of two matches after an Offset of 1.
 //   What a lazy search remembers counts from the moment it is remembered, the key of the first entity it
 //   returns without seeing the end included: under a limit smaller than that key, a lazy search that takes
 //   the first of many fails at its first step, and one that finds exactly one entity succeeds.
 // - ReadTimeLimit counts the time of the steps inside the engine, not the time between two of them.
-// - A cancellation is reported before a limit: a search under a limit it would exceed, given a token
-//   that is cancelled, ends in OperationCanceledException.
 // The contract states no count of bytes, so the tests assert none. They choose sizes that any measure
 // of the remembered keys and of the result tells apart: 20,000 Int64 keys take at least 160,000 bytes,
 // which 64 KiB cannot hold, and 2,000 rows with a text of 200 characters take more in a result than
@@ -71,13 +69,13 @@ public sealed class SearchReadLimitsTests
         Assert.Equal(returned.Count, returned.Distinct().Count());
         ExpectReadMemory(Record.Exception(() => walk.MoveNext()));
 
-        var async = await Record.ExceptionAsync(async () => await byABC.FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions { Reverse = true }));
+        var withOptions = Record.Exception(() => byABC.Find(IndexKey.Equal<int?>(1), new LatticeFindOptions { Reverse = true }));
 
-        ExpectReadMemory(async);
+        ExpectReadMemory(withOptions);
     }
 
     [Fact]
-    public async Task FindAsync_counts_its_result_against_the_memory_limit_and_the_lazy_Find_counts_no_entity_it_returned()
+    public async Task Find_with_options_counts_its_result_against_the_memory_limit_and_the_lazy_Find_counts_no_entity_it_returned()
     {
         await using var database = await WalkSchema.OpenAsync("Utf8", readMemoryLimit: Limit);
         var rows = database.Set<Row>();
@@ -91,8 +89,8 @@ public sealed class SearchReadLimitsTests
         var byA = rows.Index("ByA");
 
         Assert.Equal(2_000, byA.Find(IndexKey.Equal<int?>(1)).Count());
-        ExpectReadMemory(await Record.ExceptionAsync(async () => await byA.FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions())));
-        ExpectReadMemory(await Record.ExceptionAsync(async () => await byA.FindAsync(IndexKey.All.Range(IndexBound.Inclusive(0), null), new LatticeFindOptions())));
+        ExpectReadMemory(Record.Exception(() => byA.Find(IndexKey.Equal<int?>(1), new LatticeFindOptions())));
+        ExpectReadMemory(Record.Exception(() => byA.Find(IndexKey.All.Range(IndexBound.Inclusive(0), null), new LatticeFindOptions())));
     }
 
     [Fact]
@@ -111,14 +109,14 @@ public sealed class SearchReadLimitsTests
 
         // One entity: by its full key, by a leading part, by a range, in both forms.
         Assert.Equal(1L, Assert.Single(byA.Find(IndexKey.Equal<int?>(1))).Id);
-        Assert.Equal(1L, Assert.Single((await byA.FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions())).Items).Id);
-        Assert.Equal(1L, Assert.Single((await byABC.FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions { Reverse = true })).Items).Id);
-        Assert.Equal(1L, Assert.Single((await byA.FindAsync(IndexKey.All.Range(IndexBound.Inclusive(0), IndexBound.Exclusive(2)), new LatticeFindOptions())).Items).Id);
+        Assert.Equal(1L, Assert.Single(byA.Find(IndexKey.Equal<int?>(1), new LatticeFindOptions()).Items).Id);
+        Assert.Equal(1L, Assert.Single(byABC.Find(IndexKey.Equal<int?>(1), new LatticeFindOptions { Reverse = true }).Items).Id);
+        Assert.Equal(1L, Assert.Single(byA.Find(IndexKey.All.Range(IndexBound.Inclusive(0), IndexBound.Exclusive(2)), new LatticeFindOptions()).Items).Id);
 
         // Two entities.
         ExpectReadMemory(Record.Exception(() => byA.Find(IndexKey.Equal<int?>(2)).ToList()));
-        ExpectReadMemory(await Record.ExceptionAsync(async () => await byA.FindAsync(IndexKey.Equal<int?>(2), new LatticeFindOptions())));
-        ExpectReadMemory(await Record.ExceptionAsync(async () => await byABC.FindAsync(IndexKey.All.Range(IndexBound.Inclusive(2), null), new LatticeFindOptions { Reverse = true })));
+        ExpectReadMemory(Record.Exception(() => byA.Find(IndexKey.Equal<int?>(2), new LatticeFindOptions())));
+        ExpectReadMemory(Record.Exception(() => byABC.Find(IndexKey.All.Range(IndexBound.Inclusive(2), null), new LatticeFindOptions { Reverse = true })));
     }
 
     // The smallest limit is found by a binary search, for a D of DLength characters and of one more, which
@@ -168,26 +166,6 @@ public sealed class SearchReadLimitsTests
     }
 
     [Fact]
-    public async Task Search_given_a_cancelled_token_under_a_limit_it_would_exceed_ends_in_cancellation_not_in_the_limit()
-    {
-        await using var database = await WalkSchema.OpenAsync("Utf8", readMemoryLimit: 16);
-        var rows = database.Set<Row>();
-
-        for (var id = 1L; id <= 100; id++)
-        {
-            await rows.InsertAsync(WalkRows.Of(id, a: 1, c: id));
-        }
-
-        using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
-
-        var cancelled = await Record.ExceptionAsync(async () =>
-            await rows.Index("ByABC").FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions { Offset = 10, Limit = 50 }, cancellation.Token));
-
-        Assert.IsAssignableFrom<OperationCanceledException>(cancelled);
-    }
-
-    [Fact]
     public async Task Caller_that_is_slow_between_two_steps_of_a_walk_does_not_use_up_the_time_limit()
     {
         await using var database = await WalkSchema.OpenAsync("Utf8", readTimeLimit: ReadTimes.Limit);
@@ -212,7 +190,7 @@ public sealed class SearchReadLimitsTests
         Assert.False(walk.MoveNext());
     }
 
-    // The smallest memory limit under which FindAsync of the rows of A 1 returns one entity, with the Offset
+    // The smallest memory limit under which Find with options of the rows of A 1 returns one entity, with the Offset
     // and in the direction given: one row of A 1, or two after an Offset of 1, each with a D of the length
     // given.
     private static async Task<long> SmallestLimitForOneAsync(int offset, bool reverse, int length)
@@ -232,8 +210,8 @@ public sealed class SearchReadLimitsTests
                 await rows.InsertAsync(WalkRows.Of(id, a: 1, d: new string('d', length)));
             }
 
-            var found = await Record.ExceptionAsync(async () =>
-                Assert.Single((await rows.Index("ByA").FindAsync(IndexKey.Equal<int?>(1), new LatticeFindOptions { Offset = offset, Reverse = reverse })).Items));
+            var found = Record.Exception(() =>
+                Assert.Single(rows.Index("ByA").Find(IndexKey.Equal<int?>(1), new LatticeFindOptions { Offset = offset, Reverse = reverse }).Items));
 
             if (found is null)
             {

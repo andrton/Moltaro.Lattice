@@ -46,26 +46,33 @@ public sealed class MalformedTextWriteTests
         LatticeRecord RecordOf(long id) => new(userRecords.EntityType) { ["Id"] = id, ["Name"] = "Ada", ["Email"] = Bad };
 
         // The key of the stored entity on insert, an absent key on replace, a revision the entity
-        // does not have, and an upsert of the stored entity and of an absent one: through the class,
-        // with and without a session, and by name.
+        // does not have on an update of the stored entity and of an absent one, and an upsert of the
+        // stored entity and of an absent one: through the class and by name.
         await TestData.ExpectValidationFailedAsync("Email", () => users.InsertAsync(UserOf(1)));
-        await TestData.ExpectValidationFailedAsync("Email", () => users.InsertAsync(UserOf(1), new LatticeSession()));
         await TestData.ExpectValidationFailedAsync("Email", () => users.ReplaceAsync(UserOf(404)));
-        await TestData.ExpectValidationFailedAsync("Email", () => users.ReplaceAsync(UserOf(1), default(LatticeRevision)));
-        await TestData.ExpectValidationFailedAsync("Email", () => users.ReplaceAsync(UserOf(404), revision, new LatticeSession()));
+        var stale = users.CreateUpdate(1);
+        stale.Assign("Email", Bad);
+        await TestData.ExpectValidationFailedAsync("Email", () => stale.CommitAsync(default(LatticeRevision)));
+        var absent = users.CreateUpdate(404);
+        absent.Assign("Email", Bad);
+        await TestData.ExpectValidationFailedAsync("Email", () => absent.CommitAsync(revision));
         await TestData.ExpectValidationFailedAsync("Email", () => users.UpsertAsync(UserOf(1)));
         await TestData.ExpectValidationFailedAsync("Email", () => users.UpsertAsync(UserOf(2)));
         await TestData.ExpectValidationFailedAsync("Email", () => userRecords.InsertAsync(RecordOf(1)));
         await TestData.ExpectValidationFailedAsync("Email", () => userRecords.ReplaceAsync(RecordOf(404)));
-        await TestData.ExpectValidationFailedAsync("Email", () => userRecords.ReplaceAsync(RecordOf(1), default(LatticeRevision)));
-        await TestData.ExpectValidationFailedAsync("Email", () => userRecords.UpsertAsync(RecordOf(1), new LatticeSession()));
+        var staleByName = userRecords.CreateUpdate(1);
+        staleByName.Assign("Email", Bad);
+        await TestData.ExpectValidationFailedAsync("Email", () => staleByName.CommitAsync(default(LatticeRevision)));
+        await TestData.ExpectValidationFailedAsync("Email", () => userRecords.UpsertAsync(RecordOf(1)));
         await TestData.ExpectValidationFailedAsync("Email", () => userRecords.UpsertAsync(RecordOf(2)));
 
         // Added to a batch, through the class and by name.
         var batch = database.CreateWriteBatch();
         TestData.ExpectValidationFailed("Email", () => batch.Insert(UserOf(1)));
         TestData.ExpectValidationFailed("Email", () => batch.Replace(UserOf(404)));
-        TestData.ExpectValidationFailed("Email", () => batch.Replace(UserOf(1), default(LatticeRevision)));
+        var staleInBatch = users.CreateUpdate(1);
+        staleInBatch.Assign("Email", Bad);
+        TestData.ExpectValidationFailed("Email", () => batch.Update(staleInBatch, default(LatticeRevision)));
         TestData.ExpectValidationFailed("Email", () => batch.Upsert(UserOf(2)));
         TestData.ExpectValidationFailed("Email", () => batch.Insert(RecordOf(1)));
         TestData.ExpectValidationFailed("Email", () => batch.Replace(RecordOf(404)));

@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class ReadScratchTests
 {
-    public static TheoryData<string> Reads => ["Get", "TryGet with its revision", "GetAsync", "Enumerate", "EnumerateAsync"];
+    public static TheoryData<string> Reads => ["Get", "TryGet with its revision", "Enumerate"];
 
     [Theory]
     [MemberData(nameof(Reads))]
@@ -29,7 +29,7 @@ public sealed class ReadScratchTests
         // Each String and Binary value of its own: inline, in a block of its own and in chunks.
         await pieces.InsertAsync(PieceSchema.Of(1, name: 100, note: 4_000, data: 70_000));
 
-        var returned = await ReadAndDropAsync(pieces, read);
+        var returned = ReadAndDrop(pieces, read);
 
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -42,15 +42,13 @@ public sealed class ReadScratchTests
     // made for this object alone. Not inlined, so that nothing of the read stays on the stack of the
     // test.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<WeakReference[]> ReadAndDropAsync(ILatticeSet<PieceSchema.Piece> pieces, string read)
+    private static WeakReference[] ReadAndDrop(ILatticeSet<PieceSchema.Piece> pieces, string read)
     {
         var piece = read switch
         {
             "Get" => pieces.Get(1L),
             "TryGet with its revision" => pieces.TryGet(1L, out var found, out _) ? found : null,
-            "GetAsync" => (await pieces.GetAsync(1L, new LatticeSession())).Entity,
             "Enumerate" => pieces.Enumerate().Single(),
-            "EnumerateAsync" => (await pieces.EnumerateAsync(new LatticeSession()).ToListAsync()).Single(),
             _ => throw new ArgumentOutOfRangeException(nameof(read), read, "No such read."),
         };
 

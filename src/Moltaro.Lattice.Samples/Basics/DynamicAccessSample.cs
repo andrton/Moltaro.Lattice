@@ -31,10 +31,11 @@ internal static class DynamicAccessSample
         await settings.InsertAsync(theme);
 
         // Read and update, with the same revision check as for classes.
-        if (settings.TryGet("ui.theme", out var stored, out var revision))
+        if (settings.TryGet("ui.theme", out _, out var revision))
         {
-            stored["Value"] = "light";
-            await settings.ReplaceAsync(stored, revision);
+            var update = settings.CreateUpdate("ui.theme");
+            update.Assign("Value", "light");
+            await update.CommitAsync(revision);
         }
 
         // Enumerate without knowing the entity type in advance: the schema lists the fields.

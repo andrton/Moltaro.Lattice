@@ -149,8 +149,13 @@ advancing the enumerator. Reopen rebuilds data and indexes, verifies
 the recovered position and root counter, and preserves history. A
 background checkpoint saves changed roots into the base after
 `CheckpointJournalBytes` of journal or `CheckpointAge`, and the
-PostgreSQL provider drops the journal partitions behind it. Receipts
-still accumulate. See the [restart scenario](sprints/s28.md#restart-results).
+PostgreSQL provider drops the journal partitions behind it. As its own work,
+apart from its check of the leadership, the master rotates the admission
+generation when it is due and retires the generations that have expired: it
+marks them retired in the admission state, then removes their receipts in
+bounded calls of
+`RemoveReceiptsAsync`, which a provider implements by the generation an ID
+carries in `LatticeOperationId.Generation`.
 
 `database.Locks` grants [named advisory locks](../../guide/advisory-locks.md)
 to cooperating callers on the master and its children. A child waits for the
@@ -161,7 +166,6 @@ Ordinary reads and writes do not consult the lock table.
 
 | Feature | Sprint |
 | --- | --- |
-| Physical cleanup of expired receipts | [S33F](sprints/s33f.md) |
 | Child reconnect and reload | S34 |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |

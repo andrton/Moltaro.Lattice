@@ -162,7 +162,7 @@
   <h2>What an application can rely on</h2>
   <table>
     <tr><th>Guarantee</th><th>What it means</th></tr>
-    <tr><td>Protected views by name</td><td><code>TryView</code> and <code>ViewAsync</code> lend an entity's state to a short synchronous callback.</td></tr>
+    <tr><td>Protected views by name</td><td><code>TryView</code> lends an entity's state to a short synchronous callback.</td></tr>
     <tr><td>A read is coherent for one entity</td><td>It returns one written state, never a mixture. Several reads are still not a snapshot.</td></tr>
     <tr><td>Publication proceeds alongside readers</td><td>Any number of threads may write. Their changes are published one after another.</td></tr>
     <tr><td>A close is complete</td><td>Closing waits for the reads in progress and frees everything.</td></tr>

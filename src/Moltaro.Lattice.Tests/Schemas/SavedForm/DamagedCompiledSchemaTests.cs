@@ -147,6 +147,24 @@ public sealed class DamagedCompiledSchemaTests
     }
 
     [Theory]
+    // A version mark that is neither 0 nor 1, a version that names no field, and one that names
+    // the key field.
+    [InlineData(2, "Text")]
+    [InlineData(255, "Text")]
+    [InlineData(1, "Missing")]
+    [InlineData(1, "Id")]
+    public void Damaged_version_of_an_entity_type_is_refused(byte versionMark, string versionName)
+    {
+        // The same form with the String field Text as the version loads.
+        var versioned = Load(Compiled(TextField, versionMark: 1, versionName: "Text"));
+        Assert.Equal("Text", versioned.EntityTypes[0].Version?.Name);
+
+        ExpectRefused(Compiled(TextField, versionMark: versionMark, versionName: versionName));
+
+        static void TextField(BinaryWriter writer) => Field(writer, 2, "Text", LatticeFieldTypeEnum.String, comparison: 1, stringStorage: 1);
+    }
+
+    [Theory]
     // The count of enum types, which comes first, and the count of indexes, which comes last.
     [InlineData(-1, 0)]
     [InlineData(0, -1)]
@@ -306,7 +324,8 @@ public sealed class DamagedCompiledSchemaTests
     // Earlier formats and the next, still unknown format.
     [InlineData(4)]
     [InlineData(5)]
-    [InlineData(7)]
+    [InlineData(6)]
+    [InlineData(8)]
     public void Form_of_another_format_version_is_refused_also_with_its_digest_fitted(int formatVersion)
     {
         var form = FitLengthAndDigest(Save());
@@ -439,8 +458,9 @@ public sealed class DamagedCompiledSchemaTests
 
     // The whole form of a schema with one entity type N, whose key field Id is an Int64,
     // followed by the field that writeField writes. It has no enum type and no index unless a
-    // count says otherwise, with nothing written for what such a count announces.
-    private static byte[] Compiled(Action<BinaryWriter>? writeField = null, int enumTypeCount = 0, int indexCount = 0) => Form(Bytes(writer =>
+    // count says otherwise, with nothing written for what such a count announces, and no version
+    // unless the version mark says otherwise, followed by the name of the version when given.
+    private static byte[] Compiled(Action<BinaryWriter>? writeField = null, int enumTypeCount = 0, int indexCount = 0, byte versionMark = 0, string? versionName = null) => Form(Bytes(writer =>
     {
         WriteHeader(writer);
         writer.Write(enumTypeCount);
@@ -454,6 +474,11 @@ public sealed class DamagedCompiledSchemaTests
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
         writeField?.Invoke(writer);
         writer.Write(indexCount);
+        writer.Write(versionMark);
+        if (versionName is not null)
+        {
+            writer.Write(versionName);
+        }
     }));
 
     // The body of a schema with one owned type Node, whose one field Child has the declaration
@@ -480,6 +505,7 @@ public sealed class DamagedCompiledSchemaTests
         writer.Write(1); // fields
         Field(writer, 1, "Id", LatticeFieldTypeEnum.Int64);
         writer.Write(0); // indexes
+        writer.Write((byte)0); // no version
     });
 
     // A declaration without an enum type; a policy is the value of its public enum, 0 for none.

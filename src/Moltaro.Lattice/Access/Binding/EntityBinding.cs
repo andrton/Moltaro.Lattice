@@ -18,11 +18,16 @@ internal sealed class EntityBinding<TEntity>
     private readonly Func<TEntity> _create;
     private readonly BoundProperty[] _properties;
 
-    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties)
+    // For an entity type with a version: sets the property of the version to the version of a state
+    // (VersionSetter).
+    private readonly Action<TEntity, RevisionParts>? _setVersion;
+
+    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties, Action<TEntity, RevisionParts>? setVersion)
     {
         EntityType = entityType;
         _create = create;
         _properties = properties;
+        _setVersion = setVersion;
     }
 
     public LatticeEntityType EntityType { get; }
@@ -35,6 +40,19 @@ internal sealed class EntityBinding<TEntity>
     public TEntity CreateObject() => _create();
 
     public static EntityBinding<TEntity> For(LatticeSchema schema) => Cache.GetValue(schema, Create);
+
+    // The values of the key fields of the entity by ordinal, the rest null, as the class holds them: what a
+    // delete given the entity takes of it (FieldValues.KeyOfEntity).
+    public object?[] KeyValues(TEntity entity)
+    {
+        var values = new object?[_properties.Length];
+        foreach (var field in EntityType.PrimaryKey)
+        {
+            values[field.Ordinal] = _properties[field.Ordinal].Get(entity);
+        }
+
+        return values;
+    }
 
     private static EntityBinding<TEntity> Create(LatticeSchema schema)
     {
@@ -51,9 +69,41 @@ internal sealed class EntityBinding<TEntity>
 
         // The fields are in the order of their ordinals.
         var properties = entityType.Fields.Select(field => binder.Bind(type, field, entityType.Name)).ToArray();
+        ClassBinder.CheckUnstored(type, entityType.Fields, entityType.Name);
 
         var create = Expression.Lambda<Func<TEntity>>(Expression.New(constructor)).Compile();
-        return new EntityBinding<TEntity>(entityType, create, properties);
+        var setVersion = entityType.Version is { } version ? VersionSetter(properties[version.Ordinal]) : null;
+        return new EntityBinding<TEntity>(entityType, create, properties, setVersion);
+    }
+
+    // For an entity type with a version: what a replace or a delete given the entity expects of the state it
+    // finds, from the version the entity holds.
+    public ExpectedState ExpectedVersion(TEntity entity)
+    {
+        var version = EntityType.Version!;
+        return VersionValues.Expected(version, _properties[version.Ordinal].Get(entity));
+    }
+
+    // For an entity type with a version: sets the version of the state given into the entity, which a read
+    // fills and a successful write leaves in the object it was passed. An Int64 version is not boxed.
+    public void SetVersion(TEntity entity, in RevisionParts state) => _setVersion!(entity, state);
+
+    // Calls the set accessor of the property with the version of the state, the Int64 version or the text of
+    // the revision, converted to the type of the property.
+    private static Action<TEntity, RevisionParts> VersionSetter(BoundProperty property)
+    {
+        var entity = Expression.Parameter(typeof(TEntity), "entity");
+        var state = Expression.Parameter(typeof(RevisionParts), "state");
+        var revisionText = typeof(LatticeRevision).GetMethod(nameof(LatticeRevision.ToString), Type.EmptyTypes)!;
+
+        Expression version = property.Field.Declaration.Type == LatticeFieldTypeEnum.Int64
+            ? Expression.Property(state, nameof(RevisionParts.Int64Version))
+            : Expression.Call(Expression.Property(state, nameof(RevisionParts.Revision)), revisionText);
+        var propertyType = property.Property.PropertyType;
+        Expression converted = propertyType == version.Type ? version : Expression.Convert(version, propertyType);
+        var setter = Expression.Call(entity, property.SetAccessor, converted);
+
+        return Expression.Lambda<Action<TEntity, RevisionParts>>(setter, entity, state).Compile();
     }
 
     // Entity -> values to store, in the form a record holds and checked against the schema at
@@ -71,6 +121,13 @@ internal sealed class EntityBinding<TEntity>
         var values = new object?[_properties.Length];
         foreach (var property in _properties)
         {
+            // The version of the entity is not taken: the root stores the unset value whatever the object holds.
+            if (ReferenceEquals(property.Field, EntityType.Version))
+            {
+                values[property.Field.Ordinal] = VersionValues.Unset(property.Field);
+                continue;
+            }
+
             var value = property.Get(entity);
             if (value is not null)
             {

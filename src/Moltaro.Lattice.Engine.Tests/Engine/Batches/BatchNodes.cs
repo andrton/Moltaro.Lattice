@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches;
 // The nodes of a test that reads while the batch of BatchSchema is published: a master that holds the
 // state before the batch and, for the node "child", a child of it that has applied that state. The reader
 // is the node whose publication the test holds: the master, which publishes the commit of the batch, or the
-// child, which applies its transaction. The master commits the batch with Session, and NextSequence is the
-// sequence of the position the batch takes, since nothing else is written.
+// child, which applies its transaction. NextSequence is the sequence of the position the batch takes,
+// since nothing else is written.
 internal sealed class BatchNodes : IAsyncDisposable
 {
     private BatchNodes(EngineDatabase master, EngineDatabase? child, ulong nextSequence)
@@ -24,8 +24,6 @@ internal sealed class BatchNodes : IAsyncDisposable
     public EngineDatabase? Child { get; }
 
     public EngineDatabase Reader => Child ?? Master;
-
-    public LatticeSession Session { get; } = new();
 
     public ulong NextSequence { get; }
 

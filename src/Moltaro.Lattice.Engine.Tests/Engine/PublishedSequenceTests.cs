@@ -42,30 +42,23 @@ public sealed class PublishedSequenceTests
         await using var database = await PieceSchema.OpenAsync();
         var pieces = database.Set<PieceSchema.Piece>();
         var records = database.Set("Piece");
-        var session = new LatticeSession();
         var expected = 0L;
 
-        // Through the class, without and with a session and a condition on the revision.
+        // Through the class, without and with a condition on the revision.
         await NextAsync(pieces.InsertAsync(PieceSchema.Of(1, name: 3)));
-        await NextAsync(pieces.InsertAsync(PieceSchema.Of(2, name: 3), session));
         await NextAsync(pieces.ReplaceAsync(PieceSchema.Of(1, name: 4)));
-        await NextAsync(pieces.ReplaceAsync(PieceSchema.Of(1, name: 5), session));
         Assert.True(pieces.TryGet(1L, out _, out var revision));
-        await NextAsync(pieces.ReplaceAsync(PieceSchema.Of(1, name: 6), revision));
+        var update = pieces.CreateUpdate(1L);
+        update.Assign("Name", "nnnnnn");
+        await NextAsync(update.CommitAsync(revision));
         await NextAsync(pieces.UpsertAsync(PieceSchema.Of(3, name: 3)));
-        await NextAsync(pieces.UpsertAsync(PieceSchema.Of(3, name: 4), session));
-        Assert.True(pieces.TryGet(3L, out _, out revision));
-        await NextAsync(pieces.DeleteAsync(3L, revision));
-        await NextAsync(pieces.DeleteAsync(2L, session));
 
         // Deletes of absent keys, also the same key twice.
         await NextAsync(pieces.DeleteAsync(404L));
         await NextAsync(pieces.DeleteAsync(404L));
-        await NextAsync(pieces.DeleteAsync(405L, session));
 
         // By name.
         await NextAsync(records.InsertAsync(PieceSchema.RecordOf(records.EntityType, 4, name: 3)));
-        await NextAsync(records.ReplaceAsync(PieceSchema.RecordOf(records.EntityType, 4, name: 4), session));
         await NextAsync(records.UpsertAsync(PieceSchema.RecordOf(records.EntityType, 5, name: 3)));
         await NextAsync(records.DeleteAsync(4L));
         await NextAsync(records.DeleteAsync(4L));
@@ -94,8 +87,6 @@ public sealed class PublishedSequenceTests
         Assert.True(records.TryGet(1L, out _));
         Assert.Single(pieces.Enumerate());
         Assert.Single(records.Enumerate());
-        Assert.True((await pieces.GetAsync(1L, new LatticeSession(position))).Found);
-        Assert.Single(await records.EnumerateAsync(new LatticeSession(position)).ToListAsync());
         await database.WaitForPositionAsync(position);
 
         Assert.Equal(1, database.Counters.PublishedSequence);

@@ -336,9 +336,13 @@ instance has one; a structure made alone in a test has an unlimited one.
     durable master, its attempt keeps, is made then too, after its admission;
   - a child transaction, when an attempt starts, counting its members by the number of
     effects its header states, until the attempt ends;
-  - a forwarded request on the master, as an ordinary write: its receiver computes the
-    estimate and reserves nothing, and the coordinator reserves it at the first
-    preparation, until the write ends;
+  - a forwarded request on the master, as an ordinary write, with two charges taken earlier:
+    the receiver charges a batch for the members its head announces, `PerUnitBytes` and
+    `PerMemberBytes` each, right after the head, and an update for the array of its decoded
+    commands before it registers; both pass to the record of the write with its pieces
+    ([the requests of a child on the master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)).
+    The receiver computes the rest of the estimate and reserves nothing, and the
+    coordinator reserves it at the first preparation, until the write ends;
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
     a write able to claim a unique value also keeps one attempted
@@ -355,8 +359,8 @@ instance has one; a structure made alone in a test has an unlimited one.
   the schema arrives with the load on a child.
 
 Not charged: the owner objects of the structures and of their pieces (their arrays are),
-the working objects of a write under its estimate — edits, claims, decoded commands and
-keys, the key set of a batch, replies, the registration of a forwarded call —
+the working objects of a write under its estimate — edits, claims, decoded commands (but
+those of an update forwarded to the master) and keys, the key set of a batch, replies, the registration of a forwarded call —
 application memory and garbage awaiting collection, the workspace of an enumeration,
 which the read budget bounds, and a master's shared delivery history. The
 [delivery policy](milestone-1-engine-contract.md#the-tail-of-the-children)

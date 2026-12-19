@@ -10,9 +10,9 @@ namespace Moltaro.Lattice;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every successful operation returns the position its result is based on. Passing that
-/// position to a later operation, through a <see cref="LatticeSession"/>, makes the later
-/// operation wait until the node that serves it has applied at least that much. This gives
+/// Every successful write returns the position its result is based on. Waiting for that
+/// position with <see cref="ILatticeDatabase.WaitForPositionAsync"/> before a later request makes the
+/// node that serves the request apply at least that much before it reads. This gives
 /// read-your-writes across requests, whichever node receives them.
 /// </para>
 /// <para>

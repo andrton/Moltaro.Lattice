@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -12,10 +13,11 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, long lastRootId, UnsavedChanges unsaved)
 {
-    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn;
-    // leadershipTime times the recovery wait, its pauses, the interval of the check of the leadership and
-    // its wait for the turn. So a test that moves time to expire operations does not run the check, and a
-    // test of a recovery steps through it without expiring operations.
+    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn, and
+    // paces the rotation and the retirement of the generations; leadershipTime times the recovery wait, its
+    // pauses, the interval of the check of the leadership and its wait for the turn. So a test that moves time to
+    // expire operations does not run the check, and a test of a recovery steps through it without expiring
+    // operations.
     //
     // A turn covers a provider transaction and its local decision, so that a receipt cannot be read between
     // a commit and its publication. No caller waits for a turn under the write lock.
@@ -23,10 +25,17 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
 
+    // Under the turn: the last generation whose receipts are known removed. Kept apart from the journal and the
+    // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
+    private long _removedThrough;
+
     // Set once the leadership could not be confirmed within the recovery wait, the close began during a
     // recovery, or another master has taken the store: the master faults, and nothing is sent to the store
     // any more.
     public bool Ended => _ended;
+
+    // Ends with the close of the master.
+    public CancellationToken Closing => closing;
 
     // Under the coordinator's write lock. No retained receipt lives here.
     public DurableAdmissions Admissions { get; } = new(parts.Arena.Budget, time);
@@ -88,6 +97,52 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         var candidate = _state.Advance(floor, _state.Retention);
         await CommitAsync(candidate, LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
+    // any of their receipts is removed (RemoveRetiredAsync).
+    public async ValueTask MarkRetiredAsync(CancellationToken cancellationToken)
+    {
+        var candidate = Candidate();
+        if (candidate.Retirable > _state.Retired)
+        {
+            await CommitAsync(candidate.Retire(candidate.Retirable), LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Under the turn: removes at most limit receipts of the retired generations, and returns how many; 0 once every
+    // one is removed. A removal that lost the store recovers and removes again, which removes the same rows or none.
+    public async ValueTask<int> RemoveRetiredAsync(int limit, CancellationToken cancellationToken)
+    {
+        var retired = _state.Retired;
+        if (_removedThrough == retired)
+        {
+            return 0;
+        }
+
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+        while (true)
+        {
+            ThrowIfEnded();
+            try
+            {
+                var removed = await AttemptAsync(token => session.RemoveReceiptsAsync(retired, limit, token), recovery.Deadline,
+                    cancellationToken).ConfigureAwait(false);
+                if (removed < limit)
+                {
+                    _removedThrough = retired;
+                }
+
+                return removed;
+            }
+            catch (Exception error) when (!Definite(error))
+            {
+                // The connection that held the leadership has ended, or the removal may have committed.
+            }
+
+            await RecoverAsync(recovery, uncertain: false, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // Under the turn: commits the transaction, through a recovery when it fails (see the class). The token
@@ -185,11 +240,29 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     }
 
     // For the check of the leadership: waits for the next one; false once the close has begun.
-    public async ValueTask<bool> WaitForCheckAsync()
+    public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
+
+    // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
+    // generation duration when it is due already or not within one; false once the close has begun. The clock, not
+    // Now, which stands still while the clock is behind the confirmed floor; the bound measures again a clock that is
+    // far behind or is corrected.
+    public ValueTask<bool> WaitForRotationAsync()
+    {
+        var left = _state.UntilDue(time.GetUtcNow().UtcTicks);
+        var period = WriteCoordinator.GenerationDuration;
+        return WaitAsync(left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period, time);
+    }
+
+    // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
+    public ValueTask<bool> WaitForRetirementAsync() => WaitAsync(WriteCoordinator.GenerationDuration, time);
+
+    private async ValueTask<bool> WaitAsync(TimeSpan delay, TimeProvider clock)
     {
         try
         {
-            await Task.Delay(interval, leadershipTime, closing).ConfigureAwait(false);
+            // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
+            // a rotation due in less than a millisecond would loop without a timer until that time.
+            await Task.Delay(PositionClock.TimerDelay(delay), clock, closing).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)

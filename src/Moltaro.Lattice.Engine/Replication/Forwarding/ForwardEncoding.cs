@@ -12,8 +12,8 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // (docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading"). Every
 // number is little-endian; a mark of presence is one byte, 0 or 1.
 //
-// Request: operation ID, the time its call has left, dependency (2 for a status lookup, which ends
-// there), then the canonical single write or batch of RequestEncoding.
+// Request: operation ID, the time its call has left, then the canonical single write or batch of
+// RequestEncoding, or StatusKind for a status lookup, which ends there.
 // Replies: 0 a new result, 1 a refusal, 2 a replay, 3 a status observation.
 // The latter two repeat the ID so an earlier position is accepted only
 // with evidence that belongs to the outstanding request.
@@ -24,6 +24,10 @@ internal static class ForwardEncoding
 {
     // The kind of a write batch, the value after those of Access.WriteKindEnum.
     public const byte BatchKind = 4;
+
+    // The kind of a status lookup, after those of a write and a batch: the first byte after the time left
+    // tells it from a write.
+    public const byte StatusKind = 6;
 
     // The fewest bytes a member of a batch takes: its kind, its type id, the mark of its revision and the
     // length of an empty String key, the shortest key; a delete has no root. A count of members above what
@@ -38,18 +42,16 @@ internal static class ForwardEncoding
     // in place in the first frame (WriteTimeLeft).
     public const int TimeLeftLength = sizeof(long);
 
-    public static void WriteRequestHead(IBufferWriter<byte> output, LatticeOperationId id, LatticePosition? minimumPosition)
+    public static void WriteRequestHead(IBufferWriter<byte> output, LatticeOperationId id)
     {
         WriteId(output, id);
         SkipTimeLeft(output);
-        WritePosition(output, minimumPosition);
     }
 
     public static void WriteStatusRequest(IBufferWriter<byte> output, LatticeOperationId id)
     {
-        WriteId(output, id);
-        SkipTimeLeft(output);
-        output.GetSpan(1)[0] = 2;
+        WriteRequestHead(output, id);
+        output.GetSpan(1)[0] = StatusKind;
         output.Advance(1);
     }
 
@@ -87,18 +89,19 @@ internal static class ForwardEncoding
         return id.IsValid ? id : throw Protocol.Invalid("An operation ID is invalid.");
     }
 
-    public static (LatticeOperationId Id, TimeSpan TimeLeft, LatticePosition? Minimum, bool Status) ReadRequestHead(ref SequenceReader<byte> body)
+    // The reader stands at the write after the head, or at the end of a status lookup.
+    public static (LatticeOperationId Id, TimeSpan TimeLeft, bool Status) ReadRequestHead(ref SequenceReader<byte> body)
     {
         var id = ReadId(ref body);
         var left = ReadTimeLeft(ref body);
-        if (body.TryPeek(out var mark) && mark == 2)
+        if (body.TryPeek(out var kind) && kind == StatusKind)
         {
             body.Advance(1);
             ExpectEnd(body);
-            return (id, left, null, true);
+            return (id, left, true);
         }
 
-        return (id, left, ReadPosition(ref body, "its minimum position"), false);
+        return (id, left, false);
     }
 
     // The time left of a request from the start of its body, which holds at least its ID and its time left: the
@@ -134,11 +137,17 @@ internal static class ForwardEncoding
         output.Advance(sizeof(uint));
     }
 
-    // The part of a write before its key.
-    public static int MemberHeadLength(LatticeRevision? expectedRevision) =>
-        1 + sizeof(uint) + 1 + (expectedRevision is null ? 0 : 2 * sizeof(ulong));
+    // The marks of what a write expects of the state of its entity, after its entity type: nothing; a revision,
+    // two UInt64 values in the order the revision holds them; or an Int64 version (LatticeEntityType.Version).
+    private const byte NoExpectation = 0;
+    private const byte ExpectsRevision = 1;
+    private const byte ExpectsInt64Version = 2;
 
-    public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision)
+    // The part of a write before its key.
+    public static int MemberHeadLength(ExpectedState? expected) =>
+        1 + sizeof(uint) + 1 + ExpectationLength(expected);
+
+    public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, ExpectedState? expected)
     {
         const int Most = 1 + sizeof(uint) + 1 + (2 * sizeof(ulong));
 
@@ -149,19 +158,33 @@ internal static class ForwardEncoding
         BinaryPrimitives.WriteUInt32LittleEndian(span[at..], typeId);
         at += sizeof(uint);
 
-        if (expectedRevision is { } revision)
+        if (expected is not { } state)
         {
-            span[at++] = 1;
-            BinaryPrimitives.WriteUInt64LittleEndian(span[at..], revision.High);
-            BinaryPrimitives.WriteUInt64LittleEndian(span[(at + sizeof(ulong))..], revision.Low);
-            at += 2 * sizeof(ulong);
+            span[at++] = NoExpectation;
+        }
+        else if (state.IsInt64Version)
+        {
+            span[at++] = ExpectsInt64Version;
+            BinaryPrimitives.WriteInt64LittleEndian(span[at..], state.Int64Version);
         }
         else
         {
-            span[at++] = 0;
+            span[at++] = ExpectsRevision;
+            BinaryPrimitives.WriteUInt64LittleEndian(span[at..], state.Revision.High);
+            BinaryPrimitives.WriteUInt64LittleEndian(span[(at + sizeof(ulong))..], state.Revision.Low);
         }
 
-        output.Advance(at);
+        output.Advance(at + ExpectationLength(expected));
+    }
+
+    private static int ExpectationLength(ExpectedState? expected)
+    {
+        if (expected is not { } state)
+        {
+            return 0;
+        }
+
+        return state.IsInt64Version ? sizeof(long) : 2 * sizeof(ulong);
     }
 
     // Whether the body is that of a write batch, by its first byte.
@@ -185,8 +208,8 @@ internal static class ForwardEncoding
         return count;
     }
 
-    // The part of a member of a batch before its key, as the part of a request before its minimum position;
-    // the reader stands at the key. A kind that is no write, a batch among them, is not valid.
+    // The part of a single write or of a member of a batch before its key; the reader stands at the key. A
+    // kind that is no write, a batch or a status lookup among them, is not valid.
     public static ForwardedWrite ReadMemberHead(ref SequenceReader<byte> body)
     {
         if (!body.TryRead(out var kind) || (kind > (byte)WriteKindEnum.Delete && kind != (byte)WriteKindEnum.Update))
@@ -199,26 +222,43 @@ internal static class ForwardEncoding
             throw Truncated("its entity type");
         }
 
-        LatticeRevision? revision = null;
+        var expected = ReadExpectation(ref body);
 
-        if (ReadMark(ref body, "its expected revision"))
+        // An insert has no condition but an absent key: the write path would take one with an expectation for a
+        // replace.
+        if (expected is not null && (WriteKindEnum)kind == WriteKindEnum.Insert)
         {
-            if (!body.TryReadLittleEndian(out long high) || !body.TryReadLittleEndian(out long low))
-            {
-                throw Truncated("its expected revision");
-            }
-
-            revision = new LatticeRevision((ulong)high, (ulong)low);
-
-            // An insert has no condition but an absent key: the write path would take one with a revision
-            // for a replace.
-            if ((WriteKindEnum)kind == WriteKindEnum.Insert)
-            {
-                throw Protocol.Invalid("A forwarded insert carries an expected revision, which no insert has.");
-            }
+            throw Protocol.Invalid("A forwarded insert carries an expected revision, which no insert has.");
         }
 
-        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, revision);
+        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, expected);
+    }
+
+    private static ExpectedState? ReadExpectation(ref SequenceReader<byte> body)
+    {
+        if (!body.TryRead(out var mark) || mark > ExpectsInt64Version)
+        {
+            throw Protocol.Invalid("A forwarded write ends before what it expects of its entity, or marks it with a value that is none.");
+        }
+
+        if (mark == NoExpectation)
+        {
+            return null;
+        }
+
+        if (mark == ExpectsInt64Version)
+        {
+            return body.TryReadLittleEndian(out long version)
+                ? ExpectedState.OfInt64Version(version)
+                : throw Truncated("its expected version");
+        }
+
+        if (!body.TryReadLittleEndian(out long high) || !body.TryReadLittleEndian(out long low))
+        {
+            throw Truncated("its expected revision");
+        }
+
+        return ExpectedState.Of(new LatticeRevision((ulong)high, (ulong)low));
     }
 
     // The length of the root of an insert, a replace or an upsert, after its key.
@@ -630,10 +670,6 @@ internal static class ForwardEncoding
 
         return 1 + sizeof(int);
     }
-
-    // An optional position: its mark, its history and its sequence.
-    private static void WritePosition(IBufferWriter<byte> output, LatticePosition? position) =>
-        output.Advance(WritePosition(output.GetSpan(1 + (2 * sizeof(ulong))), position));
 
     // An optional position: its mark, its history and its sequence; the bytes written.
     private static int WritePosition(Span<byte> span, LatticePosition? position)

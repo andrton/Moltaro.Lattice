@@ -98,7 +98,7 @@ internal sealed class WriteExecutor
         var table = write.Table;
         var exists = table.TryFind(write.Key, out var handle, out var replaced);
 
-        CheckCondition(table, write.Kind, write.Key, write.ExpectedRevision, exists, handle, operation: null);
+        CheckCondition(table, write.Kind, write.Key, write.Expected, exists, handle, operation: null);
 
         if (write.Kind == WriteKindEnum.Delete && !exists)
         {
@@ -159,7 +159,7 @@ internal sealed class WriteExecutor
                 var table = member.Table;
                 var exists = table.TryFind(member.Key, out var handle, out var replaced);
 
-                CheckCondition(table, member.Kind, member.Key, member.ExpectedRevision, exists, handle, place);
+                CheckCondition(table, member.Kind, member.Key, member.Expected, exists, handle, place);
 
                 if (member.Kind == WriteKindEnum.Delete && !exists)
                 {
@@ -175,7 +175,7 @@ internal sealed class WriteExecutor
                         continue;
                     }
 
-                    var number = BatchMember.NumberOf(place, members.Length);
+                    var number = RevisionParts.MemberNumber(place, members.Length);
                     updates.Add(number, _roots.Entry(handle).LastMutationSequence, table.Layout.Structure, update.Effects);
                     var root = RootValues.Place(_arena, table.Layout, handle, values: null, out var updateSize, out _, update);
                     if (root.IsNull)
@@ -205,7 +205,7 @@ internal sealed class WriteExecutor
 
                 change = new PreparedChange(kind, table, member.Key, handle, default, replaced)
                 {
-                    Member = BatchMember.NumberOf(place, members.Length),
+                    Member = RevisionParts.MemberNumber(place, members.Length),
                 };
 
                 if (kind == ChangeKindEnum.Delete)
@@ -316,15 +316,15 @@ internal sealed class WriteExecutor
     }
 
     // The condition of a write, or of the member of a batch at the place given, against what its lookup found
-    // (docs/design/write-path.md, "What the executor does"): an expected revision, then that an insert finds no
+    // (docs/design/write-path.md, "What the executor does"): an expected revision or version, then that an insert finds no
     // entity and a replace finds one. Inlined into each preparation, so that a single write makes the calls it
     // made before batches.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void CheckCondition(EntityTable table, WriteKindEnum kind, in EntityKey key, LatticeRevision? expectedRevision, bool exists, RootHandle handle, int? operation)
+    private void CheckCondition(EntityTable table, WriteKindEnum kind, in EntityKey key, ExpectedState? expected, bool exists, RootHandle handle, int? operation)
     {
-        if (expectedRevision is { } expected)
+        if (expected is { } state)
         {
-            if (!exists || RevisionOf(handle) != expected)
+            if (!exists || !state.Holds(StateOf(handle)))
             {
                 throw new LatticeException(LatticeErrorEnum.RevisionConflict, $"{table.EntityType.Name} '{key}' has another revision or no longer exists.")
                 {
@@ -355,11 +355,11 @@ internal sealed class WriteExecutor
             Limit = LatticeLimitEnum.Memory,
         };
 
-    private LatticeRevision RevisionOf(RootHandle handle)
+    private RevisionParts StateOf(RootHandle handle)
     {
         ref var entry = ref _roots.Entry(handle);
 
-        return EntityTable.RevisionOf(_clock.History, entry.LastMutationSequence, entry.Member);
+        return new RevisionParts(_clock.History, entry.LastMutationSequence, entry.Member);
     }
 
     // The change of each preparation is written into the record of the write where it lies (WriteChange),

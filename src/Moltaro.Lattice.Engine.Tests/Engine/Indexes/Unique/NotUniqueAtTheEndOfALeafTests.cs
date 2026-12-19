@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Unique;
 // key of an index that is not unique goes on past it, as any search does (docs/design/ordered-index.md, "The
 // search by a full key"). Item, with ByNumber not unique, in the layout of ValueAtTheEndOfALeaf, where the
 // step that returns entity 1 cannot see the end of the run, and a second entity with the same value: the lazy
-// search and FindAsync return both, and FindAsync with a Limit of one says that a match follows.
+// search and Find with options return both, and Find with a Limit of one says that a match follows.
 public sealed class NotUniqueAtTheEndOfALeafTests
 {
     private static readonly LatticeSchema Schema = LatticeSchema.Compile("""
@@ -34,8 +34,8 @@ public sealed class NotUniqueAtTheEndOfALeafTests
 
         var byNumber = set.Index("ByNumber");
         var lazy = byNumber.Find(IndexKey.Equal(value)).Select(found => found.Get<long>("Id")).Order().ToList();
-        var all = await byNumber.FindAsync(IndexKey.Equal(value), new LatticeFindOptions());
-        var one = await byNumber.FindAsync(IndexKey.Equal(value), new LatticeFindOptions { Limit = 1 });
+        var all = byNumber.Find(IndexKey.Equal(value), new LatticeFindOptions());
+        var one = byNumber.Find(IndexKey.Equal(value), new LatticeFindOptions { Limit = 1 });
 
         Assert.Equal([1L, 1_000_000L], lazy);
         Assert.Equal([1L, 1_000_000L], all.Items.Select(found => found.Get<long>("Id")).Order());

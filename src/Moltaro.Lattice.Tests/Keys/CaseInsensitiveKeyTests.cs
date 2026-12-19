@@ -162,9 +162,11 @@ public sealed class CaseInsensitiveKeyTests
 
             ExpectStored(notes, records, spelling, "replaced");
 
-            // A replace by name with the revision read under another spelling.
+            // An update by name with the revision read under another spelling.
             Assert.True(records.TryGet(other, out _, out var revision));
-            await records.ReplaceAsync(RecordOf(records, other, "replaced again"), revision);
+            var update = records.CreateUpdate(other);
+            update.Assign("Body", "replaced again");
+            await update.CommitAsync(revision);
 
             ExpectStored(notes, records, spelling, "replaced again");
 
@@ -196,18 +198,16 @@ public sealed class CaseInsensitiveKeyTests
             await notes.InsertAsync(new Note { Name = stored, Body = "first" });
         }
 
-        // Through the class, by name, and by name with the revision read under the stored spelling, in
-        // turn.
+        // Through the class and by name, in turn.
         for (var index = 0; index < Spellings.Length; index++)
         {
             var (stored, other, _) = Spellings[index];
-            Assert.True(notes.TryGet(stored, out _, out var revision));
+            Assert.True(notes.TryGet(stored, out _));
 
-            var deleted = (index % 3) switch
+            var deleted = (index % 2) switch
             {
                 0 => await notes.DeleteAsync(other),
-                1 => await records.DeleteAsync(other),
-                _ => await records.DeleteAsync(other, revision),
+                _ => await records.DeleteAsync(other),
             };
 
             Assert.True(deleted.Changed);

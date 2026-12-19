@@ -160,7 +160,7 @@ Making them configurable is not planned until an application needs it.
 | R9 | Keys of type String and Guid. Fields of type String, Boolean, Int32, nullable DateTimeOffset | The fields of the Identity data classes | **Works** |
 | R10 | Several databases in one application, each obtainable by name from dependency injection | Identity data in a database of its own | **Works** |
 | R11 | Enumerating all entities of a type, within a budget | `IQueryable` over users and roles, for administrative lists | **Works**: `Enumerate` and `EnumerateAsync`, within the read limits of the options; cost to be measured at 100,000 users |
-| R12 | A write submitted through a child completes when that child has applied it, and related operations can require a position | An application on a replica creates a user and reads it back | **Works**: a write through a child returns once the child has applied it; a session or `WaitForPositionAsync` carries the position to another node |
+| R12 | A write submitted through a child completes when that child has applied it, and related operations can require a position | An application on a replica creates a user and reads it back | **Works**: a write through a child returns once the child has applied it; on another node, `WaitForPositionAsync` with the `Position` of the write makes the reads after it see that write |
 | R13 | A write batch: several inserts, replaces and deletes, also of different entity types, with their conditions, applied atomically at one position | Deleting a user or a role with what belongs to it; several claims at once | **Works**: `ILatticeWriteBatch` |
 
 R1, R2, R7 and R13 are delivered by [Epic 1](epic-1/README.md), and their tests run in
@@ -200,12 +200,14 @@ requirement of [Epic 3](epic-3-after-the-first-milestone.md).
    atomic and is what the relational stores do.
 2. **Which key types does the first version support?** String now. Guid costs little.
    Integer keys need generated ids, which the database does not provide.
-3. **How does the store carry a session between requests (R12)?** A write through a child is
-   visible on that child at once. A following request can land on another node; the store
-   needs a `LatticeSession` for it, and Identity's store interfaces have no place for one.
-   The options are a session held by the store for its lifetime (one web request), or one
-   taken from the application's request context. The host has to carry the position from a
-   response to the next request either way.
+3. **How does the store carry a position between requests (R12)?** A write through a child is
+   visible on that child at once. A following request can land on another node; there the
+   reads wait with `WaitForPositionAsync` for the `Position` of the last write, and
+   Identity's store interfaces have no place to pass that position. The options are a store
+   that keeps the position of its last write for its lifetime (one web request) and waits for
+   it before a read, or an application that waits for it from its request context before it
+   calls the store. The host has to carry the position from a response to the next request
+   either way.
 4. **What does deleting a user with many belongings do?** Answered by decision O18 of
    Epic 1: a batch has no limit of its own, so the user and all it owns are one batch. A
    batch the master cannot hold is refused as a whole and the store reports that; it never

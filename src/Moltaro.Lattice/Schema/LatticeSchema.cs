@@ -74,8 +74,8 @@ public sealed class LatticeSchema
     /// <para>
     /// It covers the string encoding; for every enum type its identity, underlying type,
     /// Flags and Open marks and the set of its values; for every owned type its identity and its
-    /// fields; for every entity type its identity, its ordered key fields, its fields and its
-    /// indexes. Of a field it covers the identity, type, nullability, comparison, string
+    /// fields; for every entity type its identity, its ordered key fields, its fields, its
+    /// indexes and which field is its version. Of a field it covers the identity, type, nullability, comparison, string
     /// storage and enum type, and in the same way the owned type of an owned value, the
     /// entity type a reference refers to, and the declarations of the element, the key and
     /// the value of a collection. Of an index it covers the identity, whether it is unique,

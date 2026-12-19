@@ -51,7 +51,8 @@ keeps accepting writes, keeps one copy of the changes its children still need, a
 disconnects a child that falls too far behind. The other children go on.
 
 A child does not reconnect by itself. A disconnected child still answers local reads, but they
-may be stale; a read with a session fails when the child cannot reach the session's position.
+may be stale; a `WaitForPositionAsync` for a position the child has not reached fails with
+`SynchronizationTimeout` instead of letting you read older data as current.
 To resume:
 
 1. Check the outcome of any write that was in flight

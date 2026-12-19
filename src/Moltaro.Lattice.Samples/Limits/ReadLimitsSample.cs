@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Samples.Limits;
 //
 // The first enumeration below stays within both limits, so it runs to its end. The second runs on a
 // database whose memory limit is small: it would remember more keys than the limit allows, so the
-// catch is reached. A search through an index counts the same way, and FindAsync counts the result
+// catch is reached. A search through an index counts the same way, and Find with options counts the result
 // it holds as well until it returns: the search of a whole department fails under the small limit,
 // while a page of it fits.
 internal static class ReadLimitsSample
@@ -34,7 +34,7 @@ internal static class ReadLimitsSample
 
         try
         {
-            var all = await byDepartmentAndName.FindAsync(IndexKey.Equal("Research"), new LatticeFindOptions());
+            var all = byDepartmentAndName.Find(IndexKey.Equal("Research"), new LatticeFindOptions());
             Console.WriteLine($"Found {all.Items.Count} users of Research within the limits of the options");
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.ReadLimitExceeded)
@@ -42,7 +42,7 @@ internal static class ReadLimitsSample
             Console.WriteLine($"The search of Research was stopped by the {exception.Limit} limit; it returned nothing.");
         }
 
-        var page = await byDepartmentAndName.FindAsync(IndexKey.Equal("Research"), new LatticeFindOptions { Limit = 10 });
+        var page = byDepartmentAndName.Find(IndexKey.Equal("Research"), new LatticeFindOptions { Limit = 10 });
         Console.WriteLine($"A page of {page.Items.Count} users of Research fits the same limit; more: {page.HasMore}");
 
         Console.WriteLine();

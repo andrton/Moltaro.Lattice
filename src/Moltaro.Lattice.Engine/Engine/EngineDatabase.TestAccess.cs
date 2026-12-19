@@ -514,6 +514,11 @@ internal sealed partial class EngineDatabase
         }
     }
 
+    // For the tests of the engine: runs the retirement of the receipts of expired generations of a Durable master
+    // once now, as the master's own work does, and returns how many receipts it removed.
+    internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default) =>
+        Part(_parts).Coordinator.RetireReceiptsAsync(cancellationToken);
+
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.
     internal RecoveryReport? Recovery { get; private set; }

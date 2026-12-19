@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // A search that a test holds inside the protection of reads at the roots it takes, through the switch of
 // the engine (EngineDatabase.ArmReadSwitch, which a step of a search offers at each root it takes, before
 // it reads it, as a read by key does once it has found its root): the search runs on a thread of its own,
-// FindAsync taken in one call among them, and stops at the first root it takes until the test lets it go
+// Find with options taken in one call among them, and stops at the first root it takes until the test lets it go
 // on, to the next root (NextAsync) or to its end (FinishAsync). The next root is the next one of another
 // identity than the root held: a step that ends a round to make room outside the protection takes the same
 // root again in its next round, and that is no step of the walk past it (Entities.EntityTable.TrySearch).

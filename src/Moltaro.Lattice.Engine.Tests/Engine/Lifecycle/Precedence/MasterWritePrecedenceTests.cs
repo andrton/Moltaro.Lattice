@@ -1,8 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.TestSupport.Positions;
-using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
@@ -11,13 +9,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // - At the call, and a batch whose parts the close let go of: a token cancelled at the call
 //   (OperationCanceledException) over Closed (ObjectDisposedException) and over Faulted.
 // - Inside the barrier of the close, before it is dispatched: Faulted (Unavailable) over a token cancelled
-//   after the write entered the barrier over a session of another history (HistoryMismatch); the wait for
-//   the position of its session ranks as a wait for a position does (PositionWaitPrecedenceTests).
+//   after the write entered the barrier.
 // An admitted write is held before its dispatch behind a write of its entity whose commit the persistence
-// step holds (HeldPersistence); a write waits for the position of its session when the session names the
-// next position of the master, which the wait registers with its timer (ControlledTime). The token's own
-// callback waits behind one of the test (HeldCancellation), so that the token is cancelled while the write
-// has not been told, and the fault or the close then ends the write.
+// step holds (HeldPersistence). The token's own callback waits behind one of the test (HeldCancellation),
+// so that the token is cancelled while the write has not been told, and the fault then ends the write.
 public sealed class MasterWritePrecedenceTests
 {
     [Fact]
@@ -67,34 +62,6 @@ public sealed class MasterWritePrecedenceTests
     }
 
     [Fact]
-    public async Task A_write_with_a_session_of_another_history_reports_Unavailable_on_a_faulted_master()
-    {
-        await using var master = await PieceSchema.OpenAsync();
-        var pieces = master.Set<PieceSchema.Piece>();
-        var foreign = new LatticeSession(PositionOf(HistoryOf(master.Position) == 1 ? 2UL : 1UL, 1));
-        await MasterFault.FaultAsync(master, id: 1);
-
-        var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), foreign).AsTask();
-
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-    }
-
-    [Fact]
-    public async Task A_write_with_a_cancelled_token_and_a_session_of_another_history_reports_its_token()
-    {
-        await using var master = await PieceSchema.OpenAsync();
-        var foreign = new LatticeSession(PositionOf(HistoryOf(master.Position) == 1 ? 2UL : 1UL, 1));
-        using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
-
-        var writing = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), foreign, cancellation.Token).AsTask();
-
-        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
-        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
-    }
-
-    [Fact]
     public async Task An_admitted_write_whose_token_is_cancelled_reports_Unavailable_when_the_master_faults_before_its_dispatch()
     {
         var storage = new HeldPersistence(holding: false);
@@ -135,39 +102,6 @@ public sealed class MasterWritePrecedenceTests
             {
                 await cancelling.WaitAsync(Bound);
             }
-        }
-    }
-
-    [Fact]
-    public async Task A_write_waiting_for_its_session_whose_token_is_cancelled_reports_Unavailable_when_the_master_closes()
-    {
-        var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
-        await using var master = await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs { PositionWaitTime = time });
-        var unreached = PositionOf(HistoryOf(master.Position), PositionSequence.Of(master.Position) + 1);
-        using var cancellation = new CancellationTokenSource();
-
-        var writing = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), new LatticeSession(unreached), cancellation.Token).AsTask();
-        await timerArmed.Task.WaitAsync(Bound);
-        using var notification = new HeldCancellation(cancellation.Token);
-        var cancelling = cancellation.CancelAsync();
-
-        try
-        {
-            await notification.ReachedAsync();
-            Assert.False(writing.IsCompleted);
-
-            var closing = master.CloseAsync().AsTask();
-
-            var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-            Assert.False(cancelling.IsCompleted);
-            await closing.WaitAsync(Bound);
-        }
-        finally
-        {
-            notification.Release();
-            await cancelling.WaitAsync(Bound);
         }
     }
 }

@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.Engine.Locks;
 
 // One ordered outbox and one set of owners for the lifetime of a link.
 // The gate orders delivery, cancellation and end. Waiting for the position
-// and notifying the transport both happen outside it.
+// and notifying the transport both happen outside it. Under it a reservation
+// may take the lock of the child's TransactionAssembler, then the budget's.
 internal sealed class ChildLockConnection(LatticeDatabaseOptions options, PositionClock clock, TimeProvider time,
     Action notifySender, Action retire, MemoryBudget budget)
 {
@@ -47,7 +48,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
             }
 
             var bytes = LockBudget.ClaimBytes(name);
-            if (!budget.TryReserveWithinLimit(bytes))
+            if (!budget.TryReserveTakingIdle(bytes, lendsReserve: false))
             {
                 return ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
                     "The child cannot hold this advisory lock request within its memory limit.")

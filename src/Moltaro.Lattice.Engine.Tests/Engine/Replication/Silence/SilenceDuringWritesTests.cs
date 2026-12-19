@@ -149,11 +149,10 @@ public sealed class SilenceDuringWritesTests
             DisableBackgroundMaintenance = true,
         });
         var original = child.Position;
-        var session = new LatticeSession(original);
         var batch = child.CreateWriteBatch();
         batch.Insert(PieceSchema.Of(1, 8));
         batch.Insert(PieceSchema.Of(2, 8));
-        var confirmed = batch.CommitAsync(session).AsTask();
+        var confirmed = batch.CommitAsync().AsTask();
         await Eventually.HoldsAsync(() => application.ArmedTimers == 1, "The batch did not enter the wait for local application.");
         var committed = master.Position;
         await AwaitReceiveAsync(time);
@@ -177,7 +176,6 @@ public sealed class SilenceDuringWritesTests
         var error = await Assert.ThrowsAsync<LatticeException>(() => confirmed.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, error.Error);
         Assert.Equal(committed, error.CommittedPosition);
-        Assert.Equal(committed, session.MinPosition);
         await ExpectFailureAsync(possible, LatticeErrorEnum.IndeterminateOutcome);
         await ExpectFailureAsync(incomplete, LatticeErrorEnum.Unavailable);
         await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);

@@ -7,16 +7,14 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
-using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 
 // The precedence of the outcomes of a write through a child, by its stage.
 // - At the call: cancelled (OperationCanceledException) over Closed (ObjectDisposedException) over Faulted
-//   (Unavailable) over a session of another history (HistoryMismatch) over no master (Unavailable) over the
-//   memory of the child (WriteRejected), which the call reads after the rest and then decides again: a
-//   child that closes in between reports Closed.
+//   (Unavailable) over no master (Unavailable) over the memory of the child (WriteRejected), which the call
+//   reads after the rest and then decides again: a child that closes in between reports Closed.
 // - On the master: a request the master cannot hold once it is Closed is answered as its close refuses a
 //   write, Unavailable, not as a refusal of memory.
 // - While queued, removal checks for close or fault, then cancellation on the token itself,
@@ -74,35 +72,6 @@ public sealed class ChildWritePrecedenceTests
         var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8)).AsTask();
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
-    }
-
-    [Fact]
-    public async Task A_write_with_a_session_of_another_history_reports_Unavailable_on_a_faulted_child()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var pieces = child.Set<PieceSchema.Piece>();
-        var foreign = new LatticeSession(PositionOf(HistoryOf(child.Position) == 1 ? 2UL : 1UL, 1));
-        await FaultAsync(master, child, id: 1);
-
-        var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), foreign).AsTask();
-
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-    }
-
-    [Fact]
-    public async Task A_write_with_a_session_of_another_history_reports_HistoryMismatch_on_a_child_without_a_master()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var foreign = new LatticeSession(PositionOf(HistoryOf(child.Position) == 1 ? 2UL : 1UL, 1));
-        await LoseMasterAsync(master);
-
-        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), foreign).AsTask();
-
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.HistoryMismatch, refused.Error);
     }
 
     [Fact]

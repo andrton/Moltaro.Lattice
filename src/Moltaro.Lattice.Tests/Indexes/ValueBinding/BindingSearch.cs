@@ -3,11 +3,11 @@ using Moltaro.Lattice.Tests.Indexes.Model;
 namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 
 // The searches of the binding tests over an index of Item on one field, "By" and its name, and the writes
-// that fill it. Every search runs through the class and by name; in the order of the index by Find and by
-// FindAsync, in reverse by FindAsync, which takes the direction in its options. Each answer is held
+// that fill it. Every search runs through the class and by name; in the order of the index by both forms of
+// Find, in reverse by Find with options, which takes the direction in its options. Each answer is held
 // against the model of the order (IndexModel), of one part ordered by the comparison a test gives or by
 // value, and each entity returned against the value it was stored with, bit for bit; a refusal is the
-// ArgumentException of a key the index cannot serve, by Find and by FindAsync, before anything is searched.
+// ArgumentException of a key the index cannot serve, by both forms of Find, before anything is searched.
 internal static class BindingSearch
 {
     private static readonly LatticeFindOptions Forward = new();
@@ -54,20 +54,22 @@ internal static class BindingSearch
         Answer(stored, new ModelSearch([], from, to, reverse), order);
 
     // That a search of the key over the index of the field finds what the model expects, in every form.
-    public static async Task ExpectAsync(ILatticeDatabase database, string field, IndexKey key, bool reverse, IReadOnlyList<Stored> expected, string search, IComparer<object>? order = null)
+    public static Task ExpectAsync(ILatticeDatabase database, string field, IndexKey key, bool reverse, IReadOnlyList<Stored> expected, string search, IComparer<object>? order = null)
     {
         var byClass = database.Set<Item>().Index($"By{field}");
         var byName = database.Set("Item").Index($"By{field}");
         var options = reverse ? Backward : Forward;
 
-        Expect($"{search} through the class", expected, Of(field, (await byClass.FindAsync(key, options)).Items), order);
-        Expect($"{search} by name", expected, Of(field, (await byName.FindAsync(key, options)).Items), order);
+        Expect($"{search} through the class", expected, Of(field, byClass.Find(key, options).Items), order);
+        Expect($"{search} by name", expected, Of(field, byName.Find(key, options).Items), order);
 
         if (!reverse)
         {
             Expect($"{search} by the lazy Find through the class", expected, Of(field, [.. byClass.Find(key)]), order);
             Expect($"{search} by the lazy Find by name", expected, Of(field, [.. byName.Find(key)]), order);
         }
+
+        return Task.CompletedTask;
     }
 
     // That a range over the stored entities finds what the model expects, in both directions and every
@@ -86,16 +88,18 @@ internal static class BindingSearch
     }
 
     // That the index refuses the key with ArgumentException itself through the class and by name, by Find
-    // and by FindAsync (ArgumentRefusal).
-    public static async Task ExpectRefusedAsync(ILatticeDatabase database, string index, IndexKey key, string search)
+    // and by Find with options (ArgumentRefusal).
+    public static Task ExpectRefusedAsync(ILatticeDatabase database, string index, IndexKey key, string search)
     {
         var byClass = database.Set<Item>().Index(index);
         var byName = database.Set("Item").Index(index);
 
         ArgumentRefusal.Expect(() => byClass.Find(key).ToList(), $"{search} through the class by Find");
         ArgumentRefusal.Expect(() => byName.Find(key).ToList(), $"{search} by name by Find");
-        await ArgumentRefusal.ExpectAsync(async () => await byClass.FindAsync(key, Forward), $"{search} through the class by FindAsync");
-        await ArgumentRefusal.ExpectAsync(async () => await byName.FindAsync(key, Forward), $"{search} by name by FindAsync");
+        ArgumentRefusal.Expect(() => byClass.Find(key, Forward), $"{search} through the class by Find with options");
+        ArgumentRefusal.Expect(() => byName.Find(key, Forward), $"{search} by name by Find with options");
+
+        return Task.CompletedTask;
     }
 
     // That the answer is the one of the model: the same values in the same order, the same ids, and each

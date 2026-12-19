@@ -26,7 +26,7 @@ public sealed class ReferenceRetryTests
         }
 
         var result = await Edit(Narrow, Narrow, Narrow, Narrow).CommitAsync();
-        var retry = LatticeSession.ForRetry(result.OperationId);
+        var retry = result.OperationId;
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => Edit(Wide, Narrow, Narrow, Narrow).CommitAsync(retry));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => Edit(Narrow, Wide, Narrow, Narrow).CommitAsync(retry));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => Edit(Narrow, Narrow, Wide, Narrow).CommitAsync(retry));
@@ -45,7 +45,7 @@ public sealed class ReferenceRetryTests
         var parcels = (forwarded ? child : master).Set<Parcel>();
         var records = (forwarded ? master : child).Set("Parcel");
         var result = await parcels.InsertAsync(new Parcel { Id = 1, Required = Wide });
-        var retry = LatticeSession.ForRetry(result.OperationId);
+        var retry = result.OperationId;
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () =>
             parcels.InsertAsync(new Parcel { Id = 1, Required = Narrow }, retry));
 
@@ -75,7 +75,7 @@ public sealed class ReferenceRetryTests
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var node = forwarded ? child : master;
 
-        async ValueTask<LatticeWriteResult> SaveAsync(PrimaryKey destination, PrimaryKey stop, LatticeSession? session = null)
+        async ValueTask<LatticeWriteResult> SaveAsync(PrimaryKey destination, PrimaryKey stop, LatticeOperationId? repeatOf = null)
         {
             using var batch = node.CreateWriteBatch();
             batch.Insert(new Parcel
@@ -85,11 +85,11 @@ public sealed class ReferenceRetryTests
                 Route = new Route { Destination = destination },
                 Stops = [null, stop],
             });
-            return session is null ? await batch.CommitAsync() : await batch.CommitAsync(session);
+            return repeatOf is null ? await batch.CommitAsync() : await batch.CommitAsync(repeatOf.Value);
         }
 
         var result = await SaveAsync(Narrow, Wide);
-        var retry = LatticeSession.ForRetry(result.OperationId);
+        var retry = result.OperationId;
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => SaveAsync(Wide, Narrow, retry));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.OperationConflict, () => SaveAsync(Narrow, Narrow, retry));
         Assert.Equal(result, await SaveAsync(Narrow, Wide, retry));

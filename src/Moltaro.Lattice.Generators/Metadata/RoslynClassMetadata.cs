@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Schema;
 
@@ -8,6 +9,8 @@ namespace Moltaro.Lattice.Generators.Metadata;
 // invoking its accessors. Compiler symbols are from the implementation-metadata compilation.
 internal sealed class RoslynClassMetadata(ModelMetadata model) : ClassTypeMetadata<ITypeSymbol>
 {
+    private static readonly string NotStoredAttribute = typeof(LatticeNotStoredAttribute).FullName!;
+
     private readonly Compilation _compilation = model.Compilation;
     private readonly FrameworkMetadata _framework = new();
 
@@ -73,7 +76,7 @@ internal sealed class RoslynClassMetadata(ModelMetadata model) : ClassTypeMetada
                     continue;
                 }
 
-                if (member is not IPropertySymbol { IsStatic: false, IsIndexer: false } property)
+                if (member is not IPropertySymbol { IsStatic: false, IsIndexer: false } property || IsNotStored(property))
                 {
                     continue;
                 }
@@ -94,6 +97,21 @@ internal sealed class RoslynClassMetadata(ModelMetadata model) : ClassTypeMetada
         {
             throw MetadataFailure(property, failure);
         }
+    }
+
+    // A mark on the property or on a property it overrides, where the class binding's
+    // Attribute.IsDefined finds it too.
+    private static bool IsNotStored(IPropertySymbol property)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            if (current.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == NotStoredAttribute))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
     private ClassMember<IPropertySymbol, IMethodSymbol>[] DeclaredMembers(INamedTypeSymbol type, string field) =>
         [.. type.GetMembers().Where(member => member.MetadataName == field && member.DeclaredAccessibility == Accessibility.Public)

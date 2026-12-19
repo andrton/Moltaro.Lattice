@@ -62,7 +62,7 @@ public sealed class MemberRevisionUnderReadsTests
 
                     Assert.True(items.TryGet(id, out var item, out var revision));
 
-                    var given = EntityTable.RevisionOf(history, first + (ulong)item.Version, MemberOf(id, item.Version));
+                    var given = new RevisionParts(history, first + (ulong)item.Version, MemberOf(id, item.Version)).Revision;
 
                     if (revision != given)
                     {

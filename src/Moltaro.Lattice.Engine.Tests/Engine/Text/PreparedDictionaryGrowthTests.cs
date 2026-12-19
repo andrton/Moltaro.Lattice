@@ -351,7 +351,7 @@ public sealed class PreparedDictionaryGrowthTests
         var cleanup = node.CreateWriteBatch();
         for (var id = 2L; id <= seededCount; id++)
         {
-            cleanup.Delete<TextSchema.Depot>(id);
+            cleanup.Delete<TextSchema.Depot, long>(id);
         }
 
         await cleanup.CommitAsync().AsTask().WaitAsync(Bound);

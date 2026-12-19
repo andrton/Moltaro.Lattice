@@ -21,14 +21,14 @@ internal static class HandWrittenForm
         return stream.ToArray();
     }
 
-    // The form of the current format around the bytes of a body: the magic, format version 6,
+    // The form of the current format around the bytes of a body: the magic, format version 7,
     // the length of the body, the body, and the digest, SHA-256 over every byte before it.
     public static byte[] Form(byte[] body)
     {
         var beforeDigest = Bytes(writer =>
         {
             writer.Write("MLSC"u8);
-            writer.Write(6);
+            writer.Write(7);
             writer.Write(body.Length);
             writer.Write(body);
         });

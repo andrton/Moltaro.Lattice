@@ -17,9 +17,10 @@ public sealed class EstimateReleaseProbes
     // Far beyond the deadline of a forwarded delete.
     private static readonly TimeSpan AdmissionTimeout = TimeSpan.FromHours(1);
 
-    // The room left holds the record of the outcomes of the update's one command, not its estimate: the record is
-    // made at its first try and its receipt keeps it after the deadline, a transient end. Repeated with its
-    // operation ID, the update resumes with that record, commits once, and a third call replays it.
+    // The room left holds the decoded command of the update, charged before it registers, and the record of the
+    // outcomes of that command, not its estimate: the record is made at its first try and its receipt keeps it after
+    // the deadline, a transient end. Repeated with its operation ID, the update resumes with that record, commits once,
+    // and a third call replays it.
     [Fact]
     public async Task A_forwarded_update_withdrawn_at_its_deadline_and_repeated_with_its_operation_ID_commits_once_and_charges_its_record_once()
     {
@@ -30,7 +31,8 @@ public sealed class EstimateReleaseProbes
         var position = master.Position;
         var arms = nodes.Time.ArmCount;
 
-        using (nodes.LeaveAtNextRequestFrame(MemoryBudget.ArrayBytes<byte>(UpdateOutcome.BitmapLength(1))))
+        var room = MemoryBudget.ArrayBytes<UpdateCommand>(1) + MemoryBudget.ArrayBytes<byte>(UpdateOutcome.BitmapLength(1));
+        using (nodes.LeaveAtNextRequestFrame(room))
         {
             var waits = RefusedWriteWait.Begins(master);
             var first = Update(pieces).CommitAsync().AsTask();
@@ -44,7 +46,7 @@ public sealed class EstimateReleaseProbes
         Assert.Equal(position, master.Position);
         ExpectAtRest(master, nodes.Allocator);
 
-        var written = await Update(pieces).CommitAsync(LatticeSession.ForRetry(id)).AsTask().WaitAsync(Bound);
+        var written = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
 
         Assert.True(written.Changed);
         Assert.Equal(id, written.OperationId);
@@ -52,7 +54,7 @@ public sealed class EstimateReleaseProbes
         Assert.Equal("updated", master.Set<PieceSchema.Piece>().Get(1L)?.Name);
         ExpectAtRest(master, nodes.Allocator);
 
-        var replayed = await Update(pieces).CommitAsync(LatticeSession.ForRetry(id)).AsTask().WaitAsync(Bound);
+        var replayed = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
 
         Assert.Equal(written, replayed);
         Assert.Equal(written.Position, master.Position);

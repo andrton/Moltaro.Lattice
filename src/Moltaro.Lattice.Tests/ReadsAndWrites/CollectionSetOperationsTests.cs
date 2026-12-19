@@ -34,7 +34,6 @@ public sealed class CollectionSetOperationsTests
 
         // No key type of the catalog is a floating-point number.
         await Assert.ThrowsAsync<ArgumentException>(async () => await items.DeleteAsync(1.5));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await items.DeleteAsync(1.5, default(LatticeRevision)));
 
         await @case.Class.ExpectValidatedFirstAsync(database);
     }
@@ -50,11 +49,9 @@ public sealed class CollectionSetOperationsTests
         Assert.Null(items.Get(@case.Key));
         Assert.False(items.TryGet(@case.Key, out _));
         Assert.False(items.TryGet(@case.Key, out _, out _));
-        Assert.False((await items.GetAsync(@case.Key, new LatticeSession())).Found);
         Assert.Empty(items.Enumerate());
-        Assert.Empty(await items.EnumerateAsync(new LatticeSession()).ToListAsync());
 
-        await @case.Class.ExpectNothingReadAsync(database);
+        @case.Class.ExpectNothingRead(database);
     }
 
     [Theory]
@@ -117,7 +114,7 @@ public sealed class CollectionSetOperationsTests
     {
         public abstract Task ExpectValidatedFirstAsync(ILatticeDatabase database);
 
-        public abstract Task ExpectNothingReadAsync(ILatticeDatabase database);
+        public abstract void ExpectNothingRead(ILatticeDatabase database);
 
         public abstract void ExpectBound(ILatticeDatabase database);
     }
@@ -134,19 +131,16 @@ public sealed class CollectionSetOperationsTests
             await TestData.ExpectErrorAsync(LatticeErrorEnum.ValidationFailed, () => items.ReplaceAsync(incomplete));
             await TestData.ExpectErrorAsync(LatticeErrorEnum.ValidationFailed, () => items.UpsertAsync(incomplete));
             await Assert.ThrowsAsync<ArgumentException>(async () => await items.DeleteAsync(1.5));
-            await Assert.ThrowsAsync<ArgumentException>(async () => await items.DeleteAsync(1.5, default(LatticeRevision)));
         }
 
-        public override async Task ExpectNothingReadAsync(ILatticeDatabase database)
+        public override void ExpectNothingRead(ILatticeDatabase database)
         {
             var items = database.Set<Item<TKey, TValue>>();
 
             Assert.Null(items.Get(key));
             Assert.False(items.TryGet(key, out _));
             Assert.False(items.TryGet(key, out _, out _));
-            Assert.False((await items.GetAsync(key, new LatticeSession())).Found);
             Assert.Empty(items.Enumerate());
-            Assert.Empty(await items.EnumerateAsync(new LatticeSession()).ToListAsync());
         }
 
         public override void ExpectBound(ILatticeDatabase database)

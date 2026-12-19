@@ -343,7 +343,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
         Assert.Equal(beforeMaster.Handle, beforeMaster.Arena.Header(beforeMaster.Address).Root);
         Assert.Equal(beforeChild.Handle, beforeChild.Arena.Header(beforeChild.Address).Root);
 
-        var full = await replica.ReplaceAsync(Record(child, row, stamp: 2, salt: 2), revision).AsTask().WaitAsync(Bound);
+        var full = await replica.ReplaceAsync(Record(child, row, stamp: 2, salt: 2)).AsTask().WaitAsync(Bound);
         Assert.True(full.Changed);
         Assert.Equal(new LatticePosition(position.History, position.Sequence + 1), full.Position);
         var leftUpdated = ExpectedValues(master.Schema, row, salt: 2);

@@ -53,9 +53,9 @@ public sealed class FailedWriteTests
         // Refused by the state of the database, each with values in chunks.
         await ExpectNothingLeftAsync(LatticeErrorEnum.DuplicateKey, () => pieces.InsertAsync(PieceSchema.Of(2, name: 70_000, data: 70_000)));
         await ExpectNothingLeftAsync(LatticeErrorEnum.NotFound, () => pieces.ReplaceAsync(PieceSchema.Of(404, name: 70_000)));
-        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => pieces.ReplaceAsync(PieceSchema.Of(1, name: 70_000), stale));
-        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => records.DeleteAsync(1L, stale));
-        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => pieces.ReplaceAsync(PieceSchema.Of(404, name: 70_000), stale));
+        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => NamedInChunks(pieces.CreateUpdate(1L)).CommitAsync(stale));
+        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => NamedInChunks(records.CreateUpdate(1L)).CommitAsync(stale));
+        await ExpectNothingLeftAsync(LatticeErrorEnum.RevisionConflict, () => NamedInChunks(pieces.CreateUpdate(404L)).CommitAsync(stale));
 
         // A late entry in a collection has malformed text.
         var holder = new LatticeRecord(holders.EntityType) { ["Id"] = 1L, ["Lines"] = new Dictionary<string, string> { ["line"] = new string('l', 70_000) } };
@@ -78,6 +78,13 @@ public sealed class FailedWriteTests
         {
             Assert.Equal(before, CountersOf(database));
             tally.ExpectHeldBy(database);
+        }
+
+        static LatticeUpdate NamedInChunks(LatticeUpdate update)
+        {
+            update.Assign("Name", new string('n', 70_000));
+
+            return update;
         }
     }
 

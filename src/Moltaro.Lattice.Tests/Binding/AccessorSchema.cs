@@ -65,7 +65,7 @@ internal static class AccessorSchema
         ExpectBindingFailed(() => batch.Insert(entity));
         ExpectBindingFailed(() => batch.Replace(entity));
         ExpectBindingFailed(() => batch.Upsert(entity));
-        ExpectBindingFailed(() => batch.Delete<TEntity>(1L));
+        ExpectBindingFailed(() => batch.Delete<TEntity, long>(1L));
         Assert.Equal(0, batch.Count);
 
         void ExpectBindingFailed(Action bind)

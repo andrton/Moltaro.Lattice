@@ -44,11 +44,11 @@ with a successful result or an indeterminate error. A new call made with
 the same arguments alone gets a new ID.
 
 `GetOperationStatusAsync` consults the master. After a lost reply,
-resubmit only the original command with `LatticeSession.ForRetry` if
-the application decides to retry. An incoming session dependency can
-exceed the original position. Return the original result, advance the
-session monotonically and require both positions on a child. A query
-of status alone neither advances the session nor proves local application.
+resubmit only the original command, with the original ID as its
+`repeatOf`, if the application decides to retry. The repeat returns the
+original result at the original position; on a child it completes once
+the child has applied that position. A query of status alone does not
+prove local application.
 For a child lookup the master queues just the ID. It observes the outcome
 when preparing the reply so queued lookups do not accumulate copies of
 command results. Only semantic refusals can establish a rejected outcome.
@@ -70,7 +70,13 @@ but a repeat cannot start effects. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
 nondecreasing UTC floor for expiry and elapsed time for wait deadlines.
 
-Receipt storage counts against the instance budget. Keep space for
+Receipt storage counts against the instance budget once a receipt has its
+place. A fresh write whose place needs a page the budget refuses is admitted
+and takes its place at its first try, through the resolution of a refused write
+([write path](write-path.md#the-refusal)); until then its receipt is part of
+that waiting write, like its other bookkeeping, and the number of such
+receipts is the number of writes waiting. A repeat joins it; if it ends
+without a place, it leaves no receipt. Keep space for
 single-delete receipts separate from temporary delete workspace. At
 saturation a fresh direct delete waits for space before taking an ID.
 A repeat looks up the existing entry before paying for another.
@@ -79,12 +85,16 @@ write, waiting for a receipt or joining an active attempt. A timeout before exec
 that attempt. A join that times out reports `IndeterminateOutcome`
 and leaves the original running. A withdrawn attempt never runs in
 the background. An admitted transient refusal remains bound to its
-request for explicit resubmission within the window. A terminal refusal
+request for explicit resubmission within the window, once its receipt has
+its place. A write that ends before its receipt has its place is not bound
+to its operation ID, like a refusal before admission: a refusal for memory
+after the resolution, a cancellation or a deadline. Its ID is then Unknown,
+and a repeat joined while it waited gets its outcome. A terminal refusal
 is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.
 A Durable master restores its history and receipts when reopened.
-Recovery on a live instance and physical retirement are planned.
+Recovery on a live instance is planned.
 
 ## Persistent metadata
 
@@ -93,7 +103,7 @@ names are internal and are not public SDK signatures.
 
 | Owner | Required fields / constraints |
 | --- | --- |
-| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position |
+| Database control | Database ID, history, current generation, retired-generation high-water mark, authoritative clock floor, committed position, count of commits |
 | Admission generation | Monotonic Int64 ID, admission-close time, configured window captured at creation, maximum promised expiry |
 | Operation receipt | Unique `(generation, operation UUID)`; fingerprint; first-admitted UTC; expiry UTC; Committed/Rejected state; compact outcome; committed position for a success |
 | Mutation journal | Whole transaction boundary, position, versioned effects and integrity information; independent of receipt cleanup |
@@ -173,7 +183,7 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 
 | Authoritative state | Same-token submission / status |
 | --- | --- |
-| Active matching attempt | Join bounded coordination or return Unknown on timeout; never run another mutation concurrently. Status is Unknown until its group commits |
+| Active matching attempt | Join bounded coordination or return Unknown on timeout; never run another mutation concurrently. Status is Unknown until its group commits. Unavailable when the attempt is withdrawn before dispatch (below) |
 | Active attempt, different request | Wait within the admission deadline for the attempt to finish, then resolve against the receipt; never run both |
 | Committed, unexpired | Return the original compact result/position; satisfy publication and calling-child application before ordinary write success |
 | Rejected, unexpired | Return the stored rejection; do not re-evaluate against newer objects |
@@ -182,6 +192,22 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 | No receipt after the retention window from the start of its generation | Expired; refuse new admission and do not silently obtain a new token |
 | Expired receipt or retired generation | Expired/Unknown, no new effects; application reconciliation is required |
 | Different history | HistoryMismatch; never execute against the restored/replacement history |
+
+### A repeat of a withdrawn attempt
+
+A caller's cancellation belongs to that caller. An attempt whose token is cancelled before
+its dispatch is withdrawn: its call ends in `OperationCanceledException`, which means that
+this call was withdrawn and nothing was executed. It is not a promise about the ID: a
+later repeat of the ID can still execute the write. A repeat that joined the withdrawn
+attempt is never reported as cancelled because of that token. It ends with `Unavailable`:
+the attempt it joined was withdrawn before dispatch, nothing was executed, repeat it. The
+application repeats the write with the same ID, and that repeat executes it at most once.
+The rule is the same on a MemoryOnly and a Durable master and through a child.
+
+A join does not take the withdrawn attempt over. A direct single write keeps no operands
+while it joins, since nothing charges them to the budget, so it has nothing to execute; one
+answer on every path keeps every join free of a reservation. An attempt dispatched before
+the cancellation is not withdrawn, and its callers get its real outcome.
 
 A commit whose reply is lost is settled by the master itself while it can: it takes its
 leadership back, and only once no transaction of an earlier connection can still commit
@@ -202,9 +228,10 @@ SDK transport retry policy in milestone 1.
 ## Expiry, cleanup and crash ordering
 
 Use 60-second admission generations as an initial internal setting. The retry
-window is the accepted configurable **15 minutes from first durable admission**,
-not from generation creation. In Durable mode the first durable admission is the
-commit of the group that holds the operation. Closing a generation refuses IDs the
+window is the accepted configurable **15 minutes from first admission**, not from
+generation creation. In Durable mode first admission is the preparation of the group
+that holds the operation, before its commit, so a slow commit uses part of the
+window. Closing a generation refuses IDs the
 master would issue now. An ID of it without a receipt is still admitted once until
 the window from the start of the generation ends, so a write that never committed
 keeps the whole window; retained unexpired operations remain resolvable. New
@@ -226,6 +253,40 @@ deletion. Production cleanup deletes rows in bounded batches after that boundary
 durable; a crash between marking and deletion only retains excess rows. The experiment
 performs both in one tiny transaction. Missing generation rows at/below the boundary
 always mean retired, never a new operation. Do not retain a tombstone per UUID forever.
+
+As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.Receipts`):
+
+- The admission state keeps the consecutive generations of one retention as one range:
+  each starts one generation duration after the one before, and the range keeps the
+  largest promise any of them gave, counted from the start of the generation. A commit
+  therefore writes a state that does not grow with the generations of one retention.
+  A generation leaves its range, from the front, once it no longer admits and its window
+  and that promise have passed; every generation below the first range is expired.
+- The master's own work on its store has three parts, each on its own so that none holds
+  up another: the check of the leadership at every `LeadershipCheckInterval`, the
+  rotation and the retirement.
+- The master rotates a generation as its own work when it is due, one generation
+  duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
+  one before it issues an ID. A rotation that does not commit is tried again a
+  generation duration later. The delivery to a child and its load read only the
+  generation confirmed last, so a store that is away or refuses the advance never holds
+  up a heartbeat, and an idle child holds a generation the master still admits.
+- Once a generation duration the retirement retires the generations below the first
+  range. In the turn of the store it commits the admission state with the new retired
+  boundary, a commit of its own, and only then removes their receipts with
+  `ILatticePersistenceSession.RemoveReceiptsAsync`, 1,000 at a time, each call in a turn
+  of its own so that the writes go on between them. It goes on until none is left,
+  however long that takes: a group of writes adds at most 32 receipts in its turn, so
+  the removal keeps up with sustained writes. A commit whose outcome is unknown
+  is settled within its turn, so no removal runs while it is unsettled.
+- Which generations still have receipts to remove is kept in memory, apart from the
+  admission state and the retention of the journal: after an open the first retirement
+  removes through the retired boundary, which is what a crash between the mark and the
+  removal left behind.
+- The PostgreSQL provider stores the generation of each receipt with an index on it,
+  and removes at most the limit given in one statement that takes the shared lock of the
+  leadership first. Its control row counts the commits, so that the check of the
+  leadership also finds a lost commit that changed only the admission state.
 
 Authoritative time comes from the master/provider UTC clock with a persisted
 nondecreasing floor. Backward adjustment delays expiry; it must not revive expired

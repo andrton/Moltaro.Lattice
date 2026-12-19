@@ -26,7 +26,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 //
 // The walk of the index (docs/design/ordered-index.md, "How a range is walked"), over the items of the
 // distinct case, through the class, after its exact lines, which it leaves as they were:
-// - a range of 100: FindAsync of the range of the keys of 100 searched items in a row, from places drawn
+// - a range of 100: Find with options of the range of the keys of 100 searched items in a row, from places drawn
 //   with the same seed, forwards and in reverse, alone and beside the writer of the case, whose items
 //   lie between the searched ones; every search checks that it found the 100 searched items;
 // - the same range forwards, on one thread, alone, without a limit and under a ReadMemoryLimit that admits
@@ -35,7 +35,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 //   pair run over two databases loaded the same way for them, one after the other, of the same items and
 //   untouched by any writer, one without a limit and one with it, not over the database of the case, which
 //   the writers of its exact lines have changed;
-// - a page of 100 of the whole index, FindAsync with Offset 10,000 and Limit 100, beside the first page,
+// - a page of 100 of the whole index, Find with options with Offset 10,000 and Limit 100, beside the first page,
 //   Offset 0; every search checks that it found 100 items;
 // - the descents of a range of 100, reported from the leaves of the tree that each of the ranges of the
 //   first 1,000 places spans (EngineDatabase.IndexNodes): every step that returns an entity begins with a
@@ -412,7 +412,7 @@ internal static class IndexSearchScenario
     }
 
     // A reader of the walk that searches the range of the keys of 100 searched items in a row from each
-    // place in turn, from its start on, one FindAsync a step, in the direction given.
+    // place in turn, from its start on, one Find with options a step, in the direction given.
     private struct RangeSearch : IWindowStep
     {
         private readonly ILatticeIndex<IndexedItems.Item> _index;
@@ -442,7 +442,7 @@ internal static class IndexSearchScenario
             _next = _next + 1 == _places.Length ? 0 : _next + 1;
 
             var range = IndexKey.All.Range(IndexBound.Inclusive(_keys[place]), IndexBound.Inclusive(_keys[place + RangeSize - 1]));
-            var found = Completed(_index.FindAsync(range, _options));
+            var found = _index.Find(range, _options);
             var searched = 0;
 
             foreach (var item in found.Items)
@@ -464,7 +464,7 @@ internal static class IndexSearchScenario
         private static void NotTheRange(long low, int found) => throw new InvalidOperationException($"The range from {low} found {found} searched items, not {RangeSize}.");
     }
 
-    // A reader of a page of 100 of the whole index at the Offset given, one FindAsync a step.
+    // A reader of a page of 100 of the whole index at the Offset given, one Find with options a step.
     private readonly struct PageSearch(ILatticeIndex<IndexedItems.Item> index, int offset) : IWindowStep
     {
         private readonly LatticeFindOptions _options = new() { Offset = offset, Limit = RangeSize };
@@ -472,7 +472,7 @@ internal static class IndexSearchScenario
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Run(bool counting, long counted)
         {
-            var found = Completed(index.FindAsync(IndexKey.All, _options));
+            var found = index.Find(IndexKey.All, _options);
 
             if (found.Items.Count != RangeSize)
             {
@@ -484,10 +484,4 @@ internal static class IndexSearchScenario
 
         private static void NotAPage(int found) => throw new InvalidOperationException($"The page found {found} items, not {RangeSize}.");
     }
-
-    // The result of a FindAsync without a session, which completes within its call: AsTask would allocate
-    // a task for it, which the managed bytes of a read would count.
-    private static LatticeFindResult<TEntity> Completed<TEntity>(ValueTask<LatticeFindResult<TEntity>> search)
-        where TEntity : class =>
-        search.IsCompletedSuccessfully ? search.Result : search.AsTask().GetAwaiter().GetResult();
 }

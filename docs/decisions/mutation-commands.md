@@ -916,6 +916,14 @@ their explicit expected revision.
   any two states of one entity in one history, is never 0, and matches a value from another
   history or entity only by chance. Both keep the requirement above that a token from a
   prior incarnation or another history does not match by design.
+
+  **Amended on 18 December 2026:** the `Int64` form keeps these statements within bounds.
+  Two states of one entity differ, and none has the value 0, while its history has fewer
+  than 2^48 positions. Two entities of one history differ while a batch has fewer than
+  65,536 members; members 65,536 apart share a value. A value of another history matches
+  only by chance. See
+  [decisions.md#s33f-part-5-versions-on-the-entity](../work/epic-1/decisions.md#s33f-part-5-versions-on-the-entity).
+
 - **Replace and Delete.** A replace of a versioned entity, and a delete given the
   entity, check the version in ordered execution. A stale, unset or foreign value, or a
   missing root, is a conflict and changes nothing. A delete by key stays unconditional, and

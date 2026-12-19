@@ -36,20 +36,20 @@ Works today:
 - Reads of owned copies by primary key, reading in place, and searches through declared
   indexes, with paging in either direction.
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
-  unique indexes; an ID for every write to look up its outcome or repeat it safely.
+  unique indexes; a version on the entity that refuses saving a stale copy; an ID for every
+  write to look up its outcome or repeat it safely.
 - [Named advisory locks](docs/guide/advisory-locks.md) across the master and
   its children. Callers using the same name can share a lock for reading or
   take it exclusively for editing. A child catches up through the grant
   position before the call succeeds.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
-- A durable master in PostgreSQL that survives a restart, saves its base in the background
-  and removes the journal the base covers, and local status and a memory budget on every
-  instance.
+- A durable master in PostgreSQL that survives a restart, saves its base in the background,
+  removes the journal the base covers and the kept write outcomes once they expire, and
+  local status and a memory budget on every instance.
 
 Not yet:
 
-- Kept write outcomes grow with use; their physical cleanup is planned.
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
 - There is no schema migration.
@@ -190,8 +190,9 @@ item has a stable `Id`, which a rename keeps. An entity type may name its .NET c
 ```
 
 Compile it once with `LatticeSchema.Compile`, save the compiled form with `Save`, and load it
-at startup with `LatticeSchema.Load`. The [schema guide](docs/guide/schema.md) covers text
-settings, nested values, keys with several fields, open enums and unique indexes.
+at startup with `LatticeSchema.Load`. The [schema guide](docs/guide/schema.md) covers binding a
+class, text settings, nested values, keys with several fields, versions, open enums and unique
+indexes.
 
 ## Using the database
 
@@ -205,10 +206,11 @@ addressed by name. The class of `User` above is an ordinary class with `Id`, `Na
 var users = database.Set<User>();
 await users.InsertAsync(new User { Id = 1, Name = "Ada" });
 
-if (users.TryGet(1L, out var user, out var revision))
+if (users.TryGet(1L, out _, out var revision))
 {
-    user.Name = "Ada Lovelace";
-    await users.ReplaceAsync(user, revision);   // fails if someone changed Ada meanwhile
+    var rename = users.CreateUpdate(1L);
+    rename.Assign("Name", "Ada Lovelace");
+    await rename.CommitAsync(revision);   // fails if someone changed Ada meanwhile
 }
 
 var settings = database.Set("Setting");
@@ -295,22 +297,23 @@ its master it keeps answering local reads; open a new child to resume.
 [Master and children](docs/guide/replication.md) covers delivery settings, local status and
 what to do when a child falls behind.
 
-## Sessions: reading your own writes
+## Reading your own writes
 
-A `LatticeSession` carries what you have already seen from one operation to the next. An
-operation that takes a session waits until its node has caught up, or fails with
-`SynchronizationTimeout`; it never answers from older data.
+Every write returns the position at which it took effect. Carry that position to the next
+request and wait for it once on the node that serves it. The wait ends when the node has
+the write, or fails with `SynchronizationTimeout`; it never lets you read older data as
+current.
 
 ```csharp
-var session = new LatticeSession();
-await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Edsger" }, session);
+var written = await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Edsger" });
 
-// On another node: the read waits until that node has the write.
-var read = await child.Set<User>().GetAsync(2L, session);
+// On another node: wait once for the write, then read as usual.
+await child.WaitForPositionAsync(written.Position);
+User? read = child.Set<User>().Get(2L);
 ```
 
-The synchronous reads take no session and answer at once from what the node has. A write
-through a child completes after the child has applied it, so its next read sees it.
+Reads answer at once from what the node has. A write through a child completes after the
+child has applied it, so its next read sees it.
 
 ## More
 

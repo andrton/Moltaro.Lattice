@@ -23,9 +23,7 @@ public sealed class ForwardingEvidenceTests
             DeliveryTime = time,
             BeforeChildEvidenceDecision = _ => decision.Hold(),
         });
-        var session = new LatticeSession(child.Position);
-        var previous = session.MinPosition;
-        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), session).AsTask();
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
         using (decision)
         {
             await decision.ReachedAsync(writing);
@@ -38,13 +36,11 @@ public sealed class ForwardingEvidenceTests
         {
             var result = await writing.WaitAsync(Bound);
             Assert.Equal(master.Position, result.Position);
-            Assert.Equal(result.Position, session.MinPosition);
             Assert.Equal(result.Position, child.Position);
         }
         else
         {
             await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
-            Assert.Equal(previous, session.MinPosition);
             await child.FollowingTask!.WaitAsync(Bound);
         }
     }

@@ -10,13 +10,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // the other searches are, with GC.GetAllocatedBytesForCurrentThread, after a first search of the same
 // form, in the test collection of the tests that measure managed allocation: an Int32 for a Decimal part
 // and a Float32 for a Float64 part, as the value of Equal and as both bounds of a range, through the class
-// and by name, by Find and by FindAsync, each finding the one entity that holds the value.
+// and by name, by Find and by Find with options, each finding the one entity that holds the value.
 [Collection<ManagedAllocationCollection>]
 public sealed class ConvertedValueAllocationTests
 {
     private static readonly LatticeFindOptions Options = new();
 
-    private static readonly string[] Forms = ["Find through a class", "Find by name", "FindAsync through a class", "FindAsync by name"];
+    private static readonly string[] Forms = ["Find through a class", "Find by name", "Find with options through a class", "Find with options by name"];
 
     private static readonly LatticeSchema Schema = LatticeSchema.Compile($$"""
         {
@@ -68,8 +68,8 @@ public sealed class ConvertedValueAllocationTests
     {
         "Find through a class" => Count(database.Set<Priced>().Index(index).Find(key)),
         "Find by name" => Count(database.Set("Priced").Index(index).Find(key)),
-        "FindAsync through a class" => OwnThread.Wait(database.Set<Priced>().Index(index).FindAsync(key, Options)).Items.Count,
-        _ => OwnThread.Wait(database.Set("Priced").Index(index).FindAsync(key, Options)).Items.Count,
+        "Find with options through a class" => database.Set<Priced>().Index(index).Find(key, Options).Items.Count,
+        _ => database.Set("Priced").Index(index).Find(key, Options).Items.Count,
     };
 
     private sealed class Priced

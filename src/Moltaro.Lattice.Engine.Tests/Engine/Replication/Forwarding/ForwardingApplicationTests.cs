@@ -14,11 +14,10 @@ public sealed class ForwardingApplicationTests
     [Theory]
     [InlineData("already applied")]
     [InlineData("apply while waiting")]
-    [InlineData("session timeout")]
     [InlineData("database timeout")]
     [InlineData("fault")]
     [InlineData("another write expires")]
-    public async Task A_confirmed_update_advances_the_session_and_only_exposes_results_after_local_application(string end)
+    public async Task A_confirmed_update_only_exposes_results_after_local_application(string end)
     {
         var forwarding = new ControlledTime();
         var local = new ControlledTime();
@@ -37,13 +36,9 @@ public sealed class ForwardingApplicationTests
         });
         using var suspension = child.SuspendApplying();
         using var publication = end == "fault" ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
-        var session = new LatticeSession(original.Position)
-        {
-            SynchronizationTimeout = end == "database timeout" ? null : 3 * Interval,
-        };
         var update = child.Set("Piece").CreateUpdate(1L);
         var command = update.Assign("Name", "new");
-        var writing = OwnThread.Run(() => update.CommitAsync(session, token.Token).AsTask()).Unwrap();
+        var writing = OwnThread.Run(() => update.CommitAsync(token.Token).AsTask()).Unwrap();
         using (beforeWait)
         {
             if (end == "already applied")
@@ -101,7 +96,7 @@ public sealed class ForwardingApplicationTests
             }
             else
             {
-                local.Advance((session.SynchronizationTimeout ?? TimeSpan.FromSeconds(10)) - Tick);
+                local.Advance(TimeSpan.FromSeconds(10) - Tick);
                 Assert.Equal(0, local.DeliverDueTimers());
                 Assert.False(writing.IsCompleted);
                 local.Advance(Tick);
@@ -114,7 +109,5 @@ public sealed class ForwardingApplicationTests
             Assert.Contains("Do not submit", failure.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Throws<InvalidOperationException>(() => command.Changed);
         }
-
-        Assert.Equal(committed, session.MinPosition);
     }
 }

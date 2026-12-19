@@ -154,7 +154,7 @@
   <h2>What an application can rely on</h2>
   <table>
     <tr><th>Guarantee</th><th>What it means</th></tr>
-    <tr><td>Order for one entity</td><td>Writes to one entity are executed in the order their calls were made. A write that first waits for the position of its session takes its place when that wait ends. Calls that race on different threads have no order between them.</td></tr>
+    <tr><td>Order for one entity</td><td>Writes to one entity are executed in the order their calls were made. Calls that race on different threads have no order between them.</td></tr>
     <tr><td>A write is whole</td><td>Readers see the state before a write or after it, never a mixture. So do they
       each member of a batch: no answer carries the position of the batch before all of it is visible, and a
       read that begins once its node has reached that position sees all of it. A search or an enumeration

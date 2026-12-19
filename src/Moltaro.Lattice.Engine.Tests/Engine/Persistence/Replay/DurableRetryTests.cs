@@ -31,20 +31,18 @@ public sealed class DurableRetryTests
             Assert.Throws<NotSupportedException>(() => commands[0] = true);
         }
 
-        var retry = LatticeSession.ForRetry(original.OperationId, new LatticeSession(later.Position));
         var items = next.Set<UpdateItem>();
         var changed = items.CreateUpdate("ada");
         changed.SetAdd("Tags", "MEMBER");
         changed.ListAppend("Scores", 30);
-        await FailureAsync(changed.CommitAsync(retry).AsTask(), LatticeErrorEnum.OperationConflict, original.OperationId);
+        await FailureAsync(changed.CommitAsync(original.OperationId).AsTask(), LatticeErrorEnum.OperationConflict, original.OperationId);
         var same = typed ? next.Set("Item").CreateUpdate("ada") : items.CreateUpdate("ada");
         var added = same.SetAdd("Tags", "MEMBER");
         var appended = same.ListAppend("Scores", (short)30);
-        Assert.Equal(original, await same.CommitAsync(retry));
+        Assert.Equal(original, await same.CommitAsync(original.OperationId));
         Assert.False(added.Changed);
         Assert.True(appended.Changed);
         Assert.Equal([10, 20, 30], items.Get("ada")!.Scores);
-        Assert.Equal(later.Position, retry.MinPosition);
         Assert.Equal(later.Position, next.Position);
         Assert.Equal([false, true], (await next.GetOperationStatusAsync(original.OperationId)).CommandChanges);
     }
@@ -79,7 +77,7 @@ public sealed class DurableRetryTests
         Assert.Null(status.CommandChanges);
         Assert.Null(status.Result);
         using var retry = Batch(next);
-        var repeated = await FailureAsync(retry.CommitAsync(LatticeSession.ForRetry(id)).AsTask(), failure.Error, id);
+        var repeated = await FailureAsync(retry.CommitAsync(id).AsTask(), failure.Error, id);
         Assert.Equal(failure.OperationIndex, repeated.OperationIndex);
         Assert.Equal(failure.AttemptedKey, repeated.AttemptedKey);
         Assert.Empty(next.Set("Piece").Enumerate());
@@ -120,17 +118,15 @@ public sealed class DurableRetryTests
         await master.CloseAsync();
 
         await using var next = await OpenAsync(provider);
-        var retry = LatticeSession.ForRetry(absent.OperationId);
-        var result = typed ? await next.Set<PieceSchema.Piece>().DeleteAsync(1L, retry) : await next.Set("Piece").DeleteAsync(1L, retry);
+        var result = typed ? await next.Set<PieceSchema.Piece>().DeleteAsync(1L, absent.OperationId) : await next.Set("Piece").DeleteAsync(1L, absent.OperationId);
         Assert.Equal(absent, result);
-        Assert.Equal(inserted.Position, retry.MinPosition);
         Assert.Equal(inserted.Position, next.Position);
         Assert.Equal(7, next.Set<PieceSchema.Piece>().Get(1L)!.Name.Length);
         Assert.Equal(2, provider.Commits.Count);
     }
 
     [Fact]
-    public async Task A_session_ahead_of_a_reopened_master_times_out_instead_of_reading_the_old_value()
+    public async Task A_wait_for_a_position_ahead_of_a_reopened_master_times_out_until_a_write_reaches_that_position()
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
@@ -140,23 +136,18 @@ public sealed class DurableRetryTests
         var time = new ControlledTime();
         await using var next = await OpenAsync(provider, time);
         var future = new LatticePosition(first.Position.History, first.Position.Sequence + 1);
-        var session = new LatticeSession(future) { SynchronizationTimeout = TimeSpan.FromSeconds(1) };
-        var pieces = next.Set<PieceSchema.Piece>();
-        var read = pieces.GetAsync(1L, session).AsTask();
-        var repeat = pieces.InsertAsync(PieceSchema.Of(1, 7), LatticeSession.ForRetry(first.OperationId, session)).AsTask();
-        Assert.False(read.IsCompleted);
-        Assert.False(repeat.IsCompleted);
+        var waiting = next.WaitForPositionAsync(future, TimeSpan.FromSeconds(1)).AsTask();
+        Assert.False(waiting.IsCompleted);
         time.Advance(TimeSpan.FromSeconds(1));
         time.DeliverDueTimers();
-        foreach (var operation in new Task[] { read, repeat })
-        {
-            var failure = await Assert.ThrowsAsync<LatticeException>(() => operation.WaitAsync(Bound));
-            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
-        }
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
 
         Assert.Single(provider.Journal);
+        var pieces = next.Set<PieceSchema.Piece>();
         Assert.Equal(future, (await pieces.ReplaceAsync(PieceSchema.Of(1, 9))).Position);
-        Assert.Equal(9, (await pieces.GetAsync(1L, session)).Entity!.Name.Length);
+        await next.WaitForPositionAsync(future).AsTask().WaitAsync(Bound);
+        Assert.Equal(9, pieces.Get(1L)!.Name.Length);
     }
 
     [Fact]
@@ -177,7 +168,7 @@ public sealed class DurableRetryTests
         await using var next = await LatticeDatabase.OpenAsync(provider.Options(UpdateSchema.Schema));
         var status = await next.GetOperationStatusAsync(id);
         Assert.Equal("ByLogin", status.IndexName);
-        var repeat = next.Set<UpdateItem>().InsertAsync(conflicting, LatticeSession.ForRetry(id)).AsTask();
+        var repeat = next.Set<UpdateItem>().InsertAsync(conflicting, id).AsTask();
         var error = await FailureAsync(repeat, refusal.Error, id);
         Assert.Equal("ByLogin", error.IndexName);
         Assert.Equal(refusal.AttemptedKey, error.AttemptedKey);

@@ -3,34 +3,50 @@ using System.Security.Cryptography;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The last confirmed UTC floor and the generations that can still admit, are inside their window or
-// have outstanding promises. Each candidate is private to one provider call; only a commit installs it.
-// A missing generation can never be issued again. Receipt rows remain in the provider until
-// retirement (docs/design/operation-retry-protocol.md).
+// The last confirmed UTC floor, the generations that can still admit, are inside their window or have outstanding
+// promises, and the last generation retired, whose receipts are removed. Each candidate is private to one provider
+// call; only a commit installs it. A generation below the ranges can never be issued again
+// (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
 internal sealed class AdmissionState
 {
-    private readonly record struct Window(long Number, long Start, long Retention, long PromisedUntil);
+    // The generations First to Last of one retention: generation g starts Period after g - 1, so the state does not
+    // grow with the generations of one retention. Promise bounds what any of them promised, after its start.
+    private readonly record struct Range(long First, long Last, long Start, long Retention, long Promise)
+    {
+        public long StartOf(long generation) => Start + ((generation - First) * Period);
+    }
 
-    private const int Version = 1;
-    private const int HeaderSize = sizeof(int) + 2 * sizeof(long);
-    private const int WindowSize = 4 * sizeof(long);
+    private const int Version = 2;
+    private const int HeaderSize = sizeof(int) + (3 * sizeof(long));
+    private const int RangeSize = 5 * sizeof(long);
     private const int DigestSize = SHA256.HashSizeInBytes;
     private static readonly long Period = WriteCoordinator.GenerationDuration.Ticks;
 
-    private readonly Window[] _windows;
+    private readonly Range[] _ranges;
     private readonly long _firstOpen;
 
-    private AdmissionState(long floor, long firstOpen, Window[] windows)
+    private AdmissionState(long floor, long firstOpen, long retired, Range[] ranges)
     {
         Floor = floor;
         _firstOpen = firstOpen;
-        _windows = windows;
+        Retired = retired;
+        _ranges = ranges;
     }
 
     public long Floor { get; }
-    public long Generation => _windows[^1].Number;
-    public long Retention => _windows[^1].Retention;
-    public bool Due(long now) => now - _windows[^1].Start >= Period;
+
+    // The last generation whose receipts may be removed: every one at or below it has expired.
+    public long Retired { get; }
+
+    // The last generation that may be retired: every generation below the ranges has expired.
+    public long Retirable => _ranges[0].First - 1;
+
+    public long Generation => _ranges[^1].Last;
+    public long Retention => _ranges[^1].Retention;
+    public bool Due(long now) => UntilDue(now) <= 0;
+
+    // The ticks until the current generation is due to rotate; 0 or less once it is.
+    public long UntilDue(long now) => _ranges[^1].StartOf(Generation) + Period - now;
 
     // A receipt of a generation expires no earlier than the start of the generation plus its window.
     // Until then an absent receipt proves that the ID never committed, so it may still be admitted.
@@ -42,7 +58,7 @@ internal sealed class AdmissionState
         }
 
         var index = IndexOf(generation);
-        return index >= 0 && Floor < _windows[index].Start + _windows[index].Retention;
+        return index >= 0 && Floor < _ranges[index].StartOf(generation) + _ranges[index].Retention;
     }
 
     // An ID with a receipt expires when the floor reaches the expiry of its receipt; one without when its
@@ -52,9 +68,9 @@ internal sealed class AdmissionState
 
     private int IndexOf(long generation)
     {
-        for (var index = 0; index < _windows.Length; index++)
+        for (var index = 0; index < _ranges.Length; index++)
         {
-            if (_windows[index].Number == generation)
+            if (generation >= _ranges[index].First && generation <= _ranges[index].Last)
             {
                 return index;
             }
@@ -72,7 +88,7 @@ internal sealed class AdmissionState
                 throw Damaged();
             }
 
-            return new AdmissionState(now, 1, [new Window(1, now, retention, 0)]);
+            return new AdmissionState(now, 1, 0, [new Range(1, 1, now, retention, 0)]);
         }
 
         return Read(head.AdmissionState.Span).Advance(now, retention);
@@ -81,59 +97,77 @@ internal sealed class AdmissionState
     public AdmissionState Advance(long now, long retention)
     {
         var floor = Math.Max(Floor, now);
-        var current = _windows[^1];
-        var periods = (floor - current.Start) / Period;
+        var current = _ranges[^1];
+        var currentStart = current.StartOf(current.Last);
+        var periods = (floor - currentStart) / Period;
         if (periods == 0 && retention == current.Retention)
         {
-            return new AdmissionState(floor, _firstOpen, (Window[])_windows.Clone());
+            return new AdmissionState(floor, _firstOpen, Retired, (Range[])_ranges.Clone());
         }
 
         var changed = retention != current.Retention;
-        var generation = checked(current.Number + Math.Max(1L, periods));
-        var start = changed ? floor : current.Start + periods * Period;
+        var generation = checked(current.Last + Math.Max(1L, periods));
+        var start = changed ? floor : currentStart + (periods * Period);
         var firstOpen = changed ? generation : generation - 1;
-        var windows = new List<Window>();
-        foreach (var window in _windows)
+        var ranges = new List<Range>();
+        foreach (var range in _ranges)
         {
-            if (window.Number >= firstOpen || window.PromisedUntil > floor || window.Start + window.Retention > floor)
+            // The generations at the front that no longer admit and whose window and promises have passed go.
+            var kept = floor - range.Start - Math.Max(range.Retention, range.Promise);
+            var first = kept < 0 ? range.First : Math.Min(range.First + (kept / Period) + 1, firstOpen);
+            if (first <= range.Last)
             {
-                windows.Add(window);
+                ranges.Add(range with { First = first, Start = range.StartOf(first) });
             }
         }
 
-        if (!changed && periods > 1)
+        if (changed)
         {
-            windows.Add(new Window(firstOpen, start - Period, retention, 0));
+            ranges.Add(new Range(generation, generation, start, retention, 0));
+        }
+        else if (ranges.Count > 0 && ranges[^1].Last == current.Last)
+        {
+            ranges[^1] = ranges[^1] with { Last = generation };
+        }
+        else
+        {
+            ranges.Add(new Range(firstOpen, generation, start - Period, retention, 0));
         }
 
-        windows.Add(new Window(generation, start, retention, 0));
-        return new AdmissionState(floor, firstOpen, windows.ToArray());
+        return new AdmissionState(floor, firstOpen, Retired, ranges.ToArray());
     }
 
-    // Only for a generation that Accepts. Kept windows need not have consecutive numbers.
+    // Marks the generations through the one given retired; only at most Retirable.
+    public AdmissionState Retire(long through) =>
+        new(Floor, _firstOpen, Math.Max(Retired, through), (Range[])_ranges.Clone());
+
+    // Only for a generation that Accepts.
     public LatticePersistenceAdmission Admit(OperationIdentity operation)
     {
-        ref var window = ref _windows[IndexOf(operation.Id.Generation)];
+        var generation = operation.Id.Generation;
+        ref var range = ref _ranges[IndexOf(generation)];
         var admitted = new DateTimeOffset(Floor, TimeSpan.Zero);
-        var expires = admitted.AddTicks(window.Retention);
-        window = window with { PromisedUntil = Math.Max(window.PromisedUntil, expires.UtcTicks) };
+        var expires = admitted.AddTicks(range.Retention);
+        range = range with { Promise = Math.Max(range.Promise, expires.UtcTicks - range.StartOf(generation)) };
         return new LatticePersistenceAdmission(operation.Id, operation.Fingerprint, admitted, expires);
     }
 
     public byte[] Encode()
     {
-        var data = new byte[checked(HeaderSize + _windows.Length * WindowSize + DigestSize)];
+        var data = new byte[checked(HeaderSize + (_ranges.Length * RangeSize) + DigestSize)];
         BinaryPrimitives.WriteInt32LittleEndian(data, Version);
         BinaryPrimitives.WriteInt64LittleEndian(data.AsSpan(4), Floor);
         BinaryPrimitives.WriteInt64LittleEndian(data.AsSpan(12), _firstOpen);
+        BinaryPrimitives.WriteInt64LittleEndian(data.AsSpan(20), Retired);
         var row = data.AsSpan(HeaderSize);
-        foreach (var window in _windows)
+        foreach (var range in _ranges)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(row, window.Number);
-            BinaryPrimitives.WriteInt64LittleEndian(row[8..], window.Start);
-            BinaryPrimitives.WriteInt64LittleEndian(row[16..], window.Retention);
-            BinaryPrimitives.WriteInt64LittleEndian(row[24..], window.PromisedUntil);
-            row = row[WindowSize..];
+            BinaryPrimitives.WriteInt64LittleEndian(row, range.First);
+            BinaryPrimitives.WriteInt64LittleEndian(row[8..], range.Last);
+            BinaryPrimitives.WriteInt64LittleEndian(row[16..], range.Start);
+            BinaryPrimitives.WriteInt64LittleEndian(row[24..], range.Retention);
+            BinaryPrimitives.WriteInt64LittleEndian(row[32..], range.Promise);
+            row = row[RangeSize..];
         }
 
         SHA256.HashData(data.AsSpan(..^DigestSize), row);
@@ -143,7 +177,7 @@ internal sealed class AdmissionState
     private static AdmissionState Read(ReadOnlySpan<byte> data)
     {
         var length = data.Length - HeaderSize - DigestSize;
-        if (length < WindowSize || length % WindowSize != 0 ||
+        if (length < RangeSize || length % RangeSize != 0 ||
             BinaryPrimitives.ReadInt32LittleEndian(data) != Version ||
             !data[^DigestSize..].SequenceEqual(SHA256.HashData(data[..^DigestSize])))
         {
@@ -152,37 +186,40 @@ internal sealed class AdmissionState
 
         var floor = BinaryPrimitives.ReadInt64LittleEndian(data[4..]);
         var firstOpen = BinaryPrimitives.ReadInt64LittleEndian(data[12..]);
-        if (floor < 0 || floor > DateTimeOffset.MaxValue.UtcTicks || firstOpen <= 0)
+        var retired = BinaryPrimitives.ReadInt64LittleEndian(data[20..]);
+        if (floor < 0 || floor > DateTimeOffset.MaxValue.UtcTicks || firstOpen <= 0 || retired < 0)
         {
             throw Damaged();
         }
 
-        var windows = new Window[length / WindowSize];
+        var ranges = new Range[length / RangeSize];
         var rows = data[HeaderSize..];
-        long last = 0;
-        foreach (ref var window in windows.AsSpan())
+        var last = retired;
+        foreach (ref var range in ranges.AsSpan())
         {
-            window = new Window(BinaryPrimitives.ReadInt64LittleEndian(rows),
+            range = new Range(BinaryPrimitives.ReadInt64LittleEndian(rows),
                 BinaryPrimitives.ReadInt64LittleEndian(rows[8..]),
                 BinaryPrimitives.ReadInt64LittleEndian(rows[16..]),
-                BinaryPrimitives.ReadInt64LittleEndian(rows[24..]));
-            if (window.Number <= last || window.Start < 0 || window.Start > floor ||
-                !LatticeDatabaseOptions.IsFiniteTimeout(TimeSpan.FromTicks(window.Retention)) ||
-                window.PromisedUntil < 0 || window.PromisedUntil > DateTimeOffset.MaxValue.UtcTicks)
+                BinaryPrimitives.ReadInt64LittleEndian(rows[24..]),
+                BinaryPrimitives.ReadInt64LittleEndian(rows[32..]));
+            if (range.First <= last || range.Last < range.First || range.Start < 0 || range.Start > floor ||
+                range.Last - range.First > (floor - range.Start) / Period ||
+                !LatticeDatabaseOptions.IsFiniteTimeout(TimeSpan.FromTicks(range.Retention)) ||
+                range.Promise < 0 || range.Promise > DateTimeOffset.MaxValue.UtcTicks)
             {
                 throw Damaged();
             }
 
-            last = window.Number;
-            rows = rows[WindowSize..];
+            last = range.Last;
+            rows = rows[RangeSize..];
         }
 
-        if (last != firstOpen && (last - 1 != firstOpen || windows.Length < 2 || windows[^2].Number != firstOpen))
+        if (last != firstOpen && (last - 1 != firstOpen || ranges[^1].First > firstOpen))
         {
             throw Damaged();
         }
 
-        return new AdmissionState(floor, firstOpen, windows);
+        return new AdmissionState(floor, firstOpen, retired, ranges);
     }
 
     private static LatticeException Damaged() =>

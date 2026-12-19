@@ -51,6 +51,10 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Writes;
 // What a write of an entity of 32 MiB costs the other writers is the scenario large-writes
 // (LargeWritesScenario).
 //
+// The users with a version. The same users with an Int64 and with a String version (VersionedUsers), each
+// form in a database of its own loaded once every other series has run, which callers replace alone, so
+// that a line shows what a version adds to a replace: its check, its write-back and what they allocate.
+//
 // A series is a window (StepWindow): it starts its threads, lets them work for a warm-up, then counts
 // in a window of a fixed length. The threads are not pinned to processors; with 16 readers and 16
 // callers there are more threads than the logical processors of the development machine, and each line
@@ -123,6 +127,26 @@ internal static class WriteCallersScenario
 
         lines.Add("");
         lines.Add($"The largest group the commit stage formed in the run: {counters.LargestCommitGroup} writes, {ReadSeries.Number(counters.LargestCommitGroupBytes)} bytes");
+
+        lines.AddRange(VersionLines<Int64VersionedUser>("Int64", users, keys));
+        lines.AddRange(VersionLines<StringVersionedUser>("String", users, keys));
+
+        return lines;
+    }
+
+    // The callers that replace the users with a version of the form given, alone. Without readers, the
+    // database given for them is not read.
+    private static List<string> VersionLines<TUser>(string form, UserDatabase unread, long[] keys)
+        where TUser : class
+    {
+        using var versioned = VersionedUsers<TUser>.Load();
+
+        List<string> lines = ["", versioned.Loaded];
+
+        foreach (var callers in Callers)
+        {
+            lines.Add($"{CallersOf(callers)} that replace, users with an {form} version, alone: {Series(unread, unread, keys, readers: 0, callers, versioned.Replacer)}");
+        }
 
         return lines;
     }

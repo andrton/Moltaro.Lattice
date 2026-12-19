@@ -2,9 +2,9 @@
 
 Runnable samples of the intended use of Moltaro.Lattice, as a learning path from simple to
 complex. From `src`, `dotnet run --project Moltaro.Lattice.Samples` runs them in the order
-below and prints "Sample 3 of 22: …" before each.
+below and prints "Sample 3 of 23: …" before each.
 
-The default run needs no PostgreSQL server. To try sample 20, set
+The default run needs no PostgreSQL server. To try sample 21, set
 `LATTICE_SAMPLE_POSTGRES` to a connection string for a disposable PostgreSQL
 database. Use a direct connection and an account that can create a schema.
 Leave `lattice_sample` absent on the first run. The sample creates that dedicated
@@ -29,7 +29,7 @@ samples or another order, so a sample is added or moved in both places at once.
 | # | Sample | What it teaches | Read before | Today |
 | --- | --- | --- | --- | --- |
 | 1 | [Schema/SchemaSample.cs](Schema/SchemaSample.cs) | Compiling the schema from its JSON descriptor, `directory.schema.json`, saving the compiled form and loading it at startup | Nothing | Runs to the end |
-| 2 | [Basics/BasicCrudSample.cs](Basics/BasicCrudSample.cs) | Entities as objects of a .NET class: open a database, insert, read an owned copy with its revision, replace on that revision, upsert, enumerate, delete | Schema | Runs to the end |
+| 2 | [Basics/BasicCrudSample.cs](Basics/BasicCrudSample.cs) | Entities as objects of a .NET class: open a database, insert, read an owned copy with its revision, replace, update a field on that revision, upsert, enumerate, delete | Schema | Runs to the end |
 | 3 | [Basics/DynamicAccessSample.cs](Basics/DynamicAccessSample.cs) | The same operations by name, as records, without a .NET class; one entity type used both ways | BasicCrud | Runs to the end |
 | 4 | [Basics/ViewSample.cs](Basics/ViewSample.cs) | Reading one entity in place through a short synchronous viewer, by name, by a resolved field and through a generated view | DynamicAccess | Runs to the end |
 | 5 | [Basics/KeyTypesSample.cs](Basics/KeyTypesSample.cs) | The types a primary key may have, and which key values are accepted or refused | DynamicAccess | Runs to the end |
@@ -40,13 +40,14 @@ samples or another order, so a sample is added or moved in both places at once.
 | 10 | [Schema/NestedValuesSample.cs](Schema/NestedValuesSample.cs) | Owned values, Lists, Maps, Sets and references: their declarations, and the records and classes that hold them | DynamicAccess, SchemaDeclarations | Runs |
 | 11 | [Writes/WriteBatchSample.cs](Writes/WriteBatchSample.cs) | Using a batch to save several entities together and release its reservation on early return | BasicCrud, DynamicAccess | Runs to the end |
 | 12 | [Writes/PartialUpdateSample.cs](Writes/PartialUpdateSample.cs) | Assigning one field, changing a Set and reading per-command results from an update submitted alone or in a batch | DynamicAccess, WriteBatch | Runs to the end |
-| 13 | [Limits/MemoryLimitSample.cs](Limits/MemoryLimitSample.cs) | The memory budget of an instance, many writes at once, and a write the budget cannot hold | BasicCrud | Runs to the end: the budget holds every write it makes, so none is refused |
-| 14 | [Limits/ReadLimitsSample.cs](Limits/ReadLimitsSample.cs) | Limits on the temporary memory and the time of one enumeration and of one search through an index: one that stays within them, one that a limit stops, and a page that fits where the whole search does not | BasicCrud | Runs to the end: the second enumeration and the search of a department are stopped by the small limit, and the page fits |
-| 15 | [Replication/MasterAndChildSample.cs](Replication/MasterAndChildSample.cs) | Writes through a child, a session that waits for a write, inspecting local status and reading after disconnection | BasicCrud | Runs to the end |
-| 16 | [Replication/OperationRetrySample.cs](Replication/OperationRetrySample.cs) | Recovering a delete by ID and repeating it safely after someone creates a user with that key | MasterAndChild | Runs to the end |
-| 17 | [Indexes/IndexSample.cs](Indexes/IndexSample.cs) | Finding entities through a named index: by its full key, by its leading fields, with a range, in reverse, in pages, and on a child; a key given as a number of another type and an Enum field searched by its integer | DynamicAccess, MasterAndChild | Runs to the end |
-| 18 | [Indexes/UniqueIndexSample.cs](Indexes/UniqueIndexSample.cs) | A value that belongs to one entity only, two entities that exchange their values in one batch, and a login unique within its tenant over two fields, compared without case and found by the tenant alone | WriteBatch, Index | Runs to the end |
-| 19 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several named databases | BasicCrud | Runs to the end |
-| 20 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
-| 21 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database | DependencyInjection | Stops at the first operation: the stores are not implemented yet |
-| 22 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |
+| 13 | [Writes/VersionSample.cs](Writes/VersionSample.cs) | A version on the entity type: two people save copies of one profile, the first save succeeds and writes the new version back, the second fails with a conflict and changes nothing, then succeeds from a copy read again | BasicCrud | Runs to the end |
+| 14 | [Limits/MemoryLimitSample.cs](Limits/MemoryLimitSample.cs) | The memory budget of an instance, many writes at once, and a write the budget cannot hold | BasicCrud | Runs to the end: the budget holds every write it makes, so none is refused |
+| 15 | [Limits/ReadLimitsSample.cs](Limits/ReadLimitsSample.cs) | Limits on the temporary memory and the time of one enumeration and of one search through an index: one that stays within them, one that a limit stops, and a page that fits where the whole search does not | BasicCrud | Runs to the end: the second enumeration and the search of a department are stopped by the small limit, and the page fits |
+| 16 | [Replication/MasterAndChildSample.cs](Replication/MasterAndChildSample.cs) | Writes through a child, a wait for the position of a write, inspecting local status and reading after disconnection | BasicCrud | Runs to the end |
+| 17 | [Replication/OperationRetrySample.cs](Replication/OperationRetrySample.cs) | Recovering a delete by ID and repeating it safely after someone creates a user with that key | MasterAndChild | Runs to the end |
+| 18 | [Indexes/IndexSample.cs](Indexes/IndexSample.cs) | Finding entities through a named index: by its full key, by its leading fields, with a range, in reverse, in pages, and on a child; a key given as a number of another type and an Enum field searched by its integer | DynamicAccess, MasterAndChild | Runs to the end |
+| 19 | [Indexes/UniqueIndexSample.cs](Indexes/UniqueIndexSample.cs) | A value that belongs to one entity only, two entities that exchange their values in one batch, and a login unique within its tenant over two fields, compared without case and found by the tenant alone | WriteBatch, Index | Runs to the end |
+| 20 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several named databases | BasicCrud | Runs to the end |
+| 21 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
+| 22 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database | DependencyInjection | Stops at the first operation: the stores are not implemented yet |
+| 23 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |

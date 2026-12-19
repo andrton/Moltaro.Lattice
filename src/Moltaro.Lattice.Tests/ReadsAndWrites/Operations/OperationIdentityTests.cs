@@ -8,24 +8,23 @@ public sealed class OperationIdentityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Each_ordinary_write_has_its_own_id_even_without_an_observer_or_session(bool forwarded)
+    public async Task Each_ordinary_write_has_its_own_id_even_without_an_observer(bool forwarded)
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync();
         await using var child = await TestDatabases.OpenChildAsync(master);
         var node = forwarded ? child : master;
         var records = node.Set("User");
         var users = node.Users();
-        var session = new LatticeSession();
 
         var absent = await users.DeleteAsync(1L);
         var again = await users.DeleteAsync(1L);
-        var named = await records.DeleteAsync(1L, session);
-        var inserted = await users.InsertAsync(new User { Id = 1, Name = "Ada" }, session);
+        var named = await records.DeleteAsync(1L);
+        var inserted = await users.InsertAsync(new User { Id = 1, Name = "Ada" });
         var update = records.CreateUpdate(1L);
         update.Assign("Enabled", true);
         var edited = await update.CommitAsync();
         using var batch = node.CreateWriteBatch();
-        batch.Delete<User>(1L);
+        batch.Delete<User, long>(1L);
         batch.Delete("User", 2L);
         var deleted = await batch.CommitAsync();
 
@@ -47,20 +46,18 @@ public sealed class OperationIdentityTests
             Assert.Equal(write.OperationId == edited.OperationId ? [true] : Array.Empty<bool>(), status.CommandChanges);
         }
 
-        Assert.Equal(inserted.Position, session.MinPosition);
-        var replay = await records.DeleteAsync(1L, LatticeSession.ForRetry(absent.OperationId, session));
+        var replay = await records.DeleteAsync(1L, absent.OperationId);
         Assert.Equal(absent, replay);
         Assert.False(replay.Changed);
-        Assert.Equal(inserted.Position, session.MinPosition);
         Assert.Equal(deleted.Position, master.Position);
-        var fresh = await records.DeleteAsync(1L, session);
+        var fresh = await records.DeleteAsync(1L);
         Assert.DoesNotContain(fresh.OperationId, ids);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Concurrent_calls_on_one_session_can_save_their_own_ids_before_submission(bool forwarded)
+    public async Task Concurrent_writes_on_one_instance_can_save_their_own_ids_before_submission(bool forwarded)
     {
         var request = new AsyncLocal<long>();
         var saved = new ConcurrentDictionary<long, LatticeOperationId>();
@@ -86,25 +83,23 @@ public sealed class OperationIdentityTests
             OperationSubmitting = Save,
         });
         var node = forwarded ? child : master;
-        var session = new LatticeSession();
         async Task<LatticeWriteResult> SubmitAsync(long key)
         {
             request.Value = key;
             using var batch = node.CreateWriteBatch();
-            batch.Delete<User>(key);
+            batch.Delete<User, long>(key);
             batch.Delete("User", key + 2);
-            return await batch.CommitAsync(session);
+            return await batch.CommitAsync();
         }
 
         var completed = await Task.WhenAll(Task.Run(() => SubmitAsync(1)), Task.Run(() => SubmitAsync(2))).WaitAsync(TestWait.Bound);
         Assert.Equal(saved[1], completed[0].OperationId);
         Assert.Equal(saved[2], completed[1].OperationId);
         Assert.NotEqual(saved[1], saved[2]);
-        Assert.Equal(master.Position, session.MinPosition);
         using var replay = node.CreateWriteBatch();
-        replay.Delete<User>(1L);
+        replay.Delete<User, long>(1L);
         replay.Delete("User", 3L);
-        Assert.Equal(completed[0], await replay.CommitAsync(LatticeSession.ForRetry(saved[1], session)));
+        Assert.Equal(completed[0], await replay.CommitAsync(saved[1]));
         Assert.Equal(2, saved.Count);
     }
 
@@ -203,7 +198,7 @@ public sealed class OperationIdentityTests
             var lookup = node.GetOperationStatusAsync(original.OperationId);
             var error = await Assert.ThrowsAsync<LatticeException>(() => lookup.AsTask());
             Assert.Equal(LatticeErrorEnum.HistoryMismatch, error.Error);
-            var retry = node.Users().DeleteAsync(1L, LatticeSession.ForRetry(original.OperationId));
+            var retry = node.Users().DeleteAsync(1L, original.OperationId);
             await TestData.ExpectErrorAsync(LatticeErrorEnum.HistoryMismatch, () => retry);
             Assert.Equal(initial, second.Position);
         }

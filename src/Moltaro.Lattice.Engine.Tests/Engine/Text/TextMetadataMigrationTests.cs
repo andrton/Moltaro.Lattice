@@ -60,7 +60,7 @@ public sealed class TextMetadataMigrationTests
         var delete = child.CreateWriteBatch();
         foreach (var filler in padding)
         {
-            delete.Delete<TextSchema.Depot>(filler.Id);
+            delete.Delete<TextSchema.Depot, long>(filler.Id);
         }
 
         var trimmed = await delete.CommitAsync().AsTask().WaitAsync(Bound);

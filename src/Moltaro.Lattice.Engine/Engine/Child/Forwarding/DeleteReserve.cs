@@ -46,14 +46,15 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
         return true;
     }
 
-    // For the delete that holds the reserve: reserves the bytes within the limit and the reserve.
+    // For the delete that holds the reserve: reserves the bytes within the limit and the reserve, after what the
+    // child keeps idle (MemoryBudget.TryReserveTakingIdle).
     public bool TryReserve(long bytes)
     {
         budget.OpenReserve();
 
         try
         {
-            return budget.TryReserve(bytes);
+            return budget.TryReserveTakingIdle(bytes);
         }
         finally
         {

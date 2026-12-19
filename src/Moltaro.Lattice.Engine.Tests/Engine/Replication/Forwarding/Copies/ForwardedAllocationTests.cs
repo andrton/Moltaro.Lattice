@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
-using Moltaro.Lattice.Replication.Transactions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -18,6 +17,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 public sealed class ForwardedAllocationTests
 {
     private const int Pieces = 32;
+
+    // The pieces of a transaction that the bound takes the child's connection to keep.
+    private const int KeptPieces = 4;
 
     private const int Warmups = 2;
 
@@ -125,7 +127,7 @@ public sealed class ForwardedAllocationTests
         }
 
         var transaction = body <= OneFrame ? 0 : PiecesOf(body);
-        var beyond = Math.Max(0, transaction - TransactionAssembler.KeptPieces) * TransferBuffer.PieceSize;
+        var beyond = Math.Max(0, transaction - KeptPieces) * TransferBuffer.PieceSize;
         return request + sizeof(ulong) + body + beyond;
     }
 

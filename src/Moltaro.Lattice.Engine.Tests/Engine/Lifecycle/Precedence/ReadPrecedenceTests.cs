@@ -9,14 +9,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 
 // The precedence of the outcomes of a read by key.
 // - At its entry: Closed (ObjectDisposedException) over Faulted (Unavailable).
-// - Inside the protection, waiting for the position of a publication that has made its stores: Faulted
-//   (Unavailable) over cancelled (OperationCanceledException), and Closed is no condition: the read returns
-//   what the publication shows once it goes on.
+// - Inside the protection, waiting for the position of a publication that has made its stores, Closed is no
+//   condition: the read returns what the publication shows once it goes on.
 // The publication of the batch of BatchSchema on a master is held before its position (HeldPublication).
 // The read switch of the engine (EngineDatabase.ArmReadSwitch) runs on the thread of the read inside the
 // protection, before the read takes its entry, so that the test makes both conditions hold there before
-// the read decides: it cancels the token, fails the publication and waits until the instance has marked
-// its fault (the place AfterFault), or closes the instance.
+// the read decides: it fails the publication and waits until the instance has marked its fault (the place
+// AfterFault), or closes the instance.
 public sealed class ReadPrecedenceTests
 {
     [Fact]
@@ -33,42 +32,12 @@ public sealed class ReadPrecedenceTests
     }
 
     [Fact]
-    public async Task A_read_waiting_for_a_publication_reports_Unavailable_when_its_token_is_cancelled_and_the_publication_fails()
-    {
-        await using var nodes = await BatchNodes.OpenAsync("master");
-        var master = nodes.Master;
-        using var cancellation = new CancellationTokenSource();
-        using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
-        var commit = OwnThread.Run(() => OwnThread.Wait(Members(master).CommitAsync(nodes.Session)));
-        await held.ReachedAsync();
-        using var fault = HeldPublication.Arm(master, PublicationPointEnum.AfterFault);
-        var bothHeld = false;
-
-        master.ArmReadSwitch(_ =>
-        {
-            cancellation.Cancel();
-            held.Fail();
-            fault.ReachedAsync().GetAwaiter().GetResult();
-            bothHeld = true;
-        });
-
-        var reading = OwnThread.Run(() => OwnThread.Wait(master.Set<Item>().GetAsync(1L, new LatticeSession(), cancellation.Token)));
-
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => reading.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
-        Assert.True(bothHeld);
-
-        fault.Release();
-        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => commit.WaitAsync(Bound))).Error);
-    }
-
-    [Fact]
     public async Task A_read_waiting_for_a_publication_reports_Unavailable_when_the_publication_fails_and_the_instance_then_closes()
     {
         await using var nodes = await BatchNodes.OpenAsync("master");
         var master = nodes.Master;
         using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
-        var commit = OwnThread.Run(() => OwnThread.Wait(Members(master).CommitAsync(nodes.Session)));
+        var commit = OwnThread.Run(() => OwnThread.Wait(Members(master).CommitAsync()));
         await held.ReachedAsync();
         using var fault = HeldPublication.Arm(master, PublicationPointEnum.AfterFault);
         Task? closing = null;
@@ -107,7 +76,7 @@ public sealed class ReadPrecedenceTests
         var master = nodes.Master;
         var s = nodes.NextSequence;
         using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
-        var commit = OwnThread.Run(() => OwnThread.Wait(Members(master).CommitAsync(nodes.Session)));
+        var commit = OwnThread.Run(() => OwnThread.Wait(Members(master).CommitAsync()));
         await held.ReachedAsync();
 
         var reading = await HeldRead.StartAtTheRootAsync(master, () => master.Set<Item>().Get(1L));

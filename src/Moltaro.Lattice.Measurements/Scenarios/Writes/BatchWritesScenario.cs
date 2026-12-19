@@ -110,8 +110,8 @@ internal static class BatchWritesScenario
 
                 lines.Add($"{pattern} keys, a batch of {ReadSeries.Number(size)} inserts, ByKey1 of {levels} levels: {Nodes(pool)} nodes in the pool while it waits ({ReadSeries.Number(pool)} bytes), {Nodes(indexed.Before)} before it; {Nodes(taken)} nodes taken by its publication ({ReadSeries.Number(taken)} bytes); held over taken {Ratio(pool, taken)}");
 
-                Commit(items.Database, batch => members.ForEach(member => batch.Delete<IndexedItems.Item>(member.Id)));
-                Commit(bare.Database, batch => members.ForEach(member => batch.Delete<IndexedItems.Item>(member.Id)));
+                Commit(items.Database, batch => members.ForEach(member => batch.Delete<IndexedItems.Item, long>(member.Id)));
+                Commit(bare.Database, batch => members.ForEach(member => batch.Delete<IndexedItems.Item, long>(member.Id)));
             }
 
             lines.Add("");
@@ -177,7 +177,7 @@ internal static class BatchWritesScenario
                     {
                         for (var member = 0; member < Members; member++)
                         {
-                            batch.Delete<IndexedItems.Item>(NewId(member));
+                            batch.Delete<IndexedItems.Item, long>(NewId(member));
                         }
                     }));
 
@@ -270,12 +270,12 @@ internal static class BatchWritesScenario
                 {
                     for (var member = 0; member < claims; member++)
                     {
-                        cleanup.Delete<IndexedItems.Item>(NewId(member));
+                        cleanup.Delete<IndexedItems.Item, long>(NewId(member));
                     }
 
                     for (var write = 0; write < Beside; write++)
                     {
-                        cleanup.Delete<IndexedItems.Item>(NewId(Members + write));
+                        cleanup.Delete<IndexedItems.Item, long>(NewId(Members + write));
                     }
                 });
             }
@@ -361,7 +361,7 @@ internal static class BatchWritesScenario
     {
         for (var member = 0; member < Members; member++)
         {
-            batch.Delete<IndexedItems.Item>(NewId(member));
+            batch.Delete<IndexedItems.Item, long>(NewId(member));
         }
     }
 

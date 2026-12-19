@@ -322,8 +322,10 @@ public sealed class ForwardedLockSettlementTests
         var storage = new HeldPersistence();
         var provider = new ControlledProvider();
         var deadline = new LatticeDatabaseOptions().OperationAdmissionTimeout;
+
+        // A retention longer than the deadline the clock passes, so the receipt counted at the end is not yet retired.
         await using var master = durable
-            ? await DurableMaster.OpenAsync(provider, time)
+            ? await DurableMaster.OpenAsync(provider, time, retention: TimeSpan.FromHours(1))
             : await OpenAsync(time, storage: storage, timeout: deadline);
         using var commit = new HeldEngineCallback();
         provider.Committing = _ => commit.HoldAsync();
@@ -474,7 +476,7 @@ public sealed class ForwardedLockSettlementTests
             var pieces = master.Set("Piece");
             var writing = pieces.DeleteAsync(1L).AsTask();
             await storage.NextAsync();
-            var repeat = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+            var repeat = pieces.DeleteAsync(1L, id).AsTask();
             time.Advance(timeout);
             time.DeliverDueTimers();
             await ErrorAsync(repeat, LatticeErrorEnum.IndeterminateOutcome);

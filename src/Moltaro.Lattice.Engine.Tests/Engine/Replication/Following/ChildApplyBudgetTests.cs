@@ -242,7 +242,7 @@ public sealed class ChildApplyBudgetTests
                 batch.Update(sparse);
                 break;
             case "delete":
-                batch.Delete<IndexSchema.Counted>((long)ExistingKey);
+                batch.Delete<IndexSchema.Counted, long>((long)ExistingKey);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(effect));

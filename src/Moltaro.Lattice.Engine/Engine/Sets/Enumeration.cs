@@ -3,7 +3,7 @@ using Moltaro.Lattice.Engine.Entities;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The enumeration of the entities of one entity type without a session, as ILatticeSet<TEntity>.Enumerate
+// The enumeration of the entities of one entity type, as ILatticeSet<TEntity>.Enumerate
 // and ILatticeSet.Enumerate return it: lazy, and every enumerator it gives is a pass of its own, which
 // takes its first step at its first MoveNext. A MoveNext is one step (SetOperations.Next): it reads the
 // next entity inside the protection of reads and builds it outside.
@@ -62,7 +62,7 @@ internal sealed class Enumeration<TCopy, TResult> : IEnumerable<TResult>
                 return false;
             }
 
-            var result = _operations.Next<TCopy, TResult>(_pass, _prototype, out _);
+            var result = _operations.Next<TCopy, TResult>(_pass, _prototype);
 
             if (result is null)
             {

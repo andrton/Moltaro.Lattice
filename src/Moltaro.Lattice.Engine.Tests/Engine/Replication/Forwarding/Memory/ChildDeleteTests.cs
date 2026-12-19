@@ -79,21 +79,20 @@ public sealed class ChildDeleteTests
     }
 
     // The child stays full, so it cannot apply the delete its master committed: the call ends at the
-    // SynchronizationTimeout of its session with the committed position, and the child applies the delete once
+    // SynchronizationTimeout of the child with the committed position, and the child applies the delete once
     // it has room.
     [Fact]
     public async Task A_single_delete_on_a_child_that_stays_full_reports_SynchronizationTimeout_with_the_committed_position()
     {
-        await using var nodes = await ForwardingNodes.OpenAsync();
+        await using var nodes = await ForwardingNodes.OpenAsync(synchronizationTimeout: TimeSpan.FromMilliseconds(200));
         await nodes.StoreAsync(1);
         var position = nodes.Master.Position;
-        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromMilliseconds(200) };
         LatticeException failure;
 
         using (LeaveAbout(nodes.Child, 0, out _))
         {
             failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                nodes.Child.Set<PieceSchema.Piece>().DeleteAsync(1L, session).AsTask().WaitAsync(Bound));
+                nodes.Child.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask().WaitAsync(Bound));
             Assert.Equal(position, nodes.Child.Position);
         }
 
@@ -200,7 +199,7 @@ public sealed class ChildDeleteTests
     private static int FramesOfDelete(EntityTable table, int length)
     {
         var request = new OutgoingMessage();
-        ForwardEncoding.WriteRequestHead(request, default, minimumPosition: null);
+        ForwardEncoding.WriteRequestHead(request, default);
         RequestEncoding.Write(request, table, WriteKindEnum.Delete, EntityKey.OfText(new string('k', length), 0), null, null, null, null);
         request.Complete();
 

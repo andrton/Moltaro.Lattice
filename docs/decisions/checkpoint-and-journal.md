@@ -37,6 +37,10 @@ and the two durable transitions of the
   changed since the last checkpoint, read from the live arena, one row per root, and
   then moves the checkpoint position. Recovery loads the saved images and replays the
   journal after the position; an entry older than the image it would change is skipped.
+  After the replay each entity type holds its count at the position plus the inserts and
+  less the deletes of the journal, or recovery fails: a base that lost or gained a row
+  that changes the count of its entity type never opens. A substitution that keeps every
+  count is not detected yet.
   Nothing is read back from PostgreSQL to build the base. Implemented.
 - **One durable transaction per group.** Admission, effects and receipts of a commit
   group go to PostgreSQL in one transaction and one round trip. Implemented.

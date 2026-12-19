@@ -59,11 +59,11 @@ public sealed class OperationPressureTests
         // can be forgotten. Submit the same as-yet-unseen ID from the next generation twice.
         time.Advance(TimeSpan.FromMinutes(1));
         var id = new LatticeOperationId(first.History, first.Generation + 1, Guid.NewGuid());
-        var earlier = items.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
+        var earlier = items.DeleteAsync(2L, id).AsTask();
         Assert.False(earlier.IsCompleted);
         using var pause = new ViewerPause();
         time.OnNextTimer(pause.Hold);
-        var delayed = Task.Run(() => items.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask());
+        var delayed = Task.Run(() => items.DeleteAsync(2L, id).AsTask());
         await pause.EnteredAsync(delayed);
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(id)).State);
 
@@ -112,8 +112,8 @@ public sealed class OperationPressureTests
         var next = items.DeleteAsync(2L, cancel.Token).AsTask();
         Assert.False(next.IsCompleted);
         Assert.Equal(issued, captured.Count);
-        Assert.Equal(first, await items.DeleteAsync(1L, LatticeSession.ForRetry(first.OperationId)).AsTask().WaitAsync(Bound));
-        Assert.Equal(present, await items.DeleteAsync(1L, LatticeSession.ForRetry(present.OperationId)).AsTask().WaitAsync(Bound));
+        Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId).AsTask().WaitAsync(Bound));
+        Assert.Equal(present, await items.DeleteAsync(1L, present.OperationId).AsTask().WaitAsync(Bound));
         Assert.Equal(second, (await node.GetOperationStatusAsync(second.OperationId)).Result);
         Assert.Equal(atCapacity, node.Position);
         await cancel.CancelAsync();

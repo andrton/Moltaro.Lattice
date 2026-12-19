@@ -196,7 +196,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
         node.DrainRetired();
         Assert.Equal(before.Handle, before.Arena.Header(before.Source).Root);
 
-        var deleted = await items.DeleteAsync(TargetKey, revision).AsTask().WaitAsync(Bound);
+        var deleted = await items.DeleteAsync(TargetKey).AsTask().WaitAsync(Bound);
         Assert.True(deleted.Changed);
         await child.WaitForPositionAsync(deleted.Position, Bound);
         Assert.Equal(new LatticePosition(position.History, position.Sequence + 1), master.Position);

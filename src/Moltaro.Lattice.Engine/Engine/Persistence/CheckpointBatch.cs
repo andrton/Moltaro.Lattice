@@ -39,9 +39,21 @@ internal sealed class CheckpointBatch : IDisposable
     {
         Budget = budget;
         _buffer = new TransferBuffer(budget);
-        _roots = budget.Allocate<LatticeSavedRoot>(roots);
-        _starts = budget.Allocate<long>(roots);
-        _ends = budget.Allocate<long>(roots);
+        _roots = [];
+        _starts = [];
+        _ends = [];
+        try
+        {
+            _roots = budget.Allocate<LatticeSavedRoot>(roots);
+            _starts = budget.Allocate<long>(roots);
+            _ends = budget.Allocate<long>(roots);
+        }
+        catch
+        {
+            // A refused array gives back the arrays made before it.
+            Dispose();
+            throw;
+        }
     }
 
     public MemoryBudget Budget { get; }

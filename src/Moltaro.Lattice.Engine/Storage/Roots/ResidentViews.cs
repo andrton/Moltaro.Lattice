@@ -13,8 +13,8 @@ namespace Moltaro.Lattice.Storage.Roots;
 // See docs/design/arena-protocol.md, "Protected views."
 internal sealed class ResidentViews(Arena arena, LatticeStringEncodingEnum encoding) : IViewStorage
 {
-    public LatticeRecordView Root(RootLayout layout, ArenaAddress address, LatticeRevision revision) =>
-        new(this, new ViewRecord(layout.Structure, layout.RootPayload(arena, address), default, 0), layout.EntityType, revision);
+    public LatticeRecordView Root(RootLayout layout, ArenaAddress address, RevisionParts state) =>
+        new(this, new ViewRecord(layout.Structure, layout.RootPayload(arena, address), default, 0), layout.EntityType, state);
 
     public int ChildPosition(scoped in ViewRecord row, int owned, LatticeField field) =>
         LayoutOf(row).ChildOf(owned, field);

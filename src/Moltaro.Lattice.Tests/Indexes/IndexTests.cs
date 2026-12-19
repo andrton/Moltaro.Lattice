@@ -91,19 +91,19 @@ public sealed class IndexTests
         await using var database = await OpenWithUsersAsync();
         var byAgeAndName = database.Set<User>().Index("ByAgeAndName");
 
-        var reversed = await byAgeAndName.FindAsync(IndexKey.All, new LatticeFindOptions { Reverse = true });
+        var reversed = byAgeAndName.Find(IndexKey.All, new LatticeFindOptions { Reverse = true });
         Assert.Equal(["Edsger", "Grace", "Alan", "Linus", "Barbara", "Ada"], reversed.Items.Select(user => user.Name));
         Assert.False(reversed.HasMore);
 
-        var firstPage = await byAgeAndName.FindAsync(IndexKey.All, new LatticeFindOptions { Limit = 2 });
+        var firstPage = byAgeAndName.Find(IndexKey.All, new LatticeFindOptions { Limit = 2 });
         Assert.Equal(["Ada", "Barbara"], firstPage.Items.Select(user => user.Name));
         Assert.True(firstPage.HasMore);
 
-        var lastPage = await byAgeAndName.FindAsync(IndexKey.All, new LatticeFindOptions { Offset = 4, Limit = 5 });
+        var lastPage = byAgeAndName.Find(IndexKey.All, new LatticeFindOptions { Offset = 4, Limit = 5 });
         Assert.Equal(["Grace", "Edsger"], lastPage.Items.Select(user => user.Name));
         Assert.False(lastPage.HasMore);
 
-        var beyond = await byAgeAndName.FindAsync(IndexKey.All, new LatticeFindOptions { Offset = 100 });
+        var beyond = byAgeAndName.Find(IndexKey.All, new LatticeFindOptions { Offset = 100 });
         Assert.Empty(beyond.Items);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new LatticeFindOptions { Limit = 0 });
@@ -185,71 +185,13 @@ public sealed class IndexTests
         Assert.Equal(["theme", "timezone"], byPriority.Find(IndexKey.Equal(2)).Select(record => record.Get<string>("Name")).Order());
         Assert.Equal("ByPriority", byPriority.Definition.Name);
 
-        var highestFirst = await byPriority.FindAsync(IndexKey.All, new LatticeFindOptions { Reverse = true, Limit = 2 });
+        var highestFirst = byPriority.Find(IndexKey.All, new LatticeFindOptions { Reverse = true, Limit = 2 });
         Assert.All(highestFirst.Items, record => Assert.Equal(2, record["Priority"]));
         Assert.True(highestFirst.HasMore);
 
         // A class and a name give the same index over the same data.
         await database.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada", Email = "ada@example.org" });
         Assert.Equal("Ada", Assert.Single(database.Set("User").Index("ByEmail").Find(IndexKey.Equal("ada@example.org")))["Name"]);
-    }
-
-    [Fact]
-    public async Task Search_with_a_session_waits_until_the_child_has_caught_up()
-    {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
-        await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var childByEmail = child.Set<User>().Index("ByEmail");
-        var session = new LatticeSession();
-        var options = new LatticeFindOptions { Session = session };
-
-        Task<LatticeFindResult<User>> searching;
-        using (Lagging(child))
-        {
-            await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada", Email = "ada@example.org" }, session);
-
-            // The ordinary search answers from what the child has: an index without Ada.
-            Assert.Empty(childByEmail.Find(IndexKey.Equal("ada@example.org")));
-
-            // The search with the session does not look at the index before it is current.
-            searching = childByEmail.FindAsync(IndexKey.Equal("ada@example.org"), options).AsTask();
-            await Task.Delay(50);
-            Assert.False(searching.IsCompleted);
-        }
-
-        var result = await searching;
-        Assert.Equal("Ada", Assert.Single(result.Items).Name);
-        Assert.Equal(result.Position, session.MinPosition);
-    }
-
-    [Fact]
-    public async Task Search_result_has_a_position_even_when_nothing_is_found()
-    {
-        await using var database = await TestData.OpenMasterAsync();
-        var session = new LatticeSession();
-
-        var result = await database.Set<User>().Index("ByEmail")
-            .FindAsync(IndexKey.Equal("nobody@example.org"), new LatticeFindOptions { Session = session });
-
-        Assert.Empty(result.Items);
-        Assert.Equal(database.Position, result.Position);
-        Assert.Equal(database.Position, session.MinPosition);
-    }
-
-    [Fact]
-    public async Task Search_that_cannot_catch_up_in_time_fails_instead_of_using_an_old_index()
-    {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
-        await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromMilliseconds(100) };
-
-        using var lag = Lagging(child);
-        await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada", Email = "ada@example.org" }, session);
-
-        var exception = await Assert.ThrowsAsync<LatticeException>(async () =>
-            await child.Set<User>().Index("ByEmail").FindAsync(IndexKey.Equal("ada@example.org"), new LatticeFindOptions { Session = session }));
-
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, exception.Error);
     }
 
     [Fact]
@@ -329,44 +271,24 @@ public sealed class IndexTests
     }
 
     [Fact]
-    public async Task Waiting_with_a_session_uses_its_position_and_timeout()
-    {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
-        await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-
-        // Nothing to wait for yet.
-        Assert.True(child.WaitForPositionAsync(new LatticeSession()).IsCompletedSuccessfully);
-
-        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromMilliseconds(100) };
-        using (Lagging(child))
-        {
-            await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" }, session);
-
-            var timeout = await Assert.ThrowsAsync<LatticeException>(async () => await child.WaitForPositionAsync(session));
-            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, timeout.Error);
-        }
-
-        await child.WaitForPositionAsync(new LatticeSession(session.MinPosition));
-        Assert.NotNull(child.Set<User>().Get(1));
-    }
-
-    [Fact]
     public async Task Waiting_needs_a_database_that_is_ready()
     {
+        await using var other = await TestData.OpenMasterAsync();
         var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
         });
 
-        var unavailable = await Assert.ThrowsAsync<LatticeException>(async () => await database.WaitForPositionAsync(new LatticeSession()));
+        var unavailable = await Assert.ThrowsAsync<LatticeException>(async () => await database.WaitForPositionAsync(other.Position));
         Assert.Equal(LatticeErrorEnum.Unavailable, unavailable.Error);
 
         await database.OpenAsync();
-        await database.WaitForPositionAsync(database.Position);
+        var position = database.Position;
+        await database.WaitForPositionAsync(position);
         await database.CloseAsync();
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await database.WaitForPositionAsync(new LatticeSession()));
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await database.WaitForPositionAsync(position));
     }
 
     // Ada 36, Grace 45, Linus 36, Alan 41 without an email, Edsger without an age,

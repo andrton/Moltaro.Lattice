@@ -160,8 +160,8 @@ public sealed class ReceiveDeadlineTests
 
         var local = child.Set<PieceSchema.Piece>();
         using var cancelled = new CancellationTokenSource();
-        var waiting = local.GetAsync(2L, new LatticeSession(later.Position)).AsTask();
-        var cancelling = local.GetAsync(2L, new LatticeSession(later.Position), cancelled.Token).AsTask();
+        var waiting = child.WaitForPositionAsync(later.Position).AsTask();
+        var cancelling = child.WaitForPositionAsync(later.Position, cancellationToken: cancelled.Token).AsTask();
         Assert.False(cancelling.IsCompleted);
         await cancelled.CancelAsync();
         var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelling.WaitAsync(Bound));
@@ -182,7 +182,7 @@ public sealed class ReceiveDeadlineTests
 
         await ExpectLossAsync(child, time, original.Position);
         await ExpectFailureAsync(waiting, LatticeErrorEnum.SynchronizationTimeout);
-        await ExpectFailureAsync(local.GetAsync(2L, new LatticeSession(later.Position)).AsTask(), LatticeErrorEnum.SynchronizationTimeout);
+        await ExpectFailureAsync(child.WaitForPositionAsync(later.Position).AsTask(), LatticeErrorEnum.SynchronizationTimeout);
         await ExpectFailureAsync(local.InsertAsync(PieceSchema.Of(4, 8)).AsTask(), LatticeErrorEnum.Unavailable);
         Assert.Equal(8, local.Get(1L)?.Name.Length);
         Assert.Null(local.Get(2L));
@@ -304,7 +304,7 @@ public sealed class ReceiveDeadlineTests
         using var fault = pause == "fault" ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
         var change = await source.InsertAsync(PieceSchema.Of(2, 16));
         Assert.True(await paused.Task.WaitAsync(Bound));
-        var waiting = child.Set<PieceSchema.Piece>().GetAsync(2L, new LatticeSession(change.Position)).AsTask();
+        var waiting = child.WaitForPositionAsync(change.Position).AsTask();
         time.Advance(3 * DefaultTimeout);
         stale();
         time.DeliverDueTimers();
@@ -332,7 +332,8 @@ public sealed class ReceiveDeadlineTests
             return;
         }
 
-        Assert.True((await waiting.WaitAsync(Bound)).Found);
+        await waiting.WaitAsync(Bound);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(2L));
         Assert.Equal(change.Position, child.Position);
         await AwaitReceiveAsync(time);
     }

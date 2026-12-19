@@ -35,8 +35,8 @@ public sealed class ChildBatchTests
         await using var nodes = await BatchNodes.OpenAsync("child");
         var child = nodes.Child!;
 
-        var result = await Members(nodes.Master).CommitAsync(nodes.Session);
-        await child.WaitForPositionAsync(nodes.Session).AsTask().WaitAsync(Bound);
+        var result = await Members(nodes.Master).CommitAsync();
+        await child.WaitForPositionAsync(result.Position).AsTask().WaitAsync(Bound);
 
         Assert.Equal(nodes.NextSequence, PositionSequence.Of(result.Position));
         Assert.Equal(result.Position, child.Position);
@@ -107,14 +107,14 @@ public sealed class ChildBatchTests
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await InsertBeforeAsync(master.Set<Item>());
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-
         var swap = master.CreateWriteBatch();
         swap.Replace(new Item { Id = 1, Tag = "old", Group = 1, Login = "login 2" });
         swap.Replace(new Item { Id = 2, Tag = "old", Group = 1, Login = "login 1" });
-        await swap.CommitAsync(session);
-        await master.Set<Item>().InsertAsync(Of(7, "old", group: 1), session);
-        await child.WaitForPositionAsync(session).AsTask().WaitAsync(Bound);
+        await swap.CommitAsync();
+
+        var last = await master.Set<Item>().InsertAsync(Of(7, "old", group: 1));
+
+        await child.WaitForPositionAsync(last.Position).AsTask().WaitAsync(Bound);
 
         var items = child.Set<Item>();
 

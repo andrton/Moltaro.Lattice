@@ -260,7 +260,7 @@ internal sealed partial class WriteCoordinator
                 ThrowIfWithdrawn(write);
                 var preparation = coordinator.TryPrepare(write, ref hold, out var prepared, out var refusal);
 
-                if (preparation == PreparationEnum.RefusedForMemory && write.Kind == WriteKindEnum.Delete && write.Members is null)
+                if (preparation == PreparationEnum.RefusedForMemory && write.IsDelete)
                 {
                     ThrowIfWithdrawn(write);
                     preparation = TryPrepareReserved(write, ref hold, out prepared, out refusal);

@@ -338,7 +338,7 @@ internal sealed class ChildConnection
         var readiness = _capture.End(start.Cursor);
 
         _turn!.Dispose();
-        _generation = await _writes.Coordinator.GenerationAsync(closing).ConfigureAwait(false);
+        _generation = _writes.Coordinator.Generation;
         AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
@@ -460,9 +460,8 @@ internal sealed class ChildConnection
                 transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
-            var generation = finishing
-                ? _generation
-                : await _writes.Coordinator.GenerationAsync(cancellationToken).ConfigureAwait(false);
+            // The generation the master confirmed last, which its own work rotates: delivery never waits for the store.
+            var generation = _writes.Coordinator.Generation;
             if (generation != _generation)
             {
                 await MakeRoomAsync(sizeof(long), cancellationToken).ConfigureAwait(false);
@@ -754,7 +753,8 @@ internal sealed class ChildConnection
                         var recording = _lockReplies.RecordAsync(answer, credited);
                         if (!credited)
                         {
-                            await recording.WaitAsync(_capture.Tail.PeerTimeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
+                            var timeout = PositionClock.TimerDelay(_capture.Tail.PeerTimeout);
+                            await recording.WaitAsync(timeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
                         }
                     }
 

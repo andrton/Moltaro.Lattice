@@ -60,9 +60,9 @@ public sealed class BatchFrameCutProbes
 
         foreach (var commands in new[] { FrameBytes - 100, FrameBytes + 1, (2 * FrameBytes) + 17 })
         {
-            var inserted = Patterned(++_ids, first);
-            var last = Patterned(++_ids, Next);
-            var data = Patterned(1, commands).Data!;
+            var inserted = PieceSchema.Patterned(++_ids, first);
+            var last = PieceSchema.Patterned(++_ids, Next);
+            var data = PieceSchema.Patterned(1, commands).Data!;
             var batch = child.CreateWriteBatch();
             batch.Insert(inserted);
             var update = child.Set<PieceSchema.Piece>().CreateUpdate(1L);
@@ -99,7 +99,7 @@ public sealed class BatchFrameCutProbes
     // its request, and returns the body of the request and the length of the roots it refers to.
     private async Task<(long Body, long Roots)> CommitAsync(EngineDatabase master, EngineDatabase child, int[] lengths)
     {
-        var members = lengths.Select(length => Patterned(++_ids, length)).ToArray();
+        var members = lengths.Select(length => PieceSchema.Patterned(++_ids, length)).ToArray();
         var batch = child.CreateWriteBatch();
         foreach (var member in members)
         {
@@ -127,15 +127,4 @@ public sealed class BatchFrameCutProbes
 
     private static void ExpectSame(PieceSchema.Piece piece, EngineDatabase node) =>
         Assert.True(piece.Data.AsSpan().SequenceEqual(node.Set<PieceSchema.Piece>().Get(piece.Id)?.Data), $"The data of the piece {piece.Id} differs.");
-
-    private static PieceSchema.Piece Patterned(long id, int data)
-    {
-        var piece = PieceSchema.Of(id, 8, data: data);
-        for (var index = 0; index < data; index++)
-        {
-            piece.Data![index] = (byte)((index * 31) + id);
-        }
-
-        return piece;
-    }
 }

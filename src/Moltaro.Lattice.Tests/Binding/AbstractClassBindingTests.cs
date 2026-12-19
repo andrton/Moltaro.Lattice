@@ -22,7 +22,7 @@ public sealed class AbstractClassBindingTests
             """));
 
         TestData.ExpectError(LatticeErrorEnum.BindingFailed, () => database.Set<AbstractNote>());
-        TestData.ExpectError(LatticeErrorEnum.BindingFailed, () => database.CreateWriteBatch().Delete<AbstractNote>(1L));
+        TestData.ExpectError(LatticeErrorEnum.BindingFailed, () => database.CreateWriteBatch().Delete<AbstractNote, long>(1L));
     }
 
     [Fact]

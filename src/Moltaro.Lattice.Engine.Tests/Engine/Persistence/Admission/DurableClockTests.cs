@@ -19,7 +19,7 @@ public sealed class DurableClockTests
         provider.Committing = _ => held.HoldAsync();
         var blocker = pieces.DeleteAsync(3L).AsTask();
         await held.ReachedAsync(blocker);
-        var expired = pieces.DeleteAsync(1L, LatticeSession.ForRetry(old.OperationId)).AsTask();
+        var expired = pieces.DeleteAsync(1L, old.OperationId).AsTask();
 
         time.Advance(tick);
         provider.Committing = _ =>

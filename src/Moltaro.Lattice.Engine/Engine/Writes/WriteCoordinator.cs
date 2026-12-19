@@ -124,9 +124,6 @@ internal sealed partial class WriteCoordinator
 
     private readonly PositionClock _clock;
 
-    // How long a write waits for the position of its session when the session does not say.
-    private readonly TimeSpan _synchronizationTimeout;
-
     // The rest of a fault whose mark a hold set (EngineDatabase.Fault): the switch of the tests and the
     // wake of the waits for a position.
     private readonly Action _faultDatabase;
@@ -194,7 +191,6 @@ internal sealed partial class WriteCoordinator
         _admissionTimeout = options.OperationAdmissionTimeout;
         _barrier = barrier;
         _clock = clock;
-        _synchronizationTimeout = options.SynchronizationTimeout;
         SchemaFingerprint = schemaFingerprint;
         _capture = options.OperationSubmitting;
         _operationTime = operationTime;
@@ -237,12 +233,11 @@ internal sealed partial class WriteCoordinator
 
     public long LargestCommitGroupBytes => Volatile.Read(ref _largestGroupBytes);
 
-    // Submits a write and returns its task, with its position and whether it changed the database. The
-    // values are those of a complete entity for an insert, a replace and an upsert, and null for a
-    // delete. The token cancels the write while it waits for its session's position and until its
-    // dispatch (see the class). Refusals in the task include ObjectDisposedException after the close.
-    // For the session, HistoryMismatch,
-    // SynchronizationTimeout and Unavailable; Unavailable after a fault; RevisionConflict, DuplicateKey
+    // Submits a write under the ID of the write it repeats, or a new one for the default value, and returns its
+    // task, with its position and whether it changed the database. The values are those of a complete entity
+    // for an insert, a replace and an upsert, and null for a delete. The token cancels the write until its
+    // dispatch (see the class). Refusals in the task include ObjectDisposedException after the close;
+    // HistoryMismatch for a repeat of another history; Unavailable after a fault; RevisionConflict, DuplicateKey
     // and NotFound for its condition; WriteRejected, with Limit Memory, for an entity the memory budget
     // cannot hold; IndeterminateOutcome when a publication failed after the persistence step took it.
     // ValidationFailed for text that is not well-formed or a value above the bound of one value comes
@@ -252,18 +247,18 @@ internal sealed partial class WriteCoordinator
         WriteKindEnum kind,
         EntityKey key,
         object?[]? values,
-        LatticeRevision? expectedRevision,
+        ExpectedState? expected,
         byte[]? keyWidths,
-        LatticeSession? session,
+        LatticeOperationId repeatOf,
         CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, kind, key, values, expectedRevision, KeyWidths: keyWidths), session, cancellationToken);
+        SubmitLocal(new WriteSubmission(table, kind, key, values, expected, KeyWidths: keyWidths), repeatOf, cancellationToken);
 
     public ValueTask<LatticeWriteResult> SubmitUpdateAsync(EntityTable table, EntityKey key, UpdateInput update,
-        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeSession? session, CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, ExpectedRevision: expectedRevision, Update: update, KeyWidths: keyWidths),
-            session, cancellationToken);
+        ExpectedState? expected, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
+        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, Expected: expected, Update: update, KeyWidths: keyWidths),
+            repeatOf, cancellationToken);
 
-    private ValueTask<LatticeWriteResult> SubmitLocal(in WriteSubmission submission, LatticeSession? session,
+    private ValueTask<LatticeWriteResult> SubmitLocal(in WriteSubmission submission, LatticeOperationId repeatOf,
         CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -271,18 +266,12 @@ internal sealed partial class WriteCoordinator
             return ValueTask.FromCanceled<LatticeWriteResult>(cancellationToken);
         }
 
-        if (!TryEnter(session, cancellationToken, out var scope, out var waited, out var refusal))
+        if (!TryEnter(cancellationToken, out var scope, out var refusal))
         {
             return ValueTask.FromException<LatticeWriteResult>(refusal);
         }
 
-        // On a master the position of a session is published already, unless a caller made it up.
-        if (!waited.IsCompletedSuccessfully)
-        {
-            return AdmitAfterAsync(waited, scope, submission, session, cancellationToken);
-        }
-
-        return Admit(submission, session, scope, cancellationToken);
+        return Admit(submission, repeatOf, scope, cancellationToken);
     }
 
     // Submits a write batch and returns its task, with its position and whether a member changed the database:
@@ -291,7 +280,7 @@ internal sealed partial class WriteCoordinator
     // a whole, WriteRejected with Limit Memory for a batch the memory budget cannot hold; for a member, its
     // refusal with the place of the member in LatticeException.OperationIndex. ArgumentException at the call
     // when two members are of one entity, which the batch of the core never submits.
-    public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, LatticeSession? session, CancellationToken cancellationToken)
+    public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         var keys = new BatchEntities(members.Length);
 
@@ -303,7 +292,7 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        return SubmitLocal(new WriteSubmission(Members: members, Keys: keys), session, cancellationToken);
+        return SubmitLocal(new WriteSubmission(Members: members, Keys: keys), repeatOf, cancellationToken);
     }
 
     // Submits a write a child forwarded, of an entity type the engine stores, which brings its root and
@@ -311,20 +300,36 @@ internal sealed partial class WriteCoordinator
     // with the refusals of SubmitAsync, and is recorded before the write leaves the barrier of the close;
     // nothing is returned, and the task of its admission is not looked at.
     public void Forward(EntityTable table, WriteKindEnum kind, in EntityKey key, ForwardedOrigin forwarded,
-        LatticeRevision? expectedRevision, LatticeSession? session, UpdateInput? update = null) =>
-        SubmitForwarded(new WriteSubmission(table, kind, key, ExpectedRevision: expectedRevision, Forwarded: forwarded, Update: update), session);
+        ExpectedState? expected, UpdateInput? update = null) =>
+        SubmitForwarded(new WriteSubmission(table, kind, key, Expected: expected, Forwarded: forwarded, Update: update));
 
     // Submits a write batch a child forwarded, its members of entity types the engine stores, each with its
     // root, and the set of their entities, which names none twice (Children.RequestReceiver): one write, as a
     // batch of SubmitBatchAsync is (docs/design/write-path.md, "A write batch"), whose outcome is its reply as
     // for one forwarded write, with the refusals of SubmitBatchAsync.
-    public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded, LatticeSession? session) =>
-        SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded), session);
+    public void Forward(BatchMember[] members, BatchEntities keys, ForwardedOrigin forwarded) =>
+        SubmitForwarded(new WriteSubmission(Members: members, Keys: keys, Forwarded: forwarded));
 
     // For a batch builder whose addition the budget refused: frees what is retired and no read can reach, as a write
     // refused for memory does first (docs/design/write-path.md, "The refusal"). Nothing once the master closes or
     // faults.
     public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
+
+    // For a forwarded request whose charge the budget refused once what is retired was freed: whether memory will be
+    // released without it, held by reads of retired memory or by writes admitted and not completed, so that it waits
+    // for that memory rather than being refused (docs/design/write-path.md, "The refusal").
+    public bool ReleasesMemory()
+    {
+        if (FreeRetiredNow(readsToWaitFor: true) != 0)
+        {
+            return true;
+        }
+
+        lock (_writes)
+        {
+            return HoldsPreparedMemory() || _oldestWaiter is not null;
+        }
+    }
 
     // For a connection whose piece the budget refused, while it waits in the line of memory: frees what is retired now
     // and, by the one wait of the pieces (WaitForReadsOfPieces), what reads hold once they have left; the token ends
@@ -440,25 +445,18 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // A forwarded write or batch enters the barrier of the close and is admitted, once the position of its
-    // session is published when it has one; a refusal before its admission is its reply at once.
-    private void SubmitForwarded(in WriteSubmission submission, LatticeSession? session)
+    // A forwarded write or batch enters the barrier of the close and is admitted under the ID it brings; a
+    // refusal before its admission is its reply at once.
+    private void SubmitForwarded(in WriteSubmission submission)
     {
-        if (!TryEnter(session, CancellationToken.None, out var scope, out var waited, out var refusal))
+        if (!TryEnter(CancellationToken.None, out var scope, out var refusal))
         {
             submission.Forwarded!.Refuse(refusal);
 
             return;
         }
 
-        if (!waited.IsCompletedSuccessfully)
-        {
-            _ = ForwardAfterAsync(waited, scope, submission, session);
-
-            return;
-        }
-
-        _ = Admit(submission, session, scope, CancellationToken.None);
+        _ = Admit(submission, default, scope, CancellationToken.None);
     }
 
     // Arms a fault point for the tests of the engine (EngineDatabase.ArmFault).
@@ -540,136 +538,34 @@ internal sealed partial class WriteCoordinator
         write.LaterOfEntity = null;
     }
 
-    // Enters the barrier of the close, with the scope the write leaves it by, and begins the wait for the
-    // position of the session, if there is one, so that the write is inside the barrier from its wait on
-    // (docs/design/write-path.md, "The order of writes to one entity"); waited completes when the position
-    // is published. False, with the refusal and outside the barrier, by the precedence of
-    // docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance", each decision reading its
-    // evidence, then the word or the token as its stage ranks them. Refused by the barrier, which refuses
-    // only after Closed, at the call: the token (OperationCanceledException), then Closed
-    // (ObjectDisposedException). Inside the barrier, with a session: Faulted (Unavailable), then the token,
-    // then a session of another history (HistoryMismatch); then the wait decides as a wait for a position.
-    // Without a session the write is decided at its admission (Start).
-    //
-    // The session is bound to the history of this database here, when the write is admitted and before
-    // it runs (PositionClock.Bind; docs/decisions/session-consistency.md, "Facade handoff"): a session
-    // of another history, and an empty one that another database bound first, is refused before anything
-    // is executed. So the session of a write that committed is of this history, and moving it to the
-    // position of the write cannot fail: the result of a commit is never replaced by a failure of the
-    // session (ReturnOwnOutcome, GiveOutcome).
-    private bool TryEnter(LatticeSession? session, CancellationToken cancellationToken, out CloseBarrier.Scope scope, out ValueTask waited,
+    // Enters the barrier of the close, with the scope the write leaves it by; inside it the write is decided
+    // at its admission (Start). False, with the refusal and outside the barrier, by the precedence of
+    // docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance": the barrier refuses only
+    // after Closed, and at the call the token (OperationCanceledException) ranks before Closed
+    // (ObjectDisposedException).
+    private bool TryEnter(CancellationToken cancellationToken, out CloseBarrier.Scope scope,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out Exception? refusal)
     {
-        waited = default;
         refusal = null;
 
-        if (!_barrier.TryEnter(out scope))
-        {
-            var closed = _lifecycle.Read();
-
-            refusal = cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : closed.ReadRefusal();
-
-            return false;
-        }
-
-        if (session is null)
+        if (_barrier.TryEnter(out scope))
         {
             return true;
         }
 
-        var otherHistory = session.MinPosition is { } position && position.History != _clock.History;
-        var cancelled = cancellationToken.IsCancellationRequested;
-        var state = _lifecycle.Read();
+        var closed = _lifecycle.Read();
 
-        if (state.IsFaulted)
-        {
-            refusal = InstanceLifecycle.FaultedRefusal();
-        }
-        else if (cancelled)
-        {
-            refusal = new OperationCanceledException(cancellationToken);
-        }
-        else if (otherHistory)
-        {
-            refusal = PositionClock.OtherHistory();
-        }
-        else
-        {
-            try
-            {
-                _clock.Bind(session);
-                waited = _clock.WaitAsync(session, _synchronizationTimeout, cancellationToken);
-
-                return true;
-            }
-            catch (Exception exception)
-            {
-                refusal = exception;
-            }
-        }
-
-        scope.Dispose();
-        scope = default;
+        refusal = cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : closed.ReadRefusal();
 
         return false;
     }
 
-    // A write with a session whose position is not published yet, inside the barrier: admitted once it
-    // is, so it takes its place among the writes of its entity when the wait ends, and decided there
-    // (Start); a wait that fails leaves the barrier with its failure.
-    private async ValueTask<LatticeWriteResult> AdmitAfterAsync(
-        ValueTask waited,
-        CloseBarrier.Scope scope,
-        WriteSubmission submission,
-        LatticeSession? session,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await waited.ConfigureAwait(false);
-        }
-        catch
-        {
-            scope.Dispose();
-            throw;
-        }
-
-        var outcome = Admit(submission, session, scope, cancellationToken);
-        // A caller can keep the task long after admission. The pending write
-        // now owns its inputs and releases them when the decision is made.
-        submission = default;
-        return await outcome.ConfigureAwait(false);
-    }
-
-    // The same for a forwarded write: a wait that fails is its refusal, recorded before it leaves the
-    // barrier, and nothing of it runs after that. The task never fails, and no one awaits it.
-    private async Task ForwardAfterAsync(
-        ValueTask waited,
-        CloseBarrier.Scope scope,
-        WriteSubmission submission,
-        LatticeSession? session)
-    {
-        try
-        {
-            await waited.ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            submission.Forwarded!.Refuse(exception);
-            scope.Dispose();
-
-            return;
-        }
-
-        _ = Admit(submission, session, scope, CancellationToken.None);
-    }
-
-    // Both paths meet after the session wait. A forwarded request already
-    // carries the identity captured on its originating node.
-    private ValueTask<LatticeWriteResult> Admit(in WriteSubmission submission, LatticeSession? session,
+    // A forwarded request already carries the identity captured on its originating node; a write made here
+    // has the ID it repeats, or none yet.
+    private ValueTask<LatticeWriteResult> Admit(in WriteSubmission submission, LatticeOperationId repeatOf,
         CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
-        var id = submission.Forwarded?.Operation.Id ?? session?.RetryOperationId ?? default;
+        var id = submission.Forwarded?.Operation.Id ?? repeatOf;
         var started = _operationTime.GetTimestamp();
         var reserved = false;
         try
@@ -678,7 +574,7 @@ internal sealed partial class WriteCoordinator
             {
                 if (!id.IsValid && store.RotationDue)
                 {
-                    return AdmitAfterRotationAsync(submission, started, session, scope, cancellationToken);
+                    return AdmitAfterRotationAsync(submission, started, scope, cancellationToken);
                 }
             }
             else if (submission.IsDelete)
@@ -686,7 +582,7 @@ internal sealed partial class WriteCoordinator
                 var room = _receipts!.ReserveDeleteAsync(id, started, submission.Forwarded?.Deadline, cancellationToken);
                 if (!room.IsCompletedSuccessfully)
                 {
-                    return AdmitAfterRoomAsync(room, submission, id, started, session, scope, cancellationToken);
+                    return AdmitAfterRoomAsync(room, submission, id, started, repeatOf, scope, cancellationToken);
                 }
 
                 reserved = room.Result;
@@ -697,11 +593,11 @@ internal sealed partial class WriteCoordinator
             return RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
         }
 
-        return Identify(submission, id, started, reserved, session, scope, cancellationToken);
+        return Identify(submission, id, started, reserved, repeatOf, scope, cancellationToken);
     }
 
     private async ValueTask<LatticeWriteResult> AdmitAfterRoomAsync(ValueTask<bool> room, WriteSubmission submission,
-        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+        LatticeOperationId id, long started, LatticeOperationId repeatOf, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         bool reserved;
         try
@@ -713,13 +609,15 @@ internal sealed partial class WriteCoordinator
             return await RefuseBeforeAdmission(submission.Forwarded, scope, id, failure).ConfigureAwait(false);
         }
 
-        var result = Identify(submission, id, started, reserved, session, scope, cancellationToken);
+        var result = Identify(submission, id, started, reserved, repeatOf, scope, cancellationToken);
         submission = default;
         return await result.ConfigureAwait(false);
     }
 
+    // The write takes a new ID when it has none; whether it repeats one decides on a Durable master whether its
+    // admission looks for a receipt (StartAdmission).
     private ValueTask<LatticeWriteResult> Identify(in WriteSubmission submission, LatticeOperationId id,
-        long started, bool reserved, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+        long started, bool reserved, LatticeOperationId repeatOf, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         try
         {
@@ -748,13 +646,13 @@ internal sealed partial class WriteCoordinator
                     throw PositionClock.OtherHistory();
                 }
 
-                return AdmitDurableAsync(store, submission, id, started, session, scope, false, false, cancellationToken);
+                return AdmitDurableAsync(store, submission, id, started, repeatOf, scope, false, false, cancellationToken);
             }
 
             var operation = Identity(submission, id);
-            var outcome = Execute(submission, session, scope, operation, ref reserved, out var duplicate, cancellationToken);
+            var outcome = Execute(submission, scope, operation, ref reserved, out var duplicate, cancellationToken);
             return duplicate is { } replay
-                ? ReplayAsync(replay, submission, id, started, session, scope, cancellationToken)
+                ? ReplayAsync(replay, submission, id, started, scope, cancellationToken)
                 : outcome;
         }
         catch (Exception failure)
@@ -776,7 +674,7 @@ internal sealed partial class WriteCoordinator
             submission.Members is { } members
                 ? RequestEncoding.Fingerprint(SchemaFingerprint, members)
                 : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
-                    submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
+                    submission.Values, submission.Update, submission.Expected, submission.KeyWidths));
 
     private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
         LatticeOperationId id, Exception failure)
@@ -791,7 +689,7 @@ internal sealed partial class WriteCoordinator
             refusal.OperationId = id;
         }
 
-        var outcome = ReturnOwnOutcome(null, forwarded, default, failure);
+        var outcome = ReturnOwnOutcome(forwarded, default, failure);
         scope.Dispose();
         return outcome;
     }
@@ -807,7 +705,7 @@ internal sealed partial class WriteCoordinator
     }
 
     private async ValueTask<LatticeWriteResult> ReplayAsync(ValueTask<OperationAnswer> duplicate, WriteSubmission submission,
-        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+        LatticeOperationId id, long started, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         var forwarded = submission.Forwarded;
         OperationAnswer answer;
@@ -845,10 +743,6 @@ internal sealed partial class WriteCoordinator
             forwarded.ReleaseInput();
             forwarded.Replies.Replay(forwarded.CorrelationId, answer.Result, answer.Updates);
         }
-        else
-        {
-            session?.Advance(answer.Result.Position);
-        }
 
         scope.Dispose();
         return answer.Result;
@@ -863,7 +757,6 @@ internal sealed partial class WriteCoordinator
     // GiveOutcome).
     private ValueTask<LatticeWriteResult> Execute(
         in WriteSubmission submission,
-        LatticeSession? session,
         CloseBarrier.Scope scope,
         in OperationIdentity operation,
         ref bool reserved,
@@ -899,7 +792,7 @@ internal sealed partial class WriteCoordinator
 
             write = _spare ?? new PendingWrite(this);
             _spare = null;
-            write.Begin(submission, operation.Id, updates, session, cancellationToken, ++_admitted);
+            write.Begin(submission, operation.Id, updates, cancellationToken, ++_admitted);
             _queued++;
             hold.Own = write;
 
@@ -945,7 +838,7 @@ internal sealed partial class WriteCoordinator
             Thread.Yield();
         }
 
-        var own = ReturnOwnOutcome(session, forwarded, result, failure);
+        var own = ReturnOwnOutcome(forwarded, result, failure);
         scope.Dispose();
         return own;
     }
@@ -956,7 +849,7 @@ internal sealed partial class WriteCoordinator
     {
         if (resolveHere && _memory.Resolve(own: true))
         {
-            var own = ReturnOwnOutcome(write.Session, write.Forwarded, write.Outcome, write.Failure);
+            var own = ReturnOwnOutcome(write.Forwarded, write.Outcome, write.Failure);
             write.LeaveBarrier();
             return own;
         }
@@ -970,13 +863,11 @@ internal sealed partial class WriteCoordinator
         return write.Task;
     }
 
-    // The outcome of a write its call gives itself: its session moves to its position, which cannot fail
-    // for a session bound at admission (TryEnter), and the call returns; the caller then leaves the
-    // barrier of the close (Admit). A forwarded write has its refusal recorded as its reply before it
-    // leaves, and its success was recorded by the hold that published it; its task carries nothing, since
-    // no one looks at it (Forward).
-    private static ValueTask<LatticeWriteResult> ReturnOwnOutcome(LatticeSession? session, ForwardedOrigin? forwarded, LatticeWriteResult result,
-        Exception? failure)
+    // The outcome of a write its call gives itself, before the caller leaves the barrier of the close
+    // (Admit). A forwarded write has its refusal recorded as its reply before it leaves, and its success
+    // was recorded by the hold that published it; its task carries nothing, since no one looks at it
+    // (Forward).
+    private static ValueTask<LatticeWriteResult> ReturnOwnOutcome(ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
     {
         if (forwarded is not null)
         {
@@ -986,11 +877,6 @@ internal sealed partial class WriteCoordinator
             }
 
             return default;
-        }
-
-        if (failure is null)
-        {
-            session?.Advance(result.Position);
         }
 
         return failure is null ? new ValueTask<LatticeWriteResult>(result) : ValueTask.FromException<LatticeWriteResult>(failure);
@@ -1176,6 +1062,8 @@ internal sealed partial class WriteCoordinator
     // makes the one call of the executor it made before there were unique indexes: left out of line, this
     // try is a call of its own on every write (JIT listing at full optimization).
     //
+    // The first try of a write whose receipt waits for its place first takes that place
+    // (OperationReceipts.TryPlace): a refusal of its page is a refusal for memory.
     // The first try of an ordinary write reserves its estimate in the budget (Estimate), which its end
     // releases (MarkCompleted): a refusal of the estimate is a refusal for memory, before anything is
     // prepared. A structure that cannot grow in the budget refuses with BudgetRefusedException, after the
@@ -1183,6 +1071,13 @@ internal sealed partial class WriteCoordinator
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private PreparationEnum TryPrepare(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
+        if (write.Estimate == 0 && _receipts is { HasUnplaced: true } receipts && !receipts.TryPlace(write))
+        {
+            prepared = null;
+            refusal = OperationReceipts.RefusalForMemory();
+            return PreparationEnum.RefusedForMemory;
+        }
+
         if (write.Estimate == 0 && !TryReserveEstimate(write))
         {
             prepared = null;
@@ -1525,6 +1420,7 @@ internal sealed partial class WriteCoordinator
         _executor.ReportHeld(held);
         _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
+        _store?.Unsaved.ReportHeld(held);
     }
 
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the
@@ -1976,8 +1872,7 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // After the lock: the outcome of a write another thread decided. Its session moves to its position,
-    // which cannot fail for a session bound at admission (TryEnter), its call returns, and the write
+    // After the lock: the outcome of a write another thread decided. Its call returns, and the write
     // leaves the barrier of the close last. A forwarded write has no call: its refusal is recorded as its
     // reply here, and its success was recorded by the hold that published it (docs/design/write-path.md, "Forwarded
     // writes"). The record is the source of the task of the call, which the caller may keep after its

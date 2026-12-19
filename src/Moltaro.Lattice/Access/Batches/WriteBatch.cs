@@ -72,67 +72,99 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
     public void Insert<TEntity>(TEntity entity)
         where TEntity : class =>
-        Save(WriteKindEnum.Insert, entity, null);
+        Save(WriteKindEnum.Insert, entity);
 
-    public void Insert(LatticeRecord record) => Save(WriteKindEnum.Insert, record, null);
+    public void Insert(LatticeRecord record) => Save(WriteKindEnum.Insert, record);
 
     public void Replace<TEntity>(TEntity entity)
         where TEntity : class =>
-        Save(WriteKindEnum.Replace, entity, null);
+        Save(WriteKindEnum.Replace, entity);
 
-    public void Replace<TEntity>(TEntity entity, LatticeRevision expectedRevision)
-        where TEntity : class =>
-        Save(WriteKindEnum.Replace, entity, expectedRevision);
-
-    public void Replace(LatticeRecord record) => Save(WriteKindEnum.Replace, record, null);
-
-    public void Replace(LatticeRecord record, LatticeRevision expectedRevision) => Save(WriteKindEnum.Replace, record, expectedRevision);
+    public void Replace(LatticeRecord record) => Save(WriteKindEnum.Replace, record);
 
     public void Upsert<TEntity>(TEntity entity)
         where TEntity : class =>
-        Save(WriteKindEnum.Upsert, entity, null);
+        Save(WriteKindEnum.Upsert, entity);
 
-    public void Upsert(LatticeRecord record) => Save(WriteKindEnum.Upsert, record, null);
+    public void Upsert(LatticeRecord record) => Save(WriteKindEnum.Upsert, record);
 
-    public void Delete<TEntity>(object key)
-        where TEntity : class =>
-        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key, null);
-
-    public void Delete<TEntity>(object key, LatticeRevision expectedRevision)
-        where TEntity : class =>
-        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key, expectedRevision);
-
-    public void Delete<TKey>(string entityName, TKey key)
-        where TKey : notnull =>
-        Delete(Resolve(entityName), key, null);
-
-    public void Delete<TKey>(string entityName, TKey key, LatticeRevision expectedRevision)
-        where TKey : notnull =>
-        Delete(Resolve(entityName), key, expectedRevision);
-
-    public void Update(LatticeUpdate update) => AddUpdate(update, null);
-
-    public void Update(LatticeUpdate update, LatticeRevision expectedRevision) => AddUpdate(update, expectedRevision);
-
-    public ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default) =>
-        Commit(null, cancellationToken);
-
-    public ValueTask<LatticeWriteResult> CommitAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        return Commit(session, cancellationToken);
-    }
-
-    private void Save<TEntity>(WriteKindEnum kind, TEntity entity, LatticeRevision? expectedRevision)
+    // An entity given to a delete expects its version, on an entity type with one; without, it is deleted by
+    // its key.
+    public void Delete<TEntity>(TEntity entity)
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(entity);
 
         var binding = EntityBinding<TEntity>.For(_schema);
-        Add(kind, binding.EntityType, binding.ValuesForWrite(entity), expectedRevision);
+        var key = FieldValues.KeyOfEntity(binding.EntityType, binding.KeyValues(entity), nameof(entity));
+        ExpectedState? expected = binding.EntityType.Version is null ? null : binding.ExpectedVersion(entity);
+        Delete(binding.EntityType, key, expected);
     }
 
-    private void Save(WriteKindEnum kind, LatticeRecord record, LatticeRevision? expectedRevision)
+    public void Delete(LatticeRecord record)
+    {
+        var entityType = EntityTypeOf(record);
+        var key = FieldValues.KeyOfEntity(entityType, record.Values, nameof(record));
+        ExpectedState? expected = entityType.Version is null ? null : record.ExpectedVersion();
+        Delete(entityType, key, expected);
+    }
+
+    public void Delete<TEntity, TKey>(TKey key)
+        where TEntity : class =>
+        Delete(EntityBinding<TEntity>.For(_schema).EntityType, key!, null);
+
+    public void Delete<TKey>(string entityName, TKey key)
+        where TKey : notnull =>
+        Delete(Resolve(entityName), key, null);
+
+    public void Update(LatticeUpdate update) => AddUpdate(update, null);
+
+    public void Update(LatticeUpdate update, LatticeRevision expectedRevision) => AddUpdate(update, ExpectedState.Of(expectedRevision));
+
+    public ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default) =>
+        Commit(default, cancellationToken);
+
+    public ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
+        Commit(LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
+
+    // On an entity type with a version, a replace expects the version the entity holds, and every member here
+    // leaves the new version in the entity once the batch has committed.
+    private void Save<TEntity>(WriteKindEnum kind, TEntity entity)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        var binding = EntityBinding<TEntity>.For(_schema);
+        var values = binding.ValuesForWrite(entity);
+
+        if (binding.EntityType.Version is null)
+        {
+            Add(kind, binding.EntityType, values, expected: null, writeBack: null);
+
+            return;
+        }
+
+        ExpectedState? expected = kind == WriteKindEnum.Replace ? binding.ExpectedVersion(entity) : null;
+        Add(kind, binding.EntityType, values, expected, state => binding.SetVersion(entity, state));
+    }
+
+    private void Save(WriteKindEnum kind, LatticeRecord record)
+    {
+        var entityType = EntityTypeOf(record);
+        var values = record.ValuesForWrite();
+
+        if (entityType.Version is null)
+        {
+            Add(kind, entityType, values, expected: null, writeBack: null);
+
+            return;
+        }
+
+        ExpectedState? expected = kind == WriteKindEnum.Replace ? record.ExpectedVersion() : null;
+        Add(kind, entityType, values, expected, state => record.SetVersion(state));
+    }
+
+    private LatticeEntityType EntityTypeOf(LatticeRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
         if (!_schema.TryGetEntityType(record.EntityType.Name, out var entityType) || !ReferenceEquals(entityType, record.EntityType))
@@ -140,14 +172,14 @@ internal sealed class WriteBatch : ILatticeWriteBatch
             throw new ArgumentException($"The record is a '{record.EntityType.Name}' of another schema, not of this database.", nameof(record));
         }
 
-        Add(kind, entityType, record.ValuesForWrite(), expectedRevision);
+        return entityType;
     }
 
-    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, LatticeRevision? expectedRevision) =>
-        Add(kind, entityType, FieldValues.KeyOfValues(entityType, values), values, expectedRevision);
+    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object?[] values, ExpectedState? expected, Action<RevisionParts>? writeBack) =>
+        Add(kind, entityType, FieldValues.KeyOfValues(entityType, values), values, expected, writeBack: writeBack);
 
-    private void Delete(LatticeEntityType entityType, object key, LatticeRevision? expectedRevision) =>
-        Add(WriteKindEnum.Delete, entityType, FieldValues.NormalizeKey(entityType, key), null, expectedRevision, FieldValues.KeyWidths(key));
+    private void Delete(LatticeEntityType entityType, object key, ExpectedState? expected) =>
+        Add(WriteKindEnum.Delete, entityType, FieldValues.NormalizeKey(entityType, key), null, expected, FieldValues.KeyWidths(key));
 
     // Checked before anything is kept, and encoded before the operation is kept: a refused operation leaves
     // the batch as it was. The refusals come in this order: the validation of the entity by the core,
@@ -156,16 +188,17 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // batch already addresses; then, as the engine encodes the root (IWriteBatchExecutor.EncodeRoot), a
     // database that was closed, ObjectDisposedException, and a List above its bound; last the memory of
     // the instance for the estimate of the member (Reserve).
-    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object key, object?[]? values, LatticeRevision? expectedRevision, byte[]? keyWidths = null)
+    private void Add(WriteKindEnum kind, LatticeEntityType entityType, object key, object?[]? values, ExpectedState? expected, byte[]? keyWidths = null,
+        Action<RevisionParts>? writeBack = null)
     {
         var entity = CheckIdentity(entityType, key);
         var root = _executor.EncodeRoot(entityType, values);
         var references = values is null ? null : ReferenceWidths.OfRoot(entityType, values);
         Reserve(checked(root.Length + (references?.Length ?? 0)), key);
-        Keep(entity, new WriteBatchOperation(kind, entityType, key, expectedRevision, root, InputWidths: keyWidths ?? references));
+        Keep(entity, new WriteBatchOperation(kind, entityType, key, expected, root, InputWidths: keyWidths ?? references, WriteBack: writeBack));
     }
 
-    private void AddUpdate(LatticeUpdate update, LatticeRevision? expectedRevision)
+    private void AddUpdate(LatticeUpdate update, ExpectedState? expected)
     {
         ArgumentNullException.ThrowIfNull(update);
         update.ThrowIfSubmitted();
@@ -181,7 +214,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         var entity = CheckIdentity(entityType, key);
         var length = _executor.CheckUpdate(entityType, input);
         Reserve(length, key);
-        Keep(entity, new WriteBatchOperation(WriteKindEnum.Update, entityType, key, expectedRevision, default, input, input.KeyWidths));
+        Keep(entity, new WriteBatchOperation(WriteKindEnum.Update, entityType, key, expected, default, input, input.KeyWidths));
         _hasUpdates = true;
         update.Consume();
     }
@@ -247,7 +280,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // through the task.
     // The charge of the batch passes to its execution: it is returned when the execution ends, whatever
     // it ends with, unless the execution returned or took it before (IWriteBatchExecutor.ExecuteAsync).
-    private ValueTask<LatticeWriteResult> Commit(LatticeSession? session, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> Commit(LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ThrowIfSubmitted();
         if (_identities is null)
@@ -262,12 +295,13 @@ internal sealed class WriteBatch : ILatticeWriteBatch
 
         _submitted = true;
         var operations = new ArraySegment<WriteBatchOperation>(_operations, 0, Count);
+        var writeBacks = WriteBacksOf(operations);
         DetachInputs();
 
         ValueTask<LatticeWriteResult> result;
         try
         {
-            result = _executor.ExecuteAsync(operations, _charge, session, cancellationToken);
+            result = _executor.ExecuteAsync(operations, _charge, repeatOf, cancellationToken);
         }
         catch
         {
@@ -286,19 +320,51 @@ internal sealed class WriteBatch : ILatticeWriteBatch
             result = new ValueTask<LatticeWriteResult>(completion);
         }
 
-        return ReturnChargeAfterAsync(result, _charge);
+        return CompleteAsync(result, _charge, writeBacks);
     }
 
-    private static async ValueTask<LatticeWriteResult> ReturnChargeAfterAsync(ValueTask<LatticeWriteResult> result, BatchInputCharge charge)
+    // The write-backs of the members by their places, or null when no member has one.
+    private static Action<RevisionParts>?[]? WriteBacksOf(ArraySegment<WriteBatchOperation> operations)
     {
+        Action<RevisionParts>?[]? writeBacks = null;
+
+        for (var place = 0; place < operations.Count; place++)
+        {
+            if (operations[place].WriteBack is { } writeBack)
+            {
+                writeBacks ??= new Action<RevisionParts>?[operations.Count];
+                writeBacks[place] = writeBack;
+            }
+        }
+
+        return writeBacks;
+    }
+
+    // Returns the charge at the outcome; after a success, leaves in the object or the record of each member that
+    // has a write-back the version of the state that member made, and after a failure nothing.
+    private static async ValueTask<LatticeWriteResult> CompleteAsync(ValueTask<LatticeWriteResult> result, BatchInputCharge charge,
+        Action<RevisionParts>?[]? writeBacks)
+    {
+        LatticeWriteResult committed;
+
         try
         {
-            return await result.ConfigureAwait(false);
+            committed = await result.ConfigureAwait(false);
         }
         finally
         {
             charge.Dispose();
         }
+
+        if (writeBacks is not null)
+        {
+            for (var place = 0; place < writeBacks.Length; place++)
+            {
+                writeBacks[place]?.Invoke(RevisionParts.OfMember(committed.Position, place, writeBacks.Length));
+            }
+        }
+
+        return committed;
     }
 
     private void ThrowIfSubmitted()

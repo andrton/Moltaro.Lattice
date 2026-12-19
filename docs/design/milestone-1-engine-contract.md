@@ -48,12 +48,12 @@ with recovery within 60 seconds at ordinary load. These remain unproven product 
 | Durable storage | The engine's part of durability: the encoded format, the journal and its receipts, the checkpoint of the arena into the base, the order of recovery, the policy of cleanup and retirement. It reaches a store only through the public provider contract |
 | Storage provider | The storage operations of the public provider contract, each with the guarantee the contract states, among them the leadership of a store, journal transactions with their receipts and positions, the saved base with its position, the streamed base, cleanup. It stores versioned encoded effects and root images, never native pointers, and passes the conformance tests of the contract. Only PostgreSQL is due in this milestone. SQL Server follows later ([Q09.6](../decisions/persistence-backends.md#a-public-provider-contract-and-a-second-provider)) |
 | Replication session | Binary framing, initial capture and ordered application; consumes the same prepared-effect application path; no SQL dependency on children |
-| Facade/bindings | Typed copies, generated/protected views, dynamic schema access, explicit indexes and session context; delegates all mutations to coordinator |
+| Facade/bindings | Typed copies, generated/protected views, dynamic schema access, explicit indexes and position waits; delegates all mutations to coordinator |
 | Diagnostics | Read engine counters/state; host mounts DI/HTTP services; child may forward master status over the internal connection |
 
 The public facade in this repository already contains API and managed in-memory behavior.
 Treat that as an integration surface, not proof of the native/Durable/distributed
-engine. Preserve its established naming and session concepts; reconcile missing
+engine. Preserve its established naming and position concepts; reconcile missing
 capabilities explicitly rather than implementing two competing public APIs.
 
 ## Native layout and allocation
@@ -520,6 +520,14 @@ position. Full Save always replaces without equality detection; assigning a read
 scalar value is a mutation even if the value compares equal. No arithmetic commands,
 automatic diff or automatic retry are added.
 
+An entity type may declare a version field ([versions on the
+entity](../decisions/mutation-commands.md#versions-on-the-entity-accepted-on-18-december-2026)).
+No version is stored; a read fills it from the revision of the state it read: a `String`
+version is the whole revision as text, an `Int64` version 64 of its bits. A replace, and a
+delete given the entity, carry it as their condition, which the master checks against the
+current root as it checks the expected revision of an update. The composition and the
+bounds of the `Int64` form are in the [write path](write-path.md#what-the-executor-does).
+
 ## Independent base, journal and recovery
 
 The engine does the work this section describes: encoding, the checkpoint, recovery and
@@ -602,8 +610,9 @@ Use one arena; on failure dispose it after readers drain and report recovery fai
 Use a long-lived full-duplex TCP connection to the configured master URL, with bounded
 binary frames and asynchronous I/O. The host owns network exposure and optional TLS
 termination/configuration; no message broker, service discovery or election dependency.
-A node checks the structure of everything it receives and does not validate the values
-of fields again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
+A node checks the structure of everything it receives, and that each fixed-width value
+that is not null is a value of its type (Storage.Values.StoredScalars.Holds); it does not
+validate the other values of fields again: [trust between the nodes of one database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database).
 The handshake checks compatibility, not identity: it authenticates nobody. That the
 replication port is reachable only from the nodes of this database is a deployment
 precondition, accepted by the owner on 14 November 2026; the engine adds no shared
@@ -670,7 +679,7 @@ buffer under protection against reclamation and releases that protection
 before any network wait. The master never waits for a child's acknowledgement
 to publish a write. A child that exceeds the byte or age limit loses its
 claim and needs a full load. An already open child can serve local reads at
-its last applied position. A dependency on a later position cannot succeed
+its last applied position. A wait for a later position cannot succeed
 there until it catches up. PostgreSQL is never a child catch-up source.
 See [the tail of the children](#the-tail-of-the-children) for ownership
 and the physical memory bound.
@@ -688,9 +697,12 @@ node's text table. Do not pin old payloads for the
 entire snapshot or hold read locks over the network. R is read in a hold of the lock of
 the writes after the last root was copied, because a root can carry a sequence the
 published clock does not show yet. `LoadEnd` carries S, R, the number of
-roots sent and the master's operation generation.
+roots sent and the operation generation the master confirmed last, which it reads without
+waiting for the store ([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 
-Wire format 9 adds identity, status and replay to forwarding. It keeps the existing frame envelope and whole-root layout
+Wire format 10 forwards a write with its operation ID and its expectation, a revision or
+an `Int64` version, and carries status lookups and replay; a forwarded write carries no
+position ([the requests of a child](#the-requests-of-a-child-on-the-master)). It keeps the existing frame envelope and whole-root layout
 version 2. Lookup keys travel in schema order. Each integer uses eight
 bytes, a Guid uses its 16 bytes in .NET order, and a String carries
 UTF-8 byte count as UInt32 followed by those bytes. The reader
@@ -806,10 +818,8 @@ outcome of the batch, B in the tail of the children and about 450 bytes a member
 records — the member, its entry in the set of entities, the text of a String key, its
 change, its entity type and some five places of the retired list — beside B in the arena;
 measured with 100,000 users of the fixture, 96.9 MB were held at B = 17.2 MB, about 5.6B,
-and afterwards each child keeps the pieces of the buffer of its stream, charged to it, until
-nothing more has arrived on its connection; then it keeps four pieces of 64 KiB and returns the
-rest (Assembly; V1 of
-[the refactoring backlog](../work/refactoring-archive.md)). A large batch holds
+and afterwards each child keeps the pieces of the buffer of its stream, charged to it, until it
+needs memory or its connection ends (Assembly). A large batch holds
 back the later requests of its child until its last frame is sent, the child's
 acknowledgments passing between its frames, and the master reads no frame of that child
 while it checks the batch and prepares and publishes it. The reply of a forwarded write, a
@@ -829,9 +839,10 @@ An open child completes a forwarded write and exposes its command outcomes after
 child applies the position. A close of the child before it has confirmed the write as
 applied, a timeout, a fault or an indeterminate outcome does not expose the bits.
 
-Related requests carry an opaque minimum history/position. Waits have a fixed target
-and finite timeout. Explicit WaitForPosition is available; subsequent requests
-retain the dependency and recheck lifecycle/history. No all-child barrier or snapshot.
+Related requests carry an opaque position, which includes its history, and wait for it
+once on the serving node with `WaitForPositionAsync`: a fixed target and a finite timeout.
+The reads that follow on that node see that position or a later one. A write carries no
+position. No all-child barrier or snapshot.
 
 ## Replication inside the engine
 
@@ -962,7 +973,8 @@ frames, checks it and submits it to the write path.
 is the one after the id of the request before, from 1: 0 stays the load and the stream,
 and an id given again would be one still in flight. The frames of a request
 (MessageAssembler). Its body (ForwardEncoding): a time left that is positive and at most a
-day, as a child's `SlowPeerTimeout` is, a kind of write, no expected revision for an insert,
+day, as a child's `SlowPeerTimeout` is, a kind of write, no expectation (a revision or an
+`Int64` version) for an insert,
 an entity type the engine stores, a key of that type, and for an insert, a
 replace or an upsert a root of its entity type and a last mutation of 0, which passes the
 check a child makes of a root received in a load (Replication.Load.BlockImport.Check), and
@@ -970,10 +982,15 @@ whose key is the key of the request, the text of a String key code unit for code
 write batch (ForwardEncoding, from the wire format 5) is checked member by member in the
 same way, and as a whole: a count of members its body can hold, no entity named by two
 members (Entities.BatchEntities), nothing after its last member; it is submitted as one
-write once every member has passed ([write path](write-path.md#a-write-batch)). That and
-the conditions of the write path are everything the master checks again: the values of the
-root were validated by the child, which is the same engine with the schema the handshake
-agreed, as a child trusts a master's in a load ([trust between the nodes of one
+write once every member has passed ([write path](write-path.md#a-write-batch)). The check of a
+root holds each fixed-width value that is not null to the rule of the operands of a partial
+update (Storage.Values.StoredScalars.Holds): a Boolean is 0 or 1, a Decimal has a scale of
+at most 28 and no flag but its sign, a DateTimeOffset, a DateOnly and a TimeOnly lie in
+their range, and an Enum holds a value its enum type allows, so that an index never
+compares, and a journal never holds, bytes that no write could store. That and the
+conditions of the write path are everything the master checks again: the other values of
+the root were validated by the child, which is the same engine with the schema the handshake agreed, as a child trusts a
+master's in a load ([trust between the nodes of one
 database](../decisions/replication-and-hosting.md#trust-between-the-nodes-of-one-database)).
 A request that fails a check is a defect of the peer: nothing of it is executed, and the
 connection ends (ValidationFailed).
@@ -1019,9 +1036,19 @@ the lock of the writes, and while a piece waits for memory.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
-Replication.Load.BlockImport). The receiver computes the estimate of a whole request and
-reserves nothing: PerUnitBytes, the base of a write unit, PerMemberBytes for each member
-and the encoded length of the commands of each update. The write path reserves it at the
+Replication.Load.BlockImport). The receiver charges a batch for the count of members its
+head announces, PerUnitBytes and PerMemberBytes for each, right after the head, before
+anything is made for its members, and an update for the array of its decoded commands before
+the request registers; the commands are read into an array that grows as they come, so a
+count announced and not read takes nothing. Each charge is taken at once if it fits, or
+once what is retired and no read can reach is freed; while writes in flight or reads of
+retired memory hold memory that will be released, it waits for that memory in the line of
+memory as a piece does, until the bound of a piece; otherwise, and at once when the request
+could never fit in the memory limit, the request is refused with WriteRejected and Memory and
+the connection goes on. Both charges pass to the record of the write with the pieces. The
+receiver computes the rest of the estimate and reserves nothing: for a single write
+PerUnitBytes and PerMemberBytes, and for every write the composite keys and the encoded
+length of the commands of each update. The write path reserves it at the
 first try of the write, as for a write made on the master, and a refusal goes through the
 same resolution and, for a single delete, the reserve for one delete ([write
 path](write-path.md#the-refusal)); its end releases it. A write refused for memory has
@@ -1172,34 +1199,28 @@ End to end, across the two nodes:
 6. The child follower assembles and validates the reply (ReplyReceiver).
    PendingRequests decides the outcome. The follower applies the
    transaction in stream order (Loading.ReceivedChanges).
-7. WriteAsync waits for the child's clock to cover both the write
-   position and the session dependency. It returns the original write
-   position even if the session requires a later one.
+7. WriteAsync waits for the child's clock to cover the write position, and returns it.
 
 These steps describe a new write. A retained commit has no new
 transaction. Only a reply identified as a replay can carry a position
 already reached by the child. Validate the operation ID as well as the
-transport correlation. A status request has its own reply and never
-advances the session. See the [retry protocol](operation-retry-protocol.md#memoryonly).
+transport correlation. A status request has its own reply and proves no
+local application. See the [retry protocol](operation-retry-protocol.md#memoryonly).
 
 A call, in its order:
 
 1. The checks that need no master. The set has checked the arguments and validated the
-   entity against the schema, before it calls. The session is bound to the history of the
-   child, which is its master's, before anything is queued (Positions.PositionClock.Bind):
-   an empty one is bound, and one of another history, also one another database bound
-   first, is HistoryMismatch, since no node can order a write after it ([session
-   consistency](../decisions/session-consistency.md#facade-handoff)); the master checks it
-   again. For a confirmed commit the session advances to cover that position when
-   the local wait ends (step 4). A token cancelled already ends the call. The child
-   does not wait for the position of the session. The master orders the write after it
-   ([session
-   consistency](../decisions/session-consistency.md#facade-handoff)).
-2. The request (Replication.Forwarding.ForwardEncoding): the kind, the entity type, the
-   expected revision, the position of the session, the key, and for an insert, a replace
-   or an upsert the root of the entity in the load format, which the root writer writes
-   without the arena of the child ([writing a root](arena-protocol.md#writing-a-root)). At
-   take the sender adds the time the call has left under `SlowPeerTimeout`, a duration;
+   entity against the schema, before it calls. A token cancelled already ends the call. A
+   write carries no position: the master is never behind a position it issued ([session
+   consistency](../decisions/session-consistency.md#no-session-object-amended-on-18-december-2026)).
+2. The request (Replication.Forwarding.ForwardEncoding): the operation ID (32 bytes) and
+   the time left (8 bytes), then the body. The head of a write is its kind (1 byte), its
+   entity type id (UInt32) and its expectation: a mark, 0 for none, 1 for a revision
+   followed by its two UInt64 values, 2 for an `Int64` version followed by it. The key
+   follows, and for an insert, a replace or an upsert the root length (UInt64) and the root
+   of the entity in the load format, which the root writer writes without the arena of the
+   child ([writing a root](arena-protocol.md#writing-a-root)). A status lookup is kind 6.
+   At take the sender adds the time the call has left under `SlowPeerTimeout`, a duration;
    a master that has to wait for memory or for a slot to record the outcome ends that
    wait at half of it with `Unavailable`, not executed. The child reserves the estimate
    of the write before it encodes the request, and the request once it is encoded. A
@@ -1235,16 +1256,14 @@ A call, in its order:
    cannot let a cancelled write through. After take cancellation no longer
    withdraws the call. A completed caller holds no encoded request.
 4. The reply. A refusal of the master is thrown as the master gave it.
-   Wait for local application through the greater of the original
-   position and the incoming dependency. The session's synchronization
-   timeout applies when set, otherwise the database option applies.
-   Advance the session on a known commit even when that wait fails.
-   The first reply precedes the transaction on the wire, though the
-   follower may already have applied it when the caller resumes.
+   Wait for local application through the position of the write, within
+   the database's `SynchronizationTimeout`. The first reply precedes the
+   transaction on the wire, though the follower may already have applied it
+   when the caller resumes.
 
 A write batch is one call (WriteBatchAsync): its request carries its members in their
 order, each with the root the batch of the core encoded when it was added, after the head
-that carries the operation ID, the time left and the session position
+that carries the operation ID and the time left
 (Replication.Forwarding.ForwardEncoding); the rest of the call is that of one write. The
 child applies the transaction of the batch at its one position (Loading.ReceivedChanges),
 so once its clock has that position every member is visible, and it acknowledges no part
@@ -1262,8 +1281,7 @@ The sender's ownership of the body is independent.
 The wait for the application ends otherwise: at the timeout, or at once when the child
 lost its master, faulted or closed, in SynchronizationTimeout with the committed position,
 since the write is committed and must not be repeated, and an application retries on
-Unavailable. The session moves to the committed position in each of these.
-The message distinguishes expiry from close, fault and link loss using the
+Unavailable. The message distinguishes expiry from close, fault and link loss using the
 cause that ended the wait, even if the state changes before delivery.
 
 **The forwarding deadline.** Every call gets one interval of the child's
@@ -1358,11 +1376,13 @@ completes the transaction, and each failure is ValidationFailed. Whether the eff
 valid, and as many as stated, is checked when they are applied. A transaction of one frame
 is handed out where it lies, in the payload of its frame, and is valid until the next
 frame is received. One of several frames is collected in a TransferBuffer charged to the
-child. An idle connection keeps four pieces of 64 KiB: once a transaction is applied and
-nothing more has arrived on the connection, the buffer returns the rest with their charge.
-While transactions arrive back to back the pieces stay charged, so that they reuse them,
-except that before the child waits for memory (Capacity, below) it returns every piece
-beyond four that no transaction holds. The end of the connection releases them all. The
+child. The pieces stay with the connection, charged to the child, whether transactions arrive
+back to back or the stream pauses between them, so that the next transaction of several
+frames reuses them. The child gives back every piece that no transaction holds when it needs
+the memory: before the follower waits for memory (Capacity, below), and before a write, a
+lookup or a lock request of the child is refused for memory, which then tries once more.
+The assembler guards its pieces with a lock of its own for that, held for work in memory
+only. The end of the connection releases them all. The
 pieces a frame needs are taken before any of its bytes is accepted, and the state of the
 assembly changes only after them, so a frame the budget cannot hold, or a transaction
 announced larger than the limit of the child, is refused with the limit that refused it
@@ -1667,11 +1687,10 @@ or CatchingUp.
 | --- | --- |
 | Position wait, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > reached, success > Lost ST |
 | Position wait, registered | Closed U > Faulted U > cancelled OCE > reached within its budget, success > Lost ST > timed out ST |
-| A read, at its entry: a synchronous read, and the read of a session read after its wait | Closed ODE > Faulted U. The token counts only while the read waits for a free slot |
+| A read, at its entry | Closed ODE > Faulted U. The token counts only while the read waits for a free slot |
 | A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
-| Session read, its wait | As a position wait, at the call and registered |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
-| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. With a session, the wait for its position follows the rows of a position wait, and this order follows it. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U |
+| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U |
 | Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
 | Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
@@ -1704,10 +1723,10 @@ spelling follow the facade project; they do not change these engine guarantees.
 
 Use the accepted type/collection/reference restrictions from
 [schema and types](../decisions/schema-and-types.md), not the scalar-only subset of an
-early facade. Preserve the facade's opaque position and session abstraction. A
+early facade. Preserve the facade's opaque position. A
 position is a nonzero 64-bit history identity and a 64-bit sequence. Sequence zero is
 the initial prefix of a new history, with nothing applied yet; it is a valid position
-in a session and on the wire. Every committed transaction is given a positive sequence,
+for a wait and on the wire. Every committed transaction is given a positive sequence,
 starting at one. SQL positions stay in the positive Int64 range and refuse overflow. Store stable
 database identity separately and bind it in connection/open context. History is
 generated on create/explicit restore and preserved on ordinary reopen. Revision,
@@ -1761,7 +1780,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
 | Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
-| Session synchronization / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for read waits |
+| Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`) |
@@ -1771,7 +1790,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
-| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps four pieces of the buffer of transactions of several frames, about 262 KB with their headers and list, charged to the child (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
+| Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
@@ -1926,7 +1945,9 @@ write.
   `IndeterminateOutcome` by its operation ID after a reopen.
 - The master leads only a store that holds what it committed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
-  master saw confirmed, or of the one whose outcome is unknown. Other counters mean that
+  master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
+  ID and the count of commits, which every commit advances, also one of refusals or of the
+  admission state alone. Other counters mean that
   the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
   asynchronous standby that had not received it: the master becomes Faulted at its next
   write or its next check, and commits nothing on that store.
@@ -2081,11 +2102,11 @@ authorization to change accepted engine contracts.
 | R5: inherited .NET properties | Binding must include eligible public inherited properties without duplicating metadata; a small facade test is required |
 | R6: package/app schema ownership | Core accepts one complete compiled schema. The minimal integration supplies an application-owned schema/template and validates required package fields at startup. Runtime fragment merging is not required by the core; the package planner owns its registration/template API |
 | R7: durability | Mandatory first-milestone PostgreSQL path |
-| R8: optimistic concurrency | Accepted expected-revision check; adapter maps conflicts to its domain error |
+| R8: optimistic concurrency | Accepted expected-revision check, and a version field on the entity that a replace and a delete given the entity check; adapter maps conflicts to its domain error |
 | R9: String/Guid keys and nullable time/Binary fields | Accepted type catalog; no auto-generated integer IDs required |
 | R10: named databases in DI | Independent engine instances; the facade/host owns names, with no shared partition abstraction |
 | R11: enumeration for administrative queries | Budgeted .NET enumeration is included; a live pass is not a database snapshot; adapter must expose limits/failures honestly |
-| R12: child writes and inter-request consistency | Engine session/position contract is included. The host propagates response/request positions through request context; a request-scoped store alone does not preserve a dependency across HTTP requests |
+| R12: child writes and inter-request consistency | Engine position contract is included. The host propagates response/request positions through request context; a request-scoped store alone does not preserve a dependency across HTTP requests |
 
 External-login integration has an additional modeling obligation: the reference
 Identity EF model makes `(LoginProvider, ProviderKey)` a primary key, and passkeys

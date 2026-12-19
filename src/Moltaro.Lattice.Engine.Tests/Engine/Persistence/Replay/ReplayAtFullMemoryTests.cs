@@ -27,10 +27,9 @@ public sealed class ReplayAtFullMemoryTests
         using var holder = LeaveAbout(master, 0, out _);
         var charged = master.InspectHeld().Charged;
 
-        var retry = LatticeSession.ForRetry(original.OperationId);
-        var retrying = Rename(pieces, out var retried).CommitAsync(retry).AsTask();
+        var retrying = Rename(pieces, out var retried).CommitAsync(original.OperationId).AsTask();
         await lookup.ReachedAsync(retrying);
-        var joining = Rename(pieces, out var joined).CommitAsync(LatticeSession.ForRetry(original.OperationId)).AsTask();
+        var joining = Rename(pieces, out var joined).CommitAsync(original.OperationId).AsTask();
         lookup.Release();
 
         Assert.Equal(original, await retrying.WaitAsync(Bound));
@@ -62,7 +61,7 @@ public sealed class ReplayAtFullMemoryTests
         using var holder = LeaveAbout(master, 0, out _);
         var charged = master.InspectHeld().Charged;
 
-        var replayed = await retry.CommitAsync(LatticeSession.ForRetry(original.OperationId)).AsTask().WaitAsync(Bound);
+        var replayed = await retry.CommitAsync(original.OperationId).AsTask().WaitAsync(Bound);
 
         Assert.Equal(original, replayed);
         Assert.True(renamed.Changed);
@@ -82,12 +81,12 @@ public sealed class ReplayAtFullMemoryTests
         await using var master = await OpenAsync(provider, limit: Limit);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
-        var original = await WriteAsync(pieces, kind, new LatticeSession());
+        var original = await WriteAsync(pieces, kind);
         master.DrainRetired();
         using var holder = LeaveAbout(master, 0, out _);
         var charged = master.InspectHeld().Charged;
 
-        var replayed = await WriteAsync(pieces, kind, LatticeSession.ForRetry(original.OperationId)).WaitAsync(Bound);
+        var replayed = await RepeatAsync(pieces, kind, original.OperationId).WaitAsync(Bound);
 
         Assert.Equal(original, replayed);
         Assert.Single(provider.Journal, entry => entry.OperationId == original.OperationId);
@@ -109,10 +108,17 @@ public sealed class ReplayAtFullMemoryTests
         return batch;
     }
 
-    private static Task<LatticeWriteResult> WriteAsync(ILatticeSet<PieceSchema.Piece> pieces, string kind, LatticeSession session) => kind switch
+    private static Task<LatticeWriteResult> WriteAsync(ILatticeSet<PieceSchema.Piece> pieces, string kind) => kind switch
     {
-        "insert" => pieces.InsertAsync(PieceSchema.Of(2, 4), session).AsTask(),
-        "replace" => pieces.ReplaceAsync(PieceSchema.Of(1, 6), session).AsTask(),
-        _ => pieces.DeleteAsync(1L, session).AsTask(),
+        "insert" => pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask(),
+        "replace" => pieces.ReplaceAsync(PieceSchema.Of(1, 6)).AsTask(),
+        _ => pieces.DeleteAsync(1L).AsTask(),
+    };
+
+    private static Task<LatticeWriteResult> RepeatAsync(ILatticeSet<PieceSchema.Piece> pieces, string kind, LatticeOperationId repeatOf) => kind switch
+    {
+        "insert" => pieces.InsertAsync(PieceSchema.Of(2, 4), repeatOf).AsTask(),
+        "replace" => pieces.ReplaceAsync(PieceSchema.Of(1, 6), repeatOf).AsTask(),
+        _ => pieces.DeleteAsync(1L, repeatOf).AsTask(),
     };
 }

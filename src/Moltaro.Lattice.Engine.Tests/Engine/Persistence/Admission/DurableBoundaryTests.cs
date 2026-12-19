@@ -38,7 +38,7 @@ public sealed class DurableBoundaryTests
         time.AdjustUtc(-closed);
         await using var reopened = await OpenAsync(provider, time);
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id)).State);
-        var retry = await reopened.Set<PieceSchema.Piece>().InsertAsync(piece, LatticeSession.ForRetry(id));
+        var retry = await reopened.Set<PieceSchema.Piece>().InsertAsync(piece, id);
         Assert.Equal(id, retry.OperationId);
         Assert.Equal(2, provider.Journal.Count);
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
@@ -57,9 +57,9 @@ public sealed class DurableBoundaryTests
         using var held = new HeldEngineCallback();
         provider.LookingUp = _ => held.HoldAsync();
         var pieces = reopened.Set("Piece");
-        var wrong = pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
+        var wrong = pieces.DeleteAsync(2L, id).AsTask();
         await held.ReachedAsync(wrong);
-        var same = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+        var same = pieces.DeleteAsync(1L, id).AsTask();
         held.Release();
 
         await FailureAsync(wrong, LatticeErrorEnum.OperationConflict, id);

@@ -5,9 +5,8 @@ using Moltaro.Lattice.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // What a child refuses before it sends anything to its master: the arguments and the entity, validated in
-// the order a write is validated, its arguments first and then the entity against the schema, and a
-// position of another history, which the child refuses before the request is queued. A relay (FrameRelay)
-// reads what the child sends: after its Hello only Applied frames, so no request reached the master.
+// the order a write is validated, its arguments first and then the entity against the schema. A relay
+// (FrameRelay) reads what the child sends: after its Hello only Applied frames, so no request reached the master.
 public sealed class BeforeSendingTests
 {
     [Fact]
@@ -21,22 +20,6 @@ public sealed class BeforeSendingTests
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }));
 
         Assert.Equal(LatticeErrorEnum.ValidationFailed, exception.Error);
-        ExpectNothingSent(relay);
-    }
-
-    [Fact]
-    public async Task Write_with_a_position_of_another_history_is_refused_on_the_child_before_anything_is_sent()
-    {
-        await using var other = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        var session = new LatticeSession();
-        await other.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8), session);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
-
-        var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, name: 8), session));
-
-        Assert.Equal(LatticeErrorEnum.HistoryMismatch, exception.Error);
         ExpectNothingSent(relay);
     }
 
