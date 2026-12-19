@@ -66,6 +66,60 @@ public sealed class DurableLifetimeTests
         Assert.Equal(0, provider.CloseCalls);
     }
 
+    // The store's head names an entry its journal does not hold, so the replay fails after the session is given.
+    [Fact]
+    public async Task A_replay_that_fails_after_the_session_is_given_leaves_only_the_unspent_open_budget_for_release()
+    {
+        var written = new ControlledProvider();
+        await using (var writer = await written.OpenJournalOnlyAsync(PieceSchema.Schema))
+        {
+            await writer.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
+        }
+
+        var time = new ControlledTime();
+        var releasing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlledProvider
+        {
+            Saved = written.Catalog.ToArray(),
+            Head = written.Head,
+            Acquiring = _ =>
+            {
+                time.Advance(TimeSpan.FromSeconds(7));
+                return Task.CompletedTask;
+            },
+            Releasing = token =>
+            {
+                releasing.SetResult(token);
+                return finish.Task.WaitAsync(Bound, token);
+            },
+        };
+        await using var master = EngineDatabase.Create(provider.Options(timeout: TimeSpan.FromSeconds(10)),
+            new EngineTestInputs { DeliveryTime = time });
+        var opening = master.OpenAsync().AsTask();
+        try
+        {
+            var token = await releasing.Task.WaitAsync(Bound);
+            time.Advance(TimeSpan.FromMilliseconds(2999));
+            time.DeliverDueTimers();
+            Assert.False(token.IsCancellationRequested);
+            Assert.False(opening.IsCompleted);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            time.DeliverDueTimers();
+            Assert.True(token.IsCancellationRequested);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.True(provider.Released);
+        Assert.Equal(1, provider.CloseCalls);
+    }
+
     // The check of the stored catalog (ILatticePersistenceProvider.OpenAsync) refuses it inside the provider's
     // open: the provider lets the store go, and no session is given, so none is closed.
     [Fact(Skip = NotBuiltYet.Reason)]
