@@ -8,14 +8,12 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes;
 
 // A checkpoint reads the journal from UnlistedSince in reads of a page of positions (UnsavedChanges.PageIds), each
-// under its own deadline, and saves the IDs of the deletes of each read before the next; the base moves only after
-// the last of them is saved (docs/design/checkpoint-and-load.md, "Checkpoint"). Each test fills the page the master
-// opened with and deletes from there one key at a time, the first while the budget is full, so that each read of
-// the span from UnlistedSince holds a delete at every position.
+// under a deadline that each entry arms again, and saves the IDs of the deletes of each read before the next; the
+// base moves only after the last of them is saved (docs/design/checkpoint-and-load.md, "Checkpoint"). Each test
+// fills the page the master opened with and deletes from there one key at a time, the first while the budget is
+// full, so that each read of the span from UnlistedSince holds a delete at every position.
 public sealed class UnlistedDeleteReadTests
 {
-    private const string DeadlinePerEntry = "Not built yet: the deadline of a read of the journal armed again after each entry (docs/work/epic-1/sprints/s33g.md).";
-
     private const long Page = UnsavedChanges.PageIds;
 
     private const int Pieces = 8 * UnsavedChanges.PageIds;
@@ -161,7 +159,7 @@ public sealed class UnlistedDeleteReadTests
 
     // The test store yields each of the four entries of one read 0.4 of the attempt timeout after the one before:
     // each comes within the timeout, and the read takes longer than it.
-    [Fact(Skip = DeadlinePerEntry)]
+    [Fact]
     public async Task Entries_of_one_read_that_each_come_within_the_attempt_timeout_and_together_take_longer_are_saved()
     {
         var attempt = TimeSpan.FromSeconds(2);

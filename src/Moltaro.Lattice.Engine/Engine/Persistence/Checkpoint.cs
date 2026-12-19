@@ -301,9 +301,10 @@ internal sealed class Checkpoint
     }
 
     // Removes the rows of the deletes in the journal from the position given through the other, read PositionsPerRead
-    // positions at a time, each read under its own deadline and saved before the next begins: a provider may read the
-    // journal and save the base on one connection. The roots of the batch wait, so that no save stores a row this
-    // checkpoint removes. An entry that does not open fails the checkpoint. Returns the IDs read.
+    // positions at a time and saved before the next read begins: a provider may read the journal and save the base on
+    // one connection. The deadline of a read detects a stall, so each entry arms it again. The roots of the batch wait,
+    // so that no save stores a row this checkpoint removes. An entry that does not open fails the checkpoint. Returns
+    // the IDs read.
     private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
@@ -327,6 +328,7 @@ internal sealed class Checkpoint
 
                         AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
                         next++;
+                        deadline.CancelAfter(_timeout);
                     }
                 }
 
