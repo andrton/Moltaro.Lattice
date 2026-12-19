@@ -2,19 +2,15 @@ using System.Buffers;
 using System.Buffers.Binary;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes;
 
-// A Durable master whose checkpoints only the test starts, with a budget a test can fill: its arena has four
-// segments and one MiB and keeps no empty segment. The tests store pieces 1 to Stored, save them in the base,
-// and fill the page of deleted IDs the master opened with by one write batch of deletes.
+// A Durable master whose checkpoints only the test starts, with a budget a test can fill
+// (DurableMaster.WithFourSegments). The tests store pieces 1 to Stored, save them in the base, and fill the page
+// of deleted IDs the master opened with by one write batch of deletes.
 internal static class UnlistedDeleteMaster
 {
     public const int Stored = 2 * UnsavedChanges.PageIds + 16;
@@ -22,26 +18,11 @@ internal static class UnlistedDeleteMaster
     // The room a full budget leaves: a delete's estimate and what it retires, less than a page of IDs.
     public const long Room = 6 * 1024;
 
-    public static EngineDatabase Create(ControlledProvider provider, LatticeSchema? schema,
-        Func<CancellationToken, Task>? beforeRemovals = null) =>
-        EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            PersistenceProvider = provider,
-            Schema = schema,
-            OpenTimeout = Bound,
-        }, new EngineTestInputs
-        {
-            Arena = new ArenaOptions { MemoryLimit = (4L * Segment) + (1024 * 1024), ReservedSegments = 0 },
-            Allocator = new NativeAllocator(),
-            DisableBackgroundMaintenance = true,
-            BeforeCheckpointRemovals = beforeRemovals,
-        });
-
     // Pieces 1 to Stored saved in the base by a checkpoint.
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         Func<CancellationToken, Task>? beforeRemovals = null)
     {
-        var master = Create(provider, PieceSchema.Schema, beforeRemovals);
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);
@@ -66,7 +47,7 @@ internal static class UnlistedDeleteMaster
     // The store opened again without a schema, as a restart opens it.
     public static async Task<EngineDatabase> ReopenAsync(ControlledProvider provider)
     {
-        var master = Create(provider, null);
+        var master = DurableMaster.WithFourSegments(provider, null);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);
@@ -164,8 +145,4 @@ internal static class UnlistedDeleteMaster
 
         return [.. keys];
     }
-
-    // The pages of deleted IDs the instance holds.
-    public static int UnsavedPages(EngineDatabase master) =>
-        master.InspectHeld().Arrays.Count(array => array.Owner == nameof(UnsavedChanges) && array.ElementType == typeof(long));
 }

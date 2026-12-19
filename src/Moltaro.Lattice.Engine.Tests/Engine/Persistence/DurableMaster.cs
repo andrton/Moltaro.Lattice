@@ -1,5 +1,9 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Allocation;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
@@ -38,6 +42,23 @@ internal static class DurableMaster
 
         return master;
     }
+
+    // A Durable master, not opened, of four segments and one MiB whose arena keeps no empty segment, so that a
+    // test can fill its budget.
+    public static EngineDatabase WithFourSegments(ControlledProvider provider, LatticeSchema? schema,
+        Func<CancellationToken, Task>? beforeRemovals = null) =>
+        EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            PersistenceProvider = provider,
+            Schema = schema,
+            OpenTimeout = Bound,
+        }, new EngineTestInputs
+        {
+            Arena = new ArenaOptions { MemoryLimit = (4L * Segment) + (1024 * 1024), ReservedSegments = 0 },
+            Allocator = new NativeAllocator(),
+            DisableBackgroundMaintenance = true,
+            BeforeCheckpointRemovals = beforeRemovals,
+        });
 
     // The master's own work on its store arms its first waits on the operation clock after the open returns
     // (WriteCoordinator.WatchStoreAsync): the rotation, the retirement and, when it shares that clock, the check of

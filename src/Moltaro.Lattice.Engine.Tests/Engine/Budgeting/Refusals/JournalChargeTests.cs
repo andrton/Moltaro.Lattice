@@ -6,8 +6,6 @@ using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
-using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -165,23 +163,11 @@ public sealed class JournalChargeTests
         Assert.Equal(charged, master.Budget.Charged);
     }
 
-    // A Durable master of four segments and one MiB whose arena keeps no empty segment. Reused is inserted and
-    // deleted, first of all, so that its insert is the entry at position 1; Kept is stored and updated once, and
-    // Retired stored with the data given. What these writes retired is freed.
+    // Reused is inserted and deleted, first of all, so that its insert is the entry at position 1; Kept is stored
+    // and updated once, and Retired stored with the data given. What these writes retired is freed.
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider, int? retiredData = null)
     {
-        var master = EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            PersistenceProvider = provider,
-            Schema = PieceSchema.Schema,
-            OpenTimeout = Bound,
-        }, new EngineTestInputs
-        {
-            Arena = new ArenaOptions { MemoryLimit = (4L * Segment) + Mebibyte, ReservedSegments = 0 },
-            Allocator = new NativeAllocator(),
-            DisableBackgroundMaintenance = true,
-        });
-
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);

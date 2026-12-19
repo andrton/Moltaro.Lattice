@@ -17,6 +17,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     private int _saving;
     private LatticePersistenceHead _head;
 
+    // An open reads the base and then the journal; a checkpoint never reads the base. So from a read of the
+    // base until the next read of the journal, that read is the open's.
+    private bool _opening;
+
     public byte[]? Saved { get; init; }
     public byte[]? Candidate { get; private set; }
     public Func<CancellationToken, Task>? Acquiring { get; init; }
@@ -225,9 +229,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     // Returns the entries committed before the call, outside the gate of serialized calls, so that a commit
-    // on the session completes while the engine reads. Entries at or below the base position may be
-    // discarded, as a store does: an interval that starts below it cannot be read in full. An entry past
-    // the head exists only where a test damaged the store, and is returned as that store would return it.
+    // on the session completes while the engine reads. The open reads exactly the interval of the head it
+    // found; a later read, a checkpoint's, may start anywhere from the base position, below which a store
+    // may discard entries. An entry past the head exists only where a test damaged the store, and is
+    // returned as that store would return it.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -242,6 +247,13 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 committed = [.. Journal];
                 baseSequence = _head.BaseSequence;
                 headSequence = _head.Sequence;
+                if (_opening)
+                {
+                    Assert.Equal(HeadAtOpen.BaseSequence, afterSequence);
+                    Assert.Equal(HeadAtOpen.Sequence, throughSequence);
+                    _opening = false;
+                }
+
                 Assert.True(throughSequence <= headSequence);
                 JournalReads.Add((afterSequence, throughSequence));
             }
@@ -285,6 +297,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             lock (_gate)
             {
                 rows = [.. Base.Values];
+                _opening = true;
             }
 
             foreach (var row in rows)

@@ -2,11 +2,8 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
@@ -98,21 +95,9 @@ public sealed class DeletesSinceTheSavedBaseTests
         Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
     }
 
-    // A Durable master of four segments and one MiB whose arena keeps no empty segment.
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider)
     {
-        var master = EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            PersistenceProvider = provider,
-            Schema = PieceSchema.Schema,
-            OpenTimeout = Bound,
-        }, new EngineTestInputs
-        {
-            Arena = new ArenaOptions { MemoryLimit = 4L * Segment + Mebibyte, ReservedSegments = 0 },
-            Allocator = new NativeAllocator(),
-            DisableBackgroundMaintenance = true,
-        });
-
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema);
         await master.OpenAsync().AsTask().WaitAsync(Bound);
         return master;
     }
@@ -157,8 +142,4 @@ public sealed class DeletesSinceTheSavedBaseTests
             throw;
         }
     }
-
-    // The pages of deleted IDs the instance holds.
-    private static int UnsavedPages(EngineDatabase master) =>
-        master.InspectHeld().Arrays.Count(array => array.Owner == nameof(UnsavedChanges) && array.ElementType == typeof(long));
 }
