@@ -8,6 +8,7 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.RefusedWriteWait;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
@@ -31,16 +32,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 //   page and no charge; the place kept for a single delete is still there.
 // - A repeat of the write, under its operation ID, made while the write waits, joins it: the write is
 //   executed once, and both calls get its result.
+// - A write that ends before it has its place is not bound to its operation ID, as a write refused before its
+//   admission: refused after its resolution, or withdrawn by its token, its ID is then Unknown, and a repeat
+//   joined while it waited gets its outcome, not a second execution; for a withdrawal, Unavailable.
 // Every wait is bounded.
 public sealed class ReceiptTableGrowthTests
 {
     private const int Mebibyte = 1024 * 1024;
-
-    // The writes the first page holds before a write that is not a delete needs the second (see the class).
-    private const int FirstPage = 127;
-
-    // The key of the deletes that fill the first page; no write of the tests stores it.
-    private const long Absent = 99;
 
     [Fact]
     public async Task Write_that_needs_a_page_of_results_while_a_held_read_keeps_retired_memory_waits_for_the_read_and_completes()
@@ -54,12 +52,12 @@ public sealed class ReceiptTableGrowthTests
         var pieces = database.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
         await pieces.InsertAsync(PieceSchema.Of(2, name: 10, data: 6 * Mebibyte));
-        await FillTheFirstPageAsync(database, made: 2);
+        await ReceiptPages.FillTheFirstAsync(database, made: 2);
 
         // The held read keeps the entity the 127th write deletes.
         using var read = await HeldRead.StartAsync(database, () => pieces.Get(2L)?.Name.Length);
         Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
         using var full = LeaveAbout(database, 0, out _);
 
         var waits = RefusedWriteWait.Begins(database);
@@ -74,7 +72,7 @@ public sealed class ReceiptTableGrowthTests
         Assert.True((await write.WaitAsync(Bound)).Changed);
         Assert.Equal(10, pieces.Get(3L)?.Name.Length);
         Assert.Null(pieces.Get(2L));
-        Assert.Equal(2, ReceiptPages(database));
+        Assert.Equal(2, ReceiptPages.Count(database));
         Assert.Equal(0, database.Counters.QueuedWrites);
     }
 
@@ -88,7 +86,7 @@ public sealed class ReceiptTableGrowthTests
         try
         {
             await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-            await FillTheFirstPageAsync(database, made: 1);
+            await ReceiptPages.FillTheFirstAsync(database, made: 1);
             storage.Hold();
 
             // The 127th write: an update whose estimate holds the bytes of its command until it completes.
@@ -96,7 +94,7 @@ public sealed class ReceiptTableGrowthTests
             update.Assign("Data", new byte[Mebibyte]);
             var updating = update.CommitAsync().AsTask();
             var heldUpdate = await storage.NextAsync();
-            Assert.Equal(1, ReceiptPages(database));
+            Assert.Equal(1, ReceiptPages.Count(database));
             using var full = LeaveAbout(database, 0, out _);
 
             var waits = RefusedWriteWait.Begins(database);
@@ -112,7 +110,7 @@ public sealed class ReceiptTableGrowthTests
             Assert.True((await write.WaitAsync(Bound)).Changed);
             Assert.Equal(Mebibyte, pieces.Get(1L)?.Data?.Length);
             Assert.Equal(10, pieces.Get(2L)?.Name.Length);
-            Assert.Equal(2, ReceiptPages(database));
+            Assert.Equal(2, ReceiptPages.Count(database));
             Assert.Equal(0, database.Counters.QueuedWrites);
         }
         finally
@@ -128,12 +126,12 @@ public sealed class ReceiptTableGrowthTests
         var pieces = database.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
         await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
-        await FillTheFirstPageAsync(database, made: 2);
+        await ReceiptPages.FillTheFirstAsync(database, made: 2);
 
         // The held read keeps the entity the 127th write deletes, which frees no room for a page.
         using var read = await HeldRead.StartAsync(database, () => pieces.Get(2L)?.Name.Length);
         Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
         using var full = LeaveAbout(database, 0, out _);
         var charged = database.InspectHeld().Charged;
         var position = database.Position;
@@ -151,12 +149,12 @@ public sealed class ReceiptTableGrowthTests
         Assert.Null(pieces.Get(3L));
         Assert.Equal(position, database.Position);
         Assert.Equal(0, database.Counters.QueuedWrites);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
         Assert.True(database.InspectHeld().Charged <= charged, "The refused write left a charge in the budget.");
 
         // The last place of the first page is still kept for a single delete.
         Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
     }
 
     [Fact]
@@ -170,7 +168,7 @@ public sealed class ReceiptTableGrowthTests
         try
         {
             await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-            await FillTheFirstPageAsync(database, made: 1);
+            await ReceiptPages.FillTheFirstAsync(database, made: 1);
             storage.Hold();
 
             var update = database.Set("Piece").CreateUpdate(1L);
@@ -207,32 +205,85 @@ public sealed class ReceiptTableGrowthTests
         }
     }
 
-    // Deletes of an absent key after the writes made so far, until the first page holds the results of 126 writes:
-    // the next write of each test is the 127th, and the one after it needs the second page.
-    private static async Task FillTheFirstPageAsync(EngineDatabase database, int made)
+    [Fact]
+    public async Task Write_refused_before_it_has_its_place_of_results_leaves_its_operation_ID_unknown_and_a_repeat_joined_while_it_waited_gets_the_refusal()
+    {
+        var captured = new List<LatticeOperationId>();
+        await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
+        var pieces = database.Set<PieceSchema.Piece>();
+        using var read = await HoldTheSecondInARefusingReadAsync(database);
+        using var full = LeaveAbout(database, 0, out _);
+        var position = database.Position;
+
+        var waits = Begins(database);
+        var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(3, name: 10)).AsTask());
+
+        await ExpectWaitingAsync(waits, write);
+        var id = captured[^1];
+        var repeat = pieces.InsertAsync(PieceSchema.Of(3, name: 10), id).AsTask();
+        Assert.False(repeat.IsCompleted, $"The repeat ended while the write it repeats waited: {Outcome(repeat)}.");
+        Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
+
+        var refusal = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound));
+        var repeated = await Assert.ThrowsAsync<LatticeException>(() => repeat.WaitAsync(Bound));
+
+        Assert.Equal(LatticeErrorEnum.WriteRejected, refusal.Error);
+        Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
+        Assert.Equal(LatticeErrorEnum.WriteRejected, repeated.Error);
+        Assert.Equal(LatticeLimitEnum.Memory, repeated.Limit);
+        Assert.Equal(position, database.Position);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await database.GetOperationStatusAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task Write_withdrawn_by_its_token_before_it_has_its_place_of_results_leaves_its_operation_ID_unknown_and_a_repeat_joined_while_it_waited_gets_Unavailable()
+    {
+        var captured = new List<LatticeOperationId>();
+        await using var database = await OperationMaster.OpenAsync(new ControlledTime(), captured.Add);
+        var pieces = database.Set<PieceSchema.Piece>();
+        using var read = await HoldTheSecondInARefusingReadAsync(database);
+        using var full = LeaveAbout(database, 0, out _);
+        using var cancel = new CancellationTokenSource();
+        var position = database.Position;
+
+        var waits = Begins(database);
+        var write = Task.Run(() => pieces.InsertAsync(PieceSchema.Of(3, name: 10), cancel.Token).AsTask());
+
+        await ExpectWaitingAsync(waits, write);
+        var id = captured[^1];
+        var repeat = pieces.InsertAsync(PieceSchema.Of(3, name: 10), id).AsTask();
+        Assert.False(repeat.IsCompleted, $"The repeat ended while the write it repeats waited: {Outcome(repeat)}.");
+
+        cancel.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.WaitAsync(Bound));
+        var repeated = await Assert.ThrowsAsync<LatticeException>(() => repeat.WaitAsync(Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, repeated.Error);
+        Assert.Equal(position, database.Position);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await database.GetOperationStatusAsync(id)).State);
+    }
+
+    // Entities 1 and 2 stored, the first page filled, and a read held inside the protection that keeps entity 2,
+    // deleted by the 127th write, which frees no room for a page.
+    private static async Task<HeldRead> HoldTheSecondInARefusingReadAsync(EngineDatabase database)
     {
         var pieces = database.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
+        await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
+        await ReceiptPages.FillTheFirstAsync(database, made: 2);
 
-        for (var results = made; results < FirstPage - 1; results++)
+        var read = await HeldRead.StartAsync(database, () => pieces.Get(2L)?.Name.Length);
+        try
         {
-            Assert.False((await pieces.DeleteAsync(Absent).AsTask().WaitAsync(Bound)).Changed);
+            Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
+            Assert.Equal(1, ReceiptPages.Count(database));
+            return read;
         }
-
-        Assert.Equal(1, ReceiptPages(database));
+        catch
+        {
+            read.Dispose();
+            throw;
+        }
     }
-
-    // The pages of the table of the results of operations the instance holds.
-    private static int ReceiptPages(EngineDatabase database) =>
-        database.InspectHeld().Arrays.Count(array => array.Owner == nameof(OperationReceipts) && array.ElementType == typeof(OperationReceipt));
-
-    // The write began to wait before it ended; a write refused at once ends without waiting.
-    private static async Task ExpectWaitingAsync(Task waits, Task<LatticeWriteResult> write)
-    {
-        await Task.WhenAny(waits, write).WaitAsync(Bound);
-
-        Assert.True(waits.IsCompleted, $"The write ended without waiting for the memory it needs: {Outcome(write)}.");
-        Assert.False(write.IsCompleted, $"The write ended while what holds the memory it needs was in progress: {Outcome(write)}.");
-    }
-
-    private static string Outcome(Task task) => task.IsCompleted ? task.Exception?.InnerException?.ToString() ?? "it completed" : "it had not ended";
 }

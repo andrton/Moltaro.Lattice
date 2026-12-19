@@ -23,12 +23,6 @@ public sealed class ReceiptPlaceProbes
 {
     private const int Mebibyte = 1024 * 1024;
 
-    // The writes the first page holds before a write that is not a delete needs the second.
-    private const int FirstPage = 127;
-
-    // The key of the deletes that fill the first page; no write of the probes stores it.
-    private const long Absent = 99;
-
     [Fact]
     public async Task Repeats_before_the_first_try_during_the_resolution_and_after_the_place_is_taken_join_the_one_execution()
     {
@@ -64,7 +58,7 @@ public sealed class ReceiptPlaceProbes
             Assert.Equal(LatticeOperationStateEnum.Pending, (await database.GetOperationStatusAsync(firstId)).State);
             Assert.Equal(LatticeOperationStateEnum.Pending, (await database.GetOperationStatusAsync(secondId)).State);
             Assert.Equal(3, database.Counters.QueuedWrites);
-            Assert.Equal(1, ReceiptPages(database));
+            Assert.Equal(1, ReceiptPages.Count(database));
 
             // The update completes; the first write takes its place and is held in the persistence step.
             heldUpdate.Release();
@@ -73,7 +67,7 @@ public sealed class ReceiptPlaceProbes
 
             var afterPlace = pieces.InsertAsync(PieceSchema.Of(2, name: 10), firstId).AsTask();
             Assert.False(afterPlace.IsCompleted, $"The repeat after the place was taken ended: {Outcome(afterPlace)}.");
-            Assert.Equal(2, ReceiptPages(database));
+            Assert.Equal(2, ReceiptPages.Count(database));
 
             storage.ReleaseAll();
             heldFirst.Release();
@@ -277,14 +271,14 @@ public sealed class ReceiptPlaceProbes
     {
         var pieces = database.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
-        await FillTheFirstPageAsync(database, made: 1);
+        await ReceiptPages.FillTheFirstAsync(database, made: 1);
         storage.Hold();
 
         var update = database.Set("Piece").CreateUpdate(1L);
         update.Assign("Data", new byte[Mebibyte]);
         var updating = update.CommitAsync().AsTask();
         var held = await storage.NextAsync();
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
 
         return (updating, held, LeaveAbout(database, 0, out _));
     }
@@ -296,7 +290,7 @@ public sealed class ReceiptPlaceProbes
         var pieces = database.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
         await pieces.InsertAsync(PieceSchema.Of(2, name: 10));
-        await FillTheFirstPageAsync(database, made: 2);
+        await ReceiptPages.FillTheFirstAsync(database, made: 2);
 
         var read = await HeldRead.StartAsync(database, () =>
         {
@@ -310,29 +304,16 @@ public sealed class ReceiptPlaceProbes
             }
         });
         Assert.True((await pieces.DeleteAsync(2L).AsTask().WaitAsync(Bound)).Changed);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
 
         return (read, LeaveAbout(database, 0, out _));
-    }
-
-    // Deletes of an absent key until the first page holds the results of 126 writes.
-    private static async Task FillTheFirstPageAsync(EngineDatabase database, int made)
-    {
-        var pieces = database.Set<PieceSchema.Piece>();
-
-        for (var results = made; results < FirstPage - 1; results++)
-        {
-            Assert.False((await pieces.DeleteAsync(Absent).AsTask().WaitAsync(Bound)).Changed);
-        }
-
-        Assert.Equal(1, ReceiptPages(database));
     }
 
     // The write ended without its place: its ID is unknown, and it left no page, no charge, no position and no write.
     private static async Task ExpectNothingLeftAsync(EngineDatabase database, LatticeOperationId id, long charged, LatticePosition position)
     {
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await database.GetOperationStatusAsync(id)).State);
-        Assert.Equal(1, ReceiptPages(database));
+        Assert.Equal(1, ReceiptPages.Count(database));
         Assert.True(database.InspectHeld().Charged <= charged, "The write that ended without its place left a charge in the budget.");
         Assert.Equal(position, database.Position);
         Assert.Equal(0, database.Counters.QueuedWrites);
@@ -347,9 +328,4 @@ public sealed class ReceiptPlaceProbes
         Assert.True(failure is LatticeException { Error: LatticeErrorEnum.WriteRejected, Limit: LatticeLimitEnum.Memory }
             or ObjectDisposedException, $"The write ended otherwise: {failure?.ToString() ?? "it completed"}.");
     }
-
-    private static int ReceiptPages(EngineDatabase database) =>
-        database.InspectHeld().Arrays.Count(array => array.Owner == nameof(OperationReceipts) && array.ElementType == typeof(OperationReceipt));
-
-    private static string Outcome(Task task) => task.IsCompleted ? task.Exception?.InnerException?.ToString() ?? "it completed" : "it had not ended";
 }
