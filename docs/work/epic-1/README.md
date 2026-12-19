@@ -8,7 +8,8 @@ advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and
 writes that a durable master no longer refuses for memory when it encodes them ([S33G](sprints/s33g.md#record)). The
 [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next
-S33FR, by the owner's word of 18 December 2026 after
+[S33H](sprints/s33h.md), a database name that a child checks against its master, by the owner's
+word of 19 December 2026; then S33FR, by his word of 18 December 2026 after
 [the review](decisions.md#the-review-of-18-december-2026).
 
 ## Goal
@@ -122,7 +123,7 @@ S01 ground
                                          └─ S24 memory budget ── S24A budget corrections ── S24R budget refactoring ── S24B budget by structure ── S24BR ── S25 memory gate ── S25R ── S25F full index leaves ── S25FR ── S25L one lifecycle ── S25C ── S25LR ── S25H ── S25N ── S25T ── S25B ── S25D ── S25K composite keys ── S25KR ── S25W silent master ── S26 operation identity
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
-                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33FR
+                                                     └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FR
                                                          └─ S34 reconnect ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
@@ -236,6 +237,7 @@ Why this order:
 | [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Done on 18 December 2026. [Record](sprints/s33d.md#record) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Done on 19 December 2026. [Record](sprints/s33f.md#record) |
 | [S33G](sprints/s33g.md) | A durable write refused for memory when its group is encoded: the journal buffer reserved when a write is prepared, deleted IDs past the list read back from the journal ([Q93](../open-questions-answered.md)) | Full | Done on 19 December 2026. [Record](sprints/s33g.md#record) |
+| [S33H](sprints/s33h.md) | A database name that the application sets and that a child checks against its master; a Durable store keeps the name it was created with | Full | In progress |
 | S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring.md#review-of-18-december-2026)), MemoryOnly's own counter removed | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
