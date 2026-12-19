@@ -85,7 +85,11 @@ write, waiting for a receipt or joining an active attempt. A timeout before exec
 that attempt. A join that times out reports `IndeterminateOutcome`
 and leaves the original running. A withdrawn attempt never runs in
 the background. An admitted transient refusal remains bound to its
-request for explicit resubmission within the window. A terminal refusal
+request for explicit resubmission within the window, once its receipt has
+its place. A write that ends before its receipt has its place is not bound
+to its operation ID, like a refusal before admission: a refusal for memory
+after the resolution, a cancellation or a deadline. Its ID is then Unknown,
+and a repeat joined while it waited gets its outcome. A terminal refusal
 is replayed without checking the state of the data again.
 
 Closing the MemoryOnly master ends the history and its receipts.

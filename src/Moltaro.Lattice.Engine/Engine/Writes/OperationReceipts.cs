@@ -9,21 +9,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md).
-// Writes protects every transition, including retirement. Slots may move on
-// retirement, so a pending write keeps its ID and shares the receipt's update bitmap.
-// Bucket links find the receipt. Admission links order reclamation.
-// Retiring a settled entry requires both expiry and closure
-// of its generation, so even a short promise never permits re-execution.
-//
-// Only a single delete may take the last place. A fresh delete reserves a
-// place before capturing its operation ID outside Writes. At saturation the
-// oldest caller tries again after reclamation, the expected expiry, or a
-// release. Waiting and application callbacks always run outside Writes.
-//
-// A fresh write whose page the budget refuses waits for its place in _unplaced,
-// part of that waiting write, and takes it at its first try (TryPlace), through
-// the resolution of a refused write (docs/design/write-path.md, "The refusal").
+// The MemoryOnly master's admission and result table (docs/design/operation-retry-protocol.md, "MemoryOnly").
+// Writes protects every transition, retirement included; waits and callbacks run outside it. Slots may move, so a
+// write keeps its ID. Placement links order reclamation, which needs expiry and the close of the generation.
+// A receipt whose page the budget refuses waits in _unplaced until its write's first try places it (TryPlace;
+// docs/design/write-path.md, "The refusal").
 internal sealed class OperationReceipts
 {
     private const int PageSize = 128;
@@ -355,7 +345,7 @@ internal sealed class OperationReceipts
 
         try
         {
-            EnsureRoom(write.Kind == WriteKindEnum.Delete && write.Members is null);
+            EnsureRoom(write.IsDelete);
         }
         catch (BudgetRefusedException)
         {
@@ -371,7 +361,14 @@ internal sealed class OperationReceipts
 
     public bool HasUnplaced => _unplaced.Count != 0;
 
-    // Under Writes, with room for one more receipt: links it newest in admission order.
+    // The refusal of a write whose page the budget still refuses after its resolution.
+    public static LatticeException RefusalForMemory() => new(LatticeErrorEnum.WriteRejected,
+        "The memory budget cannot hold the results of operations.")
+    {
+        Limit = LatticeLimitEnum.Memory,
+    };
+
+    // Under Writes, with room for one more receipt: links it newest in order of placement.
     private void Place(in OperationReceipt receipt)
     {
         var slot = ++_count;
@@ -668,7 +665,8 @@ internal sealed class OperationReceipts
         return _unplaced.Count == 0 ? 0 : FindUnplaced(id);
     }
 
-    // Minus one less the index of a receipt still waiting for its place; 0 when there is none.
+    // -(index + 1) of a receipt still waiting for its place; 0 when there is none. A linear scan, made only while
+    // writes wait without a place.
     private int FindUnplaced(LatticeOperationId id)
     {
         for (var index = 0; index < _unplaced.Count; index++)
