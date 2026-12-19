@@ -26,7 +26,8 @@ given the PostgreSQL schema of `billing` by mistake:
 - When no master holds the store, the open fails at once with `InvalidConfiguration`, whose
   message names the name the store was created with and the name the master was given.
 
-Either way the store is left as it was, and a master of `billing` that runs on it goes on.
+Either way the store is left as it was, and the master of `billing` keeps running or starts
+later as usual.
 Correct the schema name of the provider or the master's `DatabaseName`, whichever is wrong.
 
 A store cannot be renamed. A database under another name is a new store, and its data would
@@ -40,7 +41,7 @@ opens omit the Lattice schema or supply the same saved definition.
 | Error on open | Meaning and what to do |
 | --- | --- |
 | `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
-| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose a free address. |
+| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose an address this machine can listen at; the message gives the reason the system reports. |
 | `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
 
 An open refused for its name or its schema changes nothing in the store.

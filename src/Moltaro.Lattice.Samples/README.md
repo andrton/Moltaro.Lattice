@@ -10,8 +10,9 @@ database. Use a direct connection and an account that can create a schema.
 Leave `lattice_sample` absent on the first run. The sample creates that dedicated
 PostgreSQL schema and leaves it in place for later runs. If another master
 holds the store, close it before running the sample again. A `lattice_sample`
-schema left by an earlier build cannot be opened, and since it holds only
-sample data, drop it before running. The sample saves user 1, reopens the
+schema left by an earlier build cannot be opened. Drop it before running: it
+is the sample's own schema and holds only sample data. Do not drop the schema
+of a store that holds your data. The sample saves user 1, reopens the
 directory and checks the original result by operation ID. Each run replaces
 that user's details.
 

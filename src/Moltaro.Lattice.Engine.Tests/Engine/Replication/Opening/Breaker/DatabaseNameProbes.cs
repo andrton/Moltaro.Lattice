@@ -206,7 +206,8 @@ public sealed class DatabaseNameProbes
 
     // Nothing of a refused open keeps the child: once it is closed and let go, a full collection takes it. The
     // completion of the reset of its socket, which runs a moment after the close, may hold it until then, as it holds
-    // a child that loaded and closed; so the collection is made again a few times.
+    // a child that loaded and closed; so the collection is made again until it takes it, within the bound of these
+    // tests.
     [Fact]
     public async Task A_child_refused_for_its_name_is_collected_once_it_is_let_go()
     {
@@ -215,13 +216,16 @@ public sealed class DatabaseNameProbes
 
         var watched = await RefusedChildAsync(billing.ListenUri!);
 
-        for (var round = 0; round < 10 && watched.IsAlive; round++)
-        {
-            await Task.Delay(1);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-        }
+        await Eventually.HoldsAsync(
+            () =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+
+                return !watched.IsAlive;
+            },
+            "A closed child refused for its name is still reachable.");
 
         Assert.False(watched.IsAlive, "A closed child refused for its name is still reachable.");
     }

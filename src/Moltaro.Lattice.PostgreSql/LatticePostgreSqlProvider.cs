@@ -105,7 +105,22 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         {
             if (connection is not null)
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    // The store of a refused open is free when the open returns, as after a close.
+                    if (ReferenceEquals(error, refusal))
+                    {
+                        await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (NpgsqlException)
+                {
+                    // Dropping the connection frees the store a moment later, and the refusal is what the caller gets.
+                }
+                finally
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
             }
 
             if (error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))

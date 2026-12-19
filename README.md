@@ -120,9 +120,10 @@ foreach (var setting in settings.Index("BySection").Find(IndexKey.Equal("ui")))
 }
 ```
 
-Every instance names its database in `DatabaseName`: one to 63 lowercase ASCII letters, digits,
-`-` or `_`, starting with a letter. There is no default. A master and its children use the same
-name, and a durable store keeps the name it was created with.
+Every instance names its database in `DatabaseName`. A name has one to 63 characters, each a
+lowercase ASCII letter, a digit, `-` or `_`, and starts with a letter, such as `orders` or
+`billing_eu-2`. There is no default. A master and its children use the same name, and a
+durable store keeps the name it was created with.
 [Naming the database](docs/guide/replication.md#naming-the-database) says what happens when
 they differ.
 
