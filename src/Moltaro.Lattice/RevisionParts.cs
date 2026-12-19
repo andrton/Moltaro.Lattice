@@ -11,9 +11,10 @@ internal readonly record struct RevisionParts(ulong History, ulong Sequence, uin
     public LatticeRevision Revision => new(History ^ ((ulong)Member << 32), Sequence);
 
     // The sequence with the number of the member in its high 16 bits, mixed by the 64-bit finalizer of
-    // MurmurHash3 (Austin Appleby, public domain) and multiplied by an odd number made of the history. Both
-    // steps are one-to-one, so the version is 0 only where the mixed value is, which no sequence below 2^48
-    // gives; the bounds this sets are stated by LatticeEntityType.Version.
+    // MurmurHash3, fmix64 of src/MurmurHash3.cpp in github.com/aappleby/smhasher, commit
+    // 92cf3702fcfaadc84eb7bef59825a23e0cd84f56, by Austin Appleby, public domain; then multiplied by an odd
+    // number made of the history. Both steps are one-to-one, so the version is 0 only where the mixed value
+    // is, which no sequence below 2^48 gives; the bounds this sets are stated by LatticeEntityType.Version.
     public long Int64Version
     {
         get

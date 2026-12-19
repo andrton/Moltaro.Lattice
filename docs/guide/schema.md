@@ -153,8 +153,9 @@ outcomes](writes-and-outcomes.md#versions) says what the database does with it. 
 - The version is a top-level field of type `String` or `Int64`, nullable or not. It is not a
   key field, not in any index and not inside an owned value. Anything else is refused when
   the schema compiles.
-- The database owns the value. A write needs none, and the stored entity holds none: every
-  read computes it from the state it reads.
+- The database owns the value. A write needs none, and the stored entity keeps the field
+  unset, `null` when it is nullable and otherwise 0 or empty text: every read computes the
+  version from the state it reads.
 - The declaration is part of `schema.Fingerprint` but not of the `LayoutFingerprint`, since
   it changes nothing that is stored.
 

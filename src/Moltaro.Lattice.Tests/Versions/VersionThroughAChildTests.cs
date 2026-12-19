@@ -5,7 +5,8 @@ namespace Moltaro.Lattice.Tests.Versions;
 // A child loads the version declaration with the schema and fills the version of what it reads as
 // its master does. A replace through a child is compared with the current revision on the master, in
 // the same ordered write as one made there, and the object passed to the child holds the new version
-// once the write returns.
+// once the write returns. A batch through a child leaves in each member the version of that member, by its
+// number in the batch.
 public sealed class VersionThroughAChildTests
 {
     [Fact]
@@ -43,6 +44,51 @@ public sealed class VersionThroughAChildTests
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.ReplaceAsync(stale));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.DeleteAsync(stale));
         Assert.Equal("through the child", master.Set<Ledger>().Get(1L)!.Name);
+    }
+
+    [Fact]
+    public async Task Batch_through_a_child_leaves_in_each_member_the_version_both_nodes_read_and_a_batch_replaces_from_them()
+    {
+        await using var master = await TestDatabases.OpenListeningMasterAsync(VersionSchema.Schema);
+        await using var child = await TestDatabases.OpenChildAsync(master);
+        var ledgers = child.Set<Ledger>();
+        Ledger[] members = [new() { Id = 1, Name = "cash" }, new() { Id = 2, Name = "bank" }, new() { Id = 3, Name = "card" }];
+        var profile = new Profile { Id = "ada", Name = "Ada" };
+
+        using var insert = child.CreateWriteBatch();
+        foreach (var member in members)
+        {
+            insert.Insert(member);
+        }
+
+        insert.Insert(profile);
+        var inserted = await insert.CommitAsync();
+        await child.WaitForPositionAsync(inserted.Position);
+
+        // The members share the position of their batch, so their numbers in it are what tells their versions apart.
+        Assert.Equal(members.Length, members.Select(member => member.Version).Distinct().Count());
+        foreach (var member in members)
+        {
+            Assert.Equal(master.Set<Ledger>().Get(member.Id)!.Version, member.Version);
+            Assert.Equal(ledgers.Get(member.Id)!.Version, member.Version);
+        }
+
+        Assert.Equal(master.Set<Profile>().Get("ada")!.ConcurrencyStamp, profile.ConcurrencyStamp);
+
+        using var replace = child.CreateWriteBatch();
+        foreach (var member in members)
+        {
+            member.Name += " replaced";
+            replace.Replace(member);
+        }
+
+        profile.Name = "Ada Lovelace";
+        replace.Replace(profile);
+        await replace.CommitAsync();
+
+        Assert.Equal("card replaced", master.Set<Ledger>().Get(3L)!.Name);
+        Assert.Equal(master.Set<Ledger>().Get(3L)!.Version, members[2].Version);
+        Assert.Equal(master.Set<Profile>().Get("ada")!.ConcurrencyStamp, profile.ConcurrencyStamp);
     }
 
     [Fact]

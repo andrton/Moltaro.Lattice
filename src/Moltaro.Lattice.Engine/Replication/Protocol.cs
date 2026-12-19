@@ -66,7 +66,8 @@ internal static class Protocol
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies
     // (Replication.Forwarding). 10 drops the minimum position of a forwarded write, so a status lookup has
-    // a kind of its own. 9 adds operation IDs, status, replay, generations and supplied numeric types.
+    // a kind of its own, and a write may expect an Int64 version instead of a revision. 9 adds operation IDs,
+    // status, replay, generations and supplied numeric types.
     // 8 carries ordered composite keys
     // and references and the schema with open enums. 7 adds partial update commands,
     // sparse committed effects and correlated command outcomes. 6 carries Map and Set entries in the

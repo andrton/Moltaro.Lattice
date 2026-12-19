@@ -18,11 +18,11 @@ internal sealed class EntityBinding<TEntity>
     private readonly Func<TEntity> _create;
     private readonly BoundProperty[] _properties;
 
-    // For an entity type with a version: an Action<TEntity, long> or an Action<TEntity, string>, which sets
-    // the property of the version from the value a record holds for it (VersionSetter).
-    private readonly Delegate? _setVersion;
+    // For an entity type with a version: sets the property of the version to the version of a state
+    // (VersionSetter).
+    private readonly Action<TEntity, RevisionParts>? _setVersion;
 
-    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties, Delegate? setVersion)
+    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties, Action<TEntity, RevisionParts>? setVersion)
     {
         EntityType = entityType;
         _create = create;
@@ -86,28 +86,24 @@ internal sealed class EntityBinding<TEntity>
 
     // For an entity type with a version: sets the version of the state given into the entity, which a read
     // fills and a successful write leaves in the object it was passed. An Int64 version is not boxed.
-    public void SetVersion(TEntity entity, in RevisionParts state)
-    {
-        if (_setVersion is Action<TEntity, long> setInt64)
-        {
-            setInt64(entity, state.Int64Version);
+    public void SetVersion(TEntity entity, in RevisionParts state) => _setVersion!(entity, state);
 
-            return;
-        }
-
-        ((Action<TEntity, string>)_setVersion!)(entity, state.Revision.ToString());
-    }
-
-    // Calls the set accessor of the property, converting the long or the string to its type.
-    private static Delegate VersionSetter(BoundProperty property)
+    // Calls the set accessor of the property with the version of the state, the Int64 version or the text of
+    // the revision, converted to the type of the property.
+    private static Action<TEntity, RevisionParts> VersionSetter(BoundProperty property)
     {
         var entity = Expression.Parameter(typeof(TEntity), "entity");
-        var value = Expression.Parameter(property.Field.Declaration.ValueType, "value");
+        var state = Expression.Parameter(typeof(RevisionParts), "state");
+        var revisionText = typeof(LatticeRevision).GetMethod(nameof(LatticeRevision.ToString), Type.EmptyTypes)!;
+
+        Expression version = property.Field.Declaration.Type == LatticeFieldTypeEnum.Int64
+            ? Expression.Property(state, nameof(RevisionParts.Int64Version))
+            : Expression.Call(Expression.Property(state, nameof(RevisionParts.Revision)), revisionText);
         var propertyType = property.Property.PropertyType;
-        Expression converted = propertyType == value.Type ? value : Expression.Convert(value, propertyType);
+        Expression converted = propertyType == version.Type ? version : Expression.Convert(version, propertyType);
         var setter = Expression.Call(entity, property.SetAccessor, converted);
 
-        return Expression.Lambda(typeof(Action<,>).MakeGenericType(typeof(TEntity), value.Type), setter, entity, value).Compile();
+        return Expression.Lambda<Action<TEntity, RevisionParts>>(setter, entity, state).Compile();
     }
 
     // Entity -> values to store, in the form a record holds and checked against the schema at

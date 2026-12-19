@@ -35,9 +35,11 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 // The body of a request.
 // - Its operation ID and the time the call has left, a duration in ticks of a TimeSpan (Int64), both added
 //   by LoadedPeer (HeadLength).
-// - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete, the values of Access.WriteKindEnum.
+// - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete and 5 Update, the values of
+//   Access.WriteKindEnum; 4 a batch (Batch); 6 a status lookup (Status), which ends the body there.
 // - The type id of its entity type (UInt32).
-// - The expected revision: 0, or 1 and the two UInt64 of LatticeRevision in the order it holds them.
+// - The expected state (one byte): 0 none; 1 and the two UInt64 of LatticeRevision in the order it holds
+//   them; 2 and an Int64 version.
 // - The key, in the form of the key of a Delete of the stream (Engine.Entities.EntityTable.WriteKey): an
 //   integer key as an Int64, a Guid key as its 16 bytes, a String key as the length of its UTF-8 (UInt32)
 //   and that UTF-8.
