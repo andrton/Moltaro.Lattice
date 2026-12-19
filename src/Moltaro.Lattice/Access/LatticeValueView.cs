@@ -119,14 +119,22 @@ public readonly ref struct LatticeValueView
     }
 
     /// <summary>The total stored byte length of a String, text Reference key or Binary value.</summary>
-    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The value is null or does not hold text or bytes; or it is the version of the entity
+    /// (<see cref="LatticeEntityType.Version"/>), which has no stored bytes: read it with <see cref="Get{TValue}"/> or
+    /// <see cref="GetString"/>.
+    /// </exception>
     public int ByteLength => ByteShape().Length;
 
     /// <summary>
     /// The number of contiguous stored parts of a String, text Reference key or Binary value.
     /// An empty value has one empty part.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The value is null or does not hold text or bytes; or it is the version of the entity
+    /// (<see cref="LatticeEntityType.Version"/>), which has no stored bytes: read it with <see cref="Get{TValue}"/> or
+    /// <see cref="GetString"/>.
+    /// </exception>
     public int PartCount => ByteShape().Parts;
 
     /// <summary>
@@ -136,7 +144,11 @@ public readonly ref struct LatticeValueView
     /// <param name="part">The zero-based part number.</param>
     /// <returns>The bytes at their original location.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The part number is outside the value's parts.</exception>
-    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The value is null or does not hold text or bytes; or it is the version of the entity
+    /// (<see cref="LatticeEntityType.Version"/>), which has no stored bytes: read it with <see cref="Get{TValue}"/> or
+    /// <see cref="GetString"/>.
+    /// </exception>
     public ReadOnlySpan<byte> GetPart(int part)
     {
         RequireBytes();

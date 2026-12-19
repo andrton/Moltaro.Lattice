@@ -140,6 +140,14 @@ public sealed class LatticeEntityType
     /// revision; a partial update takes its expected revision from <c>TryGet</c>.
     /// </para>
     /// <para>
+    /// A view of an entity (<see cref="Access.LatticeRecordView"/>) gives the version as any field gives its
+    /// value, through <see cref="Access.LatticeValueView.Get{TValue}"/> or <see cref="Access.LatticeValueView.GetString"/>.
+    /// The version is not stored, so the byte accessors of its view, <see cref="Access.LatticeValueView.ByteLength"/>,
+    /// <see cref="Access.LatticeValueView.PartCount"/> and <see cref="Access.LatticeValueView.GetPart"/>, refuse it with
+    /// <see cref="InvalidOperationException"/>. Generic code recognises the field by comparing it with
+    /// <see cref="Version"/>.
+    /// </para>
+    /// <para>
     /// The declaration is part of <see cref="LatticeSchema.Fingerprint"/>, not of
     /// <see cref="LayoutFingerprint"/>: it changes no storage.
     /// </para>
