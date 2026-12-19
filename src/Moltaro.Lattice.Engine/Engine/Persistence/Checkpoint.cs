@@ -321,7 +321,7 @@ internal sealed class Checkpoint
                 {
                     await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
                     {
-                        if (entry.Sequence != next || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
+                        if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
                         {
                             throw DurableRecovery.Damaged();
                         }
