@@ -93,6 +93,49 @@ public sealed class UnlistedDeleteDuringCheckpointTests
         Assert.Null(reopened.Set<PieceSchema.Piece>().Get(Page + 2));
     }
 
+    // A read of the journal that fails after a delete was unlisted during it: UnlistedSince is the older of the
+    // taken position and the new one, and the next checkpoint removes both rows.
+    [Fact]
+    public async Task A_journal_read_that_fails_after_a_delete_unlisted_during_it_gives_back_the_older_position_and_the_next_checkpoint_removes_both()
+    {
+        var provider = new ControlledProvider();
+        var deleted = new List<long>();
+        await using (var master = await OpenAsync(provider))
+        {
+            deleted.AddRange(await FillThePageAsync(master, provider));
+            ulong first;
+            using (FillTheBudget(master))
+            {
+                (first, var rootIds) = await DeleteAsync(master, provider, Page + 1, Page + 1);
+                deleted.AddRange(rootIds);
+            }
+
+            provider.Reading = async _ =>
+            {
+                provider.Reading = null;
+                using (FillTheBudget(master))
+                {
+                    deleted.AddRange((await DeleteAsync(master, provider, Page + 2, Page + 2)).RootIds);
+                }
+
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the read.");
+            };
+
+            await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+            Assert.Equal(first, master.UnlistedSince);
+            Assert.Equal(deleted.Count, RowsOf(provider, deleted));
+
+            await master.CheckpointAsync().WaitAsync(Bound);
+
+            Assert.Null(master.UnlistedSince);
+            Assert.Equal(0, RowsOf(provider, deleted));
+        }
+
+        await using var reopened = await ReopenAsync(provider);
+        Assert.Equal(Stored - deleted.Count, StoredKeys(reopened).Length);
+    }
+
     // The key of an entity in the base is deleted unlisted and inserted again; the first pass of a checkpoint copies
     // the new entity, which is deleted, unlisted, before the second take. No save of the checkpoint stores it: a
     // store applies the removals and the rows of a save in any order, and its row would otherwise outlive its delete.

@@ -14,6 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDe
 // the span from UnlistedSince holds a delete at every position.
 public sealed class UnlistedDeleteReadTests
 {
+    private const string DeadlinePerEntry = "Not built yet: the deadline of a read of the journal armed again after each entry (docs/work/epic-1/sprints/s33g.md).";
+
     private const long Page = UnsavedChanges.PageIds;
 
     private const int Pieces = 8 * UnsavedChanges.PageIds;
@@ -157,6 +159,34 @@ public sealed class UnlistedDeleteReadTests
         Assert.Equal(Pieces - deleted.Count, provider.Base.Count);
     }
 
+    // The test store yields each of the four entries of one read 0.4 of the attempt timeout after the one before:
+    // each comes within the timeout, and the read takes longer than it.
+    [Fact(Skip = DeadlinePerEntry)]
+    public async Task Entries_of_one_read_that_each_come_within_the_attempt_timeout_and_together_take_longer_are_saved()
+    {
+        var attempt = TimeSpan.FromSeconds(2);
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, attempt: attempt);
+        var deleted = new List<long>(await FillThePageAsync(master, provider));
+        using (FillTheBudget(master))
+        {
+            deleted.AddRange(await DeleteEachAsync(master, provider, Page + 1, Page + 4));
+        }
+
+        Assert.NotNull(master.UnlistedSince);
+        provider.ReadingEntry = cancellationToken => Task.Delay(attempt * 0.4, cancellationToken);
+        var reads = provider.JournalReads.Count;
+        var elapsed = Stopwatch.StartNew();
+
+        await master.CheckpointAsync().WaitAsync(Bound);
+
+        Assert.Equal(1, provider.JournalReads.Count - reads);
+        Assert.True(elapsed.Elapsed > attempt, "The read took no longer than one attempt timeout.");
+        Assert.Null(master.UnlistedSince);
+        Assert.Equal(0, RowsOf(provider, deleted));
+        Assert.Equal(Stored - deleted.Count, provider.Base.Count);
+    }
+
     // The room is what a checkpoint of a span of one read used at most, and one read's IDs more; the span saved with
     // it is four reads long.
     [Fact]
@@ -204,10 +234,7 @@ public sealed class UnlistedDeleteReadTests
         }
 
         Assert.Equal(since, master.UnlistedSince);
-        for (var key = Page + 2; key <= Page + (reads * Page); key++)
-        {
-            deleted.AddRange((await DeleteAsync(master, provider, key, key)).RootIds);
-        }
+        deleted.AddRange(await DeleteEachAsync(master, provider, Page + 2, Page + (reads * Page)));
 
         return (since, deleted);
     }
@@ -224,10 +251,7 @@ public sealed class UnlistedDeleteReadTests
             master.DrainRetired();
             using (FillTheBudget(master))
             {
-                for (var key = start; key <= Math.Min(start + Few - 1, last); key++)
-                {
-                    deleted.AddRange((await DeleteAsync(master, provider, key, key)).RootIds);
-                }
+                deleted.AddRange(await DeleteEachAsync(master, provider, start, Math.Min(start + Few - 1, last)));
             }
         }
 

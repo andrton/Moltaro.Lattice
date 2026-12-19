@@ -82,6 +82,20 @@ internal static class UnlistedDeleteMaster
         return (position, rootIds);
     }
 
+    // Deletes the pieces of the keys from first to last one at a time, each by a single delete, and returns the
+    // stored root IDs their journal entries remove.
+    public static async Task<List<long>> DeleteEachAsync(EngineDatabase master, ControlledProvider provider,
+        long first, long last)
+    {
+        var rootIds = new List<long>();
+        for (var key = first; key <= last; key++)
+        {
+            rootIds.AddRange((await DeleteAsync(master, provider, key, key)).RootIds);
+        }
+
+        return rootIds;
+    }
+
     // Deletes pieces 1 to UnsavedChanges.PageIds by one write batch, which fills the page of deleted IDs the
     // master opened with.
     public static async Task<long[]> FillThePageAsync(EngineDatabase master, ControlledProvider provider)

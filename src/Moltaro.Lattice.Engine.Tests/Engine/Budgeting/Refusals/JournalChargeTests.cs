@@ -345,6 +345,87 @@ public sealed class JournalChargeTests
         ExpectAtRest(master, allocator);
     }
 
+    // A group of inserts with entries of several pieces, prepared behind a held commit, whose own commit fails
+    // definitely: each insert fails, every entry is given back once, and a later insert commits.
+    [Fact]
+    public async Task A_group_of_entries_of_several_pieces_whose_commit_fails_definitely_gives_every_charge_back_once()
+    {
+        const int Writers = 4;
+        var provider = new ControlledProvider();
+        var allocator = new CountingNativeAllocator();
+        await using var master = await DurableMaster.OpenWithFourSegmentsAsync(provider, PieceSchema.Schema, allocator);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await StoreKeptAndRetiredAsync(master);
+        var journal = provider.Journal.Count;
+
+        using var held = new HeldEngineCallback();
+        provider.Committing = _ => held.HoldAsync();
+        var delete = pieces.DeleteAsync(Kept).AsTask();
+        await held.ReachedAsync(delete);
+        provider.Committing = _ => Task.FromException(new LatticeException(LatticeErrorEnum.Unavailable, "The store rolled the commit back."));
+
+        var inserts = new Task<LatticeWriteResult>[Writers];
+        for (var index = 0; index < Writers; index++)
+        {
+            inserts[index] = pieces.InsertAsync(PieceSchema.Patterned(index + 10L, 150_000 + index)).AsTask();
+        }
+
+        Assert.Equal(Writers + 1, master.Counters.QueuedWrites);
+        held.Release();
+        Assert.True((await delete.WaitAsync(Bound)).Changed);
+        foreach (var insert in inserts)
+        {
+            Assert.Equal(LatticeErrorEnum.Unavailable, (await Assert.ThrowsAsync<LatticeException>(() => insert.WaitAsync(Bound))).Error);
+        }
+
+        provider.Committing = null;
+        Assert.Equal(journal + 1, provider.Journal.Count);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+
+        Assert.True((await pieces.InsertAsync(PieceSchema.Patterned(20, 150_000)).AsTask().WaitAsync(Bound)).Changed);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+    }
+
+    // An insert cancelled while it waits in its resolution ends cancelled and leaves nothing behind.
+    [Fact]
+    public async Task An_insert_cancelled_while_it_waits_in_its_resolution_for_its_journal_entry_leaves_nothing_and_the_budget_at_rest()
+    {
+        var provider = new ControlledProvider();
+        var allocator = new CountingNativeAllocator();
+        await using var master = await DurableMaster.OpenWithFourSegmentsAsync(provider, PieceSchema.Schema, allocator);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await StoreKeptAndRetiredAsync(master);
+        using (var read = await HoldRetiredAsync(master))
+        {
+            var position = master.Position;
+            var journal = provider.Journal.Count;
+            var receipts = provider.Receipts.Count;
+            using (LeaveAbout(master, 32 * 1024, out _))
+            {
+                using var cancellation = new CancellationTokenSource();
+                var waits = RefusedWriteWait.Begins(master);
+                var insert = Task.Run(() => pieces.InsertAsync(PieceSchema.Patterned(1, 100_000), cancellation.Token).AsTask());
+
+                await RefusedWriteWait.ExpectWaitingAsync(waits, insert);
+                await cancellation.CancelAsync();
+
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => insert.WaitAsync(Bound));
+            }
+
+            await read.ReleaseAsync();
+            Assert.Null(pieces.Get(1L));
+            Assert.Equal(position, master.Position);
+            Assert.Equal(journal, provider.Journal.Count);
+            Assert.Equal(receipts, provider.Receipts.Count);
+        }
+
+        Assert.Equal(0, master.Counters.QueuedWrites);
+        master.DrainRetired();
+        ExpectAtRest(master, allocator);
+    }
+
     // Reused is inserted and deleted, first of all, so that its insert is the entry at position 1; Kept is stored
     // and updated once, and Retired stored with the data given. What these writes retired is freed.
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider, int? retiredData = null)

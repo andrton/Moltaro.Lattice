@@ -77,6 +77,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public List<(ulong After, ulong Through)> JournalReads { get; } = [];
 
     public Func<CancellationToken, Task>? Reading { get; set; }
+
+    // Called before each entry a read of the journal yields.
+    public Func<CancellationToken, Task>? ReadingEntry { get; set; }
     public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
     public Func<CancellationToken, Task>? LookingUp { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
@@ -275,6 +278,11 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 cancellationToken.ThrowIfCancellationRequested();
                 if (entry.Sequence > afterSequence && (entry.Sequence <= throughSequence || entry.Sequence > headSequence))
                 {
+                    if (ReadingEntry is not null)
+                    {
+                        await ReadingEntry(cancellationToken);
+                    }
+
                     JournalEntriesRead++;
                     yield return entry;
                 }
