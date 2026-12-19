@@ -269,8 +269,9 @@ public sealed class ChildLockConnectionTests
         var handle = await waiting.WaitAsync(Bound);
         Assert.NotNull(handle);
         var lost = handle.LockLostToken;
+        var arms = old.Time.ArmCount;
         var release = handle.DisposeAsync().AsTask();
-        var message = await old.NextAsync();
+        var message = await old.NextArmedAsync(arms);
         var reply = await first.AcceptAsync(message);
 
         var second = Connect(master);
@@ -347,10 +348,12 @@ public sealed class ChildLockConnectionTests
             throw new IOException("The transport is already closed.");
         });
         using var cancel = new CancellationTokenSource();
+        var arms = peer.Time.ArmCount;
         var pending = peer.Request(cancellationToken: cancel.Token);
-        Assert.Equal(Acquire(1), await peer.NextAsync());
+        Assert.Equal(Acquire(1), await peer.NextArmedAsync(arms));
+        arms = peer.Time.ArmCount;
         await cancel.CancelAsync();
-        Assert.Equal(Cancel(1), await peer.NextAsync());
+        Assert.Equal(Cancel(1), await peer.NextArmedAsync(arms));
         peer.Advance(peer.Options.SlowPeerTimeout);
         await notified.Task.WaitAsync(Bound);
 
@@ -406,12 +409,14 @@ public sealed class ChildLockConnectionTests
     {
         using var callback = new HeldEngineCallback();
         var peer = new LockPeer(notify: sending ? callback.Hold : null, retire: sending ? null : callback.Hold);
+        var arms = peer.Time.ArmCount;
         var pending = Task.Run(() => peer.Request());
         if (!sending)
         {
-            Assert.Equal(Acquire(1), await peer.NextAsync());
+            Assert.Equal(Acquire(1), await peer.NextArmedAsync(arms));
+            arms = peer.Time.ArmCount;
             peer.Advance(peer.Options.SlowPeerTimeout);
-            Assert.Equal(Cancel(1), await peer.NextAsync());
+            Assert.Equal(Cancel(1), await peer.NextArmedAsync(arms));
         }
 
         var retirement = sending ? Task.CompletedTask : Task.Run(() => peer.Advance(peer.Options.SlowPeerTimeout));

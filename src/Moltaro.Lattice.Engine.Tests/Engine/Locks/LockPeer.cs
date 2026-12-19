@@ -73,6 +73,16 @@ internal sealed class LockPeer
         return request;
     }
 
+    // The child sends a request before it arms that request's reply deadline (ReplyDeadlineArmingTests),
+    // so a test that moves the controlled clock past the deadline takes the request here, with the
+    // arm count read before the request was made.
+    public async Task<LockRequest> NextArmedAsync(int arms)
+    {
+        var request = await NextAsync();
+        await Eventually.HoldsAsync(() => Time.ArmCount > arms, "The child did not arm the reply deadline of its request.");
+        return request;
+    }
+
     public void Grant(ulong id, ulong sequence = 0) =>
         Client.Receive(new LockReply(LockReplyKindEnum.Granted, id, Clock.At(sequence)));
 
