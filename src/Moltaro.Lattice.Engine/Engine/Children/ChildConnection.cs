@@ -753,7 +753,8 @@ internal sealed class ChildConnection
                         var recording = _lockReplies.RecordAsync(answer, credited);
                         if (!credited)
                         {
-                            await recording.WaitAsync(_capture.Tail.PeerTimeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
+                            var timeout = PositionClock.TimerDelay(_capture.Tail.PeerTimeout);
+                            await recording.WaitAsync(timeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
                         }
                     }
 

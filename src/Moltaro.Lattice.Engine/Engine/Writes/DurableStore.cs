@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -256,7 +257,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     {
         try
         {
-            await Task.Delay(delay, clock, closing).ConfigureAwait(false);
+            // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
+            // a rotation due in less than a millisecond would loop without a timer until that time.
+            await Task.Delay(PositionClock.TimerDelay(delay), clock, closing).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)
