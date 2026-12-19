@@ -38,8 +38,11 @@ property, add its field to the schema and remove the mark. For a durable store t
 change of the schema, and there is no migration yet ([status](../../README.md#status)): the
 next open with the changed schema is refused with `InvalidSchema`.
 
-A [generated view](reading.md#generated-views-for-a-class) has no member for a marked
-property, and the view needs no mark of its own for it.
+A [generated view](reading.md#generated-views-for-a-class) built without a schema file has
+no member for a marked property, and the view needs no mark of its own for it. A view built
+from a schema file has a member for each field the file declares. If the file declares a field
+for a marked property and the database's schema does not, the first view checks its fields
+and is refused with `BindingFailed`.
 
 Text has three settings:
 

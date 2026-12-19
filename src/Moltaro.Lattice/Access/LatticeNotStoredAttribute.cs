@@ -16,7 +16,10 @@ namespace Moltaro.Lattice.Access;
 /// The mark is read once, when the class binds, see <see cref="ILatticeDatabase.Set{TEntity}"/>.
 /// A mark on a property that has a field is refused there with
 /// <see cref="LatticeErrorEnum.BindingFailed"/>. A view generated for the class
-/// (<see cref="LatticeViewAttribute"/>) has no member for a marked property.
+/// (<see cref="LatticeViewAttribute"/>) without a schema file has no member for a marked
+/// property. A view generated from a schema file has a member for each field the file declares:
+/// when the file declares a field for a marked property and the database's schema has none, the
+/// view is refused at its first binding with <see cref="LatticeErrorEnum.BindingFailed"/>.
 /// </para>
 /// </remarks>
 /// <example>
