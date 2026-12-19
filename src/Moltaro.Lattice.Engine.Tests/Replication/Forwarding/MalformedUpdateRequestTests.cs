@@ -28,8 +28,8 @@ public sealed class MalformedUpdateRequestTests
             request = ForwardPayload.BodyOf([frame])[ForwardPayload.HeadLength..];
         }
 
-        Assert.Equal(5, request[1]);
-        var lengthAt = 1 + sizeof(uint) + 2 + ForwardPayload.KeyOf(Key).Length;
+        Assert.Equal(5, request[0]);
+        var lengthAt = 1 + sizeof(uint) + 1 + ForwardPayload.KeyOf(Key).Length;
         var countAt = lengthAt + sizeof(ulong);
         var commandAt = countAt + sizeof(uint);
         Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(request.AsSpan(countAt)));

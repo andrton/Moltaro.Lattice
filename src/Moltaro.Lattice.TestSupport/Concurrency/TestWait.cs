@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 // a machine busy with other builds and suites, so that a wait that reaches it shows that the awaited thing
 // did not happen, and short enough that a test that would hang fails instead of holding the run. It is also
 // the patience a test gives to a wait of the database that it expects to end, as the timeout of
-// WaitForPositionAsync or the SynchronizationTimeout of a session; a test that states what a timeout of the
+// WaitForPositionAsync or the SynchronizationTimeout of the database; a test that states what a timeout of the
 // database does gives the database a value of its own.
 internal static class TestWait
 {

@@ -83,7 +83,7 @@ internal sealed class PositionClock
     // The refusal of a position of another history (CheckHistory), for a decision that ranks it against
     // other conditions before it throws.
     public static LatticeException OtherHistory() =>
-        new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database. Start a new session.");
+        new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database.");
 
     // The delay of a timer for a remaining time. Timers count whole milliseconds and truncate a fraction,
     // so it is rounded up: a timer never ends a wait early, and a positive fraction never becomes a loop
@@ -212,47 +212,6 @@ internal sealed class PositionClock
         }
 
         return new ValueTask(WaitForLaterAsync(position, timeout, cancellationToken));
-    }
-
-    // For a write, when it is admitted and before it runs: binds a session that has no position yet to
-    // this history, at the last published position, which every operation here has reached, and refuses
-    // with HistoryMismatch a session bound to another history; the first read or write with a session
-    // binds it (LatticeSession). A session of this history keeps its position. It is one step for the
-    // session: a position, once a session has one, keeps its history, so the check of one read here
-    // holds; and Advance takes the lock of the session and refuses a position of another history, so a
-    // session another database binds after it was read empty here is refused by Advance.
-    public void Bind(LatticeSession session)
-    {
-        if (session.MinPosition is { } position)
-        {
-            CheckHistory(position);
-        }
-        else
-        {
-            session.Advance(Position);
-        }
-    }
-
-    // Completes when the position the session depends on is published, with the session's timeout or
-    // the given one. A session without a position needs no wait: cancelled, then the state of the
-    // instance, as at the call of a wait, and otherwise at once.
-    public ValueTask WaitAsync(LatticeSession session, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        if (session.MinPosition is { } minPosition)
-        {
-            return WaitAsync(minPosition, session.SynchronizationTimeout ?? timeout, cancellationToken);
-        }
-
-        var state = _lifecycle.Read();
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled(cancellationToken);
-        }
-
-        state.ThrowIfNotReady();
-
-        return ValueTask.CompletedTask;
     }
 
     private static LatticeException Lost(LatticePosition position) =>

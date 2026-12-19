@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // the keys an enumeration remembers or what a search remembers and, for FindAsync, the result it holds
 // until it returns (docs/decisions/queries.md, Q07.1.1). The time is that of the steps from their start
 // to their end, a wait inside a step included, checked where a step can stop safely; the time between two
-// steps, the wait for the position of a session and the build of an entity are not counted. It is counted
+// steps, a wait for a position and the build of an entity are not counted. It is counted
 // in ticks of Stopwatch, from the source of the timestamps of the settings, and a limit longer than they can
 // count, such as TimeSpan.MaxValue, is the most they count, so nothing overflows.
 //

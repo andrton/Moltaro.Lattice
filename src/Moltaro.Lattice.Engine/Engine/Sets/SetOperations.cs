@@ -58,13 +58,13 @@ internal sealed class SetOperations : IUpdateExecutor
     }
 
     public ValueTask<LatticeWriteResult> ExecuteUpdateAsync(object key, UpdateInput update, LatticeRevision? expectedRevision,
-        LatticeSession? session, CancellationToken cancellationToken)
+        LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         RootValues.BindUpdate(Table.Layout, update);
         var normalized = KeyArgument.OfNormalized(Table, key);
         return _forwarder is null
-            ? _writes.SubmitUpdateAsync(Table, normalized, update, expectedRevision, update.KeyWidths, session, cancellationToken)
-            : ForwardAsync(WriteKindEnum.Update, normalized, values: null, update, expectedRevision, update.KeyWidths, session, cancellationToken);
+            ? _writes.SubmitUpdateAsync(Table, normalized, update, expectedRevision, update.KeyWidths, repeatOf, cancellationToken)
+            : ForwardAsync(WriteKindEnum.Update, normalized, values: null, update, expectedRevision, update.KeyWidths, repeatOf, cancellationToken);
     }
 
     // Resolve the lookup shape before entering protection, binding a view or returning a task.
@@ -220,24 +220,25 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
-    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision? expectedRevision, LatticeSession? session,
+    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision? expectedRevision, LatticeOperationId repeatOf,
         CancellationToken cancellationToken) where TKey : notnull =>
-        WriteAsync(WriteKindEnum.Delete, KeyArgument.Of(Table, key), null, expectedRevision, FieldValues.KeyWidths(key), session, cancellationToken);
+        WriteAsync(WriteKindEnum.Delete, KeyArgument.Of(Table, key), null, expectedRevision, FieldValues.KeyWidths(key), repeatOf, cancellationToken);
 
+    // A write under the ID of the write it repeats, or a new one for the default value.
     public ValueTask<LatticeWriteResult> WriteAsync(WriteKindEnum kind, EntityKey key, object?[]? values, LatticeRevision? expectedRevision,
-        byte[]? keyWidths, LatticeSession? session, CancellationToken cancellationToken) =>
+        byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
         _forwarder is null
-            ? _writes.SubmitAsync(Table, kind, key, values, expectedRevision, keyWidths, session, cancellationToken)
-            : ForwardAsync(kind, key, values, update: null, expectedRevision, keyWidths, session, cancellationToken);
+            ? _writes.SubmitAsync(Table, kind, key, values, expectedRevision, keyWidths, repeatOf, cancellationToken)
+            : ForwardAsync(kind, key, values, update: null, expectedRevision, keyWidths, repeatOf, cancellationToken);
 
     private ValueTask<LatticeWriteResult> ForwardAsync(WriteKindEnum kind, EntityKey key, object?[]? values, UpdateInput? update,
-        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeSession? session, CancellationToken cancellationToken)
+        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var id = _database.OperationId(session);
-            return _forwarder!.WriteAsync(Table, kind, key, values, update, expectedRevision, id, keyWidths, session, cancellationToken);
+            var id = _database.OperationId(repeatOf);
+            return _forwarder!.WriteAsync(Table, kind, key, values, update, expectedRevision, id, keyWidths, cancellationToken);
         }
         catch (Exception failure)
         {

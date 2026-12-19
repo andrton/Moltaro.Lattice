@@ -34,8 +34,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //
 // The body of a request.
 // - Its operation ID and the time the call has left, a duration in ticks of a TimeSpan (Int64), both added
-//   by LoadedPeer (HeadLength). The minimum position follows,
-//   0 or 1 then its history and sequence.
+//   by LoadedPeer (HeadLength).
 // - Its kind (one byte): 0 Insert, 1 Replace, 2 Upsert, 3 Delete, the values of Access.WriteKindEnum.
 // - The type id of its entity type (UInt32).
 // - The expected revision: 0, or 1 and the two UInt64 of LatticeRevision in the order it holds them.
@@ -83,23 +82,10 @@ internal static class ForwardPayload
     // Where the last mutation sequence of a root stands: after its type id.
     private const int LastMutationAt = sizeof(uint);
 
-    // The body of a request without a revision and a minimum position unless they are given; the root
-    // is left out for a Delete.
-    public static byte[] Request(byte kind, uint typeId, ReadOnlySpan<byte> key, ReadOnlySpan<byte> root, LatticePosition? minimumPosition = null, LatticeRevision? expectedRevision = null)
+    // The body of a request without a revision unless it is given; the root is left out for a Delete.
+    public static byte[] Request(byte kind, uint typeId, ReadOnlySpan<byte> key, ReadOnlySpan<byte> root, LatticeRevision? expectedRevision = null)
     {
-        var body = new List<byte>();
-        if (minimumPosition is { } position)
-        {
-            body.Add(1);
-            AddUInt64(body, HistoryOf(position));
-            AddUInt64(body, PositionSequence.Of(position));
-        }
-        else
-        {
-            body.Add(0);
-        }
-
-        body.Add(kind);
+        var body = new List<byte> { kind };
 
         AddUInt32(body, typeId);
 
@@ -130,26 +116,13 @@ internal static class ForwardPayload
     }
 
     // The body of a write batch, from the wire format 5, in the shapes of Replication.Forwarding.ForwardEncoding:
-    // the minimum position as a request carries it, none unless given, the kind Batch, the count of the members
-    // (UInt32), the members' own unless given, and each member in its order — its kind, the type id of its
-    // entity type, the expected revision (0 here), its key and, but for a Delete, the length of its root
-    // (UInt64) and the root, so that a member ends where its length says.
-    public static byte[] BatchRequest(IReadOnlyList<(byte Kind, uint TypeId, byte[] Key, byte[] Root)> members, uint? count = null, ulong? rootLength = null, LatticePosition? minimumPosition = null)
+    // the kind Batch, the count of the members (UInt32), the members' own unless given, and each member in its
+    // order — its kind, the type id of its entity type, the expected revision (0 here), its key and, but for a
+    // Delete, the length of its root (UInt64) and the root, so that a member ends where its length says.
+    public static byte[] BatchRequest(IReadOnlyList<(byte Kind, uint TypeId, byte[] Key, byte[] Root)> members, uint? count = null, ulong? rootLength = null)
     {
-        var body = new List<byte>();
+        var body = new List<byte> { Batch };
 
-        if (minimumPosition is { } position)
-        {
-            body.Add(1);
-            AddUInt64(body, HistoryOf(position));
-            AddUInt64(body, PositionSequence.Of(position));
-        }
-        else
-        {
-            body.Add(0);
-        }
-
-        body.Add(Batch);
         AddUInt32(body, count ?? (uint)members.Count);
 
         foreach (var (kind, typeId, key, root) in members)

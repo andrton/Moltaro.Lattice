@@ -43,6 +43,11 @@ public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
     /// </summary>
     public bool IsValid => History != 0 && Generation > 0 && Value != Guid.Empty;
 
+    // The ID a repeat submits, checked at the call of every repeatOf overload: below them the default
+    // value means an ordinary new write.
+    internal static LatticeOperationId ForRepeat(LatticeOperationId repeatOf) =>
+        repeatOf.IsValid ? repeatOf : throw new ArgumentException("The default value is not an operation ID.", nameof(repeatOf));
+
     /// <summary>
     /// Reads an ID written by <see cref="ToString"/>. Returns false and the default
     /// value if the text is missing or malformed.

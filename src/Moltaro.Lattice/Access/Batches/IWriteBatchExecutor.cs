@@ -32,13 +32,13 @@ internal interface IWriteBatchExecutor
     // Returns bytes that TryReserveInput reserved.
     void ReleaseInput(long bytes);
 
-    // Executes the operations, of which there is at least one, as one write; a session given carries the ID of
-    // the batch it repeats: the outcome of
+    // Executes the operations, of which there is at least one, as one write, under the ID of the batch it
+    // repeats, or a new one for the default value: the outcome of
     // ILatticeWriteBatch.CommitAsync. Everything the database decides comes through the task, its close
     // included. It reads the operations before it returns, and keeps nothing of the array. The charge of
     // the input may be returned before the outcome, once nothing of the input is needed any more, or taken in
     // part (BatchInputCharge.Take) by what still needs that part after the outcome, which returns it then; the
     // batch returns at the outcome what is left.
-    ValueTask<LatticeWriteResult> ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge, LatticeSession? session,
+    ValueTask<LatticeWriteResult> ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge, LatticeOperationId repeatOf,
         CancellationToken cancellationToken);
 }

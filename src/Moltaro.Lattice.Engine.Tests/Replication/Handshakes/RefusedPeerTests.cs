@@ -3,7 +3,6 @@ using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
@@ -66,7 +65,7 @@ public sealed class RefusedPeerTests
     public Task The_last_format_without_composite_keys_is_refused_before_any_load() =>
         Peer_whose_Hello_differs_is_refused_with_the_matching_reason_before_any_data_and_leaves_nothing_registered("the wire format 7", "Format");
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public Task The_last_format_in_which_a_write_through_a_child_carried_a_position_is_refused_before_any_load() =>
         Peer_whose_Hello_differs_is_refused_with_the_matching_reason_before_any_data_and_leaves_nothing_registered("the wire format 9", "Format");
 

@@ -428,7 +428,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // every refusal, come through the task. A batch whose parts the close has let go of is refused at the call:
     // its token, then Closed.
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
-        LatticeSession? session, CancellationToken cancellationToken)
+        LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         var parts = _parts;
 
@@ -462,13 +462,13 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (parts.Forwarder is not { } forwarder)
         {
-            return parts.Coordinator.SubmitBatchAsync(members, session, cancellationToken);
+            return parts.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
         }
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return forwarder.WriteBatchAsync(members, attempted, charge, OperationId(session), session, cancellationToken);
+            return forwarder.WriteBatchAsync(members, attempted, charge, OperationId(repeatOf), cancellationToken);
         }
         catch (Exception exception)
         {

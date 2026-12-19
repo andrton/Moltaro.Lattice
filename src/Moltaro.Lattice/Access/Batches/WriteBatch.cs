@@ -119,10 +119,10 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     public void Update(LatticeUpdate update, LatticeRevision expectedRevision) => AddUpdate(update, expectedRevision);
 
     public ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default) =>
-        Commit(null, cancellationToken);
+        Commit(default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        Commit(LatticeSession.ForRetry(repeatOf), cancellationToken);
+        Commit(LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     private void Save<TEntity>(WriteKindEnum kind, TEntity entity, LatticeRevision? expectedRevision)
         where TEntity : class
@@ -254,7 +254,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
     // through the task.
     // The charge of the batch passes to its execution: it is returned when the execution ends, whatever
     // it ends with, unless the execution returned or took it before (IWriteBatchExecutor.ExecuteAsync).
-    private ValueTask<LatticeWriteResult> Commit(LatticeSession? session, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> Commit(LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ThrowIfSubmitted();
         if (_identities is null)
@@ -274,7 +274,7 @@ internal sealed class WriteBatch : ILatticeWriteBatch
         ValueTask<LatticeWriteResult> result;
         try
         {
-            result = _executor.ExecuteAsync(operations, _charge, session, cancellationToken);
+            result = _executor.ExecuteAsync(operations, _charge, repeatOf, cancellationToken);
         }
         catch
         {

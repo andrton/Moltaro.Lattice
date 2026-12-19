@@ -131,8 +131,9 @@ internal sealed partial class WriteCoordinator
         }
     }
 
+    // A write without an ID, so no repeat, whose new ID waits for the next generation.
     private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(WriteSubmission submission, long started,
-        LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+        CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         try
         {
@@ -145,7 +146,7 @@ internal sealed partial class WriteCoordinator
             throw;
         }
 
-        var result = Identify(submission, default, started, false, session, scope, cancellationToken);
+        var result = Identify(submission, default, started, false, default, scope, cancellationToken);
         submission = default;
         return await result.ConfigureAwait(false);
     }

@@ -18,10 +18,10 @@ public sealed class ForwardedCancellationBudgetTests
     private const int Commands = 4 + 2 + 1 + 4 + 4 + Name;
 
     // Kind, type id, absent revision, key type and Int64 key. The update adds the command body
-    // length. The operation ID and the time left precede the absent minimum position. A batch adds
-    // its kind and count and a second member, a delete.
+    // length. The operation ID and the time left precede the write. A batch adds its kind and count
+    // and a second member, a delete.
     private const int Member = 1 + 4 + 1 + 1 + 8;
-    private const int SingleBody = 32 + 8 + 1 + Member + 8 + Commands;
+    private const int SingleBody = 32 + 8 + Member + 8 + Commands;
     private const int BatchBody = 1 + 4 + SingleBody + Member;
 
     // The array of the entity types of the two members, which the request of the batch charges beside its body

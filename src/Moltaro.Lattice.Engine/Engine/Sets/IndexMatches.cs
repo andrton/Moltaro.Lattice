@@ -5,7 +5,7 @@ using Moltaro.Lattice.Engine.Indexes;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The entities a search through an index finds without a session, as ILatticeIndex<TEntity>.Find returns
+// The entities a search through an index finds, as ILatticeIndex<TEntity>.Find returns
 // them: lazy, and one object that is both the enumerable and the enumerator its first GetEnumerator gives,
 // holding the key, bound to the fields of the index, once, and where the search stands between two steps
 // (Entities.IndexSearch). A search that returns one entity so allocates this object and the entity. The

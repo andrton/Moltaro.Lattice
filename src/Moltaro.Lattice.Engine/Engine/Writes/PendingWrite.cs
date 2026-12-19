@@ -75,9 +75,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // (WriteCoordinator.MarkCompleted); 0 when it reserved none. Under the lock of the writes.
     public long Estimate { get; set; }
 
-    // The session the write moves to its position when it succeeds; null for none.
-    public LatticeSession? Session { get; private set; }
-
     // The token of the call; for a forwarded write, none until its deadline is armed (ArmDeadline).
     public CancellationToken Token { get; private set; }
 
@@ -151,7 +148,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         in WriteSubmission submission,
         LatticeOperationId id,
         UpdateBitmap updates,
-        LatticeSession? session,
         CancellationToken token,
         long admission)
     {
@@ -163,7 +159,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         Values = submission.Values;
         Forwarded = submission.Forwarded;
         ExpectedRevision = submission.ExpectedRevision;
-        Session = session;
         Token = token;
         Admission = admission;
 
@@ -255,7 +250,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // more, the group that published it is not read again, and its end has started what waited for it
     // (WriteCoordinator.MarkCompleted).
     // What is read after it stays: the token, which the registration of a cancellation and a withdrawal
-    // may still read, the session and the origin of a forwarded write, which the outcome is given to, the
+    // may still read, the origin of a forwarded write, which the outcome is given to, the
     // registration and the outcome. Inlined, so that a write published in the hold of its call makes no
     // call for it (ResetAfterItsCall): left out of line, it is a call of its own on every such write (JIT
     // listing at full optimization).
@@ -274,8 +269,8 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     }
 
     // Ends a write that was prepared and published in the hold of its call, for the next write: it lets
-    // go of its inputs (LetGoOfInputs), and clears the rest of what the write set, its token, its session,
-    // its origin, its state, its outcome; no list, chain, registration or task was
+    // go of its inputs (LetGoOfInputs), and clears the rest of what the write set, its token, its origin,
+    // its state, its outcome; no list, chain, registration or task was
     // ever given it, so its links are null and its value source was never read (docs/design/write-path.md, "What a
     // write allocates").
     public void ResetAfterItsCall()
@@ -283,7 +278,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         LetGoOfInputs();
         Token = default;
         Forwarded = null;
-        Session = null;
         ExpectedRevision = null;
         State = default;
         Failure = null;
@@ -311,11 +305,6 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     public void CompleteCall()
     {
         var failure = Failure;
-        if (failure is null)
-        {
-            Session?.Advance(Outcome.Position);
-        }
-
         var wasPending = IsCallPending;
         try
         {

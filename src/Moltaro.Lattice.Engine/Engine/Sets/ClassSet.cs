@@ -93,40 +93,40 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
         _operations.Enumerate<ClassCopy<TEntity>, TEntity>(new ClassCopy<TEntity>(_copier));
 
     public ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Insert, entity, null, cancellationToken);
+        Save(WriteKindEnum.Insert, entity, default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> InsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Insert, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
+        Save(WriteKindEnum.Insert, entity, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, null, cancellationToken);
+        Save(WriteKindEnum.Replace, entity, default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> ReplaceAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Replace, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
+        Save(WriteKindEnum.Replace, entity, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Upsert, entity, null, cancellationToken);
+        Save(WriteKindEnum.Upsert, entity, default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> UpsertAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        Save(WriteKindEnum.Upsert, entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
+        Save(WriteKindEnum.Upsert, entity, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, CancellationToken cancellationToken = default) =>
-        DeleteEntity(entity, null, cancellationToken);
+        DeleteEntity(entity, default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> DeleteAsync(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        DeleteEntity(entity, LatticeSession.ForRetry(repeatOf), cancellationToken);
+        DeleteEntity(entity, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, CancellationToken cancellationToken = default)
         where TKey : notnull =>
-        _operations.DeleteAsync(key, null, null, cancellationToken);
+        _operations.DeleteAsync(key, null, default, cancellationToken);
 
     public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeOperationId repeatOf, CancellationToken cancellationToken = default)
         where TKey : notnull =>
-        _operations.DeleteAsync(key, null, LatticeSession.ForRetry(repeatOf), cancellationToken);
+        _operations.DeleteAsync(key, null, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     // The arguments are checked first and the entity validated against the schema, its collections against
     // their bound included, before anything else can refuse the write.
-    private ValueTask<LatticeWriteResult> Save(WriteKindEnum kind, TEntity entity, LatticeSession? session, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> Save(WriteKindEnum kind, TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
@@ -142,16 +142,16 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
             return ValueTask.FromException<LatticeWriteResult>(exception);
         }
 
-        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision: null, keyWidths: null, session, cancellationToken);
+        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision: null, keyWidths: null, repeatOf, cancellationToken);
     }
 
     // Without a version an entity given to a delete is deleted by its key; the database refuses to open a
     // schema with a version until a delete checks it (Storage.Roots.RootLayout.Compile).
-    private ValueTask<LatticeWriteResult> DeleteEntity(TEntity entity, LatticeSession? session, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> DeleteEntity(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
         var key = FieldValues.KeyOfEntity(EntityType, _binding.KeyValues(entity), nameof(entity));
-        return _operations.DeleteAsync(key, null, session, cancellationToken);
+        return _operations.DeleteAsync(key, null, repeatOf, cancellationToken);
     }
 }

@@ -199,7 +199,7 @@ public sealed class ChildDeleteTests
     private static int FramesOfDelete(EntityTable table, int length)
     {
         var request = new OutgoingMessage();
-        ForwardEncoding.WriteRequestHead(request, default, minimumPosition: null);
+        ForwardEncoding.WriteRequestHead(request, default);
         RequestEncoding.Write(request, table, WriteKindEnum.Delete, EntityKey.OfText(new string('k', length), 0), null, null, null, null);
         request.Complete();
 

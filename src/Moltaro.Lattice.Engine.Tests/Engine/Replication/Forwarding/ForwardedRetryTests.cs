@@ -10,7 +10,6 @@ using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -34,7 +33,7 @@ public sealed class ForwardedRetryTests
     }
 
     // A write through a child carries no dependency, so its request has no position part.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task The_first_request_format_carries_no_position_and_its_body_follows_the_time_left()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
