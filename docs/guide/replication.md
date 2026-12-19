@@ -9,10 +9,10 @@ through a child is sent to the master. Application code uses both through the sa
 
 **The replication port must be reachable only from the nodes of the database.** The engine
 authenticates nobody there: the handshake checks that a peer is compatible (the same
-database name, database, history, schema and format), not who it is, and there is no shared
-secret and no TLS. The database name is not a secret either: it keeps a child from loading
-another database through a wrong address, not from a peer that gives a false name. Whoever
-reaches the port can load the whole database and write to it as a child does.
+database name, database identity, history, schema and format), not who it is, and there is
+no shared secret and no TLS. The database name is not a secret either: it keeps a child from
+loading another database through a wrong address, not from a peer that gives a false name.
+Whoever reaches the port can load the whole database and write to it as a child does.
 A child also trusts the endpoint at `MasterUri`: control who can change that address and its
 name resolution. Use a trusted network, or provide authenticated encryption at the deployment
 boundary. The reasons are in
@@ -30,7 +30,7 @@ its children use the same name. A name has one to 63 characters, each a lowercas
 letter, a digit, `-` or `_`, and starts with a letter, such as `orders` or `billing_eu-2`.
 There is no default: options without a name, or with one that breaks this rule, are refused
 with `InvalidConfiguration` before anything connects. Nothing is trimmed or lowercased for
-you: `Orders` and `orders ` are refused, not corrected.
+you: `Orders`, and `orders` with a trailing space, are refused, not corrected.
 
 ```csharp
 var childOptions = new LatticeDatabaseOptions
@@ -43,18 +43,23 @@ var childOptions = new LatticeDatabaseOptions
 ```
 
 The master and the child send their names when they connect. When the names differ, the
-master sends the child its reply and nothing more, and the child's open fails at once with
-`InvalidConfiguration`. The message names the master's address, the name the master serves
-and the name the child was given. Nothing is loaded and the child is closed. It does not try
-again, because the master at that address would answer the same; a longer `OpenTimeout` does
-not help.
+child's open fails at once with `InvalidConfiguration`. The message names the master's
+address, the name the master serves and the name the child was given. Nothing is loaded and
+the child is closed; the master and its other children are not affected. The child does not
+try again, because the master at that address would answer the same; a longer `OpenTimeout`
+does not help.
 
 If this happens, read the two names in the message. If the address is wrong, correct the
-child's `MasterUri`. If the name is wrong, correct the child's `DatabaseName`. Then open the
-child again.
+child's `MasterUri`. If the child's name is wrong, correct its `DatabaseName`. Then open the
+child again. If the master's name is the wrong one, give the master the right name as the
+next paragraph describes; a durable master keeps its name, so give the child that name
+instead.
 
-To rename a `MemoryOnly` database, change `DatabaseName` on the master and on every child
-together. A durable database keeps its name in its store; see
+To rename a `MemoryOnly` database, close its children and its master, set the new
+`DatabaseName` in all their options, and open them again. That costs what a restart costs:
+the master opens empty, since closing a `MemoryOnly` master loses its data, and every child
+loads again. A durable database cannot be renamed yet: its store keeps the name it was
+created with, so give its children that name; see
 [hosting a database](hosting.md#keeping-data-in-postgresql).
 
 ## Starting a child

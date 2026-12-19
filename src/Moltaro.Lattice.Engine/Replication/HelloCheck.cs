@@ -29,14 +29,24 @@ internal static class HelloCheck
         new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds,
             databaseName);
 
-    // Format when the master whose Hello is given refuses the peer for its formats or its name, before it compares
-    // the names; otherwise null.
-    public static RefuseReasonEnum? FormatRefusalOfChild(in HelloBody master, in HelloBody child) =>
-        SameFormats(master, child) && LatticeDatabaseOptions.IsDatabaseName(child.DatabaseName) ? null : RefuseReasonEnum.Format;
-
-    // Why the master whose Hello is given refuses a peer of its formats and its name, or null when it accepts it.
-    public static RefuseReasonEnum? RefusalOfChild(in HelloBody master, in HelloBody child)
+    // Why the master whose Hello is given refuses the peer, or null when it accepts it or when the peer names another
+    // database, which otherName says: the master answers such a peer with its HelloReply alone.
+    public static RefuseReasonEnum? RefusalOfChild(in HelloBody master, in HelloBody child, out bool otherName)
     {
+        otherName = false;
+
+        if (!SameFormats(master, child) || !LatticeDatabaseOptions.IsDatabaseName(child.DatabaseName))
+        {
+            return RefuseReasonEnum.Format;
+        }
+
+        if (child.DatabaseName != master.DatabaseName)
+        {
+            otherName = true;
+
+            return null;
+        }
+
         if (child.Role != LatticeRoleEnum.Child)
         {
             return RefuseReasonEnum.Role;

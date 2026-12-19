@@ -46,6 +46,7 @@ public sealed class DurableNameTests
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
     [InlineData("a name that starts with a digit")]
+    [InlineData("a byte above 0x7F in the name")]
     [InlineData("a length of 64")]
     [InlineData("a byte after the name that is not zero")]
     public Task A_catalog_whose_name_field_is_outside_the_rule_is_refused_as_an_unreadable_catalog(string field) =>

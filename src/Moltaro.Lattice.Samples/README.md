@@ -9,9 +9,11 @@ The default run needs no PostgreSQL server. To try sample 21, set
 database. Use a direct connection and an account that can create a schema.
 Leave `lattice_sample` absent on the first run. The sample creates that dedicated
 PostgreSQL schema and leaves it in place for later runs. If another master
-holds the store, close it before running the sample again. The sample
-saves user 1, reopens the directory and checks the original result by
-operation ID. Each run replaces that user's details.
+holds the store, close it before running the sample again. A `lattice_sample`
+schema left by an earlier build cannot be opened, and since it holds only
+sample data, drop it before running. The sample saves user 1, reopens the
+directory and checks the original result by operation ID. Each run replaces
+that user's details.
 
 A folder holds the samples of one topic and is their namespace: `Basics`, `Schema`, `Writes`,
 `Limits`, `Replication`, `Indexes` and `Hosting`. The folders are topics, not steps, so the
@@ -47,7 +49,7 @@ samples or another order, so a sample is added or moved in both places at once.
 | 17 | [Replication/OperationRetrySample.cs](Replication/OperationRetrySample.cs) | Recovering a delete by ID and repeating it safely after someone creates a user with that key | MasterAndChild | Runs to the end |
 | 18 | [Indexes/IndexSample.cs](Indexes/IndexSample.cs) | Finding entities through a named index: by its full key, by its leading fields, with a range, in reverse, in pages, and on a child; a key given as a number of another type and an Enum field searched by its integer | DynamicAccess, MasterAndChild | Runs to the end |
 | 19 | [Indexes/UniqueIndexSample.cs](Indexes/UniqueIndexSample.cs) | A value that belongs to one entity only, two entities that exchange their values in one batch, and a login unique within its tenant over two fields, compared without case and found by the tenant alone | WriteBatch, Index | Runs to the end |
-| 20 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several named databases | BasicCrud | Runs to the end |
+| 20 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several databases, each registered under its own key | BasicCrud | Runs to the end |
 | 21 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
 | 22 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database | DependencyInjection | Stops at the first operation: the stores are not implemented yet |
 | 23 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |

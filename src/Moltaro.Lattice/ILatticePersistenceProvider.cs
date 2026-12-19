@@ -30,13 +30,14 @@ public interface ILatticePersistenceProvider
     /// Only initial connection negotiation may outlive cancellation, up to a finite
     /// driver timeout. In that case issue no store commands, acquire no leadership,
     /// execute no work and discard the connection as soon as negotiation ends.
+    /// Let whatever <paramref name="checkCatalog"/> throws, of whatever type, reach the caller
+    /// unchanged.
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a catalog.
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the store cannot be opened, including
     /// damage and competing leadership. Refuse a competitor immediately and identify
-    /// the occupied store in the reason. Whatever <paramref name="checkCatalog"/> throws,
-    /// as it threw it.
+    /// the occupied store in the reason.
     /// </exception>
     /// <exception cref="OperationCanceledException">Acquisition was cancelled.</exception>
     ValueTask<ILatticePersistenceSession> OpenAsync(

@@ -59,8 +59,8 @@ Not yet:
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
 > whole database and write to it. Make it reachable only from the database's own nodes. The
-> database name keeps a child from loading another database by a wrong address; it is not a
-> secret.
+> database name keeps a child from loading another database through a wrong address; it is not
+> a secret.
 > See [master and children](docs/guide/replication.md#security-of-the-replication-port).
 
 ## Quick start
@@ -119,6 +119,12 @@ foreach (var setting in settings.Index("BySection").Find(IndexKey.Equal("ui")))
     Console.WriteLine(setting["Value"]);
 }
 ```
+
+Every instance names its database in `DatabaseName`: one to 63 lowercase ASCII letters, digits,
+`-` or `_`, starting with a letter. There is no default. A master and its children use the same
+name, and a durable store keeps the name it was created with.
+[Naming the database](docs/guide/replication.md#naming-the-database) says what happens when
+they differ.
 
 ### Reopen a PostgreSQL database
 

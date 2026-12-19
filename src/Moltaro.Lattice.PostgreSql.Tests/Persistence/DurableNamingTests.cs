@@ -27,6 +27,7 @@ public sealed class DurableNamingTests(PostgreSqlDatabase database) : IClassFixt
         { "length_zero", "a name of length zero" },
         { "breaks_rule", "a name that breaks the rule" },
         { "digit_first", "a name that starts with a digit" },
+        { "beyond_ascii", "a byte above 0x7F in the name" },
         { "length_64", "a length of 64" },
         { "byte_after", "a byte after the name that is not zero" },
     };

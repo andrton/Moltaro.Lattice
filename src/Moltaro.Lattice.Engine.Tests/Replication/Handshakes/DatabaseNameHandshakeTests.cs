@@ -28,6 +28,7 @@ public sealed class DatabaseNameHandshakeTests
     [InlineData("a name of length zero", false)]
     [InlineData("a name that breaks the rule", false)]
     [InlineData("a name that starts with a digit", false)]
+    [InlineData("a byte above 0x7F in the name", false)]
     [InlineData("a length of 64", true)]
     [InlineData("a byte after the name that is not zero", true)]
     public async Task A_reply_whose_name_field_the_codec_or_the_rule_refuses_ends_the_open_at_once_with_Unavailable(string field, bool malformed)
@@ -49,6 +50,7 @@ public sealed class DatabaseNameHandshakeTests
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
     [InlineData("a name that starts with a digit")]
+    [InlineData("a byte above 0x7F in the name")]
     public async Task A_master_refuses_a_Hello_whose_name_breaks_the_rule_with_Format_and_leaves_nothing_registered(string field)
     {
         await using var master = await ReplicationNodes.OpenPatientMasterAsync(PieceSchema.Schema);

@@ -12,16 +12,26 @@ open and reopen one; the [PostgreSQL sample](../../src/Moltaro.Lattice.Samples/H
 runs it.
 
 **Several databases in one PostgreSQL database.** Give each its own schema name, such as
-`inventory` and `orders`, with the same connection string. A key registered in dependency
-injection is local to your application and does not choose the store.
+`inventory` and `orders`, with the same connection string. The schema name of the provider
+chooses the store. `DatabaseName` does not: it is checked against the name the store was
+created with. A key registered in dependency injection is local to your application and does
+not choose the store either.
 
 **The store keeps its name.** A store is created with the `DatabaseName` of the master that
 creates it, and every later open must give the same name. Suppose the master of `orders` is
-given the PostgreSQL schema of `billing` by mistake. Its open fails at once with
-`InvalidConfiguration`, whose message names the name the store was created with and the name
-the master was given. The store is left as it was, so a master of `billing` that runs on it
-goes on. Correct the schema name of the provider or the master's `DatabaseName`, whichever is
-wrong. A store cannot be renamed: a database under another name is a new store.
+given the PostgreSQL schema of `billing` by mistake:
+
+- While the master of `billing` runs, it holds the store, and the open fails at once with
+  `Unavailable`: the message says that another master owns the store.
+- When no master holds the store, the open fails at once with `InvalidConfiguration`, whose
+  message names the name the store was created with and the name the master was given.
+
+Either way the store is left as it was, and a master of `billing` that runs on it goes on.
+Correct the schema name of the provider or the master's `DatabaseName`, whichever is wrong.
+
+A store cannot be renamed. A database under another name is a new store, and its data would
+be copied into it by an offline tool that is planned and not built yet. Until then, keep the
+name the store was created with.
 
 **First and later opens.** On the first open the provider creates its PostgreSQL schema, so
 the role needs permission to create one, and the schema must be absent until then. On later
@@ -30,7 +40,7 @@ opens omit the Lattice schema or supply the same saved definition.
 | Error on open | Meaning and what to do |
 | --- | --- |
 | `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
-| `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied, or the store was created under another `DatabaseName`. The message says which. |
+| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose a free address. |
 | `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
 
 An open refused for its name or its schema changes nothing in the store.

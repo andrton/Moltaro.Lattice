@@ -29,7 +29,7 @@ internal static class DatabaseNames
         return field;
     }
 
-    // A field outside the rule, in one of five forms: three have the form of a field and hold a name the rule
+    // A field outside the rule, in one of six forms: four have the form of a field and hold a name the rule
     // refuses, and two do not have it at all.
     public static byte[] FieldOutsideTheRule(string form)
     {
@@ -43,6 +43,11 @@ internal static class DatabaseNames
 
             case "a name that starts with a digit":
                 return Field("9orders");
+
+            case "a byte above 0x7F in the name":
+                var beyondAscii = Field("orders");
+                beyondAscii[1 + 2] = 0xE9;
+                return beyondAscii;
 
             case "a length of 64":
                 var tooLong = Field(Longest('a'));

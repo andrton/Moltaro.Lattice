@@ -49,7 +49,7 @@ internal static class DependencyInjectionSample
     }
 
     // An application is not limited to one database: besides the default one it can have
-    // any number of databases registered under keys, masters and replicas alike. Each
+    // any number of databases registered under keys, masters and children alike. Each
     // database has a name of its own, and here its key is that name.
     private static async Task RunSeveralDatabasesAsync(LatticeSchema schema)
     {
