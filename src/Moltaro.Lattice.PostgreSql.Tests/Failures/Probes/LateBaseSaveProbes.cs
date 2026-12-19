@@ -23,7 +23,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_save");
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
-        var session = await provider.OpenAsync(new byte[] { 1 }, token);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
         try
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
@@ -68,6 +68,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var token = limit.Token;
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_checkpoint"),
             Schema = DurableSchema.Compile(),
             PersistenceAttemptTimeout = TimeSpan.FromSeconds(1),

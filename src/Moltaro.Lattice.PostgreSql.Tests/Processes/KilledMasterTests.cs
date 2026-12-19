@@ -77,6 +77,7 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
 
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider("under_load"),
         });
         var stored = reopened.Set("Item").Enumerate()

@@ -69,7 +69,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         listener.Start();
         using var cancellation = new CancellationTokenSource();
         var address = new Uri($"lattice://{listener.LocalEndpoint}");
-        var opening = PostgreSqlDatabase.At(address).OpenAsync(null, cancellation.Token).AsTask();
+        var opening = PostgreSqlDatabase.At(address).OpenAsync(null, AnyCatalog.Accepted, cancellation.Token).AsTask();
         using var connected = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening).WaitAsync(TimeSpan.FromSeconds(5));

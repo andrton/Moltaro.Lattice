@@ -181,7 +181,7 @@ public sealed class InstanceStateTests
     }
 
     private static LatticeDatabaseOptions MemoryOnly() =>
-        new() { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = TestData.Schema };
+        new() { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = TestData.Schema };
 
     private static async Task ExpectUnavailableAsync(Func<ValueTask> wait)
     {

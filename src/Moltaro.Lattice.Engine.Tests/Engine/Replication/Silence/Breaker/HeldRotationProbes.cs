@@ -18,6 +18,7 @@ public sealed class HeldRotationProbes
         var operation = new ControlledTime();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,

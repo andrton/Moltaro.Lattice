@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -30,7 +31,7 @@ public sealed class InitializationTests
 
         var provider = new LatticePostgreSqlProvider(server.ConnectionString, "inventory");
         var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
-            await provider.OpenAsync(new byte[] { 1 }, default));
+            await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default));
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
 
         await using var check = new NpgsqlCommand("""
@@ -40,9 +41,9 @@ public sealed class InitializationTests
 
         await using var resume = new NpgsqlCommand("DROP EVENT TRIGGER interrupt_creation", observer);
         await resume.ExecuteNonQueryAsync();
-        var first = await provider.OpenAsync(new byte[] { 2 }, default);
+        var first = await provider.OpenAsync(new byte[] { 2 }, AnyCatalog.Accepted, default);
         await first.CloseAsync(default);
-        var reopened = await provider.OpenAsync(null, default);
+        var reopened = await provider.OpenAsync(null, AnyCatalog.Accepted, default);
         try
         {
             Assert.Equal(new byte[] { 2 }, reopened.Catalog.ToArray());

@@ -13,6 +13,7 @@ internal static class CheckpointMaster
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = schema,
             OpenTimeout = Bound,

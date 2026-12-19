@@ -21,6 +21,7 @@ internal static class DependencyInjectionSample
         // so it is open when they start and still open while they stop.
         builder.Services.AddLattice(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });
@@ -48,18 +49,13 @@ internal static class DependencyInjectionSample
     }
 
     // An application is not limited to one database: besides the default one it can have
-    // any number of named databases, masters and replicas alike.
+    // any number of databases registered under keys, masters and replicas alike. Each
+    // database has a name of its own, and here its key is that name.
     private static async Task RunSeveralDatabasesAsync(LatticeSchema schema)
     {
-        var options = new LatticeDatabaseOptions
-        {
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            Schema = schema,
-        };
-
         var builder = Host.CreateEmptyApplicationBuilder(settings: null);
-        builder.Services.AddLattice("directory", options);
-        builder.Services.AddLattice("archive", options);
+        builder.Services.AddLattice("directory", Options("directory"));
+        builder.Services.AddLattice("archive", Options("archive"));
         builder.Services.AddSingleton<UserArchiver>();
 
         using var app = builder.Build();
@@ -71,9 +67,16 @@ internal static class DependencyInjectionSample
         await app.Services.GetRequiredService<UserArchiver>().ArchiveAsync(1);
 
         await app.StopAsync();
+
+        LatticeDatabaseOptions Options(string databaseName) => new()
+        {
+            DatabaseName = databaseName,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = schema,
+        };
     }
 
-    // A service that works with two databases; each is injected by its name.
+    // A service that works with two databases; each is injected by its key.
     private sealed class UserArchiver(
         [FromKeyedServices("directory")] ILatticeDatabase directory,
         [FromKeyedServices("archive")] ILatticeDatabase archive)

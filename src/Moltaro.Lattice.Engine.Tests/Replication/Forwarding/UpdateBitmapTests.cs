@@ -28,6 +28,7 @@ public sealed class UpdateBitmapTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,

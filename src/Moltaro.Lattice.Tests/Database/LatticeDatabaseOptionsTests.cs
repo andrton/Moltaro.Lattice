@@ -36,6 +36,7 @@ public sealed class LatticeDatabaseOptionsTests
 
         static LatticeDatabaseOptions Options(TimeSpan timeout) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = Provider,
             PersistenceAttemptTimeout = timeout,
         };
@@ -64,12 +65,14 @@ public sealed class LatticeDatabaseOptionsTests
 
         static LatticeDatabaseOptions Recovery(TimeSpan timeout) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = Provider,
             PersistenceRecoveryTimeout = timeout,
         };
 
         static LatticeDatabaseOptions Interval(TimeSpan interval) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = Provider,
             LeadershipCheckInterval = interval,
         };
@@ -98,12 +101,14 @@ public sealed class LatticeDatabaseOptionsTests
 
         static LatticeDatabaseOptions Bytes(long bytes) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = Provider,
             CheckpointJournalBytes = bytes,
         };
 
         static LatticeDatabaseOptions Age(TimeSpan age) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = Provider,
             CheckpointAge = age,
         };
@@ -112,14 +117,14 @@ public sealed class LatticeDatabaseOptionsTests
     [Fact]
     public void Durable_master_with_provider_is_valid()
     {
-        new LatticeDatabaseOptions { PersistenceProvider = Provider }.Validate();
-        new LatticeDatabaseOptions { PersistenceProvider = Provider, Schema = Schema }.Validate();
+        new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = Provider }.Validate();
+        new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = Provider, Schema = Schema }.Validate();
     }
 
     [Fact]
     public void Durable_master_requires_provider()
     {
-        AssertInvalid(new LatticeDatabaseOptions { Schema = Schema });
+        AssertInvalid(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Schema = Schema });
     }
 
     [Fact]
@@ -127,6 +132,7 @@ public sealed class LatticeDatabaseOptionsTests
     {
         new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
         }.Validate();
@@ -135,7 +141,7 @@ public sealed class LatticeDatabaseOptionsTests
     [Fact]
     public void Memory_only_master_requires_schema()
     {
-        AssertInvalid(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly });
+        AssertInvalid(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly });
     }
 
     [Fact]
@@ -143,6 +149,7 @@ public sealed class LatticeDatabaseOptionsTests
     {
         AssertInvalid(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             PersistenceProvider = Provider,
@@ -152,7 +159,7 @@ public sealed class LatticeDatabaseOptionsTests
     [Fact]
     public void Master_rejects_master_uri()
     {
-        AssertInvalid(new LatticeDatabaseOptions { PersistenceProvider = Provider, MasterUri = Master });
+        AssertInvalid(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = Provider, MasterUri = Master });
     }
 
     [Fact]
@@ -164,7 +171,7 @@ public sealed class LatticeDatabaseOptionsTests
     [Fact]
     public void Child_is_never_silently_downgraded_from_durable()
     {
-        AssertInvalid(new LatticeDatabaseOptions { Role = LatticeRoleEnum.Child, MasterUri = Master });
+        AssertInvalid(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Role = LatticeRoleEnum.Child, MasterUri = Master });
     }
 
     [Fact]
@@ -248,6 +255,7 @@ public sealed class LatticeDatabaseOptionsTests
 
         LatticeDatabaseOptions Options(TimeSpan timeout) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = role,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = role == LatticeRoleEnum.Master ? Schema : null,
@@ -288,6 +296,7 @@ public sealed class LatticeDatabaseOptionsTests
 
         LatticeDatabaseOptions Options(long? limit, TimeSpan timeout) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = role,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = role == LatticeRoleEnum.Master ? Schema : null,
@@ -336,6 +345,7 @@ public sealed class LatticeDatabaseOptionsTests
 
     private static LatticeDatabaseOptions LoadLimitOptions(LatticeRoleEnum role, bool listening, int limit) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = role,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = role == LatticeRoleEnum.Master ? Schema : null,
@@ -370,6 +380,7 @@ public sealed class LatticeDatabaseOptionsTests
     {
         AssertInvalid(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             OpenTimeout = TimeSpan.Zero,
@@ -500,6 +511,7 @@ public sealed class LatticeDatabaseOptionsTests
     private static LatticeDatabaseOptions MemoryOnlyMaster(Uri listenUri) =>
         new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             ListenUri = listenUri,
@@ -508,6 +520,7 @@ public sealed class LatticeDatabaseOptionsTests
     private static LatticeDatabaseOptions MemoryOnlyMaster(long? memoryLimit) =>
         new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             MemoryLimit = memoryLimit,
@@ -516,6 +529,7 @@ public sealed class LatticeDatabaseOptionsTests
     private static LatticeDatabaseOptions MemoryOnlyMaster(long? readMemoryLimit, TimeSpan? readTimeLimit) =>
         new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             ReadMemoryLimit = readMemoryLimit,
@@ -525,6 +539,7 @@ public sealed class LatticeDatabaseOptionsTests
     private static LatticeDatabaseOptions Child(Uri? masterUri, ILatticePersistenceProvider? provider = null, LatticeSchema? schema = null) =>
         new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,
@@ -535,6 +550,7 @@ public sealed class LatticeDatabaseOptionsTests
     private static LatticeDatabaseOptions Child(Uri masterUri, TimeSpan openTimeout) =>
         new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

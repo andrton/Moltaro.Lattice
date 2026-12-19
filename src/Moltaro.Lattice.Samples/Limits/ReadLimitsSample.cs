@@ -51,6 +51,7 @@ internal static class ReadLimitsSample
     private static ValueTask<ILatticeDatabase> OpenAsync(LatticeSchema schema, long readMemoryLimit) =>
         LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ReadMemoryLimit = readMemoryLimit,

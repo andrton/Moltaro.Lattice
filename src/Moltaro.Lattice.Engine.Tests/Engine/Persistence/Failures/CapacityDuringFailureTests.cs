@@ -117,6 +117,7 @@ public sealed class CapacityDuringFailureTests
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceProvider = provider,
             OperationSubmitting = capture,

@@ -27,6 +27,7 @@ internal static class PartialUpdateSample
             """);
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "accounts",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });

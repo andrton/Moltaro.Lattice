@@ -19,6 +19,7 @@ public sealed class DurableCatalogTests
         var saved = await CatalogAsync(PieceSchema.Schema);
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new ControlledProvider { Saved = saved },
             ListenUri = MasterAndChild.Loopback,
         }, new EngineTestInputs());

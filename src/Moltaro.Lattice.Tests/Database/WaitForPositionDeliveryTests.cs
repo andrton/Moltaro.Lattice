@@ -41,7 +41,7 @@ public sealed class WaitForPositionDeliveryTests
     public async Task Unavailable_before_the_open_comes_through_the_task_WaitForPositionAsync_returns()
     {
         await using var other = await TestDatabases.OpenMasterAsync();
-        await using var database = TestDatabases.Create(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = TestData.Schema });
+        await using var database = TestDatabases.Create(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = TestData.Schema });
 
         var withPosition = database.WaitForPositionAsync(other.Position);
 

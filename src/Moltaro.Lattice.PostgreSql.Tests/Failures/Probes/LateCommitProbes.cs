@@ -119,6 +119,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
 
     private static LatticeDatabaseOptions Settings(string connectionString, string store, List<LatticeOperationId> ids) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
         Schema = DurableSchema.Compile(),
         PersistenceAttemptTimeout = TimeSpan.FromSeconds(1),

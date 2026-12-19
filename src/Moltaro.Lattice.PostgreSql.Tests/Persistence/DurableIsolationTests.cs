@@ -16,8 +16,8 @@ public sealed class DurableIsolationTests(PostgreSqlDatabase database) : IClassF
         LatticeWriteResult first;
         LatticeWriteResult second;
         LatticeWriteResult replacement;
-        await using (var a = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = east, Schema = schema }))
-        await using (var b = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = west, Schema = schema }))
+        await using (var a = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = east, Schema = schema }))
+        await using (var b = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = west, Schema = schema }))
         {
             Assert.NotEqual(a.Position, b.Position);
             first = await a.Set("Item").InsertAsync(Item(a, 10));
@@ -53,7 +53,7 @@ public sealed class DurableIsolationTests(PostgreSqlDatabase database) : IClassF
         ILatticePersistenceProvider provider, LatticeWriteResult original, int submitted,
         LatticePosition position, int current, LatticeOperationId foreign)
     {
-        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider });
+        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider });
         Assert.Equal(position, master.Position);
         var items = master.Set("Item");
         var status = await master.GetOperationStatusAsync(original.OperationId);

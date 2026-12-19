@@ -15,6 +15,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -48,6 +49,7 @@ internal static class LargeWriteChildScenario
 
         using var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LargeWritesScenario.Schema,
             PendingDeliveryByteLimit = DeliveryLimit,
@@ -71,6 +73,7 @@ internal static class LargeWriteChildScenario
 
         using (var child = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = database.ListenUri,

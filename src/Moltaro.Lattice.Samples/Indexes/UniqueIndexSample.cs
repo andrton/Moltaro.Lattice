@@ -51,6 +51,7 @@ internal static class UniqueIndexSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "accounts",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LatticeSchema.Compile(SchemaJson),
         });

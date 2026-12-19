@@ -229,6 +229,7 @@ public sealed class LocalStatusTests
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         };

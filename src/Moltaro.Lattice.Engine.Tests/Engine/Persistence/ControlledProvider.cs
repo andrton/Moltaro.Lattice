@@ -101,6 +101,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
     public LatticeDatabaseOptions Options(LatticeSchema? schema = null, TimeSpan? timeout = null) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = this,
         Schema = schema,
         OpenTimeout = timeout ?? TestWait.Bound,
@@ -116,7 +117,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
     {
         OpenCalls++;
         Candidate = initialCatalog?.ToArray();

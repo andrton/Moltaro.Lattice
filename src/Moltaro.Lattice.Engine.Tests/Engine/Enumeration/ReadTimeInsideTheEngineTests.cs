@@ -98,6 +98,7 @@ public sealed class ReadTimeInsideTheEngineTests
         var database = EngineDatabase.Create(
             new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = StampSchema.Schema,
                 ReadTimeLimit = readTimeLimit,

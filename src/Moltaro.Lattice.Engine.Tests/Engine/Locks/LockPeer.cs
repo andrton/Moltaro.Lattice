@@ -23,6 +23,7 @@ internal sealed class LockPeer
         Clock = new PositionClock(history, lifecycle, time);
         Options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             SlowPeerTimeout = slow ?? TimeSpan.FromSeconds(4),
             SynchronizationTimeout = TimeSpan.FromSeconds(7),

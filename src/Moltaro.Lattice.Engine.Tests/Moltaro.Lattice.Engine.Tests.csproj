@@ -20,6 +20,7 @@
     <Using Include="Moltaro.Lattice.Measurements.Scenarios.Writes" />
     <Using Include="Moltaro.Lattice.TestSupport.Concurrency" />
     <Using Include="Moltaro.Lattice.TestSupport.Dependencies" />
+    <Using Include="Moltaro.Lattice.TestSupport.Options" />
     <Using Include="Xunit" />
   </ItemGroup>
   <Import Project="../Moltaro.Lattice.Generators/UseGenerator.targets" />

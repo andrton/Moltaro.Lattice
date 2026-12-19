@@ -121,6 +121,7 @@ public sealed class ForwardedValueTests
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = ValuedRoot.Schema,
             OpenTimeout = Bound,

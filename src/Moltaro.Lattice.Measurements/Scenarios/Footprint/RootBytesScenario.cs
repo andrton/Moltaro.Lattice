@@ -9,6 +9,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Footprint;
 
@@ -263,7 +264,7 @@ internal static class RootBytesScenario
     private static EngineDatabase Open(LatticeSchema schema)
     {
         var database = EngineDatabase.Create(
-            new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema },
+            new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema },
             new EngineTestInputs());
 
         database.OpenAsync().AsTask().GetAwaiter().GetResult();

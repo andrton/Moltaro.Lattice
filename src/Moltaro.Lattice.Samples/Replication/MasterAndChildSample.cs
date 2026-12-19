@@ -14,6 +14,7 @@ internal static class MasterAndChildSample
         // choose a free port; the open master reports the address with that port in ListenUri.
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -24,6 +25,7 @@ internal static class MasterAndChildSample
         // or the load stalls, the default OpenTimeout allows 30 seconds.
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
@@ -147,6 +149,7 @@ internal static class MasterAndChildSample
         // Allow this burst on the master. It can hold more history and take longer to close.
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -172,6 +175,7 @@ internal static class MasterAndChildSample
         // Either give the waiting children more time on both ends...
         var childOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = new Uri("lattice://127.0.0.1:7400"),
@@ -179,6 +183,7 @@ internal static class MasterAndChildSample
         };
         var patientMasterOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -189,6 +194,7 @@ internal static class MasterAndChildSample
         // and its reads may be slower meanwhile.
         var largerLimitOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),

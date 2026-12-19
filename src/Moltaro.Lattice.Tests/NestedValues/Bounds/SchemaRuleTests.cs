@@ -76,7 +76,7 @@ public sealed class SchemaRuleTests
 
     private static async Task ExpectNotOpenedAsync(LatticeSchema schema, string entityType)
     {
-        var database = TestDatabases.Create(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema });
+        var database = TestDatabases.Create(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema });
 
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await database.OpenAsync());
 

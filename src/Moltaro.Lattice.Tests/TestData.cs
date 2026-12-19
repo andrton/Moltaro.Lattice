@@ -70,6 +70,7 @@ internal static class TestData
 
     private static LatticeDatabaseOptions MasterOptions(Uri? listenUri, LatticeSchema? schema) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = schema ?? Schema,
         ListenUri = listenUri,
@@ -89,6 +90,7 @@ internal static class TestData
         LatticeDatabase.OpenAsync(
             new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = masterUri,

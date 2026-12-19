@@ -43,6 +43,7 @@ internal static class VersionedSchema
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -58,6 +59,7 @@ internal static class VersionedSchema
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -77,6 +79,7 @@ internal static class VersionedSchema
 
         return ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = options.Role,
             PersistenceMode = options.PersistenceMode,
             MasterUri = options.MasterUri,

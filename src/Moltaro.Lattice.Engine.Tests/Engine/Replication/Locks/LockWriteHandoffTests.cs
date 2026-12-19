@@ -192,6 +192,7 @@ public sealed class LockWriteHandoffTests
         var id = default(LatticeOperationId);
         await using var origin = await OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             MasterUri = nodes.Master.ListenUri,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,

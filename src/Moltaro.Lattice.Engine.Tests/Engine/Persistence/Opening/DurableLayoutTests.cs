@@ -64,7 +64,7 @@ public sealed class DurableLayoutTests
         var schema = LatticeSchema.Compile($$"""{ "EntityTypes": [ {{string.Join(",", types)}} ] }""");
         var saved = await DurableCatalogTests.CatalogAsync(schema);
         var provider = new ControlledProvider { Saved = saved };
-        var limited = new LatticeDatabaseOptions { PersistenceProvider = provider, MemoryLimit = 4 * 1024 * 1024 };
+        var limited = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, MemoryLimit = 4 * 1024 * 1024 };
         var error = await Assert.ThrowsAsync<LatticeException>(() => LatticeDatabase.OpenAsync(limited).AsTask());
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         Assert.True(provider.Released);

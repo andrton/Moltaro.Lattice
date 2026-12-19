@@ -73,6 +73,7 @@ public sealed class CollectionEntityBytesTests
     {
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ReadMemoryLimit = limit,

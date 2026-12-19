@@ -26,6 +26,7 @@ public sealed class HeartbeatHandshakeTests
         {
             var options = new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = child ? LatticeRoleEnum.Child : LatticeRoleEnum.Master,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = child ? null : PieceSchema.Schema,
@@ -58,6 +59,7 @@ public sealed class HeartbeatHandshakeTests
         var timeout = TimeSpan.FromTicks(ticks);
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,

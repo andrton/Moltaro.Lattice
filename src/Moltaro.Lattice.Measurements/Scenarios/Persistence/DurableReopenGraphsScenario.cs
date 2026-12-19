@@ -6,6 +6,8 @@ using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.PostgreSql;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
+using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
@@ -172,6 +174,7 @@ internal static class DurableReopenGraphsScenario
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = schema,
             MemoryLimit = 4L << 30,
@@ -253,7 +256,7 @@ internal static class DurableReopenGraphsScenario
 
         var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var started = Stopwatch.GetTimestamp();
-        var session = await ((ILatticePersistenceProvider)provider).OpenAsync(null, CancellationToken.None);
+        var session = await ((ILatticePersistenceProvider)provider).OpenAsync(null, AnyCatalog.Accepted, CancellationToken.None);
         var rows = 0L;
         var bytes = 0L;
 

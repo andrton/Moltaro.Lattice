@@ -6,6 +6,7 @@ using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -270,6 +271,7 @@ internal static class ChildUnderWritesScenario
 
     private static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,

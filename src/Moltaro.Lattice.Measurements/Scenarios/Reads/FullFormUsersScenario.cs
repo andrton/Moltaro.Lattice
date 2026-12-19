@@ -5,6 +5,7 @@ using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 
@@ -131,7 +132,7 @@ internal static class FullFormUsersScenario
     private static (string Loaded, (string Line, SeriesFigures Figures)[] Series) Measure<TUser>(LatticeSchema schema, LatticeRecord[] users, TUser[] objects, long[] keys)
         where TUser : class
     {
-        using var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema });
+        using var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = schema });
 
         database.OpenAsync().AsTask().GetAwaiter().GetResult();
 

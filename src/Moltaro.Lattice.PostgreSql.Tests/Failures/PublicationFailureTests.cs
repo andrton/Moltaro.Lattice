@@ -18,6 +18,7 @@ public sealed class PublicationFailureTests(PostgreSqlDatabase database) : IClas
         var options = Options(database.ConnectionString, "unpublished", capture: ids.Add);
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = options.PersistenceProvider,
             Schema = options.Schema,
             OperationSubmitting = options.OperationSubmitting,
@@ -53,6 +54,7 @@ public sealed class PublicationFailureTests(PostgreSqlDatabase database) : IClas
 
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider("unpublished"),
         });
         Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[1])).State);

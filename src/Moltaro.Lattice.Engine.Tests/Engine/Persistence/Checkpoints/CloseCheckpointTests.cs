@@ -127,6 +127,7 @@ public sealed class CloseCheckpointTests
     // A checkpoint starts on the journal size given; the age trigger is a day away.
     private static LatticeDatabaseOptions Options(ControlledProvider provider, long bytes, bool schema = true) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = provider,
         Schema = schema ? PieceSchema.Schema : null,
         OpenTimeout = Bound,

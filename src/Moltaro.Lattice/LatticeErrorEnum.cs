@@ -6,6 +6,12 @@ namespace Moltaro.Lattice;
 public enum LatticeErrorEnum
 {
     /// <summary>The database options are missing a required value or combine incompatible ones.</summary>
+    /// <remarks>
+    /// An open is refused with it, at once, when the options name another database than the one it
+    /// finds: a child whose master serves a database of another
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>, and a Durable master whose store was created
+    /// under another name. The message names both names.
+    /// </remarks>
     InvalidConfiguration = 1,
 
     /// <summary>The schema descriptor or the compiled schema is not valid.</summary>

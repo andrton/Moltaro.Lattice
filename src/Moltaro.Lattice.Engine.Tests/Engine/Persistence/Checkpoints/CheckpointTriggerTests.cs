@@ -98,6 +98,7 @@ public sealed class CheckpointTriggerTests
         };
         var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,
@@ -117,6 +118,7 @@ public sealed class CheckpointTriggerTests
 
     private static LatticeDatabaseOptions Options(ControlledProvider provider, long bytes, TimeSpan age, bool schema = true) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = provider,
         Schema = schema ? PieceSchema.Schema : null,
         OpenTimeout = Bound,

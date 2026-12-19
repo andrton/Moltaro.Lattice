@@ -131,6 +131,7 @@ public sealed class ChildOpenBudgetTests
         var openTimeout = TimeSpan.FromMinutes(10);
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ListenUri = MasterAndChild.Loopback,

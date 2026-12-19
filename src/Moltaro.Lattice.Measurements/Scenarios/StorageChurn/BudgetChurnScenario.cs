@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 
@@ -59,6 +60,7 @@ internal static class BudgetChurnScenario
         {
             await using var node = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MemoryLimit = limit,

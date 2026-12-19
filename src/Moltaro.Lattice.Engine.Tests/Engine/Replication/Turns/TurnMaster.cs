@@ -20,6 +20,7 @@ internal static class TurnMaster
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,

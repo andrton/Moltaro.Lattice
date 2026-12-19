@@ -128,6 +128,7 @@ public sealed class AnswerMemoryTests
     private static ValueTask<ILatticeDatabase> OpenAsync(LatticeSchema schema, long limit) =>
         LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ReadMemoryLimit = limit,

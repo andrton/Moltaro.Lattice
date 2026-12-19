@@ -83,7 +83,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
     /// <inheritdoc />
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         NpgsqlConnection? connection = null;

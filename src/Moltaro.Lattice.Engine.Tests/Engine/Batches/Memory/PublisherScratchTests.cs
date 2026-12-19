@@ -78,6 +78,7 @@ public sealed class PublisherScratchTests
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         var childOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,

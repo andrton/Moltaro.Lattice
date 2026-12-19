@@ -18,7 +18,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
     public async Task A_lock_another_session_holds_on_the_journal_delays_a_write_that_needs_a_new_partition_and_does_not_fault_the_master()
     {
         var provider = database.Provider("held_master");
-        await using (await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider, Schema = DurableSchema.Compile() }))
+        await using (await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, Schema = DurableSchema.Compile() }))
         {
         }
 
@@ -26,7 +26,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
         // it, the next commit has to create the partition it needs.
         await ExecuteAsync("ALTER TABLE held_master.journal DETACH PARTITION held_master.journal_0; DROP TABLE held_master.journal_0");
 
-        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider });
+        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider });
         await using var holder = await ConnectAsync();
 
         // The lock ANALYZE, VACUUM or CREATE INDEX CONCURRENTLY takes; inserts into the journal pass it.
@@ -80,7 +80,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             """);
 
         var token = TestContext.Current.CancellationToken;
-        var predecessor = await provider.OpenAsync(null, token);
+        var predecessor = await provider.OpenAsync(null, AnyCatalog.Accepted, token);
         Assert.Equal((ulong)Span + 1, await predecessor.CommitAsync((ulong)(Span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), token));
         await predecessor.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 })) }, token);
 
@@ -100,7 +100,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             Assert.False(move.IsCompleted);
         }
 
-        var opening = provider.OpenAsync(null, token).AsTask();
+        var opening = provider.OpenAsync(null, AnyCatalog.Accepted, token).AsTask();
         while (await QueryAsync(observer, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%advanced AS%')") is not true)
         {
             Assert.False(opening.IsCompleted);

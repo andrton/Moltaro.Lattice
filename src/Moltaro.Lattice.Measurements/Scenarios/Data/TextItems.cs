@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Data;
 
@@ -46,7 +47,7 @@ internal sealed class TextItems : IDisposable
     public static TextItems Load(string storage, int count, Func<int, string> textOf, string encoding = "Utf8", EngineTestInputs? inputs = null)
     {
         var database = EngineDatabase.Create(
-            new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = SchemaOf(storage, encoding) },
+            new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = SchemaOf(storage, encoding) },
             inputs ?? new EngineTestInputs());
 
         database.OpenAsync().AsTask().GetAwaiter().GetResult();

@@ -13,6 +13,7 @@ internal static class OperationMaster
     {
         var node = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MemoryLimit = 3L * InstanceBudget.Segment,

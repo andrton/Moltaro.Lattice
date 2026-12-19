@@ -15,7 +15,7 @@ public sealed class ElementRuleAtDepthTests
             Assert.Equal(LatticeDatabaseStateEnum.Ready, fits.State);
         }
 
-        var database = TestDatabases.Create(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = SchemaOf(4_095) });
+        var database = TestDatabases.Create(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = SchemaOf(4_095) });
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await database.OpenAsync());
 
         Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);

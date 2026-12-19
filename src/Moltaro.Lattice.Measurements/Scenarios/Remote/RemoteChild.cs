@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Remote;
 
@@ -57,6 +58,7 @@ internal sealed class RemoteChild : IDisposable
     {
         using var child = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

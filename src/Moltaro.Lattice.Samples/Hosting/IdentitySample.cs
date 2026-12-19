@@ -33,6 +33,7 @@ internal static class IdentitySample
         // A database of its own for the Identity data, registered under a name.
         services.AddLattice("identity", new LatticeDatabaseOptions
         {
+            DatabaseName = "identity",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });

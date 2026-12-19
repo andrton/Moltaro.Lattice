@@ -15,9 +15,9 @@ internal sealed class HeldSaveProvider(string connectionString, string store) : 
     public Task Held => _held.Task;
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
     {
-        var session = await new LatticePostgreSqlProvider(connectionString, store).OpenAsync(initialCatalog, cancellationToken);
+        var session = await new LatticePostgreSqlProvider(connectionString, store).OpenAsync(initialCatalog, checkCatalog, cancellationToken);
         Catalog = session.Catalog.ToArray();
         return new Session(session, _held);
     }

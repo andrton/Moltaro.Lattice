@@ -89,6 +89,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
 
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider("given_up"),
         });
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(ids[1])).State);
@@ -107,6 +108,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             {
                 return await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
                 {
+                    DatabaseName = TestOptions.DatabaseName,
                     PersistenceProvider = database.Provider(store),
                     LeadershipCheckInterval = TimeSpan.FromDays(1),
                 }, limit.Token);

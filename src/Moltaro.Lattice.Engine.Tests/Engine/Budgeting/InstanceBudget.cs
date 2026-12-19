@@ -18,6 +18,7 @@ internal static class InstanceBudget
         LatticeSchema? schema = null, IPersistence? persistence = null) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = schema ?? PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ListenUri = listen ? MasterAndChild.Loopback : null,

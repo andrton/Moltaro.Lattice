@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.Positions;
 using Xunit;
 
@@ -82,6 +83,7 @@ internal static class DurableOpening
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = provider,
             OpenTimeout = TimeSpan.FromSeconds(1)
@@ -92,5 +94,5 @@ internal static class DurableOpening
     }
 
     private static Task<ILatticeDatabase> OpenAsync(ILatticePersistenceProvider provider, LatticeSchema? schema = null) =>
-        LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider, Schema = schema }).AsTask();
+        LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, Schema = schema }).AsTask();
 }

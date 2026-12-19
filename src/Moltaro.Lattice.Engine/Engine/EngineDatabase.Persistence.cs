@@ -53,6 +53,11 @@ internal sealed partial class EngineDatabase
         }
     }
 
+    // The check of a stored catalog that a provider makes before it advances the leadership number
+    // (ILatticePersistenceProvider.OpenAsync).
+    private static void CheckStoredCatalog(ReadOnlyMemory<byte> catalog) =>
+        throw new NotSupportedException("The check of the stored catalog before the leadership number advances is not implemented yet.");
+
     private async ValueTask AcquireMasterAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
         var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
@@ -67,7 +72,7 @@ internal sealed partial class EngineDatabase
             CheckDeadline();
             var candidate = _options.Schema is { } schema ? new DurableCatalog(schema) : null;
             CheckDeadline();
-            session = await provider.OpenAsync(candidate?.Bytes, token).ConfigureAwait(false);
+            session = await provider.OpenAsync(candidate?.Bytes, CheckStoredCatalog, token).ConfigureAwait(false);
             CheckDeadline();
             var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
             CheckDeadline();

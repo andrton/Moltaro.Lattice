@@ -10,6 +10,7 @@ internal static class ForwardingDeadline
 
     internal static LatticeDatabaseOptions Options(Uri address) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = address,
