@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -23,19 +24,21 @@ internal static class Journal
     public const int Version = 2;
 
     // Under the write lock: reserves stored root IDs for the unpublished insertions. Until commit, no published
-    // root or committed counter changes.
+    // root or committed counter changes. The buffer takes over the charge the preparation reserved for the entry
+    // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope). An entry not as long as
+    // the preparation measured is a defect of the encoding and fails the write (LengthDefect).
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
         int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
         var changes = prepared.Changes;
-        var fixedEnvelope = changes.IsEmpty || (changes.Length == 1 && changes[0].Kind == ChangeKindEnum.Delete);
-        var capacity = HeaderSize + EffectSize + SHA256.HashSizeInBytes;
-        capacity += (int)Math.Min(prepared.EncodedSize, TransferBuffer.PieceSize - capacity);
-        var output = new JournalBuffer(arena.Budget, capacity, fixedEnvelope);
+        var charged = !HasFixedEnvelope(changes);
+        var length = charged ? prepared.TakeJournalCharge() : Length(prepared, arena);
+        var output = new JournalBuffer(length, charged);
         try
         {
-            var header = output.GetSpan(HeaderSize);
-            output.Advance(HeaderSize);
+            Span<byte> header = stackalloc byte[HeaderSize];
+            WriteHeader(header, schemaVersion, sequence, operationId, length - HeaderSize - SHA256.HashSizeInBytes, changes.Length);
+            output.Write(header);
             var reserved = lastRootId;
             foreach (ref readonly var change in changes)
             {
@@ -48,23 +51,57 @@ internal static class Journal
                 WriteEffect(output, change, entry, prepared.Updates?.EffectOf(change.Member), arena);
             }
 
-            var body = output.Sequence;
-            WriteHeader(header, schemaVersion, sequence, operationId, body.Length - HeaderSize, changes.Length);
-            Digest(body, output.GetSpan(SHA256.HashSizeInBytes));
+            Digest(output.Sequence, output.GetSpan(SHA256.HashSizeInBytes));
             output.Advance(SHA256.HashSizeInBytes);
+            if (output.Sequence.Length != length)
+            {
+                throw LengthDefect();
+            }
+
             lastRootId = reserved;
             return output.Sequence;
         }
         catch
         {
-            output.Release();
+            output.Release(arena.Budget);
             throw;
         }
     }
 
-    // On every path, after the provider's borrow of the encoded bytes ends.
-    public static void Release(ReadOnlySequence<byte> effects) =>
-        ((JournalBuffer)effects.Start.GetObject()!).Release();
+    // An entry longer or shorter than its preparation measured: a defect of the engine, reported as the engine
+    // reports another inner mismatch.
+    public static LatticeException LengthDefect() =>
+        new(LatticeErrorEnum.Unavailable, "The journal entry is not as long as its preparation measured.");
+
+    // The bytes of the entry Encode writes for the prepared write, measured once its changes are prepared: its
+    // header, the envelope and the body of each effect, and the digest.
+    public static long Length(PreparedWrite prepared, Arena arena)
+    {
+        var length = (long)HeaderSize + SHA256.HashSizeInBytes;
+        foreach (ref readonly var change in prepared.Changes)
+        {
+            length += EffectSize;
+            if (prepared.Updates?.EffectOf(change.Member) is { } sparse)
+            {
+                length += sizeof(long) + sparse.CommandBytes;
+            }
+            else if (change.Kind != ChangeKindEnum.Delete)
+            {
+                length += sizeof(long) + BlockExport.Length(arena, change.Table.Layout, change.Root);
+            }
+        }
+
+        return length;
+    }
+
+    // An entry of no change or of one delete: its fixed envelope is covered by the estimate of its write, and
+    // its buffer is not charged.
+    public static bool HasFixedEnvelope(ReadOnlySpan<PreparedChange> changes) =>
+        changes.IsEmpty || (changes.Length == 1 && changes[0].Kind == ChangeKindEnum.Delete);
+
+    // On every path, after the provider's borrow of the encoded bytes ends: what the buffer holds of the budget.
+    public static void Release(ReadOnlySequence<byte> effects, MemoryBudget budget) =>
+        ((JournalBuffer)effects.Start.GetObject()!).Release(budget);
 
     // False when the header does not match the entry or the schema, or the digest does not match the bytes.
     // The provider assigns the sequence from the expected prefix; the header checks that it agrees with the

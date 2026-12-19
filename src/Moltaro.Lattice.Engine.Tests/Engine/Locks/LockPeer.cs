@@ -14,11 +14,13 @@ internal sealed class LockPeer
 {
     private int _retirements;
 
-    public LockPeer(ulong history = 1, TimeSpan? slow = null, Action? notify = null, Action? retire = null)
+    public LockPeer(ulong history = 1, TimeSpan? slow = null, Action? notify = null, Action? retire = null,
+        Func<ControlledTime, TimeProvider>? childTime = null)
     {
         var lifecycle = new InstanceLifecycle(this);
         lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
-        Clock = new PositionClock(history, lifecycle, Time);
+        var time = childTime?.Invoke(Time) ?? Time;
+        Clock = new PositionClock(history, lifecycle, time);
         Options = new LatticeDatabaseOptions
         {
             Role = LatticeRoleEnum.Child,
@@ -26,7 +28,7 @@ internal sealed class LockPeer
             SynchronizationTimeout = TimeSpan.FromSeconds(7),
         };
 
-        Client = new ChildLockConnection(Options, Clock, Time, notify ?? (() => { }), () =>
+        Client = new ChildLockConnection(Options, Clock, time, notify ?? (() => { }), () =>
         {
             Interlocked.Increment(ref _retirements);
             retire?.Invoke();
@@ -70,6 +72,16 @@ internal sealed class LockPeer
     {
         LockRequest request = default;
         await Eventually.HoldsAsync(() => Client.TryDequeue(out request), "The child did not send its lock request.");
+        return request;
+    }
+
+    // A timer armed after the controlled clock moved counts from the moved clock, so a test that moves
+    // the clock past a reply deadline takes the request here, with the arm count read before the request
+    // was made: it returns once that deadline is armed (ReplyDeadlineArmingTests).
+    public async Task<LockRequest> NextArmedAsync(int arms)
+    {
+        var request = await NextAsync();
+        await Eventually.HoldsAsync(() => Time.ArmCount > arms, "The child did not arm the reply deadline of its request.");
         return request;
     }
 

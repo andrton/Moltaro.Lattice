@@ -9,7 +9,8 @@ namespace Moltaro.Lattice.Engine.Tests;
 // region in which the runtime starts no garbage collection at all
 // (WithoutGarbageCollectionAttribute), so that no garbage collection, whichever thread causes it,
 // the test runner's included, falls inside a window. Every test class that measures managed
-// allocation joins this test collection.
+// allocation joins this test collection, as do BorrowedPieceProbes, which follow one array through the
+// shared pool that another thread or a collection would take it from.
 [CollectionDefinition(DisableParallelization = true)]
 [WithoutGarbageCollection]
 public sealed class ManagedAllocationCollection;

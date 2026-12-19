@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
@@ -156,6 +157,10 @@ internal static class HeldInventory
     // The starts of the descriptors of a root that the import of a connection uses when it checks the root; the
     // starts of the import of the write executor are the master's, reported as WriteExecutor.
     public static bool StartsOfTheImport(HeldArray array) => array.Owner == "BlockImport" && array.ElementType == typeof(long);
+
+    // The pages of deleted IDs the instance holds.
+    public static int UnsavedPages(EngineDatabase node) =>
+        node.InspectHeld().Arrays.Count(array => array.Owner == nameof(UnsavedChanges) && array.ElementType == typeof(long));
 
     // The estimate of an addition of the entity to a batch: its encoded root and PerMemberBytes.
     public static long MemberEstimate<TEntity>(EngineDatabase node, TEntity entity)

@@ -8,7 +8,8 @@ namespace Moltaro.Lattice.PostgreSql;
 // The saved base on the maintenance connection, fenced by the generation it took, and the partitions of the
 // journal, each named for its lower bound (docs/design/checkpoint-and-load.md, "Base in PostgreSQL").
 // _maintaining orders every use of the maintenance connection: a save, a move with its removal of
-// partitions, and the creation of partitions ahead. The set of the partitions has its own lock.
+// partitions, a read of the journal for the base and the creation of partitions ahead. The set of the
+// partitions has its own lock.
 internal sealed partial class PostgreSqlSession
 {
     // The sequences of one partition of the journal: 2^18, a power of two, so that the last partition

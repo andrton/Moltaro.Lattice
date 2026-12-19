@@ -9,8 +9,9 @@ namespace Moltaro.Lattice;
 /// <remarks>
 /// <para>
 /// The engine serializes calls, including enumeration, with one exception: it saves the
-/// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>, one call at a time)
-/// while another call may be in progress. It supplies IDs from this store's history.
+/// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>) and reads the journal
+/// for it (<see cref="ReadJournalAsync"/>), one of these calls at a time, while another call
+/// may be in progress. It supplies IDs from this store's history.
 /// Compare IDs exactly. Borrow inputs only until the call completes.
 /// The engine alone interprets admission state, outcomes, effects and saved roots. Each
 /// commit checks the session's leadership number under a shared lock held through commit,
@@ -112,6 +113,10 @@ public interface ILatticePersistenceSession
     /// <paramref name="throughSequence"/> inclusive, in order without gaps.
     /// Consume each payload before advancing or disposing the enumerator.
     /// </summary>
+    /// <remarks>
+    /// It may be called while journal entries are committed on the same session; it returns
+    /// only entries committed before it began and does not delay a commit.
+    /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the interval cannot be read in full.
     /// </exception>

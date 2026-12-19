@@ -225,7 +225,8 @@ internal sealed class RequestReceiver : IDisposable
         {
             try
             {
-                // Armed right before the piece joins the line, which an armed deadline then shows.
+                // Armed right before the piece joins the line: an armed deadline shows that the piece is about to join
+                // it, not that it has.
                 using var deadline = bound.Arm(time);
                 using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
                 await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);

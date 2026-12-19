@@ -132,7 +132,7 @@ internal sealed partial class WriteCoordinator
                 {
                     if (definite || !_lifecycle.Read().RetirementUncertain)
                     {
-                        _changes.Release(prepared.Changes);
+                        GiveBack(prepared);
                     }
 
                     DecideFailure(prepared.Write, DurableStore.StorageFailure(error, dispatched), ref hold);
@@ -157,11 +157,12 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock, after WithdrawBeforeHandoff: every operation's generation is open in the state.
+    // Under the lock, after WithdrawBeforeHandoff: every operation's generation is open in the state. What the
+    // entries hold was reserved when each write was prepared (Journal.Encode), so only an exhausted counter, or
+    // an entry not as long as its preparation measured, withdraws a write here.
     private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
         ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
-        var deletes = 0;
         for (var index = 0; index < _group.Writes.Count;)
         {
             var prepared = _group.Writes[index];
@@ -179,22 +180,22 @@ internal sealed partial class WriteCoordinator
                     var answer = new OperationAnswer(result, write.Updates, default, null, null);
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
-                    var withDeletes = deletes + DeletesOf(prepared);
-                    store.Unsaved.Reserve(withDeletes);
                     var effects = Journal.Encode(prepared, write.OperationId, next, store.SchemaVersion, store.Arena,
                         store.Roots, ref lastRoot);
-                    deletes = withDeletes;
                     decisions[index] = new(Admit(attempt), outcome, effects);
                     sequence = next;
                 }
 
                 index++;
             }
-            catch (Exception error) when (error is BudgetRefusedException or OverflowException)
+            catch (OverflowException error)
             {
-                var failure = error is BudgetRefusedException budget
-                    ? WriteRejection.Of(budget.Limit)
-                    : new LatticeException(LatticeErrorEnum.Unavailable, "The durable counter has been exhausted.", error);
+                var failure = new LatticeException(LatticeErrorEnum.Unavailable, "The durable counter has been exhausted.", error);
+                WithdrawDecision(index, failure, ref hold);
+            }
+            catch (LatticeException failure)
+            {
+                // Only Journal.Encode throws one here: a defect of the encoding of this write.
                 WithdrawDecision(index, failure, ref hold);
             }
         }
@@ -208,22 +209,9 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    private static int DeletesOf(PreparedWrite prepared)
-    {
-        var deletes = 0;
-        foreach (ref readonly var change in prepared.Changes)
-        {
-            if (change.Kind == ChangeKindEnum.Delete)
-            {
-                deletes++;
-            }
-        }
-
-        return deletes;
-    }
-
-    // Under the lock, before the group publishes: the stored root IDs of the roots its successes delete, in
-    // the room EncodeGroup reserved, and its journal bytes. True when the checkpoint is to be woken.
+    // Under the lock, before the group publishes: the stored root IDs of the roots its successes delete, each
+    // with the position of its entry, which follows the last published one for each success in turn, and its
+    // journal bytes. True when the checkpoint is to be woken.
     private bool RecordUnsaved(DurableStore store, ReadOnlySpan<LatticePersistenceDecision> decisions)
     {
         var bytes = 0L;
@@ -232,6 +220,7 @@ internal sealed partial class WriteCoordinator
             bytes += decision.Effects?.Length ?? 0;
         }
 
+        var position = _clock.Sequence;
         foreach (var prepared in _group.Writes)
         {
             if (prepared.Write.Failure is not null)
@@ -239,11 +228,12 @@ internal sealed partial class WriteCoordinator
                 continue;
             }
 
+            position++;
             foreach (ref readonly var change in prepared.Changes)
             {
                 if (change.Kind == ChangeKindEnum.Delete)
                 {
-                    store.Unsaved.Record(store.Roots.Entry(change.Handle).StoredRootId);
+                    store.Unsaved.Record(store.Roots.Entry(change.Handle).StoredRootId, position);
                 }
             }
         }
@@ -281,17 +271,17 @@ internal sealed partial class WriteCoordinator
     {
         var prepared = _group.Writes[index];
         _group.RemoveAt(index);
-        _changes.Release(prepared.Changes);
+        GiveBack(prepared);
         DecideFailure(prepared.Write, failure, ref hold);
     }
 
-    private static void ReleaseDecisions(LatticePersistenceDecision[] decisions)
+    private void ReleaseDecisions(LatticePersistenceDecision[] decisions)
     {
         foreach (var decision in decisions)
         {
             if (decision.Effects is { } effects)
             {
-                Journal.Release(effects);
+                Journal.Release(effects, _budget);
             }
         }
 

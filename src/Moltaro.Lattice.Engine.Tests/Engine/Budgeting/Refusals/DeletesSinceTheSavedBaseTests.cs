@@ -2,35 +2,18 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.Storage.Allocation;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
-using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Refusals;
 
-// A Durable master records the stored ID of every root it deletes until a checkpoint saves the base without it
-// (UnsavedChanges, docs/design/checkpoint-and-load.md, "Checkpoint"), in pages of 1,024 IDs charged to the
-// budget. A write that deletes is refused for memory only as any write is: when it does not fit beside the
-// stored data after the resolution of a refused write, and a single delete never is (docs/decisions/
-// write-admission.md, the amendments of 16 November and 4 December 2026). Each test stores 1,025 entities and
-// holds a charged array that leaves the room of a delete and less than a page (LeaveAbout), then deletes 1,024
-// of them one at a time, so that the page the master opened with is full and the next delete needs another:
-// - While a read held inside the protection (HeldRead) keeps the 1,024th, an entity of 6 MiB, a single delete
-//   waits for the read, which the switch of a refused write tells (RefusedWriteWait), and commits once the read
-//   has left and what it kept is freed. The arena keeps no empty segment (ArenaOptions.ReservedSegments).
-// - With nothing left to free, a single delete commits all the same.
-// - A write batch that deletes, made before the budget was full, waits for the read that keeps the 1,024th, a
-//   small entity, and is then WriteRejected with Limit Memory; it leaves nothing behind: the entity, the
-//   position, the journal, the pages and the charge are as they were, and no write is admitted.
-// No checkpoint runs: background maintenance is off. Every wait is bounded. The tests state the rule and are
-// skipped until Q93 of docs/work/open-questions.md is resolved.
+// A Durable master lists the stored ID of a delete while its pages of IDs have room or the budget gives a page; a
+// delete it cannot list sets UnlistedSince (docs/design/checkpoint-and-load.md, "Checkpoint"), so a delete needs no
+// page and is not refused (docs/decisions/write-admission.md, the amendments of 16 November and 4 December 2026).
+// Each test fills the page the master opened with by 1,024 deletes, the last while a read held inside the protection
+// (HeldRead) keeps it, with the budget leaving a delete's room and less than a page (LeaveAbout).
 public sealed class DeletesSinceTheSavedBaseTests
 {
-    private const string NotRoutedYet =
-        "A refusal of the record of deleted IDs or of the journal buffer when a group is encoded is not routed through the resolution yet: Q93 of docs/work/open-questions.md.";
-
     private const int Mebibyte = 1024 * 1024;
 
     // The room the budget leaves: a delete's estimate and what it retires, less than a page of IDs.
@@ -40,30 +23,31 @@ public sealed class DeletesSinceTheSavedBaseTests
     private const long Big = 1;
     private const long Last = UnsavedChanges.PageIds + 1;
 
-    [Fact(Skip = NotRoutedYet)]
-    public async Task Single_delete_that_needs_a_page_of_deleted_IDs_while_a_held_read_keeps_retired_memory_waits_for_the_read_and_commits()
+    [Fact]
+    public async Task Single_delete_past_a_full_page_of_deleted_IDs_while_a_held_read_keeps_retired_memory_commits_at_once_and_sets_UnlistedSince_to_its_position()
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
         var pieces = await StoreAsync(master, bigData: 6 * Mebibyte);
         using var full = LeaveAbout(master, Room, out _);
         using var read = await DeleteAllButTheLastAsync(master);
+        var position = master.Position.Sequence;
 
         var waits = RefusedWriteWait.Begins(master);
-        var delete = Task.Run(() => pieces.DeleteAsync(Last).AsTask());
+        var deleted = await pieces.DeleteAsync(Last).AsTask().WaitAsync(Bound);
 
-        await RefusedWriteWait.ExpectWaitingAsync(waits, delete);
-        Assert.Equal(1, master.Counters.QueuedWrites);
-
-        // The read leaves, with the state it found or the absence the delete left.
-        Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
-
-        Assert.True((await delete.WaitAsync(Bound)).Changed);
+        Assert.False(waits.IsCompleted, "The delete waited for the held read.");
+        Assert.True(deleted.Changed);
         Assert.Null(pieces.Get(Last));
+        Assert.Equal(position + 1, deleted.Position.Sequence);
+        Assert.Equal(deleted.Position, master.Position);
         Assert.Equal(0, master.Counters.QueuedWrites);
+        Assert.Equal(1, UnsavedPages(master));
+        Assert.Equal(deleted.Position.Sequence, master.UnlistedSince);
+        Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
     }
 
-    [Fact(Skip = NotRoutedYet)]
+    [Fact]
     public async Task Single_delete_that_needs_a_page_of_deleted_IDs_with_nothing_left_to_free_commits()
     {
         var provider = new ControlledProvider();
@@ -84,8 +68,8 @@ public sealed class DeletesSinceTheSavedBaseTests
         Assert.Null(pieces.Get(Last));
     }
 
-    [Fact(Skip = NotRoutedYet)]
-    public async Task Write_batch_that_deletes_and_needs_a_page_of_deleted_IDs_the_budget_cannot_hold_after_its_resolution_is_WriteRejected_with_Limit_Memory_and_leaves_nothing_behind()
+    [Fact]
+    public async Task Write_batch_that_deletes_past_a_full_page_of_deleted_IDs_while_a_held_read_keeps_retired_memory_commits_at_once_and_sets_UnlistedSince_to_its_position()
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
@@ -94,43 +78,25 @@ public sealed class DeletesSinceTheSavedBaseTests
         batch.Delete("Piece", Last);
         using var full = LeaveAbout(master, Room, out _);
         using var read = await DeleteAllButTheLastAsync(master);
-        var charged = master.InspectHeld().Charged;
-        var position = master.Position;
-        var journal = provider.Journal.Count;
+        var position = master.Position.Sequence;
 
         var waits = RefusedWriteWait.Begins(master);
-        var commit = Task.Run(() => batch.CommitAsync().AsTask());
+        var committed = await batch.CommitAsync().AsTask().WaitAsync(Bound);
 
-        await RefusedWriteWait.ExpectWaitingAsync(waits, commit);
-        Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
-
-        var refusal = await Assert.ThrowsAsync<LatticeException>(() => commit.WaitAsync(Bound));
-
-        Assert.Equal(LatticeErrorEnum.WriteRejected, refusal.Error);
-        Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
-        Assert.Equal(10, pieces.Get(Last)?.Name.Length);
-        Assert.Equal(position, master.Position);
-        Assert.Equal(journal, provider.Journal.Count);
+        Assert.False(waits.IsCompleted, "The write batch waited for the held read.");
+        Assert.True(committed.Changed);
+        Assert.Null(pieces.Get(Last));
+        Assert.Equal(position + 1, committed.Position.Sequence);
+        Assert.Equal(committed.Position, master.Position);
         Assert.Equal(0, master.Counters.QueuedWrites);
         Assert.Equal(1, UnsavedPages(master));
-        Assert.True(master.InspectHeld().Charged <= charged, "The refused write left a charge in the budget.");
+        Assert.Equal(committed.Position.Sequence, master.UnlistedSince);
+        Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
     }
 
-    // A Durable master of four segments and one MiB whose arena keeps no empty segment.
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider)
     {
-        var master = EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            PersistenceProvider = provider,
-            Schema = PieceSchema.Schema,
-            OpenTimeout = Bound,
-        }, new EngineTestInputs
-        {
-            Arena = new ArenaOptions { MemoryLimit = 4L * Segment + Mebibyte, ReservedSegments = 0 },
-            Allocator = new NativeAllocator(),
-            DisableBackgroundMaintenance = true,
-        });
-
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema);
         await master.OpenAsync().AsTask().WaitAsync(Bound);
         return master;
     }
@@ -175,8 +141,4 @@ public sealed class DeletesSinceTheSavedBaseTests
             throw;
         }
     }
-
-    // The pages of deleted IDs the instance holds.
-    private static int UnsavedPages(EngineDatabase master) =>
-        master.InspectHeld().Arrays.Count(array => array.Owner == nameof(UnsavedChanges) && array.ElementType == typeof(long));
 }

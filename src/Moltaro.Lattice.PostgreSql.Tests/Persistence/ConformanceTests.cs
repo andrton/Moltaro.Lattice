@@ -20,6 +20,10 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderWrites.CommitAsync(database.Provider("mixed"));
 
     [PostgreSqlFact]
+    public Task A_commit_on_the_same_session_completes_while_a_journal_read_is_held_open_and_the_read_returns_its_interval_in_order_without_gaps() =>
+        ProviderWrites.CommitDuringReadAsync(database.Provider("read_during_commit"));
+
+    [PostgreSqlFact]
     public Task Wrong_counters_a_duplicate_or_an_existing_receipt_roll_back_the_whole_transaction() =>
         ProviderWrites.RollbackAsync(database.Provider("rollback"));
 

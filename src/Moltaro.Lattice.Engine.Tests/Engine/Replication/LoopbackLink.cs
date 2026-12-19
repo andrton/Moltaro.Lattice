@@ -11,9 +11,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // protocol reads it frame by frame); the copy from the child to the master is a plain one unless a test
 // gives another. Cut ends both connections with a reset, as the network does when the process of a peer
 // is gone; when one side ends its connection, the link resets the other, so that the master sees the
-// child go when the child closes. The link accepts one connection and then stops listening, so an
-// attempt of the child to connect again is refused. Every wait is bounded, and DisposeAsync ends
-// everything the link runs.
+// child go when the child closes. The link passes one connection, resets every later one and keeps its
+// port until it ends: a freed port can go to any listener, which a child retrying it would then reach.
+// Every wait is bounded, and DisposeAsync ends everything the link runs.
 internal sealed class LoopbackLink : IAsyncDisposable
 {
     // The receive buffer of each socket of a link and of a peer of the tests (Peer), fixed before the
@@ -44,6 +44,9 @@ internal sealed class LoopbackLink : IAsyncDisposable
     private readonly CancellationTokenSource _ended = new();
 
     private readonly Task _run;
+
+    // Started once the first connection is accepted; read after _run has ended.
+    private Task _refusing = Task.CompletedTask;
 
     // Each copy reads from its first socket and writes to its second until the token ends or a socket
     // fails; an exception of a socket or of the token ends the copy and so the link. A link whose socket
@@ -146,6 +149,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
         Cut();
 
         await BoundedWait.ForAsync(_run, "The end of the link");
+        await BoundedWait.ForAsync(_refusing, "The end of the link");
     }
 
     private static void Reset(Socket socket)
@@ -180,7 +184,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
                 child = await _listener.AcceptSocketAsync(_ended.Token);
 
                 Track(child);
-                _listener.Stop();
+                _refusing = RefuseLaterAsync();
 
                 master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = ReceiveBuffer };
 
@@ -210,6 +214,28 @@ internal sealed class LoopbackLink : IAsyncDisposable
         finally
         {
             Cut();
+        }
+    }
+
+    // Resets every connection after the first, until the link ends.
+    private async Task RefuseLaterAsync()
+    {
+        while (!_ended.IsCancellationRequested)
+        {
+            try
+            {
+                Reset(await _listener.AcceptSocketAsync(_ended.Token));
+            }
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsTheLink(exception))
+            {
+                // The link ended (a listener stopped between the check and the accept throws
+                // InvalidOperationException), or an attempt ended before it was accepted. A pause keeps a
+                // failure that persists from spinning.
+                if (!_ended.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(10), CancellationToken.None);
+                }
+            }
         }
     }
 

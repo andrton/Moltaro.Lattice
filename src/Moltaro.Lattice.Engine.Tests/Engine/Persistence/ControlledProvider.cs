@@ -5,8 +5,8 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 // One store, reopened by the same test. The engine serializes session calls, except that
-// it saves the base while other calls may run: base calls have a flag of their own, and
-// the gate keeps the head and the base whole between the two kinds of call.
+// it saves the base and reads the journal for it while other calls may run: those calls
+// have a flag of their own, and the gate keeps the head, the journal and the base whole.
 // Hooks pause before a transaction or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
@@ -16,6 +16,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     private int _busy;
     private int _saving;
     private LatticePersistenceHead _head;
+
+    // An open reads the base and then the journal; a checkpoint never reads the base. So from a read of the
+    // base until the next read of the journal, that read is the open's.
+    private bool _opening;
 
     public byte[]? Saved { get; init; }
     public byte[]? Candidate { get; private set; }
@@ -69,7 +73,13 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public (ulong After, ulong Through) JournalRead { get; private set; }
     public int JournalEntriesRead { get; private set; }
 
+    // Every read of the journal, by an open or a checkpoint, in call order.
+    public List<(ulong After, ulong Through)> JournalReads { get; } = [];
+
     public Func<CancellationToken, Task>? Reading { get; set; }
+
+    // Called before each entry a read of the journal yields.
+    public Func<CancellationToken, Task>? ReadingEntry { get; set; }
     public IEnumerable<LatticeJournalEntry>? BorrowedJournal { get; set; }
     public Func<CancellationToken, Task>? LookingUp { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
@@ -221,25 +231,58 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
+    // Returns the entries committed before the call, outside the gate of serialized calls, so that a commit
+    // on the session completes while the engine reads. The open reads exactly the interval of the head it
+    // found; a later read, a checkpoint's, may start anywhere from the base position, below which a store
+    // may discard entries. An entry past the head exists only where a test damaged the store, and is
+    // returned as that store would return it.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        Enter();
+        EnterSaving();
         try
         {
-            Assert.Equal(HeadAtOpen.BaseSequence, afterSequence);
-            Assert.Equal(HeadAtOpen.Sequence, throughSequence);
+            List<LatticeJournalEntry> committed;
+            ulong baseSequence;
+            ulong headSequence;
+            lock (_gate)
+            {
+                committed = [.. Journal];
+                baseSequence = _head.BaseSequence;
+                headSequence = _head.Sequence;
+                if (_opening)
+                {
+                    Assert.Equal(HeadAtOpen.BaseSequence, afterSequence);
+                    Assert.Equal(HeadAtOpen.Sequence, throughSequence);
+                    _opening = false;
+                }
+
+                Assert.True(throughSequence <= headSequence);
+                JournalReads.Add((afterSequence, throughSequence));
+            }
+
             JournalRead = (afterSequence, throughSequence);
+            JournalEntriesRead = 0;
+            if (afterSequence < baseSequence)
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The journal below the base position is discarded.");
+            }
+
             if (Reading is not null)
             {
                 await Reading(cancellationToken);
             }
 
-            foreach (var entry in BorrowedJournal ?? Journal.ToList())
+            foreach (var entry in BorrowedJournal ?? committed)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (entry.Sequence > afterSequence)
+                if (entry.Sequence > afterSequence && (entry.Sequence <= throughSequence || entry.Sequence > headSequence))
                 {
+                    if (ReadingEntry is not null)
+                    {
+                        await ReadingEntry(cancellationToken);
+                    }
+
                     JournalEntriesRead++;
                     yield return entry;
                 }
@@ -247,7 +290,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
         finally
         {
-            Leave();
+            LeaveSaving();
         }
     }
 
@@ -262,6 +305,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             lock (_gate)
             {
                 rows = [.. Base.Values];
+                _opening = true;
             }
 
             foreach (var row in rows)
@@ -410,6 +454,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             Leave();
         }
     }
+
+    // The effects of the journal entry at the position.
+    public ReadOnlySequence<byte> EffectsAt(ulong position) => Journal.Single(entry => entry.Sequence == position).Effects;
 
     // The row of a key, by the bytes the engine gave for it.
     public SavedRow? RowOf(int typeId, ReadOnlySpan<byte> key)

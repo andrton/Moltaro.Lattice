@@ -12,6 +12,26 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## S33G planning: deleted IDs past the list and the journal buffer
+
+On 19 December 2026 the planner settled [Q93](../open-questions-answered.md) for [S33G](sprints/s33g.md),
+after a study of established systems, without the owner, since the choice keeps an accepted
+guarantee as it is:
+
+- **Deleted IDs the list cannot hold are read back from the journal** by the next checkpoint, so a
+  delete never needs memory for the record of deleted IDs. Taken over the planner's first reading,
+  a reserve for one delete that also holds a page of IDs and is made whole by the next checkpoint:
+  a checkpoint takes memory of its own and can keep failing on a full budget, so a delete waiting
+  for that page could end at its deadline, which would narrow the amendment of 4 December 2026 to
+  [write admission](../../decisions/write-admission.md). The provider sentence this needs is the
+  planner's, as nothing is released and the only provider is ours.
+- **The journal buffer is reserved exactly at the end of a successful preparation,** so its refusal
+  goes through the resolution and nothing is refused when a group is encoded.
+- **A MemoryOnly write refused for a passing reason after its receipt took its place reads
+  `Pending` until expiry.** That is the binding as intended, not a defect: the protocol keeps such
+  a refusal bound for an explicit repeat within the window, and `LatticeOperationStateEnum.Pending`
+  says the write may need one (found by the breaker of S33F step 3).
+
 ## S33 turns for loading children
 
 On 15 December 2026 the owner approved the
@@ -181,7 +201,7 @@ November 2026. The planner decided:
   is taken stays bound. The binding was promised only in `operation-retry-protocol.md`;
   keeping a receipt with no room would have put memory outside the budget.
 - **The same refusal of a durable write, when its group is encoded, is
-  [Q93](../open-questions.md) and a sprint of its own, S33G,** after S33F and before S33FR:
+  [Q93](../open-questions-answered.md) and a sprint of its own, S33G,** after S33F and before S33FR:
   a broken accepted guarantee goes before a refactoring. Routing it where it is would make a
   group wait, so S33G starts from a reservation at the write's first try. What pays for the
   page of IDs of a single delete on a full master is settled in its planning.

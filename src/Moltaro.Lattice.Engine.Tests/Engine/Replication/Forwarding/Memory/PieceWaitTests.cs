@@ -31,6 +31,7 @@ public sealed class PieceWaitTests
         {
             writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8, data: 2 * Protocol.MaxDataPayload)).AsTask();
             await nodes.ExpectPieceAttemptsAsync(writing, 1);
+            await nodes.ExpectPieceWaitingAsync(writing);
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
             status = nodes.Child.GetOperationStatusAsync(nodes.LastOperation).AsTask();
             var armed = nodes.Time.ArmedTimers;
@@ -73,27 +74,28 @@ public sealed class PieceWaitTests
         }
 
         Assert.True((await first.WaitAsync(Bound)).Changed);
+        var attempts = nodes.PieceAttempts.Count;
 
         var room = LoadRoom.Leave(nodes.Master, pieceBytes - 2);
         try
         {
             nodes.AtNextRequestFrame(room.Dispose);
             var second = pieces.InsertAsync(PieceSchema.Of(Waiting + 1, 8)).AsTask();
-            await nodes.ExpectPieceAttemptsAsync(second, 3);
+            await nodes.ExpectPieceAttemptsAsync(second, attempts + 1);
             Assert.Equal(pieceBytes, nodes.PieceAttempts.Last());
-            await Eventually.HoldsAsync(() => nodes.Master.Budget.HasWaiter, "The piece is not marked as the waiter of the budget.");
+            await nodes.ExpectPieceWaitingAsync(second);
             var frees = nodes.Master.Budget.Frees;
 
             room.Give(1);
 
             Assert.Equal(frees, nodes.Master.Budget.Frees);
-            Assert.Equal(3, nodes.PieceAttempts.Count);
+            Assert.Equal(attempts + 1, nodes.PieceAttempts.Count);
             Assert.False(second.IsCompleted);
 
             room.Give(1);
 
             Assert.True((await second.WaitAsync(Bound)).Changed);
-            Assert.Equal(4, nodes.PieceAttempts.Count);
+            Assert.Equal(attempts + 2, nodes.PieceAttempts.Count);
         }
         finally
         {
@@ -116,6 +118,7 @@ public sealed class PieceWaitTests
         {
             var writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8)).AsTask();
             await nodes.ExpectPieceAttemptsAsync(writing, 1);
+            await nodes.ExpectPieceWaitingAsync(writing);
 
             Assert.Equal(1L, await read.ReleaseAsync());
 
@@ -139,6 +142,7 @@ public sealed class PieceWaitTests
             var writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8, data: 2 * Protocol.MaxDataPayload)).AsTask();
             await nodes.ExpectPieceAttemptsAsync(writing, 1);
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
+            await nodes.ExpectPieceWaitingAsync(writing);
             await nodes.ExpectEndedAtTheDeadlineAsync(writing, () => nodes.Master.Budget.HasWaiter, MasterBound);
         }
 
@@ -164,6 +168,7 @@ public sealed class PieceWaitTests
             var first = pieces.InsertAsync(PieceSchema.Of(Waiting, 8)).AsTask();
             await nodes.ExpectPieceAttemptsAsync(first, 1);
             await nodes.ExpectDeadlineArmedAsync(first, arms);
+            await nodes.ExpectPieceWaitingAsync(first);
             var sent = nodes.SentBytes;
 
             var second = pieces.InsertAsync(PieceSchema.Of(Waiting + 1, 8)).AsTask();

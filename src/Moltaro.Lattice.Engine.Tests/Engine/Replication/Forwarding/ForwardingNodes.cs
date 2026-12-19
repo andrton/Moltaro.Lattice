@@ -233,8 +233,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.Null(failure.CommittedPosition);
     }
 
-    // Waits until a piece of a forwarded request has made the attempts given, its first when it joined the line
-    // of memory. A write that ends first fails the test with its outcome.
+    // Waits until a piece of a forwarded request has made the attempts given, its first as it comes to the line
+    // of memory. An attempt is counted before the piece is marked as the waiter of the budget, so a test that
+    // needs the piece to wait waits for Budget.HasWaiter too. A write that ends first fails the test with its outcome.
     public async Task ExpectPieceAttemptsAsync(Task write, int attempts)
     {
         await Eventually.HoldsAsync(() => write.IsCompleted || _pieceAttempts.Count >= attempts,
@@ -247,6 +248,20 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         }
 
         Assert.Equal(attempts, _pieceAttempts.Count);
+    }
+
+    // Waits until a piece of a forwarded request is marked as the waiter of the budget, which follows the count of
+    // its attempt. A write that ends first fails the test with its outcome.
+    public async Task ExpectPieceWaitingAsync(Task write)
+    {
+        await Eventually.HoldsAsync(() => write.IsCompleted || Master.Budget.HasWaiter,
+            "The piece is not marked as the waiter of the budget.");
+
+        if (write.IsCompleted)
+        {
+            await write;
+            Assert.Fail("The write ended instead of waiting for the memory of its piece.");
+        }
     }
 
     // The child is still connected through its first connection, and an insert of a piece of the key through it

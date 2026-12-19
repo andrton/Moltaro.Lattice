@@ -46,6 +46,13 @@ internal sealed class PreparedWrite
 
     public long EncodedSize { get; private set; }
 
+    // On a Durable master, the length of the write's journal entry (Journal.Length) whose charge
+    // (JournalBuffer.Charge) its preparation reserved last and the write holds; zero for an entry of a fixed
+    // envelope, or once its encoding took the charge over or the write gave it back (WriteCoordinator.GiveBack).
+    // The charge is not kept beside it: a second long made each durable insert, replace and delete allocate 8 bytes
+    // more, measured as the bytes the process allocates per write (GC.GetTotalAllocatedBytes).
+    public long ChargedJournalLength { get; private set; }
+
     public PreparedUpdates? Updates { get; set; }
 
     // The write this is the prepared state of.
@@ -143,6 +150,18 @@ internal sealed class PreparedWrite
         _batchCount = 0;
         Claims = null;
         Updates = null;
+    }
+
+    public void HoldJournalCharge(long length) => ChargedJournalLength = length;
+
+    // The charge the write holds, as the length of its entry, which the caller now owns: the encoding or the
+    // give-back.
+    public long TakeJournalCharge()
+    {
+        var length = ChargedJournalLength;
+        ChargedJournalLength = 0;
+
+        return length;
     }
 
     // No change: what the preparation of a delete of a key that is absent made. The change itself is left

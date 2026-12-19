@@ -1,13 +1,13 @@
 # Epic 1: Core
 
-**State of `main` · 19 December 2026.** Done through [S33F](sprints/s33f.md#record): a durable
+**State of `main` · 19 December 2026.** Done through [S33G](sprints/s33g.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
-18 December with receipt cleanup and a simpler public contract ([S33F](sprints/s33f.md#record)). The
+18 December with receipt cleanup and a simpler public contract ([S33F](sprints/s33f.md#record)), and
+writes that a durable master no longer refuses for memory when it encodes them ([S33G](sprints/s33g.md#record)). The
 [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next
-S33G, a durable write refused for memory when its group is encoded ([Q93](../open-questions.md)), then
 S33FR, by the owner's word of 18 December 2026 after
 [the review](decisions.md#the-review-of-18-december-2026).
 
@@ -235,7 +235,7 @@ Why this order:
 | [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
 | [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Done on 18 December 2026. [Record](sprints/s33d.md#record) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Done on 19 December 2026. [Record](sprints/s33f.md#record) |
-| S33G | A durable write refused for memory when its group is encoded: the record of deleted IDs and the journal buffer reserved at the write's first try ([Q93](../open-questions.md)) | Full | Not started. Placed by the planner on 19 December 2026 |
+| [S33G](sprints/s33g.md) | A durable write refused for memory when its group is encoded: the journal buffer reserved when a write is prepared, deleted IDs past the list read back from the journal ([Q93](../open-questions-answered.md)) | Full | Done on 19 December 2026. [Record](sprints/s33g.md#record) |
 | S33FR | The write coordinator's files regrouped ([B1](../refactoring.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring.md#review-of-18-december-2026)), MemoryOnly's own counter removed | Refactoring | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |

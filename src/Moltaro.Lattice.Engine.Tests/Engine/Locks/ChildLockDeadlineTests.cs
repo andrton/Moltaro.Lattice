@@ -44,8 +44,9 @@ public sealed class ChildLockDeadlineTests
     {
         var peer = new LockPeer(slow: TimeSpan.FromDays(1));
         var timeout = TimeSpan.FromDays(days);
+        var arms = peer.Time.ArmCount;
         var waiting = peer.Request(timeout: timeout, tryOnly: true);
-        Assert.Equal(Acquire(1, timeout: timeout), await peer.NextAsync());
+        Assert.Equal(Acquire(1, timeout: timeout), await peer.NextArmedAsync(arms));
         peer.Advance(timeout + peer.Options.SlowPeerTimeout - Tick);
         var other = peer.Request("other", tryOnly: true);
         Assert.Equal(Acquire(2, "other"), await peer.NextAsync());
@@ -98,10 +99,12 @@ public sealed class ChildLockDeadlineTests
         var peer = new LockPeer();
         var held = await peer.HoldAsync();
         var lost = held.LockLostToken;
+        var arms = peer.Time.ArmCount;
         var waiting = peer.Request("other", timeout: Bound);
-        Assert.Equal(Acquire(2, "other", timeout: Bound), await peer.NextAsync());
+        Assert.Equal(Acquire(2, "other", timeout: Bound), await peer.NextArmedAsync(arms));
+        arms = peer.Time.ArmCount;
         var release = held.DisposeAsync().AsTask();
-        Assert.Equal(Release(1), await peer.NextAsync());
+        Assert.Equal(Release(1), await peer.NextArmedAsync(arms));
         peer.Advance(peer.Options.SlowPeerTimeout - Tick);
         Assert.False(waiting.IsCompleted);
         Assert.False(release.IsCompleted);
@@ -123,10 +126,11 @@ public sealed class ChildLockDeadlineTests
     public async Task Immediate_try_waits_for_local_application_on_its_own_deadline(bool expire)
     {
         var peer = new LockPeer();
-        var pending = peer.Request(tryOnly: true);
-        Assert.Equal(Acquire(1), await peer.NextAsync());
-        peer.Advance(peer.Options.SlowPeerTimeout - Tick);
         var arms = peer.Time.ArmCount;
+        var pending = peer.Request(tryOnly: true);
+        Assert.Equal(Acquire(1), await peer.NextArmedAsync(arms));
+        peer.Advance(peer.Options.SlowPeerTimeout - Tick);
+        arms = peer.Time.ArmCount;
         peer.Grant(1, 105);
         await Eventually.HoldsAsync(() => peer.Time.ArmCount > arms, "The child never armed the position wait.");
         peer.Apply(104);
@@ -164,8 +168,10 @@ public sealed class ChildLockDeadlineTests
         var held = await peer.HoldAsync("held");
         var lost = held.LockLostToken;
         using var cancel = new CancellationTokenSource();
+        var arms = peer.Time.ArmCount;
         var pending = peer.Request(timeout: Bound, cancellationToken: cancel.Token);
-        Assert.Equal(Acquire(2, timeout: Bound), await peer.NextAsync());
+        Assert.Equal(Acquire(2, timeout: Bound), await peer.NextArmedAsync(arms));
+        arms = peer.Time.ArmCount;
         if (cancelled)
         {
             await cancel.CancelAsync();
@@ -175,7 +181,7 @@ public sealed class ChildLockDeadlineTests
             peer.Advance(Bound + peer.Options.SlowPeerTimeout);
         }
 
-        Assert.Equal(Cancel(2), await peer.NextAsync());
+        Assert.Equal(Cancel(2), await peer.NextArmedAsync(arms));
         peer.Grant(2);
         peer.Advance(peer.Options.SlowPeerTimeout - Tick);
         Assert.False(lost.IsCancellationRequested);
@@ -210,8 +216,9 @@ public sealed class ChildLockDeadlineTests
         var lost = handle.LockLostToken;
         var other = await peer.HoldAsync("other");
         var otherLost = other.LockLostToken;
+        var arms = peer.Time.ArmCount;
         var work = FailInsideAsync(handle);
-        Assert.Equal(Release(1), await peer.NextAsync());
+        Assert.Equal(Release(1), await peer.NextArmedAsync(arms));
         var second = handle.DisposeAsync().AsTask();
         Assert.False(peer.Client.TryDequeue(out _));
         peer.Advance(peer.Options.SlowPeerTimeout - Tick);

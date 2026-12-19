@@ -29,6 +29,7 @@ public sealed class ForwardedBodyRefusalTests
         {
             var writing = pieces.InsertAsync(PieceSchema.Of(2, 8, data: Body)).AsTask();
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
+            await nodes.ExpectPieceWaitingAsync(writing);
             await nodes.ExpectEndedAtTheDeadlineAsync(writing, () => nodes.Master.Budget.HasWaiter);
         }
 
