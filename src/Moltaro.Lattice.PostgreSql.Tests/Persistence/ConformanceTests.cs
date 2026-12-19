@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
@@ -20,7 +19,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     public Task A_mixed_commit_assigns_one_position_per_success_and_returns_owned_receipts_and_exact_intervals() =>
         ProviderWrites.CommitAsync(database.Provider("mixed"));
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public Task A_commit_on_the_same_session_completes_while_a_journal_read_is_held_open_and_the_read_returns_its_interval_in_order_without_gaps() =>
         ProviderWrites.CommitDuringReadAsync(database.Provider("read_during_commit"));
 

@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage.Budgeting;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes.UnlistedDeleteMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -16,7 +15,7 @@ public sealed class UnlistedDeleteCheckpointTests
 {
     private const long Page = UnsavedChanges.PageIds;
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_delete_unlisted_between_the_second_take_and_the_move_sets_UnlistedSince_to_its_position_and_a_second_checkpoint_removes_its_row_for_good()
     {
         var provider = new ControlledProvider();
@@ -50,7 +49,7 @@ public sealed class UnlistedDeleteCheckpointTests
         Assert.Equal(Stored - Page - 1, StoredKeys(reopened).Length);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData("journal read")]
     [InlineData("save")]
     [InlineData("memory")]
@@ -106,7 +105,7 @@ public sealed class UnlistedDeleteCheckpointTests
         Assert.Null(master.UnlistedSince);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_move_that_commits_and_loses_its_reply_leaves_UnlistedSince_null_or_at_a_delete_unlisted_after_the_take_and_the_next_checkpoint_succeeds(bool deleteAfterTheTake)

@@ -2,7 +2,6 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -24,7 +23,7 @@ public sealed class DeletesSinceTheSavedBaseTests
     private const long Big = 1;
     private const long Last = UnsavedChanges.PageIds + 1;
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Single_delete_past_a_full_page_of_deleted_IDs_while_a_held_read_keeps_retired_memory_commits_at_once_and_sets_UnlistedSince_to_its_position()
     {
         var provider = new ControlledProvider();
@@ -48,7 +47,7 @@ public sealed class DeletesSinceTheSavedBaseTests
         Assert.Contains(await read.ReleaseAsync(), new long?[] { 10, null });
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Single_delete_that_needs_a_page_of_deleted_IDs_with_nothing_left_to_free_commits()
     {
         var provider = new ControlledProvider();
@@ -69,7 +68,7 @@ public sealed class DeletesSinceTheSavedBaseTests
         Assert.Null(pieces.Get(Last));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Write_batch_that_deletes_past_a_full_page_of_deleted_IDs_while_a_held_read_keeps_retired_memory_commits_at_once_and_sets_UnlistedSince_to_its_position()
     {
         var provider = new ControlledProvider();
