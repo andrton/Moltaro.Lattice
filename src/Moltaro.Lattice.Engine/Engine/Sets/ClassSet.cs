@@ -142,16 +142,35 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
             return ValueTask.FromException<LatticeWriteResult>(exception);
         }
 
-        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision: null, keyWidths: null, repeatOf, cancellationToken);
+        var key = KeyArgument.OfValues(_operations.Table, values);
+
+        if (EntityType.Version is null)
+        {
+            return _operations.WriteAsync(kind, key, values, expected: null, keyWidths: null, repeatOf, cancellationToken);
+        }
+
+        ExpectedState? expected = kind == WriteKindEnum.Replace ? _binding.ExpectedVersion(entity) : null;
+        return WriteBackAsync(_operations.WriteAsync(kind, key, values, expected, keyWidths: null, repeatOf, cancellationToken), entity);
     }
 
-    // Without a version an entity given to a delete is deleted by its key; the database refuses to open a
-    // schema with a version until a delete checks it (Storage.Roots.RootLayout.Compile).
+    // On an entity type with a version: once the write succeeded, the entity holds the version of the state it
+    // made, or a repeat found; after a failure it holds what it held.
+    private async ValueTask<LatticeWriteResult> WriteBackAsync(ValueTask<LatticeWriteResult> write, TEntity entity)
+    {
+        var result = await write.ConfigureAwait(false);
+        _binding.SetVersion(entity, RevisionParts.OfWrite(result.Position));
+
+        return result;
+    }
+
+    // An entity given to a delete expects its version, on an entity type with one; without, it is deleted by
+    // its key.
     private ValueTask<LatticeWriteResult> DeleteEntity(TEntity entity, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
         var key = FieldValues.KeyOfEntity(EntityType, _binding.KeyValues(entity), nameof(entity));
-        return _operations.DeleteAsync(key, null, repeatOf, cancellationToken);
+        ExpectedState? expected = EntityType.Version is null ? null : _binding.ExpectedVersion(entity);
+        return _operations.DeleteAsync(key, expected, repeatOf, cancellationToken);
     }
 }

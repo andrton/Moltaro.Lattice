@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // "How a range is walked"). Plain state that the step reads and moves (EntityTable.TrySearch): the
 // identity after the last entity returned of a search by a full key, the sequence at which a step saw the
 // end of the search, if one did, the read limits and what the search has spent of them (ReadLimits), its
-// direction, the matches it still skips by Offset, and whether it holds its answer, as FindAsync does
+// direction, the matches it still skips by Offset, and whether it holds its answer, as Find with options does
 // until it returns; no node, no address and no slot of the protection. What only a walk of more than one
 // entity needs it holds in one object, made at the first step that returns an entity without seeing the
 // end of the search or passes over a match by Offset (WalkProgress): the keys it returned or passed over,
@@ -33,7 +33,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 //
 // Its owner holds it with the key, bound to the fields of the index (Access.Sets.IndexCriteria), for the
 // whole search: the one object of a lazy search (Sets.IndexMatches), or the stack of a search that runs to
-// its end at once (Sets.SetIndex.FindAsync). A step gives the place past the entity it returns, which the
+// its end at once (Sets.SetIndex.Find). A step gives the place past the entity it returns, which the
 // owner takes with what the step staged once it has built the entity (Commit), so that an entity whose build
 // fails is read again by the next step, while the time spent and a failure the step recorded stay
 // (Sets.SetOperations.Next). A read limit that fails the search, and a step after the close or after the
@@ -54,7 +54,7 @@ internal struct IndexSearch
         EndsAtItsEntity = FullKey && index.IsUnique && !HasNull(key);
     }
 
-    // The search of FindAsync through the index by the key, a full key or not, in the direction given, which
+    // The search of Find with options through the index by the key, a full key or not, in the direction given, which
     // skips the matches of its Offset and holds its answer until it returns.
     public IndexSearch(ReadSettings settings, SecondaryIndex index, in IndexKey key, bool reverse, int offset)
         : this(settings, index, key)
@@ -71,7 +71,7 @@ internal struct IndexSearch
 
     // Whether a step that returns an entity ends the search, decided once for the search: a search by the
     // full key of a unique index with no null part (see the struct), for every form that steps, the lazy
-    // search, FindAsync with its Offset and its Limit, through a class and by name. A key with a null part,
+    // search, Find with options with its Offset and its Limit, through a class and by name. A key with a null part,
     // a key of leading parts and a range end as any search does.
     public bool EndsAtItsEntity { get; }
 
@@ -90,7 +90,7 @@ internal struct IndexSearch
     // The matches the search still passes over before it returns one.
     public int Offset { get; set; }
 
-    // Whether the search holds its answer until it returns, as FindAsync does, which counts against the
+    // Whether the search holds its answer until it returns, as Find with options does, which counts against the
     // memory limit of a read once it has a WalkProgress.
     public bool HoldsAnswer { get; }
 

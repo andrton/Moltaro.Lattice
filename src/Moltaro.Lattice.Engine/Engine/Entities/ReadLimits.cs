@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // memory.
 //
 // What each limit counts is the holder's: the memory a read holds is given to FailureOfMemory by its holder,
-// the keys an enumeration remembers or what a search remembers and, for FindAsync, the result it holds
+// the keys an enumeration remembers or what a search remembers and, for Find with options, the result it holds
 // until it returns (docs/decisions/queries.md, Q07.1.1). The time is that of the steps from their start
 // to their end, a wait inside a step included, checked where a step can stop safely; the time between two
 // steps, a wait for a position and the build of an entity are not counted. It is counted

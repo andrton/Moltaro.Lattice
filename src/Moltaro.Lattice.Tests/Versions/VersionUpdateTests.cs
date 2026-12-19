@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // entity a new version.
 public sealed class VersionUpdateTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Partial_update_that_assigns_the_version_is_an_ArgumentException_at_the_assignment()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -23,7 +23,7 @@ public sealed class VersionUpdateTests
         Assert.Throws<ArgumentException>(() => profile.Assign<string?>("ConcurrencyStamp", null));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Partial_update_on_the_revision_of_a_String_version_succeeds_once_and_then_conflicts()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -44,7 +44,7 @@ public sealed class VersionUpdateTests
         Assert.NotEqual(expected, LatticeRevision.Parse(after.ConcurrencyStamp!));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Partial_update_gives_an_Int64_versioned_entity_a_new_version()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

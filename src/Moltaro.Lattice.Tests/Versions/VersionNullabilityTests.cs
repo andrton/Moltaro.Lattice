@@ -44,7 +44,7 @@ public sealed class VersionNullabilityTests
         Assert.False(badge.Version?.Declaration.IsNullable);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_with_a_null_nullable_Int64_version_conflicts_through_a_class_and_by_name()
     {
         await using var database = await TestDatabases.OpenMasterAsync(Schema);
@@ -62,7 +62,7 @@ public sealed class VersionNullabilityTests
         Assert.NotEqual(0L, current.Version);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Insert_and_upsert_without_a_value_for_a_String_version_that_is_not_nullable_succeed()
     {
         await using var database = await TestDatabases.OpenMasterAsync(Schema);

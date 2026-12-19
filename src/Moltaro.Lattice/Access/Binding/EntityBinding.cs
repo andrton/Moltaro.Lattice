@@ -18,11 +18,16 @@ internal sealed class EntityBinding<TEntity>
     private readonly Func<TEntity> _create;
     private readonly BoundProperty[] _properties;
 
-    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties)
+    // For an entity type with a version: an Action<TEntity, long> or an Action<TEntity, string>, which sets
+    // the property of the version from the value a record holds for it (VersionSetter).
+    private readonly Delegate? _setVersion;
+
+    private EntityBinding(LatticeEntityType entityType, Func<TEntity> create, BoundProperty[] properties, Delegate? setVersion)
     {
         EntityType = entityType;
         _create = create;
         _properties = properties;
+        _setVersion = setVersion;
     }
 
     public LatticeEntityType EntityType { get; }
@@ -67,7 +72,42 @@ internal sealed class EntityBinding<TEntity>
         ClassBinder.CheckUnstored(type, entityType.Fields, entityType.Name);
 
         var create = Expression.Lambda<Func<TEntity>>(Expression.New(constructor)).Compile();
-        return new EntityBinding<TEntity>(entityType, create, properties);
+        var setVersion = entityType.Version is { } version ? VersionSetter(properties[version.Ordinal]) : null;
+        return new EntityBinding<TEntity>(entityType, create, properties, setVersion);
+    }
+
+    // For an entity type with a version: what a replace or a delete given the entity expects of the state it
+    // finds, from the version the entity holds.
+    public ExpectedState ExpectedVersion(TEntity entity)
+    {
+        var version = EntityType.Version!;
+        return VersionValues.Expected(version, _properties[version.Ordinal].Get(entity));
+    }
+
+    // For an entity type with a version: sets the version of the state given into the entity, which a read
+    // fills and a successful write leaves in the object it was passed. An Int64 version is not boxed.
+    public void SetVersion(TEntity entity, in RevisionParts state)
+    {
+        if (_setVersion is Action<TEntity, long> setInt64)
+        {
+            setInt64(entity, state.Int64Version);
+
+            return;
+        }
+
+        ((Action<TEntity, string>)_setVersion!)(entity, state.Revision.ToString());
+    }
+
+    // Calls the set accessor of the property, converting the long or the string to its type.
+    private static Delegate VersionSetter(BoundProperty property)
+    {
+        var entity = Expression.Parameter(typeof(TEntity), "entity");
+        var value = Expression.Parameter(property.Field.Declaration.ValueType, "value");
+        var propertyType = property.Property.PropertyType;
+        Expression converted = propertyType == value.Type ? value : Expression.Convert(value, propertyType);
+        var setter = Expression.Call(entity, property.SetAccessor, converted);
+
+        return Expression.Lambda(typeof(Action<,>).MakeGenericType(typeof(TEntity), value.Type), setter, entity, value).Compile();
     }
 
     // Entity -> values to store, in the form a record holds and checked against the schema at
@@ -85,6 +125,13 @@ internal sealed class EntityBinding<TEntity>
         var values = new object?[_properties.Length];
         foreach (var property in _properties)
         {
+            // The version of the entity is not taken: the root stores the unset value whatever the object holds.
+            if (ReferenceEquals(property.Field, EntityType.Version))
+            {
+                values[property.Field.Ordinal] = VersionValues.Unset(property.Field);
+                continue;
+            }
+
             var value = property.Get(entity);
             if (value is not null)
             {

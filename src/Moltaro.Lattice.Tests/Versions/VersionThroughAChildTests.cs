@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // once the write returns.
 public sealed class VersionThroughAChildTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Child_loads_the_version_with_the_schema_and_reads_the_version_its_master_reads()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(VersionSchema.Schema);
@@ -22,7 +22,7 @@ public sealed class VersionThroughAChildTests
         Assert.Equal(master.Set("Profile").Get("ada")!["ConcurrencyStamp"], child.Set("Profile").Get("ada")!["ConcurrencyStamp"]);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_through_a_child_conflicts_on_a_stale_version_and_otherwise_leaves_the_new_version_in_the_object()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(VersionSchema.Schema);
@@ -45,7 +45,7 @@ public sealed class VersionThroughAChildTests
         Assert.Equal("through the child", master.Set<Ledger>().Get(1L)!.Name);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Two_replaces_from_the_same_version_through_a_child_and_on_the_master_end_with_exactly_one_success()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(VersionSchema.Schema);

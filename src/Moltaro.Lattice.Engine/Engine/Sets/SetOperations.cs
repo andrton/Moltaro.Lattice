@@ -57,14 +57,14 @@ internal sealed class SetOperations : IUpdateExecutor
         return new LatticeUpdate(Table.EntityType, normalized, FieldValues.KeyWidths(key), _database, this, fields);
     }
 
-    public ValueTask<LatticeWriteResult> ExecuteUpdateAsync(object key, UpdateInput update, LatticeRevision? expectedRevision,
+    public ValueTask<LatticeWriteResult> ExecuteUpdateAsync(object key, UpdateInput update, ExpectedState? expected,
         LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         RootValues.BindUpdate(Table.Layout, update);
         var normalized = KeyArgument.OfNormalized(Table, key);
         return _forwarder is null
-            ? _writes.SubmitUpdateAsync(Table, normalized, update, expectedRevision, update.KeyWidths, repeatOf, cancellationToken)
-            : ForwardAsync(WriteKindEnum.Update, normalized, values: null, update, expectedRevision, update.KeyWidths, repeatOf, cancellationToken);
+            ? _writes.SubmitUpdateAsync(Table, normalized, update, expected, update.KeyWidths, repeatOf, cancellationToken)
+            : ForwardAsync(WriteKindEnum.Update, normalized, values: null, update, expected, update.KeyWidths, repeatOf, cancellationToken);
     }
 
     // Resolve the lookup shape before entering protection, binding a view or returning a task.
@@ -185,12 +185,12 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
-    // For FindAsync once it has returned its Limit: whether a match follows where the search stands
+    // For Find with options once it has returned its Limit: whether a match follows where the search stands
     // (Entities.EntityTable.SearchHasMore), with the sequence of that answer.
     public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, out ulong sequence, CancellationToken cancellationToken) =>
         Table.SearchHasMore(index, key, ref search, out sequence, cancellationToken);
 
-    // For FindAsync, which holds its answer until it returns: what its result holds grows by the bytes given,
+    // For Find with options, which holds its answer until it returns: what its result holds grows by the bytes given,
     // which counts, once the search has a WalkProgress, against the memory limit of a read with what the
     // search remembers; before that, an answer of one entity whose step saw the end and that passed over no
     // match by Offset, nothing of it counts, as a read by key does not, and nothing is counted without a
@@ -220,25 +220,25 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
-    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeRevision? expectedRevision, LatticeOperationId repeatOf,
+    public ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, ExpectedState? expected, LatticeOperationId repeatOf,
         CancellationToken cancellationToken) where TKey : notnull =>
-        WriteAsync(WriteKindEnum.Delete, KeyArgument.Of(Table, key), null, expectedRevision, FieldValues.KeyWidths(key), repeatOf, cancellationToken);
+        WriteAsync(WriteKindEnum.Delete, KeyArgument.Of(Table, key), null, expected, FieldValues.KeyWidths(key), repeatOf, cancellationToken);
 
     // A write under the ID of the write it repeats, or a new one for the default value.
-    public ValueTask<LatticeWriteResult> WriteAsync(WriteKindEnum kind, EntityKey key, object?[]? values, LatticeRevision? expectedRevision,
+    public ValueTask<LatticeWriteResult> WriteAsync(WriteKindEnum kind, EntityKey key, object?[]? values, ExpectedState? expected,
         byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
         _forwarder is null
-            ? _writes.SubmitAsync(Table, kind, key, values, expectedRevision, keyWidths, repeatOf, cancellationToken)
-            : ForwardAsync(kind, key, values, update: null, expectedRevision, keyWidths, repeatOf, cancellationToken);
+            ? _writes.SubmitAsync(Table, kind, key, values, expected, keyWidths, repeatOf, cancellationToken)
+            : ForwardAsync(kind, key, values, update: null, expected, keyWidths, repeatOf, cancellationToken);
 
     private ValueTask<LatticeWriteResult> ForwardAsync(WriteKindEnum kind, EntityKey key, object?[]? values, UpdateInput? update,
-        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken)
+        ExpectedState? expected, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             var id = _database.OperationId(repeatOf);
-            return _forwarder!.WriteAsync(Table, kind, key, values, update, expectedRevision, id, keyWidths, cancellationToken);
+            return _forwarder!.WriteAsync(Table, kind, key, values, update, expected, id, keyWidths, cancellationToken);
         }
         catch (Exception failure)
         {

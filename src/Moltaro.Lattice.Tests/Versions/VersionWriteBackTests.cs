@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // touch it. A type without a version gets no write-back (VersionReplaceTests).
 public sealed class VersionWriteBackTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Insert_replace_and_upsert_through_a_class_leave_the_version_a_read_returns_in_the_object()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -40,7 +40,7 @@ public sealed class VersionWriteBackTests
         Assert.Equal(profiles.Get("ada")!.ConcurrencyStamp, profile.ConcurrencyStamp);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Insert_replace_and_upsert_by_name_leave_the_version_a_read_returns_in_the_record()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -72,7 +72,7 @@ public sealed class VersionWriteBackTests
         Assert.Equal(profiles.Get("ada")!["ConcurrencyStamp"], profile["ConcurrencyStamp"]);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Insert_and_upsert_ignore_the_version_they_are_given()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -93,7 +93,7 @@ public sealed class VersionWriteBackTests
         Assert.Equal(profiles.Get("grace")!.ConcurrencyStamp, upserted.ConcurrencyStamp);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Failed_insert_replace_upsert_and_delete_leave_the_object_or_the_record_as_it_was()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -125,7 +125,7 @@ public sealed class VersionWriteBackTests
         Assert.Equal(78, invalidUpsert.Version);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Delete_does_not_touch_the_object_it_deletes()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

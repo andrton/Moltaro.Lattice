@@ -243,7 +243,7 @@ public sealed class LatticeUpdate
     /// revision. Other errors are as for <see cref="CommitAsync(CancellationToken)"/>.
     /// </exception>
     public ValueTask<LatticeWriteResult> CommitAsync(LatticeRevision expectedRevision, CancellationToken cancellationToken = default) =>
-        Commit(expectedRevision, default, cancellationToken);
+        Commit(ExpectedState.Of(expectedRevision), default, cancellationToken);
 
     /// <summary>
     /// Repeats a revision-checked update whose outcome is unknown, under the ID of the original
@@ -265,7 +265,7 @@ public sealed class LatticeUpdate
     /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
     /// </exception>
     public ValueTask<LatticeWriteResult> CommitAsync(LatticeRevision expectedRevision, LatticeOperationId repeatOf, CancellationToken cancellationToken = default) =>
-        Commit(expectedRevision, LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
+        Commit(ExpectedState.Of(expectedRevision), LatticeOperationId.ForRepeat(repeatOf), cancellationToken);
 
     private LatticeCommandResult Add<TFirst, TSecond>(UpdateCommandKindEnum kind, string field, int position, TFirst first, TSecond second)
     {
@@ -390,7 +390,7 @@ public sealed class LatticeUpdate
         return new UpdateInput(validated, _outcome, keyWidths);
     }
 
-    private ValueTask<LatticeWriteResult> Commit(LatticeRevision? expectedRevision, LatticeOperationId repeatOf, CancellationToken cancellationToken)
+    private ValueTask<LatticeWriteResult> Commit(ExpectedState? expected, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         ThrowIfSubmitted();
         ThrowIfEmpty();
@@ -402,7 +402,7 @@ public sealed class LatticeUpdate
         try
         {
             var input = ValidateContent(commands, keyWidths);
-            var result = _executor.ExecuteUpdateAsync(key, input, expectedRevision, repeatOf, cancellationToken).AsTask();
+            var result = _executor.ExecuteUpdateAsync(key, input, expected, repeatOf, cancellationToken).AsTask();
             _outcome.Attach(result);
             return new ValueTask<LatticeWriteResult>(result);
         }

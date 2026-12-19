@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // version replaces unconditionally.
 public sealed class VersionReplaceTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Two_replaces_from_the_same_Int64_version_through_a_class_end_with_exactly_one_success()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -25,7 +25,7 @@ public sealed class VersionReplaceTests
         Assert.Contains(ledgers.Get(1L)!.Name, new[] { "first", "second" });
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Two_replaces_from_the_same_Int64_version_by_name_end_with_exactly_one_success()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -39,7 +39,7 @@ public sealed class VersionReplaceTests
         await VersionSchema.ExpectExactlyOneSuccessAsync(ledgers.ReplaceAsync(first), ledgers.ReplaceAsync(second));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Two_replaces_from_the_same_String_version_through_a_class_end_with_exactly_one_success()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -53,7 +53,7 @@ public sealed class VersionReplaceTests
         await VersionSchema.ExpectExactlyOneSuccessAsync(profiles.ReplaceAsync(first), profiles.ReplaceAsync(second));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Two_replaces_from_the_same_String_version_by_name_end_with_exactly_one_success()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -67,7 +67,7 @@ public sealed class VersionReplaceTests
         await VersionSchema.ExpectExactlyOneSuccessAsync(profiles.ReplaceAsync(first), profiles.ReplaceAsync(second));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_with_the_version_read_before_a_success_conflicts_and_changes_nothing()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -89,7 +89,7 @@ public sealed class VersionReplaceTests
         Assert.Equal("edited again", ledgers.Get(1L)!.Name);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_of_an_entity_that_is_missing_or_was_deleted_and_inserted_again_conflicts()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -106,7 +106,7 @@ public sealed class VersionReplaceTests
         Assert.Equal("Ada again", profiles.Get("ada")!.Name);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     public async Task Replace_with_an_unset_String_version_conflicts_through_a_class_and_by_name_even_when_the_entity_exists(string? stamp)
@@ -124,7 +124,7 @@ public sealed class VersionReplaceTests
         Assert.Equal("Ada", profiles.Get("ada")!.Name);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_with_an_unset_Int64_version_conflicts_even_when_the_entity_exists()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -138,7 +138,7 @@ public sealed class VersionReplaceTests
         Assert.Equal("cash", ledgers.Get(1L)!.Name);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Replace_with_a_version_the_database_did_not_assign_to_that_entity_conflicts()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

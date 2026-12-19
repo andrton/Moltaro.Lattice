@@ -124,10 +124,20 @@ public sealed class LatticeEntityType
     /// <para>
     /// A <c>String</c> version holds the text of <see cref="LatticeRevision.ToString"/>, the whole
     /// revision, which <see cref="LatticeRevision.Parse"/> reads back. An <c>Int64</c> version holds
-    /// 64 of the 128 bits of the revision: two states of one entity in one history always have
-    /// different values, 0 is never assigned, and a value of another history or another entity
-    /// matches only by chance, about once in 2^63. It does not convert to a revision; a partial
-    /// update takes its expected revision from <c>TryGet</c>.
+    /// 64 of the 128 bits of the revision: the position of the write in 48 bits and the number of
+    /// its member in a batch in 16, mixed with the history. Its bounds follow from that:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>Two states of one entity have different values, and no state has the value 0, while its
+    /// history has fewer than 2^48 positions.</item>
+    /// <item>The states of two entities of one history never have the same value while a batch has
+    /// fewer than 65,536 members; beyond that, members 65,536 apart share a value.</item>
+    /// <item>A value of another history is equal only by chance.</item>
+    /// </list>
+    /// <para>
+    /// A batch of any size is still accepted; only these statements narrow beyond the bounds. A
+    /// <c>String</c> version has no such bounds. An <c>Int64</c> version does not convert to a
+    /// revision; a partial update takes its expected revision from <c>TryGet</c>.
     /// </para>
     /// <para>
     /// The declaration is part of <see cref="LatticeSchema.Fingerprint"/>, not of

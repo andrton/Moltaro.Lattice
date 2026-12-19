@@ -1,15 +1,26 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access;
 
 /// <summary>A field or collection entry read in place for the duration of the entity's viewer.</summary>
-/// <remarks>Use the declaration to select an accessor and check <see cref="IsNull"/> before reading a nullable value.</remarks>
+/// <remarks>
+/// Use the declaration to select an accessor and check <see cref="IsNull"/> before reading a nullable value.
+/// The version of an entity type (<see cref="LatticeEntityType.Version"/>) is not stored: its view gives the
+/// version of the state read through <see cref="Get{TValue}"/> or <see cref="GetString"/>, and has no bytes.
+/// </remarks>
 public readonly ref struct LatticeValueView
 {
+    // The position of the view of the version, which reads the state instead of the storage.
+    private const int VersionPosition = -1;
+
     private readonly IViewStorage _storage;
     private readonly ViewRecord _row;
     private readonly int _position;
+
+    // For the view of the version: the state of the entity, whose version it gives.
+    private readonly RevisionParts _version;
 
     internal LatticeValueView(IViewStorage storage, ViewRecord row, int position, LatticeValueDeclaration declaration)
     {
@@ -19,11 +30,20 @@ public readonly ref struct LatticeValueView
         Declaration = declaration;
     }
 
+    internal LatticeValueView(IViewStorage storage, ViewRecord row, RevisionParts version, LatticeValueDeclaration declaration)
+    {
+        _storage = storage;
+        _row = row;
+        _position = VersionPosition;
+        _version = version;
+        Declaration = declaration;
+    }
+
     /// <summary>The schema's declaration of this value, including its type and nullability.</summary>
     public LatticeValueDeclaration Declaration { get; }
 
     /// <summary>Whether the value is null. For a composite Reference this applies to the whole key.</summary>
-    public bool IsNull => _storage.IsNull(_row, _position);
+    public bool IsNull => _position != VersionPosition && _storage.IsNull(_row, _position);
 
     /// <summary>
     /// Borrows one field of a present composite Reference in target primary key order.
@@ -71,6 +91,13 @@ public readonly ref struct LatticeValueView
         }
 
         RequireValue();
+        if (_position == VersionPosition)
+        {
+            // An Int64 version: TValue is long, as checked above.
+            var version = _version.Int64Version;
+            return Unsafe.As<long, TValue>(ref version);
+        }
+
         return _storage.ReadScalar<TValue>(_row, _position);
     }
 
@@ -88,18 +115,18 @@ public readonly ref struct LatticeValueView
         }
 
         RequireValue();
-        return _storage.ReadString(_row, _position);
+        return _position == VersionPosition ? _version.Revision.ToString() : _storage.ReadString(_row, _position);
     }
 
     /// <summary>The total stored byte length of a String, text Reference key or Binary value.</summary>
-    /// <exception cref="InvalidOperationException">The value is null or does not hold text or bytes.</exception>
+    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
     public int ByteLength => ByteShape().Length;
 
     /// <summary>
     /// The number of contiguous stored parts of a String, text Reference key or Binary value.
     /// An empty value has one empty part.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The value is null or does not hold text or bytes.</exception>
+    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
     public int PartCount => ByteShape().Parts;
 
     /// <summary>
@@ -109,7 +136,7 @@ public readonly ref struct LatticeValueView
     /// <param name="part">The zero-based part number.</param>
     /// <returns>The bytes at their original location.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The part number is outside the value's parts.</exception>
-    /// <exception cref="InvalidOperationException">The value is null or does not hold text or bytes.</exception>
+    /// <exception cref="InvalidOperationException">The value is null, does not hold text or bytes, or is the version, which is not stored.</exception>
     public ReadOnlySpan<byte> GetPart(int part)
     {
         RequireBytes();
@@ -171,6 +198,11 @@ public readonly ref struct LatticeValueView
         if (Declaration.ScalarType is not (LatticeFieldTypeEnum.String or LatticeFieldTypeEnum.Binary))
         {
             throw WrongKind("text or bytes");
+        }
+
+        if (_position == VersionPosition)
+        {
+            throw new InvalidOperationException("The version of an entity is not stored and has no bytes; read it with GetString.");
         }
 
         RequireValue();

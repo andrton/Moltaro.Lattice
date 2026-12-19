@@ -326,7 +326,7 @@ internal sealed class RequestReceiver : IDisposable
 
         if (Register(correlationId, single.Root, single.Estimate, operation, deadline) is { } origin)
         {
-            _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.ExpectedRevision, single.Update);
+            _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.Expected, single.Update);
         }
     }
 
@@ -407,7 +407,7 @@ internal sealed class RequestReceiver : IDisposable
                 throw Protocol.Invalid($"A forwarded write batch names {table.EntityType.Name} '{key}' in two members.");
             }
 
-            members[place] = new BatchMember(member.Kind, table, key, member.ExpectedRevision, root, update);
+            members[place] = new BatchMember(member.Kind, table, key, member.Expected, root, update);
         }
 
         ForwardEncoding.ExpectEnd(reader);

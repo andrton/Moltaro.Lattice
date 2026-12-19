@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // value and members fewer apart do not; and no state has the value 0. Ledger n is member n of a batch.
 public sealed class VersionInt64FormTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Members_of_one_batch_65_536_apart_share_an_Int64_version_and_members_65_535_apart_do_not()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -26,7 +26,7 @@ public sealed class VersionInt64FormTests
         Assert.NotEqual(ledgers.Get(2L)!.Version, ledgers.Get(65_537L)!.Version);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Int64_version_of_the_first_write_and_of_the_first_member_of_a_batch_is_not_0()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

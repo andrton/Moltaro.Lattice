@@ -137,11 +137,17 @@ internal static class ForwardEncoding
         output.Advance(sizeof(uint));
     }
 
-    // The part of a write before its key.
-    public static int MemberHeadLength(LatticeRevision? expectedRevision) =>
-        1 + sizeof(uint) + 1 + (expectedRevision is null ? 0 : 2 * sizeof(ulong));
+    // The marks of what a write expects of the state of its entity, after its entity type: nothing; a revision,
+    // two UInt64 values in the order the revision holds them; or an Int64 version (LatticeEntityType.Version).
+    private const byte NoExpectation = 0;
+    private const byte ExpectsRevision = 1;
+    private const byte ExpectsInt64Version = 2;
 
-    public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, LatticeRevision? expectedRevision)
+    // The part of a write before its key.
+    public static int MemberHeadLength(ExpectedState? expected) =>
+        1 + sizeof(uint) + 1 + ExpectationLength(expected);
+
+    public static void WriteMemberHead(IBufferWriter<byte> output, WriteKindEnum kind, uint typeId, ExpectedState? expected)
     {
         const int Most = 1 + sizeof(uint) + 1 + (2 * sizeof(ulong));
 
@@ -152,19 +158,33 @@ internal static class ForwardEncoding
         BinaryPrimitives.WriteUInt32LittleEndian(span[at..], typeId);
         at += sizeof(uint);
 
-        if (expectedRevision is { } revision)
+        if (expected is not { } state)
         {
-            span[at++] = 1;
-            BinaryPrimitives.WriteUInt64LittleEndian(span[at..], revision.High);
-            BinaryPrimitives.WriteUInt64LittleEndian(span[(at + sizeof(ulong))..], revision.Low);
-            at += 2 * sizeof(ulong);
+            span[at++] = NoExpectation;
+        }
+        else if (state.IsInt64Version)
+        {
+            span[at++] = ExpectsInt64Version;
+            BinaryPrimitives.WriteInt64LittleEndian(span[at..], state.Int64Version);
         }
         else
         {
-            span[at++] = 0;
+            span[at++] = ExpectsRevision;
+            BinaryPrimitives.WriteUInt64LittleEndian(span[at..], state.Revision.High);
+            BinaryPrimitives.WriteUInt64LittleEndian(span[(at + sizeof(ulong))..], state.Revision.Low);
         }
 
-        output.Advance(at);
+        output.Advance(at + ExpectationLength(expected));
+    }
+
+    private static int ExpectationLength(ExpectedState? expected)
+    {
+        if (expected is not { } state)
+        {
+            return 0;
+        }
+
+        return state.IsInt64Version ? sizeof(long) : 2 * sizeof(ulong);
     }
 
     // Whether the body is that of a write batch, by its first byte.
@@ -202,26 +222,43 @@ internal static class ForwardEncoding
             throw Truncated("its entity type");
         }
 
-        LatticeRevision? revision = null;
+        var expected = ReadExpectation(ref body);
 
-        if (ReadMark(ref body, "its expected revision"))
+        // An insert has no condition but an absent key: the write path would take one with an expectation for a
+        // replace.
+        if (expected is not null && (WriteKindEnum)kind == WriteKindEnum.Insert)
         {
-            if (!body.TryReadLittleEndian(out long high) || !body.TryReadLittleEndian(out long low))
-            {
-                throw Truncated("its expected revision");
-            }
-
-            revision = new LatticeRevision((ulong)high, (ulong)low);
-
-            // An insert has no condition but an absent key: the write path would take one with a revision
-            // for a replace.
-            if ((WriteKindEnum)kind == WriteKindEnum.Insert)
-            {
-                throw Protocol.Invalid("A forwarded insert carries an expected revision, which no insert has.");
-            }
+            throw Protocol.Invalid("A forwarded insert carries an expected revision, which no insert has.");
         }
 
-        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, revision);
+        return new ForwardedWrite((WriteKindEnum)kind, (uint)typeId, expected);
+    }
+
+    private static ExpectedState? ReadExpectation(ref SequenceReader<byte> body)
+    {
+        if (!body.TryRead(out var mark) || mark > ExpectsInt64Version)
+        {
+            throw Protocol.Invalid("A forwarded write ends before what it expects of its entity, or marks it with a value that is none.");
+        }
+
+        if (mark == NoExpectation)
+        {
+            return null;
+        }
+
+        if (mark == ExpectsInt64Version)
+        {
+            return body.TryReadLittleEndian(out long version)
+                ? ExpectedState.OfInt64Version(version)
+                : throw Truncated("its expected version");
+        }
+
+        if (!body.TryReadLittleEndian(out long high) || !body.TryReadLittleEndian(out long low))
+        {
+            throw Truncated("its expected revision");
+        }
+
+        return ExpectedState.Of(new LatticeRevision((ulong)high, (ulong)low));
     }
 
     // The length of the root of an insert, a replace or an upsert, after its key.

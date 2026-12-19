@@ -11,7 +11,7 @@ internal readonly record struct WriteSubmission(
     WriteKindEnum Kind = default,
     EntityKey Key = default,
     object?[]? Values = null,
-    LatticeRevision? ExpectedRevision = null,
+    ExpectedState? Expected = null,
     BatchMember[]? Members = null,
     BatchEntities? Keys = null,
     ForwardedOrigin? Forwarded = null,

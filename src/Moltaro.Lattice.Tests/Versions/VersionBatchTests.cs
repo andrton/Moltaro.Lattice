@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // held. A delete by key in a batch stays unconditional.
 public sealed class VersionBatchTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Batch_leaves_the_new_version_in_each_insert_replace_and_upsert_member_once_its_commit_succeeds()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -37,7 +37,7 @@ public sealed class VersionBatchTests
         Assert.Equal(profiles.Get("ada")!["ConcurrencyStamp"], upserted["ConcurrencyStamp"]);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Stale_member_refuses_its_whole_batch_and_leaves_every_object_as_it_was()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -70,7 +70,7 @@ public sealed class VersionBatchTests
         Assert.Equal(staleStamp, stale.ConcurrencyStamp);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Batch_delete_by_object_checks_the_version_and_batch_delete_by_key_does_not()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

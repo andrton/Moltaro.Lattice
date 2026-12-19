@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // history always differ, and 0 is never assigned.
 public sealed class VersionReadTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Every_read_fills_the_Int64_version_with_the_same_value_for_the_same_state()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -31,7 +31,7 @@ public sealed class VersionReadTests
         Assert.Equal(version, viewed);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task String_version_is_the_text_of_the_revision_TryGet_reports_and_Parse_reads_it_back()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -51,7 +51,7 @@ public sealed class VersionReadTests
         Assert.Equal(revision, viewed.Revision);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_read_after_a_change_has_a_new_version_and_a_read_before_it_keeps_its_own()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -70,7 +70,7 @@ public sealed class VersionReadTests
         Assert.Equal("Ada", before.Name);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Int64_version_is_never_0_and_differs_between_every_two_states_of_one_entity()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

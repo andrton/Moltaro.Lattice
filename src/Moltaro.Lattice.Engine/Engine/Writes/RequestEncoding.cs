@@ -18,10 +18,10 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal static class RequestEncoding
 {
     public static byte[] Fingerprint(LatticeFingerprint schema, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        object?[]? values, UpdateInput? update, LatticeRevision? expectedRevision, byte[]? keyWidths)
+        object?[]? values, UpdateInput? update, ExpectedState? expected, byte[]? keyWidths)
     {
         using var hash = new RequestHash(schema);
-        Write(hash, table, kind, key, values, update, expectedRevision, keyWidths);
+        Write(hash, table, kind, key, values, update, expected, keyWidths);
         return hash.Finish();
     }
 
@@ -44,10 +44,10 @@ internal static class RequestEncoding
     }
 
     public static void Write(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        object?[]? values, UpdateInput? update, LatticeRevision? expectedRevision, byte[]? keyWidths)
+        object?[]? values, UpdateInput? update, ExpectedState? expected, byte[]? keyWidths)
     {
         var widths = values is null ? keyWidths : ReferenceWidths.OfRoot(table.EntityType, values);
-        if (!WriteMember(output, table, kind, key, update, expectedRevision, widths, sized: true))
+        if (!WriteMember(output, table, kind, key, update, expected, widths, sized: true))
         {
             return;
         }
@@ -77,7 +77,7 @@ internal static class RequestEncoding
         ForwardEncoding.WriteBatchHead(output, members.Length);
         foreach (ref readonly var member in members.AsSpan())
         {
-            if (!WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.ExpectedRevision, member.InputWidths, sized: false))
+            if (!WriteMember(output, member.Table, member.Kind, member.Key, member.Update, member.Expected, member.InputWidths, sized: false))
             {
                 continue;
             }
@@ -120,7 +120,7 @@ internal static class RequestEncoding
     // The bytes WriteMember writes for the member.
     private static long MemberLength(in BatchMember member)
     {
-        var length = (long)ForwardEncoding.MemberHeadLength(member.ExpectedRevision);
+        var length = (long)ForwardEncoding.MemberHeadLength(member.Expected);
         if (member.Kind is WriteKindEnum.Update or WriteKindEnum.Delete && member.InputWidths is { } inputWidths)
         {
             length += inputWidths.Length - inputWidths.AsSpan().Count((byte)0);
@@ -151,9 +151,9 @@ internal static class RequestEncoding
     // the supplied integer type at each integer field in schema order.
     // A sized member is a single write, whose request knows its rest once its key, its commands or its root are known.
     private static bool WriteMember(IBufferWriter<byte> output, EntityTable table, WriteKindEnum kind, in EntityKey key,
-        UpdateInput? update, LatticeRevision? revision, byte[]? inputWidths, bool sized)
+        UpdateInput? update, ExpectedState? expected, byte[]? inputWidths, bool sized)
     {
-        ForwardEncoding.WriteMemberHead(output, kind, (uint)table.EntityType.Id, revision);
+        ForwardEncoding.WriteMemberHead(output, kind, (uint)table.EntityType.Id, expected);
         if (kind is WriteKindEnum.Update or WriteKindEnum.Delete && inputWidths is not null)
         {
             foreach (var width in inputWidths)

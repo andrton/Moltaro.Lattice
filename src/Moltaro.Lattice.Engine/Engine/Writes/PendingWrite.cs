@@ -69,7 +69,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
     // made on this instance.
     public ForwardedOrigin? Forwarded { get; private set; }
 
-    public LatticeRevision? ExpectedRevision { get; private set; }
+    public ExpectedState? Expected { get; private set; }
 
     // The estimate an ordinary write reserved in the budget at its first preparation, released at its end
     // (WriteCoordinator.MarkCompleted); 0 when it reserved none. Under the lock of the writes.
@@ -158,7 +158,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         Key = submission.Key;
         Values = submission.Values;
         Forwarded = submission.Forwarded;
-        ExpectedRevision = submission.ExpectedRevision;
+        Expected = submission.Expected;
         Token = token;
         Admission = admission;
 
@@ -278,7 +278,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         LetGoOfInputs();
         Token = default;
         Forwarded = null;
-        ExpectedRevision = null;
+        Expected = null;
         State = default;
         Failure = null;
     }

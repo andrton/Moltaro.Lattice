@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // entity type without a version deletes by object unconditionally.
 public sealed class VersionDeleteAndUpsertTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Delete_by_object_with_a_stale_version_fails_and_deletes_nothing_through_a_class_and_by_name()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -28,7 +28,7 @@ public sealed class VersionDeleteAndUpsertTests
         Assert.NotNull(profiles.Get("ada"));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Delete_by_object_with_the_current_version_deletes()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -46,7 +46,7 @@ public sealed class VersionDeleteAndUpsertTests
         Assert.Null(profiles.Get("ada"));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Delete_by_object_with_an_unset_or_foreign_version_or_of_a_missing_entity_fails_and_deletes_nothing()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -72,7 +72,7 @@ public sealed class VersionDeleteAndUpsertTests
         Assert.NotNull(profiles.Get("ada"));
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Delete_by_key_of_a_versioned_entity_is_unconditional_and_reports_an_absent_key()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -87,7 +87,7 @@ public sealed class VersionDeleteAndUpsertTests
         Assert.False((await profiles.DeleteAsync("ada")).Changed);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Upsert_of_a_versioned_entity_checks_no_version()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

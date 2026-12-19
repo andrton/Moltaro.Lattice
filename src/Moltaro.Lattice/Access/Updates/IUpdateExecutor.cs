@@ -4,6 +4,6 @@ namespace Moltaro.Lattice.Access.Updates;
 // repeats, or a new one for the default value.
 internal interface IUpdateExecutor
 {
-    ValueTask<LatticeWriteResult> ExecuteUpdateAsync(object key, UpdateInput update, LatticeRevision? expectedRevision,
+    ValueTask<LatticeWriteResult> ExecuteUpdateAsync(object key, UpdateInput update, ExpectedState? expected,
         LatticeOperationId repeatOf, CancellationToken cancellationToken);
 }

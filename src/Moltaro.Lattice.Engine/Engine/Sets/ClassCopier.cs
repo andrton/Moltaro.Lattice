@@ -24,17 +24,21 @@ internal sealed class ClassCopier<TEntity>
 
     private readonly RootLayout _layout;
 
-    // The fields that are not nested, by LatticeField.Ordinal as the binding has the properties.
+    // The fields that are not nested, by LatticeField.Ordinal as the binding has the properties, but the
+    // version, which the root does not hold and Build sets from the state read.
     private readonly ClassField<TEntity>[] _fields;
 
     // The nested fields, the owned values and Lists of the entity, in the same order: copied and set in a
     // pass of their own (ClassField); empty for an entity type without them.
     private readonly ClassField<TEntity>[] _nested;
 
+    private readonly bool _hasVersion;
+
     public ClassCopier(EntityBinding<TEntity> binding, RootLayout layout)
     {
         _binding = binding;
         _layout = layout;
+        _hasVersion = binding.EntityType.Version is not null;
 
         var fields = new List<ClassField<TEntity>>();
         var nested = new List<ClassField<TEntity>>();
@@ -42,6 +46,11 @@ internal sealed class ClassCopier<TEntity>
 
         foreach (var property in binding.Properties)
         {
+            if (ReferenceEquals(property.Field, binding.EntityType.Version))
+            {
+                continue;
+            }
+
             if (ClassField<TEntity>.IsNested(property.Field))
             {
                 nested.Add(ClassField<TEntity>.Compile(property, slots++));
@@ -85,8 +94,8 @@ internal sealed class ClassCopier<TEntity>
         }
     }
 
-    // After the protection: a new object with the values of the copy.
-    public TEntity Build(ReadOnlySpan<byte> fixedPart, object?[] values)
+    // After the protection: a new object with the values of the copy, and the version of the state copied.
+    public TEntity Build(ReadOnlySpan<byte> fixedPart, object?[] values, in RevisionParts state)
     {
         var entity = _binding.CreateObject();
         var copied = new RootReader(_layout, fixedPart);
@@ -99,6 +108,11 @@ internal sealed class ClassCopier<TEntity>
         foreach (ref readonly var field in _nested.AsSpan())
         {
             field.SetNested(entity, values);
+        }
+
+        if (_hasVersion)
+        {
+            _binding.SetVersion(entity, state);
         }
 
         return entity;

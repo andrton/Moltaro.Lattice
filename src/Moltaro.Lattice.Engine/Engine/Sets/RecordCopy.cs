@@ -25,10 +25,15 @@ internal struct RecordCopy : IRootCopy<LatticeRecord>
         _entityType = entityType;
     }
 
-    public void Copy(in RootReader reader)
+    public void Copy(in RootReader reader, in RevisionParts state)
     {
         _record = new LatticeRecord(_entityType);
         RootValues.Read(reader, _entityType, _record.Values);
+
+        if (_entityType.Version is not null)
+        {
+            _record.SetVersion(state);
+        }
     }
 
     public readonly LatticeRecord Build() => _record!;

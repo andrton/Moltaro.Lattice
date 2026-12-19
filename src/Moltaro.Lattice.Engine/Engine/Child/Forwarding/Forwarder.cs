@@ -108,7 +108,7 @@ internal sealed class Forwarder
         EntityKey key,
         object?[]? values,
         UpdateInput? update,
-        LatticeRevision? expectedRevision,
+        ExpectedState? expected,
         LatticeOperationId id,
         byte[]? keyWidths,
         CancellationToken cancellationToken)
@@ -132,7 +132,7 @@ internal sealed class Forwarder
 
             var request = new OutgoingMessage();
             ForwardEncoding.WriteRequestHead(request, id);
-            RequestEncoding.Write(request, table, kind, key, values, update, expectedRevision, keyWidths);
+            RequestEncoding.Write(request, table, kind, key, values, update, expected, keyWidths);
             request.Complete();
 
             var type = kind == WriteKindEnum.Delete ? null : table.EntityType;

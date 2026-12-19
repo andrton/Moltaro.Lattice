@@ -29,7 +29,7 @@ public sealed class VersionReadAllocationTests
         }
         """);
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(10)]
     [InlineData(30_000)]
     public async Task Read_by_key_through_a_class_allocates_the_returned_object_its_text_and_the_text_of_a_String_version(int characters)
@@ -52,7 +52,7 @@ public sealed class VersionReadAllocationTests
         Assert.Equal(Measure(() => new Stamped()) + textBytes + revisionText, stampedBytes);
     }
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(10)]
     [InlineData(30_000)]
     public async Task Read_by_key_by_name_allocates_the_returned_record_what_it_holds_and_the_filled_version(int characters)

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Versions;
 // leaves the version that write produced in the object it is given.
 public sealed class VersionRepeatTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Repeat_of_a_replace_or_a_delete_given_another_version_is_refused_as_a_changed_input()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -33,7 +33,7 @@ public sealed class VersionRepeatTests
         Assert.Equal(replaced.Position, (await ledgers.ReplaceAsync(sameReplace, replaced.OperationId)).Position);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Repeat_of_an_insert_or_an_upsert_given_another_version_returns_the_original_result()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
@@ -48,7 +48,7 @@ public sealed class VersionRepeatTests
         Assert.Equal(upserted.Position, upsertAgain.Position);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Repeat_that_finds_the_original_committed_leaves_the_version_that_write_produced_in_the_object()
     {
         await using var database = await VersionSchema.OpenMasterAsync();

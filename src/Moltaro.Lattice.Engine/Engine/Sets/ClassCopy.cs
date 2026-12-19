@@ -27,19 +27,22 @@ internal struct ClassCopy<TEntity> : IRootCopy<TEntity>
 
     private object?[]? _values;
 
+    private RevisionParts _state;
+
     public ClassCopy(ClassCopier<TEntity> copier)
     {
         _copier = copier;
     }
 
-    public void Copy(in RootReader reader)
+    public void Copy(in RootReader reader, in RevisionParts state)
     {
         _fixedPart = ArrayPool<byte>.Shared.Rent(_copier.FixedPartLength);
         _values = _copier.ValueCount == 0 ? [] : ArrayPool<object?>.Shared.Rent(_copier.ValueCount);
         _copier.Copy(reader, _fixedPart, _values);
+        _state = state;
     }
 
-    public readonly TEntity Build() => _copier.Build(_fixedPart.AsSpan(0, _copier.FixedPartLength), _values!);
+    public readonly TEntity Build() => _copier.Build(_fixedPart.AsSpan(0, _copier.FixedPartLength), _values!, _state);
 
     public void Return()
     {

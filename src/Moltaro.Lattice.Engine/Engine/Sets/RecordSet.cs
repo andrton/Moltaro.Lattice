@@ -116,17 +116,36 @@ internal sealed class RecordSet : ILatticeSet
             return ValueTask.FromException<LatticeWriteResult>(exception);
         }
 
-        return _operations.WriteAsync(kind, KeyArgument.OfValues(_operations.Table, values), values, expectedRevision: null, keyWidths: null, repeatOf, cancellationToken);
+        var key = KeyArgument.OfValues(_operations.Table, values);
+
+        if (EntityType.Version is null)
+        {
+            return _operations.WriteAsync(kind, key, values, expected: null, keyWidths: null, repeatOf, cancellationToken);
+        }
+
+        ExpectedState? expected = kind == WriteKindEnum.Replace ? record.ExpectedVersion() : null;
+        return WriteBackAsync(_operations.WriteAsync(kind, key, values, expected, keyWidths: null, repeatOf, cancellationToken), record);
     }
 
-    // Without a version a record given to a delete is deleted by its key; the database refuses to open a
-    // schema with a version until a delete checks it (Storage.Roots.RootLayout.Compile).
+    // On an entity type with a version: once the write succeeded, the record holds the version of the state it
+    // made, or a repeat found; after a failure it holds what it held.
+    private static async ValueTask<LatticeWriteResult> WriteBackAsync(ValueTask<LatticeWriteResult> write, LatticeRecord record)
+    {
+        var result = await write.ConfigureAwait(false);
+        record.SetVersion(RevisionParts.OfWrite(result.Position));
+
+        return result;
+    }
+
+    // A record given to a delete expects its version, on an entity type with one; without, it is deleted by its
+    // key.
     private ValueTask<LatticeWriteResult> DeleteRecord(LatticeRecord record, LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         CheckEntityType(record);
 
         var key = FieldValues.KeyOfEntity(EntityType, record.Values, nameof(record));
-        return _operations.DeleteAsync(key, null, repeatOf, cancellationToken);
+        ExpectedState? expected = EntityType.Version is null ? null : record.ExpectedVersion();
+        return _operations.DeleteAsync(key, expected, repeatOf, cancellationToken);
     }
 
     private void CheckEntityType(LatticeRecord record)

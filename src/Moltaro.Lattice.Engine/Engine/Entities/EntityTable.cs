@@ -375,8 +375,7 @@ internal sealed class EntityTable
                 return false;
             }
 
-            var revision = RevisionOf(_clock.History, stamp, member);
-            var view = views.Root(Layout, root, revision);
+            var view = views.Root(Layout, root, new RevisionParts(_clock.History, stamp, member));
             try
             {
                 result = viewer(view, state);
@@ -537,7 +536,7 @@ internal sealed class EntityTable
             ? StepWithoutWalk(index, ref search, out sequence, out next, cancellationToken)
             : Step<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
 
-    // For FindAsync, once it has returned its Limit: whether a match follows where the search stands, by a
+    // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
     // search. The sequence is that of the answer, as for a step.
     public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, out ulong sequence, CancellationToken cancellationToken)
@@ -694,7 +693,7 @@ internal sealed class EntityTable
                         // as they were before it and others as after
                         // (docs/design/ordered-index.md, "How a range is walked").
                         ref var rootEntry = ref _roots.EntryOfSlot(identity.Slot);
-                        TakeEntry(ref rootEntry, _epochs, _clock, cancellationToken, out var state, out var root, out _, out var at);
+                        var stamp = TakeEntry(ref rootEntry, _epochs, _clock, cancellationToken, out var state, out var root, out var member, out var at);
 
                         if (state != RootStateEnum.Live)
                         {
@@ -754,7 +753,7 @@ internal sealed class EntityTable
                             continue;
                         }
 
-                        // An entity of the answer FindAsync holds counts against the memory limit when it is
+                        // An entity of the answer Find with options holds counts against the memory limit when it is
                         // added, by everything stored for it, before it is copied; the check looks at the token
                         // first, which another thread may have cancelled while the round was inside. Nothing of
                         // it is measured without a memory limit.
@@ -766,9 +765,9 @@ internal sealed class EntityTable
                             progress.StageHeld(held);
                         }
 
-                        copy.Copy(reader);
+                        copy.Copy(reader, new RevisionParts(_clock.History, stamp, member));
 
-                        // The sequence of the answer, as LatticeFindResult.Position states it: the node had
+                        // The sequence of the answer: the node had
                         // applied everything up to it when the search looked at the index. The sequence the
                         // take read, at which the entity copied had the state copied
                         // (docs/design/ordered-index.md, "The search by a full key").
@@ -975,8 +974,9 @@ internal sealed class EntityTable
             return false;
         }
 
-        copy.Copy(new RootReader(_arena, Layout, root));
-        revision = RevisionOf(_clock.History, stamp, member);
+        var read = new RevisionParts(_clock.History, stamp, member);
+        copy.Copy(new RootReader(_arena, Layout, root), read);
+        revision = read.Revision;
         sequence = at;
 
         return true;
@@ -1082,18 +1082,11 @@ internal sealed class EntityTable
         }
     }
 
-    // The revision of a state of an entity: the history of the database with the number of the member of the
-    // batch that made the state in its high word, and the sequence of the state. A single write has the
-    // member 0, so its revision is the history and the sequence as they are; the members of one batch, which
-    // share its sequence, differ in the high word (Storage.Roots.RootEntry.Member).
-    public static LatticeRevision RevisionOf(ulong history, ulong lastMutation, uint member) =>
-        new(history ^ ((ulong)member << 32), lastMutation);
-
     // The copy of a step that copies nothing: for a look at whether a match follows (SearchHasMore). A
     // value type, so that the step is compiled for it without virtual dispatch, as for every copy.
     private struct NoCopy : IRootCopy<object>
     {
-        public readonly void Copy(in RootReader reader)
+        public readonly void Copy(in RootReader reader, in RevisionParts state)
         {
         }
 

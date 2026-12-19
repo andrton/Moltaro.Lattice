@@ -247,15 +247,15 @@ internal sealed partial class WriteCoordinator
         WriteKindEnum kind,
         EntityKey key,
         object?[]? values,
-        LatticeRevision? expectedRevision,
+        ExpectedState? expected,
         byte[]? keyWidths,
         LatticeOperationId repeatOf,
         CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, kind, key, values, expectedRevision, KeyWidths: keyWidths), repeatOf, cancellationToken);
+        SubmitLocal(new WriteSubmission(table, kind, key, values, expected, KeyWidths: keyWidths), repeatOf, cancellationToken);
 
     public ValueTask<LatticeWriteResult> SubmitUpdateAsync(EntityTable table, EntityKey key, UpdateInput update,
-        LatticeRevision? expectedRevision, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
-        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, ExpectedRevision: expectedRevision, Update: update, KeyWidths: keyWidths),
+        ExpectedState? expected, byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
+        SubmitLocal(new WriteSubmission(table, WriteKindEnum.Update, key, Expected: expected, Update: update, KeyWidths: keyWidths),
             repeatOf, cancellationToken);
 
     private ValueTask<LatticeWriteResult> SubmitLocal(in WriteSubmission submission, LatticeOperationId repeatOf,
@@ -300,8 +300,8 @@ internal sealed partial class WriteCoordinator
     // with the refusals of SubmitAsync, and is recorded before the write leaves the barrier of the close;
     // nothing is returned, and the task of its admission is not looked at.
     public void Forward(EntityTable table, WriteKindEnum kind, in EntityKey key, ForwardedOrigin forwarded,
-        LatticeRevision? expectedRevision, UpdateInput? update = null) =>
-        SubmitForwarded(new WriteSubmission(table, kind, key, ExpectedRevision: expectedRevision, Forwarded: forwarded, Update: update));
+        ExpectedState? expected, UpdateInput? update = null) =>
+        SubmitForwarded(new WriteSubmission(table, kind, key, Expected: expected, Forwarded: forwarded, Update: update));
 
     // Submits a write batch a child forwarded, its members of entity types the engine stores, each with its
     // root, and the set of their entities, which names none twice (Children.RequestReceiver): one write, as a
@@ -674,7 +674,7 @@ internal sealed partial class WriteCoordinator
             submission.Members is { } members
                 ? RequestEncoding.Fingerprint(SchemaFingerprint, members)
                 : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
-                    submission.Values, submission.Update, submission.ExpectedRevision, submission.KeyWidths));
+                    submission.Values, submission.Update, submission.Expected, submission.KeyWidths));
 
     private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
         LatticeOperationId id, Exception failure)
