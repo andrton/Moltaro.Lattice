@@ -38,6 +38,22 @@ internal static class FixtureVariants
         return json.Replace(Region, $"{Region}, \"StringStorage\": \"Dictionary\"", StringComparison.Ordinal);
     }
 
+    // The descriptor with User declaring a field Version of the type given, Int64 or String, as its version.
+    public static string WithVersion(string json, string type)
+    {
+        const string User = "\"Name\": \"User\",";
+        const string LastField = "{ \"Id\": 6, \"Name\": \"IsActive\", \"Type\": \"Boolean\" }";
+
+        if (!json.Contains(User, StringComparison.Ordinal) || !json.Contains(LastField, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The descriptor of the fixture does not declare User and its field IsActive as this scenario expects.");
+        }
+
+        return json
+            .Replace(User, $"{User} \"Version\": \"Version\",", StringComparison.Ordinal)
+            .Replace(LastField, $"{LastField}, {{ \"Id\": 7, \"Name\": \"Version\", \"Type\": \"{type}\" }}", StringComparison.Ordinal);
+    }
+
     // The descriptor with no entity type declaring an index: every list of indexes left empty.
     public static string WithoutIndexes(string json)
     {

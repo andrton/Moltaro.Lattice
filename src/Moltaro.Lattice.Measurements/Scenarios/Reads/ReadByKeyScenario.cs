@@ -20,6 +20,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Reads;
 //
 // The managed memory a read allocates is counted apart from the timed series, on the thread of the reads
 // alone (GC.GetAllocatedBytesForCurrentThread), over the keys of a series after its warm-up.
+//
+// The same users with an Int64 and with a String version (VersionedUsers) are read alone, through the class
+// and by name, for what a version adds to a read.
 internal static class ReadByKeyScenario
 {
     public const string Name = "read-by-key";
@@ -33,7 +36,7 @@ internal static class ReadByKeyScenario
 
         var keys = users.Keys(KeySeed, ReadSeries.Reads);
 
-        return
+        List<string> lines =
         [
             users.Fixture,
             users.Loaded,
@@ -45,6 +48,31 @@ internal static class ReadByKeyScenario
             ReadSeries.Run("By name, with a writer", count => ReadSeries.ByName(users.ByName, keys, count), users.ReplaceNext),
             Allocated("By class, allocated", key => users.ByClass.Get(key), keys),
             Allocated("By name, allocated", key => users.ByName.Get(key), keys),
+        ];
+
+        // The same users with a version, each form in a database of its own, loaded once the series above
+        // have run, so that they take nothing from them.
+        lines.AddRange(VersionLines<Int64VersionedUser>("Int64", keys));
+        lines.AddRange(VersionLines<StringVersionedUser>("String", keys));
+
+        return lines;
+    }
+
+    // The reads of the users with a version of the form given, alone, through the class and by name: their
+    // time and what they allocate.
+    private static List<string> VersionLines<TUser>(string form, long[] keys)
+        where TUser : class
+    {
+        using var users = VersionedUsers<TUser>.Load();
+
+        return
+        [
+            "",
+            users.Loaded,
+            ReadSeries.Run($"{form} version, by class, alone", count => ReadSeries.ByClass(users.ByClass, keys, count), writer: null),
+            ReadSeries.Run($"{form} version, by name, alone", count => ReadSeries.ByName(users.ByName, keys, count), writer: null),
+            Allocated($"{form} version, by class, allocated", key => users.ByClass.Get(key), keys),
+            Allocated($"{form} version, by name, allocated", key => users.ByName.Get(key), keys),
         ];
     }
 
