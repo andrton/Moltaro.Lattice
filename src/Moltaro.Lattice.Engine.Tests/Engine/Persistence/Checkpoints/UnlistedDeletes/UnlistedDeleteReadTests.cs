@@ -1,4 +1,8 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
@@ -185,6 +189,42 @@ public sealed class UnlistedDeleteReadTests
         Assert.Equal(Stored - deleted.Count, provider.Base.Count);
     }
 
+    // The test store yields the journal and then, without end, entries above its head that open as the entry of the
+    // unlisted delete does, so that only their positions are wrong. Each entry arms the deadline of the read again.
+    [Fact]
+    public async Task A_checkpoint_whose_store_yields_entries_past_the_interval_of_a_read_fails_as_damaged_without_reading_on_and_leaves_the_base_UnlistedSince_and_the_rows_as_before()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var deleted = new List<long>(await FillThePageAsync(master, provider));
+        ulong since;
+        using (FillTheBudget(master))
+        {
+            (since, var rootIds) = await DeleteAsync(master, provider, Page + 1, Page + 1);
+            deleted.AddRange(rootIds);
+        }
+
+        var through = provider.Head.Sequence;
+        var based = provider.Head.BaseSequence;
+        var saves = provider.Saves.Count;
+        var moves = provider.Moves.Count;
+        var reads = provider.JournalReads.Count;
+        provider.BorrowedJournal = PastTheHead(provider, since);
+
+        var error = await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+        provider.BorrowedJournal = null;
+        Assert.Equal(DurableRecovery.Damaged().Message, error.Message);
+        Assert.Equal(1, provider.JournalReads.Count - reads);
+        Assert.Equal((int)(through - since) + 2, provider.JournalEntriesRead);
+        Assert.Equal(based, provider.Head.BaseSequence);
+        Assert.Equal(saves, provider.Saves.Count);
+        Assert.Equal(moves, provider.Moves.Count);
+        Assert.Equal(since, master.UnlistedSince);
+        Assert.Equal(deleted.Count, RowsOf(provider, deleted));
+        Assert.Equal(Stored, provider.Base.Count);
+    }
+
     // The room is what a checkpoint of a span of one read used at most, and one read's IDs more; the span saved with
     // it is four reads long.
     [Fact]
@@ -254,6 +294,30 @@ public sealed class UnlistedDeleteReadTests
         }
 
         return deleted;
+    }
+
+    // The journal of the store, then copies of its entry at the position given at every position above its head,
+    // without end. Each copy carries its position in its header and a digest of it, as Journal.Encode writes them,
+    // so that it opens.
+    private static IEnumerable<LatticeJournalEntry> PastTheHead(ControlledProvider provider, ulong position)
+    {
+        var journal = provider.Journal.ToList();
+        foreach (var entry in journal)
+        {
+            yield return entry;
+        }
+
+        var template = journal.Single(entry => entry.Sequence == position);
+        for (var sequence = provider.Head.Sequence + 1; ; sequence++)
+        {
+            var bytes = template.Effects.ToArray();
+
+            // The position follows the magic, the version of the format and the version of the schema.
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(12), sequence);
+            Journal.Digest(new ReadOnlySequence<byte>(bytes, 0, bytes.Length - SHA256.HashSizeInBytes),
+                bytes.AsSpan(bytes.Length - SHA256.HashSizeInBytes));
+            yield return template with { Sequence = sequence, Effects = new ReadOnlySequence<byte>(bytes) };
+        }
     }
 
     private static long[] Keys(long first, long last)
