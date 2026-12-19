@@ -46,6 +46,7 @@ public sealed class WaitEndTests
                 room = LoadRoom.Leave(nodes.Master, 0);
                 writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8, data: 2 * Protocol.MaxDataPayload)).AsTask();
                 await nodes.ExpectPieceAttemptsAsync(writing, 1);
+                await nodes.ExpectPieceWaitingAsync(writing);
             }
 
             if (end == "close")

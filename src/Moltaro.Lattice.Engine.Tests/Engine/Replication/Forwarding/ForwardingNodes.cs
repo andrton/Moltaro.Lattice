@@ -250,6 +250,20 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.Equal(attempts, _pieceAttempts.Count);
     }
 
+    // Waits until a piece of a forwarded request is marked as the waiter of the budget, which follows the count of
+    // its attempt. A write that ends first fails the test with its outcome.
+    public async Task ExpectPieceWaitingAsync(Task write)
+    {
+        await Eventually.HoldsAsync(() => write.IsCompleted || Master.Budget.HasWaiter,
+            "The piece is not marked as the waiter of the budget.");
+
+        if (write.IsCompleted)
+        {
+            await write;
+            Assert.Fail("The write ended instead of waiting for the memory of its piece.");
+        }
+    }
+
     // The child is still connected through its first connection, and an insert of a piece of the key through it
     // commits. The memory of the master is to be free again.
     public async Task ExpectTheChildKeptItsMasterAsync(long key)
