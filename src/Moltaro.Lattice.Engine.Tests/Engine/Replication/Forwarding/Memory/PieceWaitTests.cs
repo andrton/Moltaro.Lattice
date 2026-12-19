@@ -89,13 +89,13 @@ public sealed class PieceWaitTests
             room.Give(1);
 
             Assert.Equal(frees, nodes.Master.Budget.Frees);
-            Assert.Equal(3, nodes.PieceAttempts.Count);
+            Assert.Equal(attempts + 1, nodes.PieceAttempts.Count);
             Assert.False(second.IsCompleted);
 
             room.Give(1);
 
             Assert.True((await second.WaitAsync(Bound)).Changed);
-            Assert.Equal(4, nodes.PieceAttempts.Count);
+            Assert.Equal(attempts + 2, nodes.PieceAttempts.Count);
         }
         finally
         {

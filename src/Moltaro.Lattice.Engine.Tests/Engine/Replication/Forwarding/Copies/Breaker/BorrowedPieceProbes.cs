@@ -6,10 +6,11 @@ using Moltaro.Lattice.Replication.Forwarding;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies.Breaker;
 
 // Probes of the breaker, target B. A request borrows its first piece of 512 bytes from the shared pool until it is
-// sized, grows or is complete (OutgoingMessage): the piece goes back to the pool exactly once, and the complete request
-// holds none of it. Before the request is made, the test fills the array the pool gives next on this thread with a
-// pattern; after the request is complete, the pool gives that array once among the next eight, and the test writes
-// over it, so that a request still reading it would send what the test wrote.
+// sized, grows or is complete (OutgoingMessage): the piece goes back exactly once and the complete request holds none
+// of it. The test marks the array the pool gives next, finds it once among the next eight rents and overwrites it, so a
+// request still reading it would send that. The probes follow one array through a pool that other threads rent from
+// and a collection trims, so they run alone and without a collection.
+[Collection<ManagedAllocationCollection>]
 public sealed class BorrowedPieceProbes
 {
     private const int First = 512;
