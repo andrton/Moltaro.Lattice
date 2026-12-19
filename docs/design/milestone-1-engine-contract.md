@@ -883,7 +883,10 @@ at its other end, from its Hello to the end of the connection. In its order:
    HelloReply at once and nothing else, and the connection is closed in order, as after a
    Refuse, so that no reset overtakes the reply: it takes no turn, is sent no `Waiting`
    and no schema, and the master reserves no memory of a load and registers no capture
-   for it. The child refuses the master for the name.
+   for it. The child refuses the master for the name. The name is compared right after
+   the formats and the rule of the name, before the role, the database, the history and
+   the schema, so that a child of another database learns that the name differs,
+   whatever it holds.
 3. The turn (LoadTurns): at most `ConcurrentChildLoadLimit` loads run at once, and the
    others wait in the order they came, with the buffers of the handshake only. Each turn
    that frees for another sends a waiting connection one `Waiting`; the master's OpenTimeout,
@@ -2152,7 +2155,7 @@ authorization to change accepted engine contracts.
 | R7: durability | Mandatory first-milestone PostgreSQL path |
 | R8: optimistic concurrency | Accepted expected-revision check, and a version field on the entity that a replace and a delete given the entity check; adapter maps conflicts to its domain error |
 | R9: String/Guid keys and nullable time/Binary fields | Accepted type catalog; no auto-generated integer IDs required |
-| R10: named databases in DI | Independent engine instances; the facade/host owns names, with no shared partition abstraction |
+| R10: several databases in DI, each under a registration key | Independent engine instances; the facade/host owns the registration keys, with no shared partition abstraction |
 | R11: enumeration for administrative queries | Budgeted .NET enumeration is included; a live pass is not a database snapshot; adapter must expose limits/failures honestly |
 | R12: child writes and inter-request consistency | Engine position contract is included. The host propagates response/request positions through request context; a request-scoped store alone does not preserve a dependency across HTTP requests |
 

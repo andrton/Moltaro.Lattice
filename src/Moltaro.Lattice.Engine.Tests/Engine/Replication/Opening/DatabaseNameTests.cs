@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -185,6 +186,37 @@ public sealed class DatabaseNameTests
         link.Release();
         await BoundedWait.ForAsync(holding, "The open of the child that held the turn");
         Pieces.ExpectSameAt(billing, holder);
+    }
+
+    // A peer sends billing the Hello of a child that holds the data of orders, as a child of orders that connects again
+    // would send it. The name is compared before what a child holds: billing answers with its HelloReply alone, and
+    // refuses the same Hello for its database only under its own name.
+    [Fact]
+    public async Task A_master_answers_a_Hello_of_another_name_and_another_database_identity_with_its_HelloReply_alone_not_with_a_refusal_for_the_database()
+    {
+        await using var orders = await OpenMasterAsync(TestOptions.DatabaseName);
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other);
+        await Pieces.InsertAsync(billing, 1, 2, dataBytes: 16);
+        var handshake = await Handshake.RecordAsync(orders);
+        var holding = handshake.Child with
+        {
+            DatabaseId = handshake.Master.DatabaseId,
+            History = handshake.Master.History,
+            SchemaFingerprint = handshake.Master.SchemaFingerprint,
+        };
+        using var peer = await Peer.ConnectAsync(billing.ListenUri!);
+
+        await peer.SendAsync(handshake.HelloWith(holding));
+        var received = await peer.ReceiveUntilTheEndAsync();
+
+        Assert.Equal(new[] { FrameKindEnum.HelloReply }, received.Select(frame => frame.Kind));
+        await NothingRegistered.ExpectAsync(billing, 100);
+
+        using var named = await Peer.ConnectAsync(billing.ListenUri!);
+        await named.SendAsync(handshake.HelloWith(holding with { DatabaseName = DatabaseNames.Other }));
+        var refusal = Assert.Single(await named.ReceiveUntilTheEndAsync());
+        Assert.Equal(FrameKindEnum.Refuse, refusal.Kind);
+        Assert.Equal(RefuseReasonEnum.Database, FrameCodec.ReadRefuseBody(new ReadOnlySequence<byte>(refusal.Payload)));
     }
 
     // The field of the name crosses the Hello and the HelloReply as it is, and the child loads.

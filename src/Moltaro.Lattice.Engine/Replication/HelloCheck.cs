@@ -11,14 +11,15 @@ namespace Moltaro.Lattice.Replication;
 //   layouts or byte orders differ would read each other's roots wrongly. They are compared for equality
 //   only; nothing is converted. A name outside the rule of LatticeDatabaseOptions.DatabaseName is no name a node
 //   of this format sends.
+// - Name, on the master: a Hello whose name differs is not refused but answered with the HelloReply alone, before
+//   the checks below, so that a child of another database learns that the name differs, whatever it holds. The
+//   child compares the names after them and ends its open with both in the message (Engine.Child.MasterLink).
 // - Role: a master accepts only a child, and a child only a master.
 // - Database, History, Schema: a child that holds nothing sends an empty identity, history zero and an
 //   empty fingerprint, and holds no data of another database; a child that holds a database has to hold
 //   the master's, in the master's history, with the master's schema. Every child opens empty, since the
 //   engine does not reconnect or reload yet, so a refusal for these comes only from a Hello a test makes.
 //   A child requires of its master that it names a database, a history and a schema.
-// A name that differs is not refused here: the master answers it with its HelloReply alone, and the child, which
-// compares the names, ends its open with both in the message (Engine.Child.MasterLink).
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
@@ -28,14 +29,14 @@ internal static class HelloCheck
         new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds,
             databaseName);
 
-    // Why the master whose Hello is given refuses the peer, or null when it accepts it.
+    // Format when the master whose Hello is given refuses the peer for its formats or its name, before it compares
+    // the names; otherwise null.
+    public static RefuseReasonEnum? FormatRefusalOfChild(in HelloBody master, in HelloBody child) =>
+        SameFormats(master, child) && LatticeDatabaseOptions.IsDatabaseName(child.DatabaseName) ? null : RefuseReasonEnum.Format;
+
+    // Why the master whose Hello is given refuses a peer of its formats and its name, or null when it accepts it.
     public static RefuseReasonEnum? RefusalOfChild(in HelloBody master, in HelloBody child)
     {
-        if (!SameFormats(master, child) || !LatticeDatabaseOptions.IsDatabaseName(child.DatabaseName))
-        {
-            return RefuseReasonEnum.Format;
-        }
-
         if (child.Role != LatticeRoleEnum.Child)
         {
             return RefuseReasonEnum.Role;
