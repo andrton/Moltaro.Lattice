@@ -126,6 +126,31 @@ public sealed class DurableRetryTests
     }
 
     [Fact]
+    public async Task A_wait_for_a_position_ahead_of_a_reopened_master_times_out_until_a_write_reaches_that_position()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 7));
+        await master.CloseAsync();
+
+        var time = new ControlledTime();
+        await using var next = await OpenAsync(provider, time);
+        var future = new LatticePosition(first.Position.History, first.Position.Sequence + 1);
+        var waiting = next.WaitForPositionAsync(future, TimeSpan.FromSeconds(1)).AsTask();
+        Assert.False(waiting.IsCompleted);
+        time.Advance(TimeSpan.FromSeconds(1));
+        time.DeliverDueTimers();
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
+
+        Assert.Single(provider.Journal);
+        var pieces = next.Set<PieceSchema.Piece>();
+        Assert.Equal(future, (await pieces.ReplaceAsync(PieceSchema.Of(1, 9))).Position);
+        await next.WaitForPositionAsync(future).AsTask().WaitAsync(Bound);
+        Assert.Equal(9, pieces.Get(1L)!.Name.Length);
+    }
+
+    [Fact]
     public async Task The_unique_index_and_attempted_key_survive_a_reopen_and_release_of_the_claim()
     {
         var provider = new ControlledProvider();

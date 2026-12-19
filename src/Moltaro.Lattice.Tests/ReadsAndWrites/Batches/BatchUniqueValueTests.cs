@@ -234,7 +234,7 @@ public sealed class BatchUniqueValueTests
     // under a revision that no longer matches: the update fails its own condition, so it frees nothing and is the
     // failing member.
     [Fact]
-    public async Task Delete_of_the_owner_under_a_stale_revision_is_named_before_the_member_that_takes_its_value()
+    public async Task Update_of_the_owner_under_a_stale_revision_is_named_before_the_member_that_takes_its_value()
     {
         await using var database = await TestData.OpenMasterAsync(schema: UniqueSchemas.Profiles);
         var profiles = database.Set("Profile");

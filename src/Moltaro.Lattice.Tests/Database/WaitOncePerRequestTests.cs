@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Database;
 // An application waits once per request for the position of its last write, then reads as usual
 // (WaitForPositionAsync): the reads that follow on that node see every member of a batch published at
 // that position, by key and by index, through a class and by name. A wait for a position ahead ends when
-// its token is cancelled. A wait already satisfied is stated by SessionsOnAMasterTests and IndexTests;
+// its token is cancelled. A wait already satisfied is stated by PositionWaitsOnAMasterTests and IndexTests;
 // its timeout and another history by WaitForPositionDeliveryTests.
 public sealed class WaitOncePerRequestTests
 {

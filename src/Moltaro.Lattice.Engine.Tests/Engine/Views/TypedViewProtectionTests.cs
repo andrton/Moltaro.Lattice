@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Views;
 public sealed class TypedViewProtectionTests
 {
     [Fact]
-    public async Task A_generated_view_keeps_the_state_and_position_it_sampled_while_a_replacement_is_published()
+    public async Task A_generated_view_keeps_the_state_it_sampled_while_a_replacement_is_published()
     {
         await using var database = await StampSchema.OpenAsync();
         var stamps = database.Set<StampSchema.Stamp>();

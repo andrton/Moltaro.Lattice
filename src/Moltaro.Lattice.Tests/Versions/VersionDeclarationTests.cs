@@ -2,7 +2,8 @@ namespace Moltaro.Lattice.Tests.Versions;
 
 // An entity type names its version in the JSON schema, and only there: one top-level Int64 or
 // String field that is not a key field and is in no index. Anything else is refused when the
-// schema compiles. The declaration is part of the schema fingerprint and of the saved form.
+// schema compiles. The declaration is part of the schema fingerprint and of the saved form; it
+// changes no layout, so the layout fingerprint stays as it is.
 public sealed class VersionDeclarationTests
 {
     private const string Json = """
@@ -107,6 +108,20 @@ public sealed class VersionDeclarationTests
         Assert.NotEqual(schema.Fingerprint, without.Fingerprint);
         Assert.NotEqual(schema.Fingerprint, another.Fingerprint);
         Assert.NotEqual(without.Fingerprint, another.Fingerprint);
+    }
+
+    [Fact]
+    public void Declaration_of_the_version_leaves_the_layout_fingerprint_unchanged()
+    {
+        var schema = LatticeSchema.Compile(Json);
+        var without = LatticeSchema.Compile(Descriptor.With(Json, "'Name': 'Ledger', 'Version': 'Version',", "'Name': 'Ledger',"));
+        var another = LatticeSchema.Compile(Descriptor.With(Json, "'Version': 'Version'", "'Version': 'Stamp'"));
+
+        Assert.True(schema.TryGetEntityType("Ledger", out var versioned));
+        Assert.True(without.TryGetEntityType("Ledger", out var unversioned));
+        Assert.True(another.TryGetEntityType("Ledger", out var stamped));
+        Assert.Equal(unversioned.LayoutFingerprint, versioned.LayoutFingerprint);
+        Assert.Equal(unversioned.LayoutFingerprint, stamped.LayoutFingerprint);
     }
 
     [Fact]

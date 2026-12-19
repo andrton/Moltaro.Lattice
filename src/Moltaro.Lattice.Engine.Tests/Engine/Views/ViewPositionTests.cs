@@ -153,4 +153,25 @@ public sealed class ViewPositionTests
         Assert.True(stamps.TryGet(key, out _, out var revision));
         Assert.Equal(revision, answer.Result.Revision);
     }
+
+    [Fact]
+    public async Task A_view_that_found_an_entry_then_meets_its_tombstone_finds_nothing_and_runs_no_viewer()
+    {
+        await using var database = await StampSchema.OpenAsync();
+        var stamps = database.Set("NamedStamp");
+        var key = StampSchema.NameOf(1);
+        await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 1, 0));
+
+        using var held = await HeldRead.StartAsync(database, () =>
+        {
+            var found = stamps.TryView<string, long>(key, static _ => throw new InvalidOperationException("An absent record ran the viewer."), out var number);
+
+            return found ? number : null;
+        });
+
+        await OwnThread.Run(() => OwnThread.Wait(stamps.DeleteAsync(key))).WaitAsync(Bound);
+        await OwnThread.Run(() => OwnThread.Wait(stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 2, 1)))).WaitAsync(Bound);
+
+        Assert.Null(await held.ReleaseAsync());
+    }
 }

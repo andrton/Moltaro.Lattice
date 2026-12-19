@@ -55,8 +55,15 @@ public sealed class RevisionTextTests
     }
 
     [Fact]
-    public void Upper_case_digits_are_read_as_the_same_revision()
+    public void Text_with_an_upper_case_digit_is_not_a_revision()
     {
-        Assert.Equal(LatticeRevision.Parse(Text), LatticeRevision.Parse(Text.ToUpperInvariant()));
+        // Only the spelling ToString gives is a revision; another spelling of the same digits would be
+        // a value the database never assigned.
+        foreach (var text in new[] { Text.ToUpperInvariant(), "A" + Text[1..^1] + "f", Text[..^1] + "F" })
+        {
+            Assert.False(LatticeRevision.TryParse(text, out var failed), $"'{text}' was read as a revision.");
+            Assert.Equal(default, failed);
+            Assert.Throws<FormatException>(() => LatticeRevision.Parse(text));
+        }
     }
 }

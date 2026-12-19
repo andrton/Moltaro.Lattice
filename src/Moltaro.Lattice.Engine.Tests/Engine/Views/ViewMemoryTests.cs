@@ -62,7 +62,7 @@ public sealed class ViewMemoryTests
     }
 
     [Fact]
-    public async Task A_child_applier_reclaims_a_viewers_memory_while_a_second_view_waits_for_its_position()
+    public async Task A_child_applier_reclaims_a_viewers_memory_while_a_wait_for_the_position_of_a_second_view_is_pending()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var pieces = master.Set<PieceSchema.Piece>();

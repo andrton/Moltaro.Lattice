@@ -16,7 +16,7 @@ public sealed class ViewContractTests
     }
 
     [Fact]
-    public async Task A_view_validates_the_key_session_and_callback_at_the_call()
+    public async Task A_view_validates_the_key_and_callback_at_the_call()
     {
         await using var database = await NestedSchema.OpenMasterAsync();
         var people = database.Set("Person");

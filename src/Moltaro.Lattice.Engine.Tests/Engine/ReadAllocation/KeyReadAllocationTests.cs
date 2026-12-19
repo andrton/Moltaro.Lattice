@@ -2,7 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 
 // A read by key through a class allocates the returned copy and nothing else with every key type
 // (ReadAllocationTests states it for an Int64 key, StringKeyReadAllocationTests for a String key): with a

@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Views;
+namespace Moltaro.Lattice.Tests.Views.Membership;
 
 [LatticeView(typeof(MembershipItem))]
 [LatticeViewField(nameof(MembershipItem.DisplayOrder), Ignore = true)]

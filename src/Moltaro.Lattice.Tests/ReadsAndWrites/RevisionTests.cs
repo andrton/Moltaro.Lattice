@@ -117,7 +117,7 @@ public sealed class RevisionTests
     }
 
     [Fact]
-    public void Revision_offers_equality_and_nothing_else()
+    public void Revision_offers_equality_and_its_text_and_nothing_else()
     {
         var type = typeof(LatticeRevision);
 

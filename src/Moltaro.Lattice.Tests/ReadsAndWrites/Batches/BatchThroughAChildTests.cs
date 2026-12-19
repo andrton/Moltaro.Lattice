@@ -203,7 +203,7 @@ public sealed class BatchThroughAChildTests
     }
 
     [Fact]
-    public async Task Batch_through_a_child_in_which_no_member_changes_anything_takes_a_position_of_its_own_and_moves_the_session()
+    public async Task Batch_through_a_child_in_which_no_member_changes_anything_takes_a_position_of_its_own_that_the_child_has_applied()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);

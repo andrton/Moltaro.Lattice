@@ -48,7 +48,8 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     internal ulong Low => _low;
 
     /// <summary>
-    /// Reads a revision written by <see cref="ToString"/>: 32 hexadecimal digits, in either case.
+    /// Reads a revision written by <see cref="ToString"/>: exactly 32 lowercase hexadecimal digits.
+    /// Any other spelling, upper case included, is not a revision the database assigned.
     /// Returns <see langword="false"/> and the default value if the text is missing or malformed.
     /// </summary>
     /// <param name="text">The text of a revision, such as the value of a <c>String</c> version field.</param>
@@ -57,7 +58,7 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     public static bool TryParse([NotNullWhen(true)] string? text, out LatticeRevision revision)
     {
         revision = default;
-        if (text is not { Length: TextLength } || !IsHexadecimal(text))
+        if (text is not { Length: TextLength } || !IsLowercaseHexadecimal(text))
         {
             return false;
         }
@@ -72,7 +73,7 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     /// <param name="text">The text of a revision, such as the value of a <c>String</c> version field.</param>
     /// <returns>The revision the text holds.</returns>
     /// <exception cref="ArgumentNullException">The text is <see langword="null"/>.</exception>
-    /// <exception cref="FormatException">The text is not a revision.</exception>
+    /// <exception cref="FormatException">The text is not exactly the text <see cref="ToString"/> gives.</exception>
     public static LatticeRevision Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -101,12 +102,13 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     /// <summary>Tests whether two tokens identify different entity states.</summary>
     public static bool operator !=(LatticeRevision left, LatticeRevision right) => !left.Equals(right);
 
-    // Integer parsing alone would accept a sign, white space or a NUL, so every digit is checked.
-    private static bool IsHexadecimal(string text)
+    // Only the spelling of ToString: integer parsing alone would accept upper case, a sign, white
+    // space or a NUL, so every digit is checked.
+    private static bool IsLowercaseHexadecimal(string text)
     {
         foreach (var character in text)
         {
-            if (!char.IsAsciiHexDigit(character))
+            if (!char.IsAsciiHexDigitLower(character))
             {
                 return false;
             }

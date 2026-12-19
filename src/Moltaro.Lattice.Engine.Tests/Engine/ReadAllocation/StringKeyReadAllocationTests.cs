@@ -3,7 +3,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Text;
 using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 
 // Asserted: a read by a String key allocates the returned copy
 // and nothing else, with either comparison, in a UTF-8 and in a UTF-16 database, after a first read

@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Database;
 // what WaitForPositionAsync describes: the wait lasts until the instance has applied the position,
 // and ends with SynchronizationTimeout when that does not happen in time. A test makes one up from
 // the text of a position (TestData.Ahead).
-public sealed class SessionsOnAMasterTests
+public sealed class PositionWaitsOnAMasterTests
 {
     [Fact]
     public async Task Waiting_for_a_position_the_master_gave_out_completes_at_once()

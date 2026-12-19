@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Unique;
 public sealed class SearchOfAUniqueIndexTests
 {
     [Fact]
-    public async Task FindAsync_by_a_complete_key_of_a_unique_index_returns_its_owner_and_nothing_after_it()
+    public async Task Find_with_options_by_a_complete_key_of_a_unique_index_returns_its_owner_and_nothing_after_it()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");
@@ -34,7 +34,7 @@ public sealed class SearchOfAUniqueIndexTests
     }
 
     [Fact]
-    public async Task FindAsync_by_leading_parts_of_a_unique_index_returns_every_entity_that_has_them()
+    public async Task Find_with_options_by_leading_parts_of_a_unique_index_returns_every_entity_that_has_them()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");
@@ -55,7 +55,7 @@ public sealed class SearchOfAUniqueIndexTests
     }
 
     [Fact]
-    public async Task FindAsync_by_a_key_with_a_null_part_of_a_unique_index_returns_every_entity_that_holds_it()
+    public async Task Find_with_options_by_a_key_with_a_null_part_of_a_unique_index_returns_every_entity_that_holds_it()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");

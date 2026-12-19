@@ -18,7 +18,9 @@ public sealed class VersionUpdateTests
         var profile = database.Set("Profile").CreateUpdate("ada");
 
         Assert.Throws<ArgumentException>(() => ledger.Assign("Version", 5L));
+        Assert.Throws<ArgumentException>(() => ledger.Assign<long?>("Version", null));
         Assert.Throws<ArgumentException>(() => profile.Assign("ConcurrencyStamp", "text"));
+        Assert.Throws<ArgumentException>(() => profile.Assign<string?>("ConcurrencyStamp", null));
     }
 
     [Fact(Skip = NotBuiltYet.Reason)]

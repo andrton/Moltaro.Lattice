@@ -94,26 +94,35 @@ public sealed class VersionWriteBackTests
     }
 
     [Fact(Skip = NotBuiltYet.Reason)]
-    public async Task Failed_insert_and_replace_leave_the_object_as_it_was()
+    public async Task Failed_insert_replace_upsert_and_delete_leave_the_object_or_the_record_as_it_was()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
         var ledgers = database.Set<Ledger>();
+        var records = database.Set("Ledger");
         await ledgers.InsertAsync(new Ledger { Id = 1, Name = "cash" });
         var stale = ledgers.Get(1L)!;
+        var staleRecord = records.Get(1L)!;
         await ledgers.ReplaceAsync(ledgers.Get(1L)!);
         var duplicate = new Ledger { Id = 1, Name = "duplicate", Version = 77 };
         var invalid = ledgers.Get(1L)!;
         var invalidVersion = invalid.Version;
         invalid.Name = null!;
+        var invalidUpsert = new Ledger { Id = 2, Name = null!, Version = 78 };
+        var staleVersion = stale.Version;
+        var staleRecordVersion = staleRecord["Version"];
 
         await TestData.ExpectErrorAsync(LatticeErrorEnum.DuplicateKey, () => ledgers.InsertAsync(duplicate));
-        var staleVersion = stale.Version;
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.ReplaceAsync(stale));
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => records.ReplaceAsync(staleRecord));
         await TestData.ExpectValidationFailedAsync("Name", () => ledgers.ReplaceAsync(invalid));
+        await TestData.ExpectValidationFailedAsync("Name", () => ledgers.UpsertAsync(invalidUpsert));
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.DeleteAsync(stale));
 
         Assert.Equal(77, duplicate.Version);
         Assert.Equal(staleVersion, stale.Version);
+        Assert.Equal(staleRecordVersion, staleRecord["Version"]);
         Assert.Equal(invalidVersion, invalid.Version);
+        Assert.Equal(78, invalidUpsert.Version);
     }
 
     [Fact(Skip = NotBuiltYet.Reason)]
@@ -122,13 +131,24 @@ public sealed class VersionWriteBackTests
         await using var database = await VersionSchema.OpenMasterAsync();
         var profiles = database.Set<Profile>();
         await profiles.InsertAsync(new Profile { Id = "ada", Name = "Ada" });
+        await profiles.InsertAsync(new Profile { Id = "grace", Name = "Grace" });
         var profile = profiles.Get("ada")!;
+        var batched = profiles.Get("grace")!;
         var stamp = profile.ConcurrencyStamp;
+        var batchedStamp = batched.ConcurrencyStamp;
 
         await profiles.DeleteAsync(profile);
+        using (var batch = database.CreateWriteBatch())
+        {
+            batch.Delete(batched);
+            await batch.CommitAsync();
+        }
 
         Assert.Null(profiles.Get("ada"));
         Assert.Equal(stamp, profile.ConcurrencyStamp);
         Assert.Equal("Ada", profile.Name);
+        Assert.Null(profiles.Get("grace"));
+        Assert.Equal(batchedStamp, batched.ConcurrencyStamp);
+        Assert.Equal("Grace", batched.Name);
     }
 }

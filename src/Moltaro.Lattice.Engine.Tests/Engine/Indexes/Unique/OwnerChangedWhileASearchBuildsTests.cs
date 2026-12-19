@@ -33,7 +33,7 @@ public sealed class OwnerChangedWhileASearchBuildsTests
     [Theory]
     [InlineData(null)]
     [InlineData(3)]
-    public async Task FindAsync_by_a_full_key_of_a_unique_index_returns_at_most_one_entity_when_the_value_changes_owner_while_it_runs(int? limit)
+    public async Task Find_with_options_by_a_full_key_of_a_unique_index_returns_at_most_one_entity_when_the_value_changes_owner_while_it_runs(int? limit)
     {
         await using var database = await EngineMaster.OpenAsync(Schema);
         var set = database.Set<Hooked>();
@@ -46,7 +46,7 @@ public sealed class OwnerChangedWhileASearchBuildsTests
     }
 
     [Fact]
-    public async Task FindAsync_with_a_Limit_of_one_by_a_full_key_of_a_unique_index_says_that_nothing_follows_when_the_value_changes_owner_while_it_runs()
+    public async Task Find_with_a_Limit_of_one_by_a_full_key_of_a_unique_index_says_that_nothing_follows_when_the_value_changes_owner_while_it_runs()
     {
         await using var database = await EngineMaster.OpenAsync(Schema);
         var set = database.Set<Hooked>();

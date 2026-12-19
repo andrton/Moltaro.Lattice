@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Views;
+namespace Moltaro.Lattice.Tests.Views.Membership;
 
 internal class MembershipKey
 {

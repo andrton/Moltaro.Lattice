@@ -2,7 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 
 // Asserted: a read by key allocates the returned copy and nothing else, through a class and by name; access
 // by name is not a second-class path, and a signature that forces a box per call on a read path is a defect

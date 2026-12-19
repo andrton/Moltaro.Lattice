@@ -4,7 +4,8 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites.Operations;
 // ILatticeSet<TEntity>, "Repeat"): it returns the original result and adds no second effect, a write
 // that had no effect included; a changed input is OperationConflict; a default ID is ArgumentException
 // at the call of every repeat. The repeat of an update, a delete by key and a batch, and through a
-// child, is stated by OperationReplayTests and ReferenceRetryTests.
+// child, is stated by OperationReplayTests and ReferenceRetryTests; here a child repeats only a delete
+// that found no entity.
 public sealed class RepeatTests
 {
     [Theory]
@@ -38,17 +39,21 @@ public sealed class RepeatTests
     }
 
     [Theory]
-    [InlineData("delete by key", true)]
-    [InlineData("delete by key", false)]
-    [InlineData("delete", true)]
-    [InlineData("delete", false)]
-    [InlineData("delete in a batch", true)]
-    [InlineData("delete in a batch", false)]
-    public async Task Repeat_of_a_delete_that_found_no_entity_returns_that_result_and_leaves_the_entity_created_since(string write, bool byClass)
+    [InlineData("delete by key", true, false)]
+    [InlineData("delete by key", false, false)]
+    [InlineData("delete", true, false)]
+    [InlineData("delete", false, false)]
+    [InlineData("delete in a batch", true, false)]
+    [InlineData("delete in a batch", false, false)]
+    [InlineData("delete by key", true, true)]
+    [InlineData("delete", false, true)]
+    [InlineData("delete in a batch", true, true)]
+    public async Task Repeat_of_a_delete_that_found_no_entity_returns_that_result_and_leaves_the_entity_created_since(string write, bool byClass, bool throughAChild)
     {
-        await using var master = await TestDatabases.OpenMasterAsync();
+        await using var master = throughAChild ? await TestDatabases.OpenListeningMasterAsync() : await TestDatabases.OpenMasterAsync();
+        await using var child = throughAChild ? await TestDatabases.OpenChildAsync(master) : null;
         var users = master.Users();
-        var form = WriteForm.Of(master, write, byClass);
+        var form = WriteForm.Of(child ?? master, write, byClass);
         var absent = new User { Id = 1, Name = "Ada" };
 
         var original = await form.Submit(absent);
@@ -95,6 +100,28 @@ public sealed class RepeatTests
         Assert.Equal(write is "delete" ? null : "Ada Lovelace", users.Get(1L)?.Name);
         Assert.Equal("Grace", users.Get(2L)!.Name);
         Assert.Equal(original, await form.Repeat(input, original.OperationId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeat_of_a_delete_by_object_of_a_type_without_a_version_given_the_same_key_and_another_name_returns_the_original_result(bool byClass)
+    {
+        await using var master = await TestDatabases.OpenMasterAsync();
+        var users = master.Users();
+        var form = WriteForm.Of(master, "delete", byClass);
+        await users.InsertAsync(new User { Id = 1, Name = "Ada" });
+
+        var original = await form.Submit(new User { Id = 1, Name = "Ada" });
+        var after = master.Position;
+
+        // The input of a delete given the entity of a type without a version is its key alone.
+        var repeated = await form.Repeat(new User { Id = 1, Name = "Ada Lovelace" }, original.OperationId);
+
+        Assert.True(original.Changed);
+        Assert.Equal(original, repeated);
+        Assert.Equal(after, master.Position);
+        Assert.Null(users.Get(1L));
     }
 
     [Fact]

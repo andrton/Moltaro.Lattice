@@ -37,7 +37,7 @@ public sealed class AnswerMemoryTests
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
-    public async Task Every_entity_of_the_answer_of_FindAsync_counts_against_the_memory_limit_when_it_is_added(int entities)
+    public async Task Every_entity_of_the_answer_of_Find_with_options_counts_against_the_memory_limit_when_it_is_added(int entities)
     {
         var holds = KeysBytes + ListBytes(entities) + (entities * (long)IndexSchema.CountedFixedSize);
 
@@ -55,7 +55,7 @@ public sealed class AnswerMemoryTests
     [InlineData(2_000, 1_000)]
     [InlineData(50_000, 1)]
     [InlineData(100_000, 70_000)]
-    public async Task Entity_of_the_answer_of_FindAsync_counts_its_root_block_and_every_value_kept_outside_it(int? note, int region)
+    public async Task Entity_of_the_answer_of_Find_with_options_counts_its_root_block_and_every_value_kept_outside_it(int? note, int region)
     {
         var holds = KeysBytes + ListBytes(RankedRows) + (RankedRows * RankedBytes(note, region));
 

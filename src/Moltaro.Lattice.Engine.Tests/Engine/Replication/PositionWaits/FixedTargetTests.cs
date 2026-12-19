@@ -4,7 +4,7 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Sessions;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.PositionWaits;
 
 // A wait for a position has a fixed target and does not follow newer writes (decision on session
 // consistency, "Meaning of a position"). The master writes the entity a read depends on, and then two
@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Sessions;
 public sealed class FixedTargetTests
 {
     [Fact]
-    public async Task Read_with_a_session_on_a_child_completes_at_its_position_while_later_writes_of_the_master_are_held_back()
+    public async Task A_wait_for_a_position_on_a_child_completes_at_that_position_while_later_writes_of_the_master_are_held_back()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var target = PositionSequence.Of(master.Position) + 1;

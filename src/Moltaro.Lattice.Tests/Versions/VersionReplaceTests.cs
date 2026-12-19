@@ -109,13 +109,17 @@ public sealed class VersionReplaceTests
     [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData(null)]
     [InlineData("")]
-    public async Task Replace_with_an_unset_String_version_conflicts_even_when_the_entity_exists(string? stamp)
+    public async Task Replace_with_an_unset_String_version_conflicts_through_a_class_and_by_name_even_when_the_entity_exists(string? stamp)
     {
         await using var database = await VersionSchema.OpenMasterAsync();
         var profiles = database.Set<Profile>();
+        var records = database.Set("Profile");
         await profiles.InsertAsync(new Profile { Id = "ada", Name = "Ada" });
+        var record = VersionSchema.ProfileRecord(records, "ada", "unset");
+        record["ConcurrencyStamp"] = stamp;
 
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => profiles.ReplaceAsync(new Profile { Id = "ada", Name = "unset", ConcurrencyStamp = stamp }));
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => records.ReplaceAsync(record));
 
         Assert.Equal("Ada", profiles.Get("ada")!.Name);
     }
@@ -150,6 +154,7 @@ public sealed class VersionReplaceTests
 
         string?[] foreignStamps =
         [
+            profiles.Get("ada")!.ConcurrencyStamp!.ToUpperInvariant(),
             profiles.Get("grace")!.ConcurrencyStamp,
             other.Set<Profile>().Get("ada")!.ConcurrencyStamp,
             default(LatticeRevision).ToString(),

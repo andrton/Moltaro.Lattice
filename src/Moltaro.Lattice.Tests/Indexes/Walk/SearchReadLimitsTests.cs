@@ -75,7 +75,7 @@ public sealed class SearchReadLimitsTests
     }
 
     [Fact]
-    public async Task FindAsync_counts_its_result_against_the_memory_limit_and_the_lazy_Find_counts_no_entity_it_returned()
+    public async Task Find_with_options_counts_its_result_against_the_memory_limit_and_the_lazy_Find_counts_no_entity_it_returned()
     {
         await using var database = await WalkSchema.OpenAsync("Utf8", readMemoryLimit: Limit);
         var rows = database.Set<Row>();

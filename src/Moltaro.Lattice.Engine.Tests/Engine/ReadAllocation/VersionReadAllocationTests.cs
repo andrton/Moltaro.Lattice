@@ -3,7 +3,7 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 
 // A version filled on every read costs a read by key only what the filled value is: an Int64 version
 // costs a class nothing and a record the box of its value; a String version costs the text of the

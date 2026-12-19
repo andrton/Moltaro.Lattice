@@ -8,7 +8,7 @@ public sealed class OperationIdentityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Each_ordinary_write_has_its_own_id_even_without_an_observer_or_session(bool forwarded)
+    public async Task Each_ordinary_write_has_its_own_id_even_without_an_observer(bool forwarded)
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync();
         await using var child = await TestDatabases.OpenChildAsync(master);
@@ -57,7 +57,7 @@ public sealed class OperationIdentityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Concurrent_calls_on_one_session_can_save_their_own_ids_before_submission(bool forwarded)
+    public async Task Concurrent_writes_on_one_instance_can_save_their_own_ids_before_submission(bool forwarded)
     {
         var request = new AsyncLocal<long>();
         var saved = new ConcurrentDictionary<long, LatticeOperationId>();

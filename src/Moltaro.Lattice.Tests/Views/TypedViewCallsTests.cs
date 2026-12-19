@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Views;
 public sealed class TypedViewCallsTests
 {
     [Fact]
-    public async Task A_typed_view_validates_the_key_session_and_viewer_at_the_call()
+    public async Task A_typed_view_validates_the_key_and_viewer_at_the_call()
     {
         await using var database = await NestedSchema.OpenMasterAsync();
         var people = database.Set<Person>();

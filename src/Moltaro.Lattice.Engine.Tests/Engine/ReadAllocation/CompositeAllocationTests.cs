@@ -2,7 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.SearchAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 
 [Collection<ManagedAllocationCollection>]
 public sealed class CompositeAllocationTests

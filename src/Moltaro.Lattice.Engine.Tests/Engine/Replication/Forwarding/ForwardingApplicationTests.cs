@@ -17,7 +17,7 @@ public sealed class ForwardingApplicationTests
     [InlineData("database timeout")]
     [InlineData("fault")]
     [InlineData("another write expires")]
-    public async Task A_confirmed_update_advances_the_session_and_only_exposes_results_after_local_application(string end)
+    public async Task A_confirmed_update_only_exposes_results_after_local_application(string end)
     {
         var forwarding = new ControlledTime();
         var local = new ControlledTime();

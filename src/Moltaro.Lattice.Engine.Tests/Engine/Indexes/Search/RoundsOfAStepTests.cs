@@ -101,7 +101,7 @@ public sealed class RoundsOfAStepTests
     }
 
     [Fact]
-    public async Task Step_that_walks_again_after_the_database_published_looks_at_the_token_and_then_at_the_time_limit()
+    public async Task Step_that_walks_again_after_the_database_published_looks_at_the_time_limit()
     {
         var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {

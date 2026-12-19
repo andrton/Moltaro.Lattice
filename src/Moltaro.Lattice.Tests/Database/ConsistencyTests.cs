@@ -122,7 +122,7 @@ public sealed class ConsistencyTests
     }
 
     [Fact]
-    public async Task Child_that_has_the_position_serves_the_session_after_its_master_is_gone()
+    public async Task Child_that_has_the_position_serves_a_wait_for_it_after_its_master_is_gone()
     {
         var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
