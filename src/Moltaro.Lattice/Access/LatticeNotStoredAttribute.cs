@@ -15,7 +15,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// The mark is read once, when the class binds, see <see cref="ILatticeDatabase.Set{TEntity}"/>.
 /// A mark on a property that has a field is refused there with
-/// <see cref="LatticeErrorEnum.BindingFailed"/>.
+/// <see cref="LatticeErrorEnum.BindingFailed"/>. A view generated for the class
+/// (<see cref="LatticeViewAttribute"/>) has no member for a marked property.
 /// </para>
 /// </remarks>
 /// <example>

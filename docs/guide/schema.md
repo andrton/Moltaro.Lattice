@@ -38,10 +38,8 @@ property, add its field to the schema and remove the mark. For a durable store t
 change of the schema, and there is no migration yet ([status](../../README.md#status)): the
 next open with the changed schema is refused with `InvalidSchema`.
 
-A [generated view](reading.md#generated-views-for-a-class) does not read the mark. Built
-without a schema file, it projects every property of the class, and a read through it fails
-with `BindingFailed` when a property has no field. Mark such a property on the view as well,
-with `[LatticeViewField(nameof(User.IsSelected), Ignore = true)]`.
+A [generated view](reading.md#generated-views-for-a-class) has no member for a marked
+property, and the view needs no mark of its own for it.
 
 Text has three settings:
 

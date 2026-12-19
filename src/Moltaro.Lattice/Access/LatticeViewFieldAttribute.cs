@@ -40,7 +40,8 @@ public sealed class LatticeViewFieldAttribute : Attribute
     /// <summary>Omits a CLR-only field path from a projection generated without a schema file.</summary>
     /// <remarks>
     /// The actual schema must also omit that path. When a schema file is supplied to the
-    /// build, applying this option to a field in that file is a build error.
+    /// build, applying this option to a field in that file is a build error. A property marked
+    /// <see cref="LatticeNotStoredAttribute"/> is left out without this option.
     /// </remarks>
     public bool Ignore { get; set; }
 }
