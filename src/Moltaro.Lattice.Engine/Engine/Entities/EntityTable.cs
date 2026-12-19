@@ -280,10 +280,12 @@ internal sealed class EntityTable
     }
 
     // Reads the entity with the key into the copy: true when it exists, with the revision of the
-    // state copied; false when it does not. The sequence is that of the answer, as the comment of the
-    // class says. ObjectDisposedException after the close. The token of an asynchronous read ends its
-    // wait for a slot of the protection, with OperationCanceledException (ReadEpochs.Enter).
-    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+    // state copied; false when it does not. One lookup is enough: an insert publishes its entry before
+    // the position (arena-protocol.md, "What a read sees"), so a read that begins once its node has
+    // reached a position finds every entity inserted up to it. ObjectDisposedException after the close.
+    // The token of an asynchronous read ends its wait for a slot of the protection, with
+    // OperationCanceledException (ReadEpochs.Enter).
+    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision, CancellationToken cancellationToken = default)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
@@ -293,26 +295,11 @@ internal sealed class EntityTable
 
         try
         {
-            var found = TryFindSlot(key, hash, out var slot);
-
-            // A key it finds needs the sequence of the database once, in TryCopy. An absent key needs
-            // the sequence before a lookup that ends with the sequence unchanged (arena-protocol.md,
-            // "The position of an answer"), so the read looks up again between two loads of the
-            // sequence; the publishing thread writes the sequence at every write, and a read that loads it
-            // only when it needs it misses its line less often.
-            while (!found)
+            if (!TryFindSlot(key, hash, out var slot))
             {
-                var before = _clock.Sequence;
+                revision = default;
 
-                found = TryFindSlot(key, hash, out slot);
-
-                if (!found && _clock.Sequence == before)
-                {
-                    revision = default;
-                    sequence = before;
-
-                    return false;
-                }
+                return false;
             }
 
             ref var entry = ref _roots.EntryOfSlot(slot);
@@ -320,7 +307,7 @@ internal sealed class EntityTable
             // The switch of the tests, after the read found its root and before it copies it.
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
 
-            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, out sequence, cancellationToken);
+            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, cancellationToken);
         }
         finally
         {
@@ -332,11 +319,10 @@ internal sealed class EntityTable
     // still checks this same state when it enters the protection of reads.
     public void CheckViewAvailability() => _epochs.Lifecycle.Read().ThrowForRead();
 
-    // Takes one stamped root under its own epoch and holds that epoch while the
-    // viewer runs. The answer's sequence is the one sampled by this lookup.
+    // Takes one stamped root under its own epoch and holds that epoch while the viewer runs.
     public bool TryView<TLookup, TState, TResult>(in TLookup key, ResidentViews views, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result,
-        out ulong sequence, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
         where TLookup : struct
     {
         var hash = LookupHash(key);
@@ -346,6 +332,9 @@ internal sealed class EntityTable
         try
         {
             var found = TryFindSlot(key, hash, out var slot);
+
+            // Kept because the engine tests state it (Views.ViewPositionTests), though no answer reports the sequence:
+            // a miss is confirmed at an unchanged sequence.
             while (!found)
             {
                 var before = _clock.Sequence;
@@ -360,18 +349,16 @@ internal sealed class EntityTable
                 if (_clock.Sequence == before)
                 {
                     result = default;
-                    sequence = before;
                     return false;
                 }
             }
 
             ref var entry = ref _roots.EntryOfSlot(slot);
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
-            var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var rootState, out var root, out var member, out sequence);
+            var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var rootState, out var root, out var member, out _);
             if (rootState != RootStateEnum.Live)
             {
                 result = default;
-                sequence = stamp;
                 return false;
             }
 
@@ -404,8 +391,7 @@ internal sealed class EntityTable
 
     // Reads the next entity of the enumeration into the copy and stages it in the pass, as
     // docs/design/arena-protocol.md, "An enumeration", says: true when there is one, which the caller
-    // builds and then commits to the pass; false at the end, with the sequence under which the index
-    // showed no more, taken as for an absent key. Each round enters the protection of reads and leaves
+    // builds and then commits to the pass; false at the end. Each round enters the protection of reads and leaves
     // it, and a call holds nothing when it returns; a pass whose entity was not committed, because its
     // build failed, finds it again at its next step. ObjectDisposedException after the close, at every
     // call; LatticeException with ReadLimitExceeded from a call that would exceed a read limit and from
@@ -413,7 +399,7 @@ internal sealed class EntityTable
     // round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so a
     // cancellation is reported before a limit is and takes effect between two rounds;
     // OperationCanceledException then, with the pass as it was before the call.
-    public bool TryReadNext<TCopy, TResult>(EntityPass pass, ref TCopy copy, out ulong sequence, CancellationToken cancellationToken = default)
+    public bool TryReadNext<TCopy, TResult>(EntityPass pass, ref TCopy copy, CancellationToken cancellationToken = default)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -471,7 +457,7 @@ internal sealed class EntityTable
                             break;
                         }
 
-                        if (!TryCopy<TCopy, TResult>(ref entry, ref copy, out _, out sequence, cancellationToken))
+                        if (!TryCopy<TCopy, TResult>(ref entry, ref copy, out _, cancellationToken))
                         {
                             continue;
                         }
@@ -482,11 +468,10 @@ internal sealed class EntityTable
                         return true;
                     }
 
-                    // The end of the table, when the round neither stopped at its bound nor for room.
+                    // The end of the table, when the round neither stopped at its bound nor for room, at a sequence
+                    // unchanged since the round began (arena-protocol.md, "An enumeration").
                     if (room is null && position < stop && _clock.Sequence == before)
                     {
-                        sequence = before;
-
                         return false;
                     }
                 }
@@ -519,8 +504,7 @@ internal sealed class EntityTable
     // exact reverse, passing over the matches its Offset still skips. True when there is an entity, copied
     // into the copy, with the place past it, which the caller takes once it has built the entity, and what
     // only a walk needs staged, which it commits then (IndexSearch.Commit); a build that fails takes neither,
-    // so the next step reads that entity again (SetOperations.Next). False at the end, with the sequence under
-    // which the index showed no more match.
+    // so the next step reads that entity again (SetOperations.Next). False at the end.
     // ObjectDisposedException after the close, LatticeException with ReadLimitExceeded from a
     // step that would exceed a read limit and from every step after it (ReadLimits). The token ends the wait
     // of a round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so
@@ -538,17 +522,17 @@ internal sealed class EntityTable
 
     // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
-    // search. The sequence is that of the answer, as for a step.
-    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, out ulong sequence, CancellationToken cancellationToken)
+    // search.
+    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, CancellationToken cancellationToken)
     {
         if (search.EndsAt != 0)
         {
-            return StepWithoutWalk(index, ref search, out sequence, out _, cancellationToken);
+            return StepWithoutWalk(index, ref search, out _, out _, cancellationToken);
         }
 
         var none = default(NoCopy);
 
-        return Step<NoCopy, object>(index, key, ref search, ref none, copies: false, out sequence, out _, cancellationToken);
+        return Step<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
     }
 
     // A step of a search that has nothing to walk: one whose step before saw its end, which ends at the
@@ -767,9 +751,7 @@ internal sealed class EntityTable
 
                         copy.Copy(reader, new RevisionParts(_clock.History, stamp, member));
 
-                        // The sequence of the answer: the node had
-                        // applied everything up to it when the search looked at the index. The sequence the
-                        // take read, at which the entity copied had the state copied
+                        // The sequence the take read, at which the entity copied had the state copied
                         // (docs/design/ordered-index.md, "The search by a full key").
                         sequence = at;
 
@@ -957,19 +939,18 @@ internal sealed class EntityTable
     //   it, and the load that read it is an acquire, so the second load of the stamp reads
     //   MutationInProgress or the stamp of a later write, never S again: every write stores a sequence
     //   greater than the entry's.
-    // The sequence of the database is read between the two loads of the stamp, right after the first, for the
-    // position of the answer (arena-protocol.md, "The position of an answer"), and no stamp above it is
-    // taken (TakeEntry). The token of an asynchronous read ends a wait for the position of a publication.
-    private bool TryCopy<TCopy, TResult>(ref RootEntry entry, ref TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken)
+    // The sequence of the database is read between the two loads of the stamp, right after the first, and no
+    // stamp above it is taken (TakeEntry; arena-protocol.md, "What a read sees"). The token of an
+    // asynchronous read ends a wait for the position of a publication.
+    private bool TryCopy<TCopy, TResult>(ref RootEntry entry, ref TCopy copy, out LatticeRevision revision, CancellationToken cancellationToken)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
-        var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var state, out var root, out var member, out var at);
+        var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var state, out var root, out var member, out _);
 
         if (state != RootStateEnum.Live)
         {
             revision = default;
-            sequence = stamp;
 
             return false;
         }
@@ -977,7 +958,6 @@ internal sealed class EntityTable
         var read = new RevisionParts(_clock.History, stamp, member);
         copy.Copy(new RootReader(_arena, Layout, root), read);
         revision = read.Revision;
-        sequence = at;
 
         return true;
     }
@@ -1022,11 +1002,10 @@ internal sealed class EntityTable
 
     // Step 2 of a read, inside the protection: the state, the root and the sequence of the last mutation
     // of the entry as one state, by the stamp of the entry (arena-protocol.md, "The stamp of a root
-    // entry"), with the sequence of the database read right after the first load of the stamp, which is
-    // the position of the answer; returns the stamp. A stamp above that sequence is a publication whose
-    // position is not published yet: the read does not take it, and waits as it waits at the mark, so no
-    // entity of a publication is taken in its new state before its position and the position of an answer
-    // is never below the stamp it took. The root entry of an insert whose root a publication has not
+    // entry"), with the sequence of the database read right after the first load of the stamp; returns the
+    // stamp. A stamp above that sequence is a publication whose position is not published yet: the read does
+    // not take it, and waits as it waits at the mark, so no entity of a publication is taken in its new state
+    // before its position. The root entry of an insert whose root a publication has not
     // stored yet holds the mark, as its preparation left it (Storage.Roots.RootTable.Add), so it is waited
     // for as well. The token ends the wait, with OperationCanceledException.
     private static ulong TakeEntry(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out RootStateEnum state, out ArenaAddress root, out uint member, out ulong at)

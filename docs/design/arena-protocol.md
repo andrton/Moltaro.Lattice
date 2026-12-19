@@ -574,18 +574,16 @@ A deleted entry is released, and its slot given to another root, only after the 
 could have found it have left, so a read never follows an old entry to a key that was
 created again.
 
-### The position of an answer
+### What a read sees
 
-For a root it copied: the sequence of the database read right after the first read of the
-entry's sequence, which is never below it, since a read does not take a stamp above the
-position; the state copied is the entity's at that position, because every write of the
-entity up to that position stored its stamp before the position was published, and the
-second read of the entry's sequence finds it. For a root deleted before the read reached it: the sequence of
-its delete. For an absent key: the sequence of the database read before the lookup, when
-the lookup ended with the sequence unchanged; otherwise the read looks up again. An insert
-publishes its entry in the index before the sequence of the database and a delete the
-sequence before it removes the entry, so an absence seen at an unchanged sequence holds at
-that sequence.
+A read reports no position. What it may return rests on the order of a publication: a write
+stores every entity it changes, with its stamp, before it publishes its position, an insert
+publishes its entry in the index before that position, and a delete publishes the position
+before it removes the entry. A read takes no stamp above the position it loaded right after
+the first read of the entry's sequence, so the state it copies is the entity's at a position
+the database has published. Once a node has reached a position, a read that begins then
+finds every entity inserted up to it with one lookup, in its state at that position or a
+later one; an absent key is absent at that position or later.
 
 ### An enumeration
 
@@ -616,10 +614,9 @@ of work, however many entries a step has to pass, as after a growth. A round:
    outside the protection. Room made for an entry that then turns out deleted is counted all
    the same: the limit counts the capacity the pass holds, and the pass holds it whether or
    not that key is remembered.
-4. At the end of the table, the sequence of the database read when the round began is the
-   position of the end when it is unchanged after the walk, as for an absent key; otherwise,
-   and when the round walked its words without finding an entity, the next round goes on
-   from the position.
+4. At the end of the table the pass ends, when the sequence of the database read as the round
+   began is unchanged after the walk; otherwise, and when the round walked its words without
+   finding an entity, the next round goes on from the position.
 
 The pass counts the time of every step, its rounds and what lies between them included, and
 fails the round that would exceed a limit.

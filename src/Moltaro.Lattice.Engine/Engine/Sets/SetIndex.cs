@@ -73,7 +73,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         while (options.Limit is not { } limit || items.Count < limit)
         {
-            var found = _operations.Next<TCopy, TEntity>(ref search, _index, bound, _prototype, out _);
+            var found = _operations.Next<TCopy, TEntity>(ref search, _index, bound, _prototype);
 
             if (found is null)
             {
@@ -96,7 +96,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         if (options.Limit is { } most && items.Count == most)
         {
-            hasMore = _operations.HasMore(ref search, _index, bound, out _, default);
+            hasMore = _operations.HasMore(ref search, _index, bound, default);
         }
 
         return new LatticeFindResult<TEntity>(items, hasMore);

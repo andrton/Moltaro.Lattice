@@ -75,18 +75,18 @@ internal sealed class SetOperations : IUpdateExecutor
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class =>
         Table.Keys.KeyKind == KeyKindEnum.Composite
-            ? Read<PrimaryKey, TCopy, TResult>(KeyArgument.Composite(Table, key), copy, out revision, out _)
-            : Read<EntityKey, TCopy, TResult>(KeyArgument.Of(Table, key), copy, out revision, out _);
+            ? Read<PrimaryKey, TCopy, TResult>(KeyArgument.Composite(Table, key), copy, out revision)
+            : Read<EntityKey, TCopy, TResult>(KeyArgument.Of(Table, key), copy, out revision);
 
     // Copy inside protection and build outside it only when the entity exists.
-    private TResult? Read<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision, out ulong sequence, CancellationToken cancellationToken = default)
+    private TResult? Read<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            return Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision, out sequence, cancellationToken) ? copy.Build() : null;
+            return Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision) ? copy.Build() : null;
         }
         finally
         {
@@ -108,8 +108,8 @@ internal sealed class SetOperations : IUpdateExecutor
         Func<SetOperations, TInput, TState> prepare, [MaybeNullWhen(false)] out TResult result)
         where TKey : notnull =>
         Table.Keys.KeyKind == KeyKindEnum.Composite
-            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result, out _, default)
-            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result, out _, default);
+            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result, default)
+            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result, default);
 
     // The lazy enumeration of EntityTable.TryReadNext (Enumeration), a new copy for every item, each
     // built outside the protection of reads before it is returned.
@@ -131,15 +131,15 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // The next item of the pass, built from its copy outside the protection of reads and only then
     // committed to the pass, so that an item whose build throws is not taken as returned; null at the
-    // end, with the sequence of the end. The token of an asynchronous enumeration is honored inside the
+    // end. The token of an asynchronous enumeration is honored inside the
     // step (EntityTable.TryReadNext); the synchronous one gives none.
-    public TResult? Next<TCopy, TResult>(EntityPass pass, TCopy copy, out ulong sequence, CancellationToken cancellationToken = default)
+    public TResult? Next<TCopy, TResult>(EntityPass pass, TCopy copy, CancellationToken cancellationToken = default)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            if (!Table.TryReadNext<TCopy, TResult>(pass, ref copy, out sequence, cancellationToken))
+            if (!Table.TryReadNext<TCopy, TResult>(pass, ref copy, cancellationToken))
             {
                 return null;
             }
@@ -160,15 +160,15 @@ internal sealed class SetOperations : IUpdateExecutor
     // an enumeration: built from its copy outside the protection of reads. The step gives the place past the
     // entity, which the search takes only once the entity is built, so that a build that throws leaves the
     // search before that entity and the next step reads it again, while what the step spent of the read
-    // limits and a failure it recorded stay; null at the end, with the sequence of the end
+    // limits and a failure it recorded stay; null at the end
     // (Entities.IndexSearch).
-    public TResult? Next<TCopy, TResult>(ref IndexSearch search, SecondaryIndex index, in IndexKey key, TCopy copy, out ulong sequence, CancellationToken cancellationToken = default)
+    public TResult? Next<TCopy, TResult>(ref IndexSearch search, SecondaryIndex index, in IndexKey key, TCopy copy, CancellationToken cancellationToken = default)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            if (!Table.TrySearch<TCopy, TResult>(index, key, ref search, ref copy, out sequence, out var next, cancellationToken))
+            if (!Table.TrySearch<TCopy, TResult>(index, key, ref search, ref copy, out var sequence, out var next, cancellationToken))
             {
                 return null;
             }
@@ -186,9 +186,9 @@ internal sealed class SetOperations : IUpdateExecutor
     }
 
     // For Find with options once it has returned its Limit: whether a match follows where the search stands
-    // (Entities.EntityTable.SearchHasMore), with the sequence of that answer.
-    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, out ulong sequence, CancellationToken cancellationToken) =>
-        Table.SearchHasMore(index, key, ref search, out sequence, cancellationToken);
+    // (Entities.EntityTable.SearchHasMore).
+    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, CancellationToken cancellationToken) =>
+        Table.SearchHasMore(index, key, ref search, cancellationToken);
 
     // For Find with options, which holds its answer until it returns: what its result holds grows by the bytes given,
     // which counts, once the search has a WalkProgress, against the memory limit of a read with what the

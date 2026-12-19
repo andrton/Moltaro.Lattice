@@ -62,7 +62,7 @@ internal sealed class Enumeration<TCopy, TResult> : IEnumerable<TResult>
                 return false;
             }
 
-            var result = _operations.Next<TCopy, TResult>(_pass, _prototype, out _);
+            var result = _operations.Next<TCopy, TResult>(_pass, _prototype);
 
             if (result is null)
             {

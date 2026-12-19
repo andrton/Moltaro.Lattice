@@ -859,11 +859,9 @@ protection.
    may ([the document model](../decisions/document-model.md), "Atomic WriteBatch within one
    database"; [database scope](../decisions/database-scope.md)). What it never does is
    return a member in its new state before the position: a take does not accept a stamp
-   above the position, and the position of an answer is the one its take read, so an
-   answer that holds a member in its new state is at the position of the publication or
-   later; an answer of several steps reports the latest position of its steps. A search
-   that begins at or after the position finds every member in its state after it. A step
-   pays nothing for this beyond its takes.
+   above the position, so a member in its new state is returned only once the position of
+   the publication is published. A search that begins at or after the position finds every
+   member in its state after it. A step pays nothing for this beyond its takes.
 9. **Offset and Limit.** Offset is linear in the matches it passes over, which are
    remembered and counted once; Limit ends the walk after its last entity, and one more look,
    which copies nothing, says whether a match follows.

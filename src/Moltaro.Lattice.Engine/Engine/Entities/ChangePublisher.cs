@@ -810,7 +810,7 @@ internal sealed class ChangePublisher
     // the rest of their publication (see the class). The stamp becomes the position of the database, unless
     // the changes are a root of a load, whose position the end of the load sets: after every entity of the
     // changes is stored with it, so that a read that sees the position finds every one of them in its new
-    // state, and none before (the position of an answer, EntityTable). Then the stores after it:
+    // state, and none before (arena-protocol.md, "What a read sees"). Then the stores after it:
     // RemoveReplaced and RemoveDeleted, each of which takes the old entries of the secondary indexes away
     // before it retires the root they belong to. With no change it publishes only the position, as a delete
     // of a key that is absent does. The caller wakes the waits for a position once it has released the lock

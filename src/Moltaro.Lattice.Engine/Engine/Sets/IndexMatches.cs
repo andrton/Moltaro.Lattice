@@ -85,7 +85,7 @@ internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnum
             return false;
         }
 
-        var result = _operations.Next<TCopy, TResult>(ref _search, _index, _key, _prototype, out _);
+        var result = _operations.Next<TCopy, TResult>(ref _search, _index, _key, _prototype);
 
         if (result is null)
         {
