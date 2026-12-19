@@ -27,6 +27,7 @@ public sealed class DurableNamingTests(PostgreSqlDatabase database) : IClassFixt
     {
         { "length_zero", "a name of length zero" },
         { "breaks_rule", "a name that breaks the rule" },
+        { "digit_first", "a name that starts with a digit" },
         { "length_64", "a length of 64" },
         { "byte_after", "a byte after the name that is not zero" },
     };
@@ -36,10 +37,18 @@ public sealed class DurableNamingTests(PostgreSqlDatabase database) : IClassFixt
     public Task A_store_reopened_under_the_name_it_was_created_with_opens_with_its_data(string store, string databaseName) =>
         DurableNaming.SameNameAsync(database.Provider(store), databaseName);
 
+    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    public Task A_name_of_63_characters_of_every_kind_crosses_the_catalog_unchanged() =>
+        DurableNaming.NameRoundTripAsync(database.Provider("every_kind"), DatabaseNames.LongestOfEveryKind);
+
     [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
     [MemberData(nameof(OtherNames))]
     public Task A_store_opened_under_another_name_is_refused_naming_both_and_is_left_as_it_was(string store, string stored, string opening, bool withSchema) =>
         DurableNaming.OtherNameAsync(database.Provider(store), stored, opening, withSchema);
+
+    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    public Task A_store_opened_under_another_name_with_another_schema_is_refused_for_its_name() =>
+        DurableNaming.OtherNameAndSchemaAsync(database.Provider("other_name_and_schema"));
 
     [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
     [MemberData(nameof(FieldsOutsideTheRule))]

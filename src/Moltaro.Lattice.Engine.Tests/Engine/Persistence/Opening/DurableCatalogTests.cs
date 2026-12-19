@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
+using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
@@ -11,8 +12,7 @@ public sealed class DurableCatalogTests
 {
     private const int IdentityOffset = 4;
     private const int HistoryOffset = IdentityOffset + 16;
-    private const int NameOffset = HistoryOffset + 8;
-    internal const int SchemaOffset = NameOffset + DatabaseNames.FieldSize;
+    internal const int SchemaOffset = DurableNaming.NameOffset + DatabaseNames.FieldSize;
     private const int Digest = SHA256.HashSizeInBytes;
 
     [Fact]
@@ -46,6 +46,7 @@ public sealed class DurableCatalogTests
         Assert.NotEqual(Guid.Empty, new Guid(catalog.AsSpan(IdentityOffset, 16), bigEndian: true));
         var history = BinaryPrimitives.ReadUInt64LittleEndian(catalog.AsSpan(HistoryOffset));
         Assert.NotEqual(0UL, history);
+        Assert.Equal(DatabaseNames.Field(TestOptions.DatabaseName), DurableNaming.NameFieldOf(catalog));
         Assert.Equal(new LatticePosition(history, 0), master.Position);
         using var saved = new MemoryStream();
         master.Schema.Save(saved);
@@ -128,6 +129,21 @@ public sealed class DurableCatalogTests
             Assert.True(provider.Released);
             Assert.Equal(0, provider.CloseCalls);
         }
+    }
+
+    // A catalog of version 1 has no name: the saved schema follows the history.
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public async Task A_catalog_of_version_1_is_unreadable()
+    {
+        var catalog = await CatalogAsync(PieceSchema.Schema);
+        byte[] body = [1, 0, 0, 0, .. catalog[IdentityOffset..DurableNaming.NameOffset], .. catalog[SchemaOffset..^Digest]];
+        var provider = new ControlledProvider { Saved = [.. body, .. SHA256.HashData(body)] };
+        await using var database = LatticeDatabase.Create(provider.Options(PieceSchema.Schema));
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => database.OpenAsync().AsTask());
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, database.State);
+        Assert.True(provider.Released);
+        Assert.Equal(0, provider.CloseCalls);
     }
 
     internal static async Task<byte[]> CatalogAsync(LatticeSchema schema)

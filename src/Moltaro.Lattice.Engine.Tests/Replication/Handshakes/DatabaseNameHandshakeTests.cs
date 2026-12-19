@@ -28,6 +28,7 @@ public sealed class DatabaseNameHandshakeTests
     [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData("a name of length zero", false)]
     [InlineData("a name that breaks the rule", false)]
+    [InlineData("a name that starts with a digit", false)]
     [InlineData("a length of 64", true)]
     [InlineData("a byte after the name that is not zero", true)]
     public async Task A_reply_whose_name_field_the_codec_or_the_rule_refuses_ends_the_open_at_once_with_Unavailable(string field, bool malformed)
@@ -42,12 +43,13 @@ public sealed class DatabaseNameHandshakeTests
 
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         Assert.Equal(malformed, failure.InnerException is LatticeException { Error: LatticeErrorEnum.ValidationFailed });
-        Assert.NotEqual(LatticeDatabaseStateEnum.Ready, child.State);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
     [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
+    [InlineData("a name that starts with a digit")]
     public async Task A_master_refuses_a_Hello_whose_name_breaks_the_rule_with_Format_and_leaves_nothing_registered(string field)
     {
         await using var master = await ReplicationNodes.OpenPatientMasterAsync(PieceSchema.Schema);

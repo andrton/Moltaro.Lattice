@@ -15,8 +15,9 @@ namespace Moltaro.Lattice.TestSupport.Persistence;
 internal static class DurableNaming
 {
     // In the catalog the field of the name (DatabaseNames.Field) follows the version (4 bytes), the database
-    // identity (16) and the history (8); a SHA-256 digest of everything before it ends the catalog.
-    private const int NameOffset = 28;
+    // identity (16) and the history (8); the saved schema follows it, and a SHA-256 digest of everything before
+    // it ends the catalog.
+    public const int NameOffset = 28;
 
     private const int Digest = SHA256.HashSizeInBytes;
 
@@ -29,12 +30,28 @@ internal static class DurableNaming
         ExpectItems(reopened, position);
     }
 
-    public static async Task OtherNameAsync(ILatticePersistenceProvider provider, string stored, string opening, bool withSchema)
+    // The name crosses the catalog unchanged: a master of that name reopens the store, which holds the field of the
+    // name in the form the handshake carries it.
+    public static async Task NameRoundTripAsync(ILatticePersistenceProvider provider, string databaseName)
+    {
+        await SameNameAsync(provider, databaseName);
+
+        Assert.Equal(DatabaseNames.Field(databaseName), NameFieldOf(await CatalogAsync(provider)));
+    }
+
+    public static Task OtherNameAsync(ILatticePersistenceProvider provider, string stored, string opening, bool withSchema) =>
+        RefusedForTheNameAsync(provider, stored, opening, withSchema ? DurableSchema.Compile() : null);
+
+    // The name is read before the schema: an open under another name with another schema is refused for the name.
+    public static Task OtherNameAndSchemaAsync(ILatticePersistenceProvider provider) =>
+        RefusedForTheNameAsync(provider, TestOptions.DatabaseName, DatabaseNames.Other, DurableSchema.Compile(quantity: "Int64"));
+
+    private static async Task RefusedForTheNameAsync(ILatticePersistenceProvider provider, string stored, string opening, LatticeSchema? schema)
     {
         var position = await CreateAsync(provider, stored);
         var catalog = await CatalogAsync(provider);
 
-        var failure = await Assert.ThrowsAsync<LatticeException>(() => OpenAsync(provider, opening, withSchema ? DurableSchema.Compile() : null));
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => OpenAsync(provider, opening, schema));
 
         Assert.Equal(LatticeErrorEnum.InvalidConfiguration, failure.Error);
         DatabaseNames.ExpectBoth(failure.Message, stored, opening);
@@ -49,6 +66,7 @@ internal static class DurableNaming
         var created = stores("created");
         await CreateAsync(created, TestOptions.DatabaseName);
         var catalog = await CatalogAsync(created);
+        Assert.Equal(DatabaseNames.Field(TestOptions.DatabaseName), NameFieldOf(catalog));
         var damaged = await RefusedAsync(stores("damaged"), catalog[..^1]);
         var body = catalog[..^Digest];
         DatabaseNames.FieldOutsideTheRule(field).CopyTo(body, NameOffset);
@@ -58,6 +76,8 @@ internal static class DurableNaming
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         Assert.Equal(damaged.Message, failure.Message);
     }
+
+    public static byte[] NameFieldOf(byte[] catalog) => catalog[NameOffset..(NameOffset + DatabaseNames.FieldSize)];
 
     // A master of the name given creates the store and writes three items to it; the position of the last.
     private static async Task<LatticePosition> CreateAsync(ILatticePersistenceProvider provider, string databaseName)

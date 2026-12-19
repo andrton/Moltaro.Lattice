@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -120,6 +122,87 @@ public sealed class DatabaseNameTests
         Assert.Contains(relay.Address.Authority, failure.Message, StringComparison.Ordinal);
         DatabaseNames.ExpectBoth(failure.Message, masterName, childName);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+
+        await relay.ChildEndedAsync();
+        Assert.Equal(FrameKindEnum.HelloReply, Assert.Single(relay.FromMaster).Kind);
+        await NothingRegistered.ExpectAsync(master, 100);
+    }
+
+    // A peer sends billing the Hello that a child named orders sent to a master of that name, and reads what billing
+    // sends until billing ends the connection. With the turn held, a first child of billing loads through a held link.
+    [Theory(Skip = NotBuiltYet.Reason)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_master_answers_the_Hello_of_a_child_of_another_database_with_its_HelloReply_alone_and_reserves_or_captures_nothing_for_it(bool turnHeld)
+    {
+        var reservations = 0;
+        var capturesAtReply = new ConcurrentQueue<int>();
+        EngineDatabase? sender = null;
+        var inputs = new EngineTestInputs
+        {
+            BeforeChildLoadReservation = _ => Interlocked.Increment(ref reservations),
+            BeforeMasterSend = (bytes, _) =>
+            {
+                if (KindOf(bytes) == FrameKindEnum.HelloReply)
+                {
+                    capturesAtReply.Enqueue(sender!.Counters.ActiveCaptures);
+                }
+
+                return ValueTask.CompletedTask;
+            },
+        };
+        await using var orders = await OpenMasterAsync(TestOptions.DatabaseName);
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other, inputs);
+        sender = billing;
+        await Pieces.InsertBeyondALinkAsync(billing);
+        var hello = (await Handshake.RecordAsync(orders)).Hello;
+        await using var link = HeldLink.Start(billing.ListenUri!);
+        await using var holder = EngineDatabase.Create(ChildOptions(DatabaseNames.Other, link.Address), new EngineTestInputs());
+        var holding = turnHeld ? holder.OpenAsync().AsTask() : null;
+        if (holding is not null)
+        {
+            await link.HeldAsync();
+        }
+
+        var reserved = Volatile.Read(ref reservations);
+        var captures = billing.Counters.ActiveCaptures;
+        using var peer = await Peer.ConnectAsync(billing.ListenUri!);
+
+        await peer.SendAsync(hello);
+        var received = await peer.ReceiveUntilTheEndAsync();
+
+        Assert.Equal(new[] { FrameKindEnum.HelloReply }, received.Select(frame => frame.Kind));
+        Assert.Equal(reserved, Volatile.Read(ref reservations));
+        Assert.Equal(captures, capturesAtReply.Last());
+        Assert.Equal(captures, billing.Counters.ActiveCaptures);
+        if (holding is null)
+        {
+            Assert.Equal(0, reserved);
+            Assert.Equal(0, captures);
+            await NothingRegistered.ExpectAsync(billing, 100);
+            return;
+        }
+
+        link.Release();
+        await BoundedWait.ForAsync(holding, "The open of the child that held the turn");
+        Pieces.ExpectSameAt(billing, holder);
+    }
+
+    // The field of the name crosses the Hello and the HelloReply as it is, and the child loads.
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public async Task A_name_of_63_characters_of_every_kind_crosses_the_handshake_unchanged()
+    {
+        await using var master = await OpenMasterAsync(DatabaseNames.LongestOfEveryKind);
+        await Pieces.InsertAsync(master, 1, 3, dataBytes: 16);
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(DatabaseNames.LongestOfEveryKind, relay.Address), new EngineTestInputs());
+
+        Assert.Equal(FrameKindEnum.Hello, relay.FromChild[0].Kind);
+        Assert.Equal(DatabaseNames.Field(DatabaseNames.LongestOfEveryKind), HelloName.Of(relay.FromChild[0]));
+        Assert.Equal(FrameKindEnum.HelloReply, relay.FromMaster[0].Kind);
+        Assert.Equal(DatabaseNames.Field(DatabaseNames.LongestOfEveryKind), HelloName.Of(relay.FromMaster[0]));
+        Pieces.ExpectSameAt(master, child);
     }
 
     // Create validates the options and returns no instance, so the child never connects.
@@ -188,6 +271,9 @@ public sealed class DatabaseNameTests
 
     private static Task<LatticeException> RefusedAsync(EngineDatabase child) =>
         Assert.ThrowsAsync<LatticeException>(() => BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of the child"));
+
+    // The kind of the first frame of the bytes a master sends (WireFrame).
+    private static FrameKindEnum KindOf(ReadOnlyMemory<byte> bytes) => (FrameKindEnum)BinaryPrimitives.ReadUInt16LittleEndian(bytes.Span[6..]);
 
     private static long[] Ids(EngineDatabase master) => [.. master.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order()];
 }

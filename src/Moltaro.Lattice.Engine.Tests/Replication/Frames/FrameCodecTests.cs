@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
@@ -20,6 +21,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
 //   a damaged check and a damaged body each fail with ValidationFailed, and a body length is refused
 //   from the header alone, before anything is allocated for the body it announces;
 // - a Hello of protocol version 4 fails with ValidationFailed;
+// - a Hello body whose field of the name has a length above 63 or a byte after the name that is not zero fails with
+//   ValidationFailed;
 // - the header is 32 bytes, and the bytes of a header, of its check and of a Hello are the same on every
 //   machine: little-endian, given here byte for byte. The check is the CRC32C of the header and of the
 //   body before it (Crc32C);
@@ -121,6 +124,20 @@ public sealed class FrameCodecTests
         var hello = new WireFrame(Written(FrameKindEnum.Hello, PayloadOf(Protocol.HelloPayloadSize)));
 
         ExpectValidationFailed(hello.WithProtocolVersion(4).Bytes);
+    }
+
+    // ReadHelloBody reads the values as they are and leaves them to HelloCheck, so any bytes stand for the fields before
+    // the name (HelloName).
+    [Theory(Skip = NotBuiltYet.Reason)]
+    [InlineData("a length of 64")]
+    [InlineData("a byte after the name that is not zero")]
+    public void Hello_body_whose_name_field_does_not_have_the_form_of_one_is_malformed(string field)
+    {
+        byte[] body = [.. PayloadOf(HelloName.Offset), .. DatabaseNames.FieldOutsideTheRule(field)];
+
+        var exception = Assert.Throws<LatticeException>(() => FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(body)));
+
+        Assert.Equal(LatticeErrorEnum.ValidationFailed, exception.Error);
     }
 
     [Fact]

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -7,6 +6,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 
 public sealed class DurableLifetimeTests
 {
+    // The part of the reason a failed replay gives (StoreWithoutItsJournalAsync).
+    private const string ReplayFailure = "valid committed prefix";
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -66,23 +68,17 @@ public sealed class DurableLifetimeTests
         Assert.Equal(0, provider.CloseCalls);
     }
 
-    // The store's head names an entry its journal does not hold, so the replay fails after the session is given.
     [Fact]
     public async Task A_replay_that_fails_after_the_session_is_given_leaves_only_the_unspent_open_budget_for_release()
     {
-        var written = new ControlledProvider();
-        await using (var writer = await written.OpenJournalOnlyAsync(PieceSchema.Schema))
-        {
-            await writer.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
-        }
-
+        var (catalog, head) = await StoreWithoutItsJournalAsync();
         var time = new ControlledTime();
         var releasing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new ControlledProvider
         {
-            Saved = written.Catalog.ToArray(),
-            Head = written.Head,
+            Saved = catalog,
+            Head = head,
             Acquiring = _ =>
             {
                 time.Advance(TimeSpan.FromSeconds(7));
@@ -116,6 +112,7 @@ public sealed class DurableLifetimeTests
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.Contains(ReplayFailure, failure.Message, StringComparison.Ordinal);
         Assert.True(provider.Released);
         Assert.Equal(1, provider.CloseCalls);
     }
@@ -143,23 +140,23 @@ public sealed class DurableLifetimeTests
         Assert.Equal(0, provider.CloseCalls);
     }
 
-    [Fact(Skip = NotBuiltYet.Reason)]
-    public async Task A_validation_failure_ends_the_open_before_a_session_is_given_so_no_stalled_release_holds_it()
+    [Fact]
+    public async Task A_replay_that_fails_after_the_session_is_given_reports_its_own_reason_when_the_release_stalls_until_the_open_time_runs_out()
     {
+        var (catalog, head) = await StoreWithoutItsJournalAsync();
         var provider = new ControlledProvider
         {
-            Saved = await DurableCatalogTests.CatalogAsync(PieceSchema.Schema),
+            Saved = catalog,
+            Head = head,
             Releasing = token => Task.Delay(Timeout.Infinite, token),
         };
-        var other = LatticeSchema.Compile("""
-            { "EntityTypes": [ { "Id": 1, "Name": "Note", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] } ] }
-            """);
-        await using var master = LatticeDatabase.Create(provider.Options(other, TimeSpan.FromSeconds(1)));
+        await using var master = LatticeDatabase.Create(provider.Options(timeout: TimeSpan.FromSeconds(1)));
         var failure = await Assert.ThrowsAsync<LatticeException>(() => master.OpenAsync().AsTask().WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.InvalidSchema, failure.Error);
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.Contains(ReplayFailure, failure.Message, StringComparison.Ordinal);
         Assert.False(provider.CancelledAtClose);
         Assert.True(provider.Released);
-        Assert.Equal(0, provider.CloseCalls);
+        Assert.Equal(1, provider.CloseCalls);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
@@ -278,6 +275,19 @@ public sealed class DurableLifetimeTests
         Assert.True(provider.Released);
         await master.DisposeAsync();
         Assert.Equal(1, provider.CloseCalls);
+    }
+
+    // The catalog and the head of a store whose journal holds one entry. A provider given them without that journal
+    // has a head that names an entry it does not hold, so its replay fails after the session is given.
+    private static async Task<(byte[] Catalog, LatticePersistenceHead Head)> StoreWithoutItsJournalAsync()
+    {
+        var written = new ControlledProvider();
+        await using (var writer = await written.OpenJournalOnlyAsync(PieceSchema.Schema))
+        {
+            await writer.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
+        }
+
+        return (written.Catalog.ToArray(), written.Head);
     }
 
     private static async Task AwaitCancellationAsync(CancellationToken token)

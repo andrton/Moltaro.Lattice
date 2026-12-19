@@ -30,14 +30,23 @@ public sealed class DurableNameTests
     public Task A_store_reopened_under_the_name_it_was_created_with_opens_with_its_data(string databaseName) =>
         DurableNaming.SameNameAsync(new ControlledProvider(), databaseName);
 
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public Task A_name_of_63_characters_of_every_kind_crosses_the_catalog_unchanged() =>
+        DurableNaming.NameRoundTripAsync(new ControlledProvider(), DatabaseNames.LongestOfEveryKind);
+
     [Theory(Skip = NotBuiltYet.Reason)]
     [MemberData(nameof(OtherNames))]
     public Task A_store_opened_under_another_name_is_refused_naming_both_and_is_left_as_it_was(string stored, string opening, bool withSchema) =>
         DurableNaming.OtherNameAsync(new ControlledProvider(), stored, opening, withSchema);
 
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public Task A_store_opened_under_another_name_with_another_schema_is_refused_for_its_name() =>
+        DurableNaming.OtherNameAndSchemaAsync(new ControlledProvider());
+
     [Theory(Skip = NotBuiltYet.Reason)]
     [InlineData("a name of length zero")]
     [InlineData("a name that breaks the rule")]
+    [InlineData("a name that starts with a digit")]
     [InlineData("a length of 64")]
     [InlineData("a byte after the name that is not zero")]
     public Task A_catalog_whose_name_field_is_outside_the_rule_is_refused_as_an_unreadable_catalog(string field) =>

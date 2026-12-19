@@ -17,6 +17,9 @@ internal static class DatabaseNames
     // A name of the longest length the rule admits, 63 characters, that ends in the character given.
     public static string Longest(char last) => new string('a', 62) + last;
 
+    // A name of 63 characters that holds every kind the rule admits: letters, digits, '-' and '_'.
+    public const string LongestOfEveryKind = "a0-_b1-_c2-_d3-_e4-_f5-_g6-_h7-_i8-_j9-_k0-_l1-_m2-_n3-_o4-_p5z";
+
     public static byte[] Field(string name)
     {
         var field = new byte[FieldSize];
@@ -26,7 +29,7 @@ internal static class DatabaseNames
         return field;
     }
 
-    // A field outside the rule, in one of four forms: two have the form of a field and hold a name the rule
+    // A field outside the rule, in one of five forms: three have the form of a field and hold a name the rule
     // refuses, and two do not have it at all.
     public static byte[] FieldOutsideTheRule(string form)
     {
@@ -37,6 +40,9 @@ internal static class DatabaseNames
 
             case "a name that breaks the rule":
                 return Field("Orders");
+
+            case "a name that starts with a digit":
+                return Field("9orders");
 
             case "a length of 64":
                 var tooLong = Field(Longest('a'));
