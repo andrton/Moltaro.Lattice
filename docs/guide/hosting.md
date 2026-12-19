@@ -12,8 +12,16 @@ open and reopen one; the [PostgreSQL sample](../../src/Moltaro.Lattice.Samples/H
 runs it.
 
 **Several databases in one PostgreSQL database.** Give each its own schema name, such as
-`inventory` and `orders`, with the same connection string. A name registered in dependency
+`inventory` and `orders`, with the same connection string. A key registered in dependency
 injection is local to your application and does not choose the store.
+
+**The store keeps its name.** A store is created with the `DatabaseName` of the master that
+creates it, and every later open must give the same name. Suppose the master of `orders` is
+given the PostgreSQL schema of `billing` by mistake. Its open fails at once with
+`InvalidConfiguration`, whose message names the name the store was created with and the name
+the master was given. The store is left as it was, so a master of `billing` that runs on it
+goes on. Correct the schema name of the provider or the master's `DatabaseName`, whichever is
+wrong. A store cannot be renamed: a database under another name is a new store.
 
 **First and later opens.** On the first open the provider creates its PostgreSQL schema, so
 the role needs permission to create one, and the schema must be absent until then. On later
@@ -22,8 +30,10 @@ opens omit the Lattice schema or supply the same saved definition.
 | Error on open | Meaning and what to do |
 | --- | --- |
 | `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
-| `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. |
+| `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied, or the store was created under another `DatabaseName`. The message says which. |
 | `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
+
+An open refused for its name or its schema changes nothing in the store.
 
 If the connection failed while the store was being created, the server may already have
 committed it. Restore connectivity and open the same store with the original schema.
@@ -184,6 +194,7 @@ using Moltaro.Lattice.Schema;
 ```csharp
 builder.Services.AddLattice(new LatticeDatabaseOptions
 {
+    DatabaseName = "directory",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = LatticeSchema.Load("directory.schema.bin"),
 });
@@ -192,20 +203,25 @@ app.MapGet("/users/{id}", (long id, ILatticeDatabase database) =>
     database.Set<User>().Get(id) is { } user ? Results.Ok(user) : Results.NotFound());
 ```
 
-An application may register any number of named databases, masters and children alike, and
-inject each by its name. By default each database may take half of the memory available to
-the process, so two that rely on the default can together take all of it: give each its
-own `MemoryLimit`.
+An application may register any number of databases, masters and children alike, each under
+a key of its own, and inject each by its key. The key belongs to the registration in your
+application and is often the `DatabaseName` of the database. It is a separate string because
+one process may register a master and a child of the same database, under two keys.
+
+By default each database may take half of the memory available to the process, so two that
+rely on the default can together take all of it: give each its own `MemoryLimit`.
 
 ```csharp
 builder.Services.AddLattice("directory", new LatticeDatabaseOptions
 {
+    DatabaseName = "directory",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = LatticeSchema.Load("directory.schema.bin"),
     MemoryLimit = 2L * 1024 * 1024 * 1024,
 });
 builder.Services.AddLattice("settings", new LatticeDatabaseOptions
 {
+    DatabaseName = "settings",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = LatticeSchema.Load("settings.schema.bin"),
     MemoryLimit = 256L * 1024 * 1024,

@@ -9,12 +9,53 @@ through a child is sent to the master. Application code uses both through the sa
 
 **The replication port must be reachable only from the nodes of the database.** The engine
 authenticates nobody there: the handshake checks that a peer is compatible (the same
-database, history, schema and format), not who it is, and there is no shared secret and no
-TLS. Whoever reaches the port can load the whole database and write to it as a child does.
+database name, database, history, schema and format), not who it is, and there is no shared
+secret and no TLS. The database name is not a secret either: it keeps a child from loading
+another database through a wrong address, not from a peer that gives a false name. Whoever
+reaches the port can load the whole database and write to it as a child does.
 A child also trusts the endpoint at `MasterUri`: control who can change that address and its
 name resolution. Use a trusted network, or provide authenticated encryption at the deployment
 boundary. The reasons are in
 [Q15](../decisions/replication-and-hosting.md#q15-configured-master-and-child-connection).
+
+## Naming the database
+
+Suppose two databases run side by side, `orders` and `billing`, each with its own master. A
+child of `orders` is started with the address of the `billing` master: a configuration was
+copied, or a port was reused after a restart. Without a check it would load the `billing`
+data and serve it as orders.
+
+So every master and every child names its database in `DatabaseName`, and a master and all of
+its children use the same name. A name has one to 63 characters, each a lowercase ASCII
+letter, a digit, `-` or `_`, and starts with a letter, such as `orders` or `billing_eu-2`.
+There is no default: options without a name, or with one that breaks this rule, are refused
+with `InvalidConfiguration` before anything connects. Nothing is trimmed or lowercased for
+you: `Orders` and `orders ` are refused, not corrected.
+
+```csharp
+var childOptions = new LatticeDatabaseOptions
+{
+    DatabaseName = "orders",
+    Role = LatticeRoleEnum.Child,
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    MasterUri = new Uri("lattice://orders-master:7400"),
+};
+```
+
+The master and the child send their names when they connect. When the names differ, the
+master sends the child its reply and nothing more, and the child's open fails at once with
+`InvalidConfiguration`. The message names the master's address, the name the master serves
+and the name the child was given. Nothing is loaded and the child is closed. It does not try
+again, because the master at that address would answer the same; a longer `OpenTimeout` does
+not help.
+
+If this happens, read the two names in the message. If the address is wrong, correct the
+child's `MasterUri`. If the name is wrong, correct the child's `DatabaseName`. Then open the
+child again.
+
+To rename a `MemoryOnly` database, change `DatabaseName` on the master and on every child
+together. A durable database keeps its name in its store; see
+[hosting a database](hosting.md#keeping-data-in-postgresql).
 
 ## Starting a child
 
@@ -81,6 +122,7 @@ disconnects a child you want to keep, or when children that start together fail 
 ```csharp
 var masterOptions = new LatticeDatabaseOptions
 {
+    DatabaseName = "orders",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = schema,
     ListenUri = new Uri("lattice://localhost:7400"),

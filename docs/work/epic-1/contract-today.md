@@ -96,6 +96,10 @@ once, 10 by default; the others wait for a turn within their `OpenTimeout`. A fo
 write waits on the master for memory at most half of the time its call had left, then ends
 `Unavailable`, not executed. A child keeps a reserve for one forwarded delete of one frame.
 Every send of a Ready child is bounded by `SlowPeerTimeout`.
+Since [S33H](sprints/s33h.md) every instance sets `DatabaseName`, the same on the master and
+its children, and both send it in the handshake (protocol version 5). A master answers a
+child of another name with its HelloReply alone, and the child's open fails at once with
+`InvalidConfiguration`, the address and both names in the message.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
@@ -130,7 +134,12 @@ Whole-entity operations support the collections through either API.
 `ILatticePersistenceProvider`. The separate PostgreSQL package supplies
 `LatticePostgreSqlProvider`. Each store has its own PostgreSQL schema,
 catalog, history and exclusive master session. Multiple stores can
-share one physical database. Children use MemoryOnly and load from
+share one physical database. The catalog, version 2, keeps the
+`DatabaseName` the store was created with; an open under another name
+fails with `InvalidConfiguration`. `ILatticePersistenceProvider.OpenAsync`
+takes the engine's check of the stored catalog and calls it before it
+advances the leadership number, so an open refused for the name, the
+schema or damage leaves the store as it was. Children use MemoryOnly and load from
 the master.
 
 Direct and forwarded calls use the same [write path](../../design/write-path.md#postgresql-admission-and-commit).
