@@ -18,7 +18,7 @@ On 19 December 2026 the owner decided that a database has a required name, set b
 in its options, the same on the master and every child; the master sends it in the handshake and an
 opening child refuses a master whose name differs. On the same day he approved the coordinator's
 recommendation for stored data: a Durable store is created with the name, an open under another name
-fails at once with `InvalidConfiguration`, both names shown and the data of the store untouched, and there is no
+fails at once with `InvalidConfiguration`, both names shown and the store untouched, its leadership number included, and there is no
 rename in place. A Durable database is renamed only by copying it into a new store with the offline
 tool of [S37](sprints/s37.md); a MemoryOnly database by changing the options of its master and its
 children together. [S33H](sprints/s33h.md) has the rules of the name and the design.
