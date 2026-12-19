@@ -51,6 +51,15 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         return (bool)(await end.ExecuteScalarAsync())!;
     }
 
+    // The leadership number of the store, as the provider keeps it in its schema.
+    public async Task<long> LeadershipNumberAsync(string schemaName)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var number = new NpgsqlCommand($"SELECT number FROM {schemaName}.leadership", connection);
+        return (long)(await number.ExecuteScalarAsync())!;
+    }
+
     // Creating or dropping a database waits for an immediate checkpoint, which on a busy machine can outlast
     // the 30 seconds a command of Npgsql gets by default.
     private static async Task ExecuteAsync(string sql)

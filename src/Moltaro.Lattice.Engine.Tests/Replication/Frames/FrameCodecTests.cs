@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
@@ -18,6 +19,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
 // - a wrong magic, another protocol version, an unknown kind, a body length over the largest of its kind,
 //   a damaged check and a damaged body each fail with ValidationFailed, and a body length is refused
 //   from the header alone, before anything is allocated for the body it announces;
+// - a Hello of protocol version 4 fails with ValidationFailed;
 // - the header is 32 bytes, and the bytes of a header, of its check and of a Hello are the same on every
 //   machine: little-endian, given here byte for byte. The check is the CRC32C of the header and of the
 //   body before it (Crc32C);
@@ -110,6 +112,15 @@ public sealed class FrameCodecTests
         };
 
         ExpectValidationFailed(damaged.Bytes);
+    }
+
+    // Version 4 is the protocol before the Hello carried the name of the database.
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public void Hello_of_protocol_version_4_is_malformed()
+    {
+        var hello = new WireFrame(Written(FrameKindEnum.Hello, PayloadOf(Protocol.HelloPayloadSize)));
+
+        ExpectValidationFailed(hello.WithProtocolVersion(4).Bytes);
     }
 
     [Fact]
