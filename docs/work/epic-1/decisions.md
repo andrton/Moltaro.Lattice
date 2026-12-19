@@ -14,7 +14,7 @@ settled inside a sprint.
 
 ## S33G planning: deleted IDs past the list and the journal buffer
 
-On 19 December 2026 the planner settled [Q93](../open-questions.md) for [S33G](sprints/s33g.md),
+On 19 December 2026 the planner settled [Q93](../open-questions-answered.md) for [S33G](sprints/s33g.md),
 after a study of established systems, without the owner, since the choice keeps an accepted
 guarantee as it is:
 
@@ -201,7 +201,7 @@ November 2026. The planner decided:
   is taken stays bound. The binding was promised only in `operation-retry-protocol.md`;
   keeping a receipt with no room would have put memory outside the budget.
 - **The same refusal of a durable write, when its group is encoded, is
-  [Q93](../open-questions.md) and a sprint of its own, S33G,** after S33F and before S33FR:
+  [Q93](../open-questions-answered.md) and a sprint of its own, S33G,** after S33F and before S33FR:
   a broken accepted guarantee goes before a refactoring. Routing it where it is would make a
   group wait, so S33G starts from a reservation at the write's first try. What pays for the
   page of IDs of a single delete on a full master is settled in its planning.

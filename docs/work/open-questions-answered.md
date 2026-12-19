@@ -4,6 +4,14 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q93. A durable write refused for memory when its group is encoded
+
+| | |
+| --- | --- |
+| **Found** | 19 December 2026, by the implementer of [S33F](epic-1/sprints/s33f.md) step 3. |
+| **Question** | On a Durable master, `WriteCoordinator.EncodeGroup` reserves room under the write lock, after the writes of the group were prepared. It reserves room for the IDs of deleted roots in `UnsavedChanges`, pages of 1,024 IDs freed only by a checkpoint, and it charges the journal buffer of every entry but one with no changes or a single delete (`Journal.Encode`). When the budget refuses either, the write ends at once with `WriteRejected` and `Memory`, without the resolution of a refused write. For the record of IDs that takes about 1,024 deletes in a row with a full budget and no checkpoint, and it refuses a single delete too. This breaks `docs/decisions/write-admission.md`, the amendments of 16 November and 4 December 2026. |
+| **Answered** | By [S33G](epic-1/sprints/s33g.md#record), as the planner decided in its planning on 19 December 2026 ([decisions](epic-1/decisions.md#s33g-planning-deleted-ids-past-the-list-and-the-journal-buffer)). The journal charge of a write is reserved as the last step of its preparation and refused through the resolution. Deleted IDs the list cannot hold are recorded as one position, which the checkpoint reads back from the journal. `EncodeGroup` refuses only for the overflow of its counter. The rules live in `docs/design/write-path.md` ("The refusal") and `docs/design/checkpoint-and-load.md` ("Checkpoint"). |
+
 ### Q87. Can a failure while notifying writers strand a close?
 
 | | |
