@@ -57,6 +57,7 @@ public sealed class ReceiptRetirementTests
             await using (master)
             {
                 await master.OpenAsync().AsTask().WaitAsync(Bound);
+                await WatchingAsync(time, waits: 3);
                 var pieces = master.Set<PieceSchema.Piece>();
                 for (var generation = 0; generation < Generations; generation++)
                 {

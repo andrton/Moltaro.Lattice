@@ -131,6 +131,7 @@ public sealed class StoreOutageTests
         });
 
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));
+        await DurableMaster.WatchingAsync(operation);
         return master;
     }
 

@@ -104,6 +104,11 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
             }, nodes.Inputs(persistence, delivery, lockReply));
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
+            if (store is not null)
+            {
+                await DurableMaster.WatchingAsync(nodes.Time);
+            }
+
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
             {

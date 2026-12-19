@@ -43,6 +43,7 @@ public sealed class IdleRotationTests
             DisableBackgroundMaintenance = true,
         });
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));
+        await DurableMaster.WatchingAsync(operation);
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
