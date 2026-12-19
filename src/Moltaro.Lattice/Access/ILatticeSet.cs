@@ -196,8 +196,11 @@ public interface ILatticeSet
     /// <exception cref="LatticeException">
     /// As for <see cref="InsertAsync(LatticeRecord, CancellationToken)"/>, and
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> InsertAsync(LatticeRecord record, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
@@ -230,8 +233,11 @@ public interface ILatticeSet
     /// <exception cref="LatticeException">
     /// As for <see cref="ReplaceAsync(LatticeRecord, CancellationToken)"/>, and
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> ReplaceAsync(LatticeRecord record, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
@@ -257,8 +263,11 @@ public interface ILatticeSet
     /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> UpsertAsync(LatticeRecord record, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
@@ -295,8 +304,11 @@ public interface ILatticeSet
     /// <exception cref="LatticeException">
     /// As for <see cref="DeleteAsync(LatticeRecord, CancellationToken)"/>, and
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> DeleteAsync(LatticeRecord record, LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 
@@ -331,8 +343,11 @@ public interface ILatticeSet
     /// <exception cref="ArgumentException">The ID is the default value; thrown by the call.</exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> DeleteAsync<TKey>(TKey key, LatticeOperationId repeatOf, CancellationToken cancellationToken = default)
         where TKey : notnull;

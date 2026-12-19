@@ -213,7 +213,12 @@ and command order of the original, and rebuild a submitted update or batch from 
 inputs. The version that a replace or a delete given the entity checks is part of the inputs;
 the version that an insert or an upsert ignores is not. A repeat that finds the original
 committed writes back the version that write produced. Cancelling a repeat cannot stop an
-earlier attempt. See the
+earlier attempt.
+
+A token cancels only its own call. A write you cancel before it runs ends in
+`OperationCanceledException`: your call was withdrawn and nothing was executed. A repeat that
+was waiting on that attempt is not cancelled. It ends with `Unavailable`, also with nothing
+executed: repeat it again with the same ID, and the write runs at most once. See the
 [retry sample](../../src/Moltaro.Lattice.Samples/Replication/OperationRetrySample.cs).
 
 If the calling process might stop before it receives a reply, set `OperationSubmitting` to

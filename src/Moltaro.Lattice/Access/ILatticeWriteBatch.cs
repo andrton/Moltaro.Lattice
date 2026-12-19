@@ -398,8 +398,11 @@ public interface ILatticeWriteBatch : IDisposable
     /// <exception cref="LatticeException">
     /// As for <see cref="CommitAsync(CancellationToken)"/>, and
     /// <see cref="LatticeErrorEnum.OperationConflict"/> for changed inputs,
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID or
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> for an expired ID,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID of another history, or
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the attempt of the ID that this repeat joined was
+    /// withdrawn before dispatch by its own caller: nothing was executed, so repeat again with the ID.
+    /// Another caller's token never cancels this repeat.
     /// </exception>
     ValueTask<LatticeWriteResult> CommitAsync(LatticeOperationId repeatOf, CancellationToken cancellationToken = default);
 }

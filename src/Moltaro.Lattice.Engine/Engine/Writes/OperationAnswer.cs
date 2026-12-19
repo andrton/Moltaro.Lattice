@@ -42,7 +42,7 @@ internal readonly record struct OperationAnswer(
     {
         if (Error == default)
         {
-            return Transient;
+            return Transient is OperationCanceledException ? Withdrawn() : Transient;
         }
 
         object? attempted = null;
@@ -75,4 +75,10 @@ internal readonly record struct OperationAnswer(
             AttemptedKey = attempted,
         };
     }
+
+    // A write ends cancelled only when it was withdrawn before its dispatch (IPersistence.CommitAsync), and the
+    // token was its caller's: a repeat that joined it is not cancelled, and is told to repeat the write
+    // (docs/design/operation-retry-protocol.md, "A repeat of a withdrawn attempt").
+    private static LatticeException Withdrawn() => new(LatticeErrorEnum.Unavailable,
+        "The attempt this repeat joined was withdrawn before dispatch. Nothing was executed; repeat the write with the same operation ID.");
 }
