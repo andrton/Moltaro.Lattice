@@ -39,6 +39,21 @@ internal static class VersionSchema
     public static LatticeRecord ProfileRecord(ILatticeSet profiles, string id, string name) =>
         new(profiles.EntityType) { ["Id"] = id, ["Name"] = name };
 
+    // Replaces the profile with its current state until its stamp holds a lower-case letter, so that the
+    // upper-case spelling of the stamp differs from it; returns that stamp.
+    public static async Task<string> StampWithALetterAsync(ILatticeSet<Profile> profiles, string id)
+    {
+        var stamp = profiles.Get(id)!.ConcurrencyStamp!;
+
+        while (!stamp.Any(char.IsAsciiLetterLower))
+        {
+            await profiles.ReplaceAsync(profiles.Get(id)!);
+            stamp = profiles.Get(id)!.ConcurrencyStamp!;
+        }
+
+        return stamp;
+    }
+
     // Awaits every write, which the caller started together, and asserts that exactly one
     // succeeded and every other failed with RevisionConflict.
     public static async Task ExpectExactlyOneSuccessAsync(params ValueTask<LatticeWriteResult>[] writes)

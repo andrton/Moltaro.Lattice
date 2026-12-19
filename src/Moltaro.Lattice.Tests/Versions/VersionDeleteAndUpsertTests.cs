@@ -57,7 +57,9 @@ public sealed class VersionDeleteAndUpsertTests
         await profiles.InsertAsync(new Profile { Id = "ada", Name = "Ada" });
         var missing = ledgers.Get(2L)!;
         await ledgers.DeleteAsync(2L);
-        var upperCase = profiles.Get("ada")!.ConcurrencyStamp!.ToUpperInvariant();
+        var stamp = await VersionSchema.StampWithALetterAsync(profiles, "ada");
+        var upperCase = stamp.ToUpperInvariant();
+        Assert.NotEqual(stamp, upperCase);
 
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.DeleteAsync(new Ledger { Id = 1, Version = 0 }));
         await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => ledgers.DeleteAsync(new Ledger { Id = 1, Version = missing.Version }));

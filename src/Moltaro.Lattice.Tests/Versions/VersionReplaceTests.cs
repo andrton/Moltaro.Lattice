@@ -152,9 +152,13 @@ public sealed class VersionReplaceTests
         await other.Set<Profile>().InsertAsync(new Profile { Id = "ada", Name = "Ada" });
         await other.Set<Ledger>().InsertAsync(new Ledger { Id = 1, Name = "cash" });
 
+        var stamp = await VersionSchema.StampWithALetterAsync(profiles, "ada");
+        var upperCase = stamp.ToUpperInvariant();
+        Assert.NotEqual(stamp, upperCase);
+
         string?[] foreignStamps =
         [
-            profiles.Get("ada")!.ConcurrencyStamp!.ToUpperInvariant(),
+            upperCase,
             profiles.Get("grace")!.ConcurrencyStamp,
             other.Set<Profile>().Get("ada")!.ConcurrencyStamp,
             default(LatticeRevision).ToString(),
@@ -168,9 +172,9 @@ public sealed class VersionReplaceTests
             ledgers.Get(1L)!.Version + 1,
         ];
 
-        foreach (var stamp in foreignStamps)
+        foreach (var foreignStamp in foreignStamps)
         {
-            await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => profiles.ReplaceAsync(new Profile { Id = "ada", Name = "foreign", ConcurrencyStamp = stamp }));
+            await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => profiles.ReplaceAsync(new Profile { Id = "ada", Name = "foreign", ConcurrencyStamp = foreignStamp }));
         }
 
         foreach (var version in foreignVersions)

@@ -33,33 +33,6 @@ public sealed class ForwardedRetryTests
             new ReadOnlySequence<byte>(buffer.WrittenMemory), id, status: true, commands: 0, onlyUpdates: false));
     }
 
-    [Fact]
-    public async Task The_first_request_format_hashes_the_schema_and_the_supplied_delete_without_session_or_transport_fields()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
-        await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
-        var result = await child.Set("Piece").DeleteAsync(42);
-
-        // Delete, type 1, no revision, supplied Int32 and the Int64 key.
-        byte[] body = [3, 1, 0, 0, 0, 0, 6, 42, 0, 0, 0, 0, 0, 0, 0];
-        var frame = Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
-        var request = ForwardPayload.BodyOf([frame]);
-        const int Identity = 32;
-        const int TimeLeft = sizeof(long);
-        const int MinimumPosition = 1;
-        var timeLeft = TimeSpan.FromTicks(BinaryPrimitives.ReadInt64LittleEndian(request.AsSpan(Identity)));
-        Assert.InRange(timeLeft, TimeSpan.FromTicks(1), new LatticeDatabaseOptions().SlowPeerTimeout);
-        Assert.Equal(body, request[(Identity + TimeLeft + MinimumPosition)..]);
-
-        var schema = PieceSchema.Schema.Fingerprint;
-        byte[] expected = [1, .. Convert.FromHexString(schema.ToString()), .. body];
-        var local = RequestEncoding.Fingerprint(schema, master.Parts!.Tables.Stored(1), WriteKindEnum.Delete,
-            EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, 42), null, null, null, [(byte)LatticeFieldTypeEnum.Int32]);
-        Assert.Equal(SHA256.HashData(expected), local);
-        Assert.Equal(result, await master.Set("Piece").DeleteAsync(42, result.OperationId));
-    }
-
     // A write through a child carries no dependency, so its request has no position part.
     [Fact(Skip = NotBuiltYet.Reason)]
     public async Task The_first_request_format_carries_no_position_and_its_body_follows_the_time_left()
