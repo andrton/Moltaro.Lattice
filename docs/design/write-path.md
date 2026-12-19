@@ -16,8 +16,8 @@ in one PostgreSQL transaction.
 
 Every write of the database takes a place in one order. Its place is its *position*,
 and three things rest on it: a child applies the master's changes in that order, a
-session lets a caller read what it has just written, and a revision tells one state of
-an entity from the next. So somewhere every write has to pass a single point, one after
+wait for a position lets a caller read what it has just written, and a revision tells one
+state of an entity from the next. So somewhere every write has to pass a single point, one after
 another.
 
 Any number of threads may write. What is single is that point.
@@ -46,7 +46,8 @@ across several calls.
 
 1. The calling thread takes the lock of the writes.
 2. It prepares the write: looks the key up, checks the condition of the write (for an
-   insert, that no such entity exists; for an expected revision, that it still holds),
+   insert, that no such entity exists; for an expected revision or version, that it still
+   holds),
    and encodes the values into memory that no reader can see yet.
 3. The persistence step completes at once and gives the write its position.
 4. Still holding the lock, the thread publishes the write and releases the lock.
@@ -327,11 +328,11 @@ reach their outcomes. The child's operations barrier stays open until after the 
 of the waiters and the cancellation of its open, allowing application of the master's
 transactions to continue up to then.
 
-A fresh uncancelled session read that observes `Closed` reports
+A fresh uncancelled position wait that observes `Closed` reports
 `ObjectDisposedException` through its task: the position clock decides it at the call,
-the token first. The same holds for reads by key, protected views, index searches and
-the first step of an asynchronous enumeration. A reached-position check still registers
-no waiter and samples no time.
+the token first. A synchronous read that observes `Closed` throws
+`ObjectDisposedException`. A reached-position check still registers no waiter and samples
+no time.
 
 After setting `Closed`, close wakes the position waiters outside the state lock
 (`PositionClock.WakeAll`). A registered wait whose outcome is still undecided at
@@ -414,10 +415,7 @@ place until the list drains. This costs a linear search under pressure and lets 
 write that can free memory keep its place.
 
 Publication, refusal, cancellation and failure all start the next write in the
-chain under the same lock (`AdvanceChain`). A write with a
-session takes its place when the wait for its position ends. It enters the barrier of the
-close before that wait, so that a close waits for it as for every write admitted; the
-close ends the wait first (`EngineDatabase.CloseAsync`, `PositionClock.WakeAll`).
+chain under the same lock (`AdvanceChain`).
 
 ### One way to wait for another write
 
@@ -594,8 +592,6 @@ part. Submission hashes the normalized keys for the table.
 
 ### The waits before the dispatch, and how each ends
 
-- The wait for the position of its session has the timeout of the session and the token,
-  and the close ends it.
 - The wait for the lock of the writes is that of a lock: it ends when the holder releases
   it, after work in memory alone.
 - The waits in a chain, in the deferred list, in the queue of the prepared writes and in
@@ -772,20 +768,32 @@ sequences; the senders of the children are woken once the lock is released
 allocates only when the tail takes a block it has no spare for. With no child and no capture
 nothing is encoded.
 
-A revision is the history, the root entry's `LastMutationSequence` and the number of the
-member of the batch that made it (`Entities.EntityTable.RevisionOf`; `BatchMember.NumberOf`).
-A position changes one entity, or the members of one batch, each with its own number, so the
-revision of one entity never satisfies a condition on another, and a recreated entity has a
-new one. `LatticeRevision` is two opaque 64-bit values, so this composition is internal and
-can change.
+A revision is composed by `RevisionParts` from the history, the root entry's
+`LastMutationSequence` and the number of the member of the batch that made it, which the root
+entry keeps beside it (`RevisionParts.MemberNumber`: 0 for a single write and for a batch of
+one, from 1 in their order for the members of a larger batch). A position changes one entity,
+or the members of one batch, each with its own number, so the revision of one entity never
+satisfies a condition on another, and a recreated entity has a new one. `LatticeRevision` is
+two opaque 64-bit values, so this composition is internal and can change.
+
+The condition of a write is an `ExpectedState`: a revision, given to a partial update or
+spelled by a `String` version, or an `Int64` version. `WriteExecutor.CheckCondition` compares
+it, under the lock of the writes, with the parts of the state the lookup found. No version is
+stored: the root keeps the field unset, and a read fills it from the parts of the state it
+read. An `Int64` version (`RevisionParts.Int64Version`) puts the member number into the high
+16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3 and multiplies
+it by an odd number made of the history; both steps are one-to-one. Its bounds follow: two
+states of one entity have different values, and no state has the value 0, while its history
+has fewer than 2^48 positions; the states of two entities of one history never have the same
+value while a batch has fewer than 65,536 members, beyond which members 65,536 apart share a
+value; a value of another history is equal only by chance. A `String` version has no such
+bounds.
 
 ## What an application can rely on
 
 - **Order for one entity.** Writes to one entity are executed in the order their calls
   were made: a call made after an earlier call has returned its task is executed after
-  it, awaited or not. A write that first waits for the position of its session takes
-  its place when that wait ends. Calls that race on different threads have no order
-  between them.
+  it, awaited or not. Calls that race on different threads have no order between them.
 - **A write is whole.** Readers see the state before a write or after it, never a
   mixture. So do they each member of a batch, on the master and on a child: no answer
   carries the position of the batch before all of it is visible, and a read that begins

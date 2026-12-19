@@ -199,8 +199,9 @@ Applications submit complete owned copies with `Insert`, `Replace` or `Upsert`.
 An explicit partial update assigns fields and edits collections of one existing entity.
 When a command changes the entity, the engine publishes a fresh root and shares
 unchanged value blocks with the previous version. An unchanged update keeps the root
-and revision and publishes a position. Expected revisions protect against conflicting
-changes. A successful update reports each command's outcome in its original order.
+and revision and publishes a position. A version declared on the entity type makes a
+replace, and a delete given the entity, fail on a stale copy; an expected revision does the
+same for a partial update. A successful update reports each command's outcome in its original order.
 
 A master refuses a write before publication if it cannot reserve the required memory
 or address a usable root slot. The exception reports `WriteRejected` with `Memory` or
@@ -325,8 +326,9 @@ the socket takes; when it passes, the child reports `Disconnected` with
 `ConnectionLost` and keeps serving its reads.
 
 After a confirmed commit the child waits separately for local application.
-The next request carries its history and position to any child. That child waits for
-at least the supplied position, with a timeout, then executes the request. If the
+The next request carries that position, which includes its history, to any child and waits
+there once for at least that position with `WaitForPositionAsync`, with a timeout; then it
+reads and writes as usual. No read or write takes a position. If the
 child does not apply a committed write in time, or closes, faults or loses its master
 before it has, `SynchronizationTimeout` carries the committed position.
 The message explains how the wait ended. Never submit the write again.

@@ -44,11 +44,11 @@ with a successful result or an indeterminate error. A new call made with
 the same arguments alone gets a new ID.
 
 `GetOperationStatusAsync` consults the master. After a lost reply,
-resubmit only the original command with `LatticeSession.ForRetry` if
-the application decides to retry. An incoming session dependency can
-exceed the original position. Return the original result, advance the
-session monotonically and require both positions on a child. A query
-of status alone neither advances the session nor proves local application.
+resubmit only the original command, with the original ID as its
+`repeatOf`, if the application decides to retry. The repeat returns the
+original result at the original position; on a child it completes once
+the child has applied that position. A query of status alone does not
+prove local application.
 For a child lookup the master queues just the ID. It observes the outcome
 when preparing the reply so queued lookups do not accumulate copies of
 command results. Only semantic refusals can establish a rejected outcome.

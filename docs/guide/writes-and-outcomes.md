@@ -7,8 +7,9 @@ there, and its result returned to you. The examples use the `User` and `Setting`
 ## One write, one entity
 
 A single write is atomic for one entity. Separate calls are never atomic together. To make a
-write depend on what you read, pass the revision from `TryGet`: if the entity changed in
-between, the write fails with `RevisionConflict` and changes nothing.
+write depend on what you read, give the entity type a [version](#versions) and replace or
+delete the copy you read, or pass the revision from `TryGet` to a partial update: if the
+entity changed in between, the write fails with `RevisionConflict` and changes nothing.
 
 A successful write returns a `LatticeWriteResult`: its operation ID, its position and
 whether it changed any data. `Changed` can be false on success.
@@ -20,10 +21,11 @@ Use a batch to add a user and change a setting together, or neither.
 ```csharp
 using var batch = database.CreateWriteBatch();
 batch.Insert(new User { Id = 7, Name = "Ada" });
-if (settings.TryGet("ui.theme", out var setting, out var revision))
+if (settings.TryGet("ui.theme", out _, out var revision))
 {
-    setting["Value"] = "light";
-    batch.Replace(setting, revision);
+    var theme = settings.CreateUpdate("ui.theme");
+    theme.Assign("Value", "light");
+    batch.Update(theme, revision);
     var result = await batch.CommitAsync();
 }
 ```
@@ -32,8 +34,9 @@ if (settings.TryGet("ui.theme", out var setting, out var revision))
   master executes the whole batch at one position or refuses it as a whole. If the setting
   changed since you read it, `RevisionConflict` means neither change was made.
 - No reader sees a change before its node reaches that position. A read that starts after
-  that, such as a read with the session of the commit, sees all the changes. A search or
-  enumeration that spans the publication may see some entities before it and others after.
+  that, such as a read after `WaitForPositionAsync` for the position of the commit, sees all
+  the changes. A search or enumeration that spans the publication may see some entities
+  before it and others after.
 - A batch cannot read, and once submitted or disposed it cannot be reused. `Count` tells you
   how many operations you added, not whether they ran.
 - Building a batch reserves local memory for its copies. If an addition cannot fit, it
@@ -72,17 +75,65 @@ Console.WriteLine(renamed.Changed);
 
 See the [partial update sample](../../src/Moltaro.Lattice.Samples/Writes/PartialUpdateSample.cs).
 
+## Versions
+
+Suppose two people edit the same user in a form. Each reads the user, changes a field and
+saves the whole object. Without a check, the second save quietly undoes the first. A version
+on the entity type prevents that: every read fills it, and saving a copy that is no longer
+current fails. Declare it in the schema, as the [schema guide](schema.md#versions) shows.
+Here `User` has a `String` version in its property `ConcurrencyStamp`:
+
+```csharp
+var users = database.Set<User>();
+var ada = users.Get(1L)!;                  // ConcurrencyStamp holds the version read
+ada.Name = "Ada Lovelace";
+await users.ReplaceAsync(ada);             // RevisionConflict if Ada changed since the read
+Console.WriteLine(ada.ConcurrencyStamp);   // the new version, written back
+```
+
+- **The database owns the value.** An insert and an upsert ignore the version they are
+  given. A partial update that assigns it is an `ArgumentException`.
+- **Replace checks it.** The master compares the version in the same ordered write. A stale
+  version, an unset one (0, `null` or empty), a value the database did not assign, or a
+  missing entity fails with `RevisionConflict` and changes nothing; in a batch the whole
+  batch is refused.
+- **Delete given the entity checks it too.** `DeleteAsync(entity)` and `batch.Delete(entity)`
+  check the version as a replace does. A delete by key checks nothing, and an absent key is an
+  ordinary result. On a type without a version, a delete given the entity deletes by its key,
+  unconditionally.
+- **Upsert checks nothing.** Use it when the last save should win.
+- **Write-back.** After a successful insert, replace or upsert, through a class or by name,
+  the object you passed holds the new version, so you can save it again without reading it.
+  In a batch this holds for each such member once `CommitAsync` succeeds. A failure leaves
+  the object unchanged, and a delete never touches it. Do not change the object until the
+  call completes.
+- **A partial update checks a revision, not the version.** Pass the revision `TryGet`
+  returns to `CommitAsync`. A `String` version gives it back too:
+  `await edit.CommitAsync(LatticeRevision.Parse(ada.ConcurrencyStamp!))`.
+
+The two forms differ in what they can promise. A `String` version is the text of the whole
+revision, `LatticeRevision.ToString()`, and has no bounds. An `Int64` version keeps 64 of the
+revision's 128 bits and does not convert back to a revision: a partial update takes its
+revision from `TryGet`. Its bounds:
+
+- Two states of one entity have different values, and no state has the value 0, while its
+  history has fewer than 2^48 positions.
+- The states of two entities of one history never have the same value while a batch has
+  fewer than 65,536 members; beyond that, members 65,536 apart share a value.
+- A value of another history is equal only by chance.
+
+A batch of any size is still accepted; only these statements narrow beyond the bounds.
+
 ## When the reply is lost
 
 Suppose you delete a user and lose the reply. The key may have been absent at the time. If
 someone has since created a user with that key, a second ordinary delete would remove the
-new user. Lattice never retries for you. Instead, every write gets an `OperationId`, with or
-without a session; one batch has one ID. Keep it from the write result, or from the
-exception if the reply was lost.
+new user. Lattice never retries for you. Instead, every write gets an `OperationId`; one
+batch has one ID. Keep it from the write result, or from the exception if the reply was lost.
 
 When a write through a child fails, check `CommittedPosition` on the exception first. If it
-is present, the master has already committed the write: keep that position for your next
-read.
+is present, the master has already committed the write: keep that position, and wait for it
+before your next read.
 
 | Outcome | What to do |
 | --- | --- |
@@ -120,11 +171,11 @@ depends on the instance, so read `database.State`:
 ### Looking up a write
 
 Call `await database.GetOperationStatusAsync(id)`. A connected child asks the master. A lookup
-never advances a session and does not prove that a child has applied the write.
+does not prove that a child has applied the write.
 
 | State | Meaning |
 | --- | --- |
-| `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, advance your session to the result's position. |
+| `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, wait for the result's position with `WaitForPositionAsync`. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when they apply. A repeat will not check the condition again. |
 | `Pending` | A MemoryOnly master admitted the write. It may still be running or need an explicit repeat to finish. A durable master answers `Unknown` until the write commits. |
 | `Unknown` | No answer is available, for example on a disconnected child or after a lost status reply. The write may have committed. Ask again on a connected node. |
@@ -132,24 +183,28 @@ never advances a session and does not prove that a child has applied the write.
 
 ### Repeating the original request
 
-For a pending or unknown outcome, resubmit with the same ID and exactly the same inputs:
+For a pending or unknown outcome, resubmit the same write with exactly the same inputs and
+pass the original ID as `repeatOf`. Every write has this overload: the writes of a set,
+`CommitAsync` of a batch and of an update.
 
 ```csharp
 const long key = 42;
 var original = await database.Set<User>().DeleteAsync(key);
-var session = new LatticeSession();
-await database.Set<User>().InsertAsync(new User { Id = key, Name = "Ada" }, session);
+await database.Set<User>().InsertAsync(new User { Id = key, Name = "Ada" });
 
-var retry = LatticeSession.ForRetry(original.OperationId, session);
-var repeated = await database.Set("User").DeleteAsync(key, retry);
+var repeated = await database.Set("User").DeleteAsync(key, repeatOf: original.OperationId);
 Console.WriteLine(repeated.Changed); // False. The first delete found no user.
 ```
 
-The repeat returns the original outcome at the original position; Ada is still there. Every write that
-uses `retry` reuses the same ID, so use the original session for new work. Keep the spelling,
-numeric types, revision conditions and command order of the original, and rebuild a submitted
-update or batch from its original inputs. Cancelling a repeat cannot stop an earlier attempt.
-See the [retry sample](../../src/Moltaro.Lattice.Samples/Replication/OperationRetrySample.cs).
+The repeat returns the original outcome at the original position; Ada is still there. A call
+without `repeatOf` always submits a new write with a new ID, even when its request is the same.
+A default ID is an `ArgumentException`. Keep the spelling, numeric types, expected revisions
+and command order of the original, and rebuild a submitted update or batch from its original
+inputs. The version that a replace or a delete given the entity checks is part of the inputs;
+the version that an insert or an upsert ignores is not. A repeat that finds the original
+committed writes back the version that write produced. Cancelling a repeat cannot stop an
+earlier attempt. See the
+[retry sample](../../src/Moltaro.Lattice.Samples/Replication/OperationRetrySample.cs).
 
 If the calling process might stop before it receives a reply, set `OperationSubmitting` to
 save `id.ToString()` outside the process before each write is submitted, and recover it with
@@ -192,8 +247,9 @@ only while it waits in the queue.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`. If that wait fails, or the child closes, faults or loses its
-connection first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`, and
-a supplied session still advances to cover the commit. Do not submit the write again.
+connection first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. Do
+not submit the write again; wait for that position on a node of the same history before a
+dependent read.
 
 Increase the child's `SlowPeerTimeout` (at most one day) if large batches routinely need more
 time; a stalled write is then detected later.

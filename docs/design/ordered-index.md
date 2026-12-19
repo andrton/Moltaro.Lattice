@@ -744,22 +744,14 @@ after it, when the owner moved away between two steps, and the search would retu
 owners of one value. So a search by the full key of a unique index, with no part null,
 returns at most one entity, also when writes move the value while it runs. Whether a
 search ends so is decided once, when it starts (`IndexSearch`), for every form that steps:
-the lazy search and `FindAsync` with its Offset and its Limit, through a class and by
+the lazy search and `Find` with options, its Offset and its Limit, through a class and by
 name; a step that returns an entity only reads that choice. A key with a null part, a key
 of leading parts and a range end as any search does.
 
-What the sequence of an answer is, in the words of the contract (`LatticeFindResult`): a
-position the node had applied when the search looked at the index. It is read in the step
-after the descent, so it covers every write whose effect the descent saw, an entry a
-delete or a replace took away among them: such a write publishes its position before it
-removes the entry. It may be later than the last time the search looked at the index, so
-an entity written into the key while the search ran may be absent from an answer whose
-position covers that write. A session that moves to it waits for no less than the answer
-showed; the position is no snapshot of the run at one sequence, which the contract does not
-promise (`ILatticeIndex`: a search "is not a snapshot"). An end without an entity keeps its
-check: there the sequence read when the walk began is the only sequence the answer reports,
-and the walk again after the sequence moved keeps a session at or after a delete it passed
-over.
+An answer reports no position. A caller that depends on a write waits for its position
+before the search, and the search then sees that position or a later one; it is no
+snapshot of the run at one sequence, which the contract does not promise (`ILatticeIndex`:
+a search "is not a snapshot").
 
 The key is bound to the fields of the index once, outside the protection, and its fixed
 parts are written on the stack in their stored form, by the one writer of that form the
@@ -779,11 +771,9 @@ its end, on `Dispose`, when a read limit fails it and at a step after the close 
 fault of the database; a further `GetEnumerator` is a search of its own. The search key of a step
 refers to that bound key and does not copy it. A search that returns one entity so
 allocates that object and the entity: through a class 360 bytes and the entity, by name 352
-(`SearchObjectAllocationTests` gives the composition). `FindAsync`
-runs its search to its end with the position on its stack, and allocates the list of its
-result, the result and the entities; in a Release build nothing more when it needs no wait.
-A Debug build makes the state machine of an asynchronous method a class, which every call
-allocates.
+(`SearchObjectAllocationTests` gives the composition). `Find` with options
+runs its search to its end with the search on its stack, and allocates the list of its
+result and the entities.
 
 ### The hot key
 
@@ -846,7 +836,7 @@ protection.
    against `ReadMemoryLimit` from the step that keeps it, as everything a search remembers
    does. A String or composite primary key needs the set at the first
    step, since it can need room for managed data outside protection.
-   The same applies to `FindAsync`,
+   The same applies to `Find` with options,
    which counts its first entity as it adds it, with what the walk remembers; and a search by
    a range, which keeps the detached entry of its entity in the `WalkProgress` anyway.
 6. **The early end.** With the entity it returns, a step sees the end of the search when it

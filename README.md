@@ -36,7 +36,8 @@ Works today:
 - Reads of owned copies by primary key, reading in place, and searches through declared
   indexes, with paging in either direction.
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
-  unique indexes; an ID for every write to look up its outcome or repeat it safely.
+  unique indexes; a version on the entity that refuses saving a stale copy; an ID for every
+  write to look up its outcome or repeat it safely.
 - [Named advisory locks](docs/guide/advisory-locks.md) across the master and
   its children. Callers using the same name can share a lock for reading or
   take it exclusively for editing. A child catches up through the grant

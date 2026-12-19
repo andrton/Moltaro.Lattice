@@ -185,7 +185,7 @@ entries a List would use. Export substitutes the entries descriptor for the loca
 Lookup descriptor in the containing payload. Both stored export and write forwarding
 use an out-of-line descriptor for short packed entries of a hashed collection. The
 receiver rejects an inline descriptor for a hashed collection. Existing List bodies
-retain their byte layout. Wire format 9 carries ordered key parts and keeps
+retain their byte layout. Wire format 10 carries ordered key parts and keeps
 sparse committed effects and whole-root layout version 2.
 Peers with older wire formats are refused at the
 handshake. [Replication transport](milestone-1-engine-contract.md#replication-transport-and-initial-loading)
@@ -418,15 +418,14 @@ retirement after a reader leaves without another application write.
 
 ### Protected views
 
-`TryView` and `ViewAsync` on sets by name and class sets use the same epoch
-table and take one stamped root. A generated view binds its field paths once
+`TryView` on sets by name and class sets uses the same epoch
+table and takes one stamped root. A generated view binds its field paths once
 for the actual schema before entering the epoch. Both sets run the synchronous
 viewer inside the epoch and read every field from that root. A hit samples the root, its member revision and the answer's
-sequence together. A raced delete answers at its tombstone's stamp. A stable miss
-answers at the sequence that remained unchanged across the lookup. `ViewAsync`
-waits for its session before entering an epoch and advances it to the captured answer
-position after the operation returns. The callback can borrow only read-only parts of
-the stored bytes. A scalar split across chunks is gathered by value from its parts.
+sequence together; a version field of the view answers from that revision, since no
+version is stored. A raced delete answers at its tombstone's stamp. A stable miss
+answers at the sequence that remained unchanged across the lookup. The callback can
+borrow only read-only parts of the stored bytes. A scalar split across chunks is gathered by value from its parts.
 `GetString` decodes the parts in the schema encoding into an owned string.
 
 An open view holds its original state across later writes. Publication proceeds while

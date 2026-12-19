@@ -76,8 +76,7 @@ published position. The owned copy belongs to the caller and holds no arena memo
 
 A [protected view](arena-protocol.md#protected-views) takes the same epoch and root.
 It lends the state to a scoped synchronous callback, which leaves the epoch on return
-or exception. `ViewAsync` waits for its session before taking a slot. Publication can
-advance while the viewer keeps reading that root.
+or exception. Publication can advance while the viewer keeps reading that root.
 
 ## A write that replaces an entity
 
@@ -122,8 +121,8 @@ key up while the publishing thread inserts, deletes or enlarges the table:
 
 ## What an application can rely on
 
-- **The set by name offers a protected view.** `TryView` and `ViewAsync` lend
-  the state during a short synchronous callback.
+- **The set by name offers a protected view.** `TryView` lends the state during a short
+  synchronous callback.
 - **A read is coherent for one entity.** It returns one written state. Several reads are
   still not a snapshot of the database.
 - **Publication proceeds alongside active readers.** Any number of threads may write.

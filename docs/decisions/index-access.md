@@ -20,11 +20,11 @@ The public contract declares this access as `ILatticeIndex`, `IndexKey`, `IndexB
 `LatticeFindOptions`, and the engine implements the search behind it. The calls below show the shape:
 
 ```csharp
-await users.Index("ByEmail").FindAsync(
-    IndexKey.Equal(email), readOptions);
+users.Index("ByEmail").Find(
+    IndexKey.Equal(email), findOptions);
 
-await settings.Index("BySectionAndName").FindAsync(
-    IndexKey.Equal("mail", "sender"), readOptions);
+settings.Index("BySectionAndName").Find(
+    IndexKey.Equal("mail", "sender"), findOptions);
 ```
 
 The first index covers Email. The second covers the ordered pair (Section, Name).
@@ -49,11 +49,10 @@ First-milestone capability set:
   null-order and tie rules. No hidden primary-key tie breaker or stored-list reordering.
 - Existing Limit/Offset and execution/memory budgets, without eager materialization
   of all matches. Exact page/iterator/result signatures await facade integration.
-- The accepted consistency context (`MinPosition`, finite waiting and response token),
-  with no-copy access protected only after consistency waiting has completed. An
+- The accepted consistency rule: a search answers at once from the node, and an
   explicit [position wait](session-consistency.md#explicit-local-position-wait)
-  can precede indexed reads; the following access retains the dependency in its
-  options or request context and revalidates current readiness/history.
+  precedes it when it depends on a write; the search that follows sees that position or
+  a later one.
 
 **Several values and several indexes, the owner, 5 December 2026.** Two capabilities
 join this set:
