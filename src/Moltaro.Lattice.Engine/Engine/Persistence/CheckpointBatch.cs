@@ -110,8 +110,8 @@ internal sealed class CheckpointBatch : IDisposable
         Count++;
     }
 
-    // Leaves out every root copied before its delete, whose ID the save removes: the row is not stored
-    // again, and the store need not apply the removals of a save after its roots. Its bytes stay in the
+    // Leaves out every root copied before its delete, whose ID a save of the checkpoint removes: the row is not
+    // stored again, and the store need not apply the removals of a save after its roots. Its bytes stay in the
     // buffer until Saved.
     public void LeaveOut(List<ReadOnlyMemory<long>> removals)
     {
@@ -178,6 +178,9 @@ internal sealed class CheckpointBatch : IDisposable
         _buffer.Clear();
         ReleaseLongKeys();
     }
+
+    // Once the provider saved removals without the roots of the batch, which it keeps.
+    public void SavedRemovals() => Saves++;
 
     public void Dispose()
     {

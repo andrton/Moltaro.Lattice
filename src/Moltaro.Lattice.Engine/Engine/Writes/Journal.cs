@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Replication.Load;
@@ -26,14 +25,15 @@ internal static class Journal
 
     // Under the write lock: reserves stored root IDs for the unpublished insertions. Until commit, no published
     // root or committed counter changes. The buffer takes over the charge the preparation reserved for the entry
-    // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope).
+    // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope). An entry not as long as
+    // the preparation measured is a defect of the encoding and fails the write (LengthDefect).
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
         int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
         var changes = prepared.Changes;
-        var charged = prepared.TakeJournalCharge();
-        var length = charged != 0 ? charged : Length(prepared, arena);
-        var output = new JournalBuffer(length, charged != 0);
+        var charged = !HasFixedEnvelope(changes);
+        var length = charged ? prepared.TakeJournalCharge() : Length(prepared, arena);
+        var output = new JournalBuffer(length, charged);
         try
         {
             Span<byte> header = stackalloc byte[HeaderSize];
@@ -53,16 +53,25 @@ internal static class Journal
 
             Digest(output.Sequence, output.GetSpan(SHA256.HashSizeInBytes));
             output.Advance(SHA256.HashSizeInBytes);
-            Debug.Assert(output.Sequence.Length == length, "The entry has not the length its preparation measured.");
+            if (output.Sequence.Length != length)
+            {
+                throw LengthDefect();
+            }
+
             lastRootId = reserved;
             return output.Sequence;
         }
         catch
         {
-            output.Release(arena.Budget, length);
+            output.Release(arena.Budget);
             throw;
         }
     }
+
+    // An entry longer or shorter than its preparation measured: a defect of the engine, reported as the engine
+    // reports another inner mismatch.
+    public static LatticeException LengthDefect() =>
+        new(LatticeErrorEnum.Unavailable, "The journal entry is not as long as its preparation measured.");
 
     // The bytes of the entry Encode writes for the prepared write, measured once its changes are prepared: its
     // header, the envelope and the body of each effect, and the digest.
@@ -92,7 +101,7 @@ internal static class Journal
 
     // On every path, after the provider's borrow of the encoded bytes ends: what the buffer holds of the budget.
     public static void Release(ReadOnlySequence<byte> effects, MemoryBudget budget) =>
-        ((JournalBuffer)effects.Start.GetObject()!).Release(budget, effects.Length);
+        ((JournalBuffer)effects.Start.GetObject()!).Release(budget);
 
     // False when the header does not match the entry or the schema, or the digest does not match the bytes.
     // The provider assigns the sequence from the expected prefix; the header checks that it agrees with the

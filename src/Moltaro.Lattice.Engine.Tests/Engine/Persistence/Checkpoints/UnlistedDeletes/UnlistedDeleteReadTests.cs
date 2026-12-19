@@ -14,13 +14,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDe
 // the span from UnlistedSince holds a delete at every position.
 public sealed class UnlistedDeleteReadTests
 {
-    private const string ReadInParts = "Not built yet: the read of unlisted deletes in bounded reads (docs/work/epic-1/sprints/s33g.md).";
-
     private const long Page = UnsavedChanges.PageIds;
 
     private const int Pieces = 8 * UnsavedChanges.PageIds;
 
-    [Fact(Skip = ReadInParts)]
+    [Fact]
     public async Task The_base_moves_only_after_the_last_read_is_saved_and_a_save_of_an_earlier_read_moves_neither_the_base_nor_UnlistedSince_nor_the_retained_journal()
     {
         var provider = new ControlledProvider();
@@ -53,7 +51,7 @@ public sealed class UnlistedDeleteReadTests
         Assert.Null(master.UnlistedSince);
     }
 
-    [Fact(Skip = ReadInParts)]
+    [Fact]
     public async Task A_checkpoint_that_fails_after_the_first_of_three_reads_is_saved_gives_back_UnlistedSince_and_the_next_reads_the_span_again_and_removes_its_first_rows_again_without_harm()
     {
         var provider = new ControlledProvider();
@@ -93,7 +91,7 @@ public sealed class UnlistedDeleteReadTests
 
     // The span is of deletes that are all unlisted, so that the pages of deleted IDs are full and the delete committed
     // during the first save, after the take, is unlisted too.
-    [Fact(Skip = ReadInParts)]
+    [Fact]
     public async Task A_delete_committed_between_two_reads_is_removed_by_that_checkpoint_or_left_unlisted_for_the_next_and_is_never_lost()
     {
         var provider = new ControlledProvider();
@@ -137,7 +135,7 @@ public sealed class UnlistedDeleteReadTests
 
     // The test store takes 0.6 of the attempt timeout to read a page of positions: a read of one page ends within
     // its own deadline, and the span of three pages takes longer than one attempt timeout.
-    [Fact(Skip = ReadInParts)]
+    [Fact]
     public async Task Each_read_has_its_own_deadline_so_a_span_whose_reads_each_end_within_the_attempt_timeout_and_together_take_longer_is_saved()
     {
         var attempt = TimeSpan.FromSeconds(2);
@@ -161,7 +159,7 @@ public sealed class UnlistedDeleteReadTests
 
     // The room is what a checkpoint of a span of one read used at most, and one read's IDs more; the span saved with
     // it is four reads long.
-    [Fact(Skip = ReadInParts)]
+    [Fact]
     public async Task A_span_of_four_reads_is_saved_with_room_for_what_a_checkpoint_of_one_read_needs_and_one_read_more()
     {
         var provider = new ControlledProvider();

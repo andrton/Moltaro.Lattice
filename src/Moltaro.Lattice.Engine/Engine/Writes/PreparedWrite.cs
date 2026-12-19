@@ -49,7 +49,8 @@ internal sealed class PreparedWrite
     // On a Durable master, the length of the write's journal entry (Journal.Length) whose charge
     // (JournalBuffer.Charge) its preparation reserved last and the write holds; zero for an entry of a fixed
     // envelope, or once its encoding took the charge over or the write gave it back (WriteCoordinator.GiveBack).
-    // The charge is not kept beside it: a durable write makes its record, and a second long measured 8 bytes more.
+    // The charge is not kept beside it: a second long made each durable insert, replace and delete allocate 8 bytes
+    // more, measured as the bytes the process allocates per write (GC.GetTotalAllocatedBytes).
     public long ChargedJournalLength { get; private set; }
 
     public PreparedUpdates? Updates { get; set; }

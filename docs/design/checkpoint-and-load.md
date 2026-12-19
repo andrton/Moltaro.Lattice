@@ -34,13 +34,20 @@ a set of changed roots writes only what changed, which suits hot data changed no
    meanwhile, `UnlistedSince`, which this take clears, and the new end of the used slots;
    a delete left unlisted after it sets `UnlistedSince` afresh. When the value taken is
    set, read the journal from it through the position of this take (`ReadJournalAsync`,
-   `Journal.TryOpen`, as recovery reads it) and add the IDs of its delete effects to the
-   removals; an entry that does not open fails the checkpoint and is never skipped. An ID
-   both listed and read is removed twice, which is harmless: a stored root ID is never
-   reused. Copy the slots between the two ends, which writes after P filled, and remove
-   the rows of the deleted IDs. A root copied and then deleted before the IDs were taken
-   or read is left out of the save that removes it: a save never stores a root whose row
-   it removes, so a store may apply the two in any order.
+   `Journal.TryOpen`, as recovery reads it) in reads of 1,024 positions, each under its
+   own attempt timeout, and remove the IDs of the delete effects of each read in saves of
+   their own before the next read begins: the provider saves and reads the base on one
+   connection, so a save cannot run inside a read. With one delete in each entry, the IDs
+   of a read fill one page of the record, the memory the record could not give them; an
+   entry of more deletes than one save removes is removed in several. An entry that does
+   not open fails the checkpoint and is never skipped. An ID both listed and read, or read
+   again by the next checkpoint after one that failed, is removed twice, which is
+   harmless: a stored root ID is never reused. Copy the slots between the two ends, which
+   writes after P filled, and remove the rows of the deleted IDs. A root copied and then
+   deleted before the IDs were taken or read is left out of the saves that follow: the
+   roots the first pass holds wait until the IDs of every read are left out of them, so a
+   save never stores a row that it or an earlier save of the checkpoint removes, and a
+   store may apply the removals and the rows of a save in any order.
 3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
    images and 16,384 removals. Move the checkpoint position to P only after the last of
    them committed: the position is written last, as every system studied does. After a
@@ -49,9 +56,10 @@ a set of changed roots writes only what changed, which suits hot data changed no
    move: a checkpoint that fails leaves them, and its journal bytes, missing again, gives
    back the memory it charged, and is started again after a pause that doubles from
    100 ms up to the age trigger. One that fails before its last save committed also gives
-   `UnlistedSince` back, the older of the value it took and the current one; once its
-   last save committed, every ID it read is in the base, and it gives back nothing,
-   whatever the move does. **Invariant: no journal entry from a taken or current
+   `UnlistedSince` back, the older of the value it took and the current one, even when the
+   saves of some of its reads committed: the next checkpoint reads the whole span again.
+   Once its last save committed, every ID it read is in the base, and it gives back
+   nothing, whatever the move does. **Invariant: no journal entry from a taken or current
    `UnlistedSince` on is discarded before a checkpoint that read it saved its
    removals.** A provider discards journal only at or below a position a move committed,
    a value is set above the base, and one taken is given back only before its move was

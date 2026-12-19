@@ -59,7 +59,7 @@ internal sealed partial class PostgreSqlSession
 
     // The read of the open, before the first commit, runs on the connection of the leader. A later read is one
     // for the base, which may run while commits do (ILatticePersistenceSession): it runs on the maintenance
-    // connection, under _maintaining, and drops that connection when it does not reach its end.
+    // connection, under _maintaining.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -76,7 +76,6 @@ internal sealed partial class PostgreSqlSession
         }
 
         await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var ended = false;
         try
         {
             var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
@@ -85,16 +84,9 @@ internal sealed partial class PostgreSqlSession
             {
                 yield return entry;
             }
-
-            ended = true;
         }
         finally
         {
-            if (!ended)
-            {
-                await DropMaintenanceAsync().ConfigureAwait(false);
-            }
-
             _maintaining.Release();
         }
     }

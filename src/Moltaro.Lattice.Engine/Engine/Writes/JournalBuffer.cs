@@ -62,7 +62,7 @@ internal sealed class JournalBuffer : ReadOnlySequenceSegment<byte>, IBufferWrit
             return tail._bytes.AsMemory(tail.Memory.Length);
         }
 
-        var next = (JournalBuffer)tail.Next!;
+        var next = (JournalBuffer?)tail.Next ?? throw Journal.LengthDefect();
         if (free == 0)
         {
             _tail = next;
@@ -100,13 +100,22 @@ internal sealed class JournalBuffer : ReadOnlySequenceSegment<byte>, IBufferWrit
         }
     }
 
-    // Gives back the charge of the pieces of an entry of the length given, when its preparation reserved it.
-    public void Release(MemoryBudget budget, long length)
+    // Gives back what the pieces charge, when the preparation of the write reserved it: the pieces follow from the
+    // length it measured, so this is that charge whatever the encoding wrote.
+    public void Release(MemoryBudget budget)
     {
-        if (_charged)
+        if (!_charged)
         {
-            budget.Release(Charge(length));
+            return;
         }
+
+        var bytes = 0L;
+        for (var piece = this; piece is not null; piece = (JournalBuffer?)piece.Next)
+        {
+            bytes += MemoryBudget.ArrayBytes<byte>(piece._bytes.Length);
+        }
+
+        budget.Release(bytes);
     }
 
     private static long LaterPieces(long length) => (length - 1) / TransferBuffer.PieceSize;

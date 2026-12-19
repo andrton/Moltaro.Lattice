@@ -158,8 +158,8 @@ internal sealed partial class WriteCoordinator
     }
 
     // Under the lock, after WithdrawBeforeHandoff: every operation's generation is open in the state. What the
-    // entries hold was reserved when each write was prepared (Journal.Encode), so only an exhausted counter
-    // withdraws a write here.
+    // entries hold was reserved when each write was prepared (Journal.Encode), so only an exhausted counter, or
+    // an entry not as long as its preparation measured, withdraws a write here.
     private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
         ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
@@ -191,6 +191,11 @@ internal sealed partial class WriteCoordinator
             catch (OverflowException error)
             {
                 var failure = new LatticeException(LatticeErrorEnum.Unavailable, "The durable counter has been exhausted.", error);
+                WithdrawDecision(index, failure, ref hold);
+            }
+            catch (LatticeException failure)
+            {
+                // Only Journal.Encode throws one here: a defect of the encoding of this write.
                 WithdrawDecision(index, failure, ref hold);
             }
         }

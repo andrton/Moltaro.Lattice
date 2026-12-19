@@ -1120,13 +1120,20 @@ internal sealed partial class WriteCoordinator
         var length = Journal.Length(prepared, _store!.Arena);
         if (!_budget.TryReserve(JournalBuffer.Charge(length)))
         {
-            _changes.Release(prepared.Changes);
-            prepared.Withdraw();
+            WithdrawPreparation(prepared);
             return false;
         }
 
         prepared.HoldJournalCharge(length);
         return true;
+    }
+
+    // Under the lock, for a preparation that does not go on: gives back the changes it took, before it holds a
+    // journal charge, and withdraws it.
+    private void WithdrawPreparation(PreparedWrite prepared)
+    {
+        _changes.Release(prepared.Changes);
+        prepared.Withdraw();
     }
 
     // Under the lock, for a prepared write that is never encoded: gives back what its preparation took, its
@@ -1290,8 +1297,7 @@ internal sealed partial class WriteCoordinator
         {
             if (change.Kind != ChangeKindEnum.Delete && change.Table.HasUniqueIndex && FindClaimant(change) is { } holder)
             {
-                _changes.Release(prepared.Changes);
-                prepared.Withdraw();
+                WithdrawPreparation(prepared);
                 WaitForWrite(write, holder);
 
                 return true;

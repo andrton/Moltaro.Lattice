@@ -18,6 +18,10 @@ internal sealed class Checkpoint
     // The most removed IDs of one save: 128 KiB of parameter.
     private const int RemovalsPerSave = 16 * 1024;
 
+    // The positions of the journal one read of the deletes left unlisted spans. With one delete in each entry, its
+    // IDs fill one page of the record of deletes (UnsavedChanges), the memory the record could not give them.
+    private const int PositionsPerRead = UnsavedChanges.PageIds;
+
     // The pause after a failed checkpoint, doubled after each failure in a row up to the age of the trigger.
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(100);
 
@@ -219,7 +223,6 @@ internal sealed class Checkpoint
 
         CheckpointBatch? batch = null;
         ulong? unlisted = null;
-        long[] read = [];
         var saved = false;
         try
         {
@@ -253,15 +256,14 @@ internal sealed class Checkpoint
             var readCount = 0;
             if (unlisted is { } since)
             {
-                (read, readCount) = await ReadDeletesAsync(since, through, cancellationToken).ConfigureAwait(false);
-                removals.Add(read.AsMemory(0, readCount));
+                readCount = await RemoveUnlistedAsync(batch, since, through, schedule, cancellationToken).ConfigureAwait(false);
             }
 
             await CopyAsync(batch, fence, nextFence, schedule, cancellationToken).ConfigureAwait(false);
 
             // A root copied and then deleted before the removals were taken goes with its own removal.
             batch.LeaveOut(removals);
-            await RemoveAsync(batch, removals, removed + readCount, schedule, cancellationToken).ConfigureAwait(false);
+            await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
             saved = true;
 
             using (var deadline = Deadline(cancellationToken))
@@ -295,45 +297,60 @@ internal sealed class Checkpoint
         finally
         {
             batch?.Dispose();
-            _parts.Arena.Budget.Release(read);
         }
     }
 
-    // The stored root IDs of the deletes in the journal from the position given through the other, in an array
-    // charged to the budget, and how many it holds. An entry that does not open fails the checkpoint.
-    private async Task<(long[] Ids, int Count)> ReadDeletesAsync(ulong since, ulong through, CancellationToken cancellationToken)
+    // Removes the rows of the deletes in the journal from the position given through the other, read PositionsPerRead
+    // positions at a time, each read under its own deadline and saved before the next begins: a provider may read the
+    // journal and save the base on one connection. The roots of the batch wait, so that no save stores a row this
+    // checkpoint removes. An entry that does not open fails the checkpoint. Returns the IDs read.
+    private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
+        CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
-        var budget = _parts.Arena.Budget;
         long[] ids = [];
-        var count = 0;
-        var next = since;
+        var total = 0;
         try
         {
-            using (var deadline = Deadline(cancellationToken))
+            for (var after = since - 1; after < through;)
             {
-                await foreach (var entry in _session.ReadJournalAsync(since - 1, through, deadline.Token).ConfigureAwait(false))
+                var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
+                var count = 0;
+                var next = after + 1;
+                using (var deadline = Deadline(cancellationToken))
                 {
-                    if (entry.Sequence != next || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
+                    await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
                     {
-                        throw DurableRecovery.Damaged();
+                        if (entry.Sequence != next || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
+                        {
+                            throw DurableRecovery.Damaged();
+                        }
+
+                        AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
+                        next++;
                     }
-
-                    AddDeletes(budget, effects, effectCount, ref ids, ref count);
-                    next++;
                 }
+
+                if (next != last + 1)
+                {
+                    throw DurableRecovery.Damaged();
+                }
+
+                batch.LeaveOut([ids.AsMemory(0, count)]);
+                for (var offset = 0; offset < count; offset += RemovalsPerSave)
+                {
+                    var removals = ids.AsMemory(offset, Math.Min(RemovalsPerSave, count - offset));
+                    await SaveAsync(batch, removals, withRoots: false, schedule, cancellationToken).ConfigureAwait(false);
+                }
+
+                total += count;
+                after = last;
             }
 
-            if (next != through + 1)
-            {
-                throw DurableRecovery.Damaged();
-            }
-
-            return (ids, count);
+            return total;
         }
-        catch
+        finally
         {
-            budget.Release(ids);
-            throw;
+            batch.Budget.Release(ids);
         }
     }
 
@@ -371,7 +388,7 @@ internal sealed class Checkpoint
             if (TryCopy((uint)slot, batch, cancellationToken) && batch.IsFull)
             {
                 schedule.Done = Math.Max(schedule.Done, (double)slot / to);
-                await SaveBatchAsync(batch, ReadOnlyMemory<long>.Empty, schedule, cancellationToken).ConfigureAwait(false);
+                await SaveAsync(batch, ReadOnlyMemory<long>.Empty, withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -407,7 +424,7 @@ internal sealed class Checkpoint
                     return;
                 }
 
-                await SaveBatchAsync(batch, chunk.AsMemory(0, filled), schedule, cancellationToken).ConfigureAwait(false);
+                await SaveAsync(batch, chunk.AsMemory(0, filled), withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
             }
             while (piece < removals.Count);
         }
@@ -417,9 +434,10 @@ internal sealed class Checkpoint
         }
     }
 
-    // One save of the provider, after a pause while the checkpoint is ahead of its schedule if it saved before.
-    private async Task SaveBatchAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, CheckpointSchedule schedule,
-        CancellationToken cancellationToken)
+    // One save of the provider, with the roots the batch holds or without them, after a pause while the checkpoint
+    // is ahead of its schedule if it saved before.
+    private async Task SaveAsync(CheckpointBatch batch, ReadOnlyMemory<long> removals, bool withRoots,
+        CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
         if (batch.Saves != 0)
         {
@@ -428,10 +446,18 @@ internal sealed class Checkpoint
 
         using (var deadline = Deadline(cancellationToken))
         {
-            await _session.SaveBaseAsync(removals, batch.Take(), deadline.Token).ConfigureAwait(false);
+            var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
+            await _session.SaveBaseAsync(removals, roots, deadline.Token).ConfigureAwait(false);
         }
 
-        batch.Saved();
+        if (withRoots)
+        {
+            batch.Saved();
+        }
+        else
+        {
+            batch.SavedRemovals();
+        }
     }
 
     // Under the protection of reads: the root of the slot into the batch when it is live and changed since
