@@ -22,6 +22,19 @@ public sealed class TypedViewMembershipTests
         Assert.Null(typeof(MembershipView).GetProperty(nameof(MembershipItem.Home))!.PropertyType.GetProperty(nameof(MembershipAddress.DisplayOrder)));
     }
 
+    [Fact]
+    public async Task A_view_generated_without_a_schema_file_has_no_member_for_a_property_marked_LatticeNotStored_and_binds_without_a_mark_of_its_own()
+    {
+        await using var database = await TestDatabases.OpenMasterAsync(Schema<MarkedOrderItem, MembershipAddress>());
+        var items = database.Set<MarkedOrderItem>();
+        await items.InsertAsync(new MarkedOrderItem { Id = 7, DisplayOrder = 4, Home = new MembershipAddress { Zip = 1234, DisplayOrder = 3 } });
+
+        Assert.True(items.TryView(7, static (MarkedOrderView view) => (view.Id, view.Home.Zip), out var read));
+        Assert.Equal((7, 1234), read);
+        Assert.Null(typeof(MarkedOrderView).GetProperty(nameof(MarkedOrderItem.DisplayOrder)));
+        Assert.Null(typeof(MarkedOrderView).GetProperty(nameof(MarkedOrderItem.Home))!.PropertyType.GetProperty(nameof(MembershipAddress.DisplayOrder)));
+    }
+
     [Theory]
     [InlineData("DisplayOrder")]
     [InlineData("Home.DisplayOrder")]
