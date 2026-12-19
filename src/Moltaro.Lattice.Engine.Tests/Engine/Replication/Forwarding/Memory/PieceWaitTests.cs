@@ -31,6 +31,7 @@ public sealed class PieceWaitTests
         {
             writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Waiting, 8, data: 2 * Protocol.MaxDataPayload)).AsTask();
             await nodes.ExpectPieceAttemptsAsync(writing, 1);
+            await Eventually.HoldsAsync(() => nodes.Master.Budget.HasWaiter, "The piece is not marked as the waiter of the budget.");
             await nodes.ExpectDeadlineArmedAsync(writing, arms);
             status = nodes.Child.GetOperationStatusAsync(nodes.LastOperation).AsTask();
             var armed = nodes.Time.ArmedTimers;

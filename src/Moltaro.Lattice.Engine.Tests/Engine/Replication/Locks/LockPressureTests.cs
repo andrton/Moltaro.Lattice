@@ -69,6 +69,7 @@ public sealed class LockPressureTests
                 var value = PieceSchema.Of(1, 8, data: 2 * Protocol.MaxDataPayload);
                 writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(value).AsTask();
                 await nodes.ExpectPieceAttemptsAsync(writing, 1);
+                await Eventually.HoldsAsync(() => nodes.Master.Budget.HasWaiter, "The piece is not marked as the waiter of the budget.");
                 release = owner.DisposeAsync().AsTask();
                 await independent.DisposeAsync().AsTask().WaitAsync(Bound);
                 Assert.False(otherLost.IsCancellationRequested);

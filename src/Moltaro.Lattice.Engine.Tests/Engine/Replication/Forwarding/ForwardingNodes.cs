@@ -233,8 +233,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.Null(failure.CommittedPosition);
     }
 
-    // Waits until a piece of a forwarded request has made the attempts given, its first when it joined the line
-    // of memory. A write that ends first fails the test with its outcome.
+    // Waits until a piece of a forwarded request has made the attempts given, its first as it comes to the line
+    // of memory. An attempt is counted before the piece is marked as the waiter of the budget, so a test that
+    // needs the piece to wait waits for Budget.HasWaiter too. A write that ends first fails the test with its outcome.
     public async Task ExpectPieceAttemptsAsync(Task write, int attempts)
     {
         await Eventually.HoldsAsync(() => write.IsCompleted || _pieceAttempts.Count >= attempts,
