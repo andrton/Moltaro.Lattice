@@ -35,6 +35,9 @@ internal sealed partial class PostgreSqlSession(
     // outcome is unknown.
     private (ulong Sequence, long LastRootId, long Commits)? _sent;
 
+    // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
+    private volatile bool _committedOnce;
+
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
 
@@ -99,6 +102,7 @@ internal sealed partial class PostgreSqlSession(
         await ExecuteAsync(batch, control, target, cancellationToken).ConfigureAwait(false);
         _stored = target;
         _sent = null;
+        _committedOnce = true;
         AfterCommit(committed);
         return committed;
     }

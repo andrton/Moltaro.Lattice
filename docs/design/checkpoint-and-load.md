@@ -120,6 +120,9 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   rows changed.
 - Saves and moves of the position run on a second connection of the provider, so that
   they neither wait for a journal commit on the connection of the leader nor delay one.
+  So does a read of the journal for the base (Checkpoint, step 2), which may run while
+  journal entries are committed; only the read of the open, before the first commit of
+  the session, runs on the connection of the leader.
   That connection holds no advisory lock, so nothing ends a transaction sent on it before
   the server receives it. Its order rests on a fencing token instead **[E]** (the fencing
   token of Kleppmann, 2016, and of Chubby's sequencers): the row of the position holds a

@@ -57,15 +57,56 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
+    // The read of the open, before the first commit, runs on the connection of the leader. A later read is one
+    // for the base, which may run while commits do (ILatticePersistenceSession): it runs on the maintenance
+    // connection, under _maintaining, and drops that connection when it does not reach its end.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!_committedOnce)
+        {
+            await foreach (var entry in ReadEntriesAsync(connection, afterSequence, throughSequence, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                yield return entry;
+            }
+
+            yield break;
+        }
+
+        await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var ended = false;
+        try
+        {
+            var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
+            await foreach (var entry in ReadEntriesAsync(maintenance, afterSequence, throughSequence, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                yield return entry;
+            }
+
+            ended = true;
+        }
+        finally
+        {
+            if (!ended)
+            {
+                await DropMaintenanceAsync().ConfigureAwait(false);
+            }
+
+            _maintaining.Release();
+        }
+    }
+
+    private async IAsyncEnumerable<LatticeJournalEntry> ReadEntriesAsync(NpgsqlConnection source,
+        ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         await using var select = new NpgsqlCommand($"""
             SELECT sequence, ordinal, operation_id, length, effects
             FROM {schema}.journal
             WHERE sequence > $1 AND sequence <= $2 ORDER BY sequence, ordinal
-            """, connection);
+            """, source);
         select.Parameters.AddWithValue((decimal)afterSequence);
         select.Parameters.AddWithValue((decimal)throughSequence);
         NpgsqlDataReader reader;
