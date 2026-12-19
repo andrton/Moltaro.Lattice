@@ -45,10 +45,6 @@ public sealed class TypedViewBindingTests
 
         Assert.Throws<ObjectDisposedException>(() => named.TryView(1, static _ => Unexpected(), out _));
         Assert.Throws<ObjectDisposedException>(() => typed.TryView(1, static (ListProjection _) => Unexpected(), out _));
-        var namedPending = named.ViewAsync(1, new LatticeSession(), static _ => Unexpected());
-        var typedPending = typed.ViewAsync(1, new LatticeSession(), static (ListProjection _) => Unexpected());
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => namedPending.AsTask());
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => typedPending.AsTask());
     }
     [Fact]
     public async Task Optional_views_distinguish_a_present_default_scalar_and_empty_list_from_absence()
@@ -99,15 +95,6 @@ public sealed class TypedViewBindingTests
         {
             AssertFieldFailure("Numbers", () => items.TryView(1, static (BinaryProjection _) => Unexpected(), out _));
         }
-
-        var session = new LatticeSession();
-        var rejected = schemaNullable
-            ? items.ViewAsync(1, session, static (RequiredListProjection _) => Unexpected())
-            : items.ViewAsync(1, session, static (BinaryProjection _) => Unexpected());
-        var error = await Assert.ThrowsAsync<LatticeException>(() => rejected.AsTask());
-        Assert.Equal(LatticeErrorEnum.BindingFailed, error.Error);
-        Assert.Contains("Numbers", error.Message, StringComparison.Ordinal);
-        Assert.Null(session.MinPosition);
     }
 
     [Theory]

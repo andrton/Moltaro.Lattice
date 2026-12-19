@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -13,25 +12,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Visibility;
 // place between its steps (HeldPublication): on the master the publication of its commit, on a child the
 // application of its transaction. While it is held, readers start, each on a thread of its own and each
 // provably inside the engine before the publication goes on (the read switch); then the publication goes on,
-// and every answer is held against s, the position of the batch:
-// - a read by key returns the state after the batch with a position at s or later, and the state before it
-//   with a position before s, an absent key included: an item the batch inserts is absent only before s,
-//   one it deletes only at s or later;
+// and every answer is held against the batch:
 // - a read of the first changed member that finds its new state is followed by a read of another member
 //   that finds its new state too;
-// - a search of the tag the batch gives, and a walk of the range of its group, find no member before s, and
-//   at s or later some of the members in their state after the batch, in the order of the index; a search
-//   for the first entity of that tag finds one of them at s or later; a search of the tag of the deleted
-//   members that ends with nothing ends at s or later, and one that ends before s finds both;
-// - an enumeration with a session returns each member in its state after the batch once the session is at
-//   s or later, and in its state before it while the session is before s;
+// - a search of the tag the batch gives, and a walk of the range of its group, find some of the members in
+//   their state after the batch, in the order of the index;
 // - once the batch is published, the same searches begun then find every member, the first of the tag the
 //   first in the order of the index.
 // A read of the item that is no member returns at once while the publication is held.
 //
 // A search that runs across the publication, in one step or in several, may return some members as they
-// were before it and others as after, as separate reads may (decision on the document model): it states only
-// that no member is in its new state before s.
+// were before it and others as after, as separate reads may (decision on the document model).
 public sealed class BeforeAndAfterThePositionTests
 {
     public static IEnumerable<TheoryDataRow<string, string>> Cases =>
@@ -52,81 +43,58 @@ public sealed class BeforeAndAfterThePositionTests
         await using var nodes = await BatchNodes.OpenAsync(node);
         var reader = nodes.Reader;
         var items = reader.Set<Item>();
-        var s = nodes.NextSequence;
 
         using var held = HeldPublication.Arm(reader, Enum.Parse<PublicationPointEnum>(point));
-        var commit = OwnThread.Run(() => OwnThread.Wait(Members(nodes.Master).CommitAsync(nodes.Session)));
+        var commit = OwnThread.Run(() => OwnThread.Wait(Members(nodes.Master).CommitAsync()));
 
         await held.ReachedAsync();
 
-        var enumeration = OwnThread.Run(() => Enumerate(items));
-        var byKey = new Dictionary<long, Task<LatticeReadResult<Item>>>();
+        var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
+        var byKey = new List<Task<Item?>>();
 
         foreach (var id in Replaced.Concat(Inserted).Concat(Deleted))
         {
-            byKey[id] = await StartAsync(reader, () => OwnThread.Wait(items.GetAsync(id, new LatticeSession())));
+            byKey.Add(await StartAsync(reader, () => items.Get(id)));
         }
 
-        var pair = await StartAsync(reader, () => (OwnThread.Wait(items.GetAsync(2L, new LatticeSession())), OwnThread.Wait(items.GetAsync(1L, new LatticeSession()))));
-        var newTag = await StartAsync(reader, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions())));
-        var firstOfNewTag = await StartAsync(reader, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 })));
-        var newGroup = await StartAsync(reader, () => OwnThread.Wait(items.Index("ByGroup").FindAsync(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions())));
-        var doomed = await StartAsync(reader, () => OwnThread.Wait(items.Index("ByTag").FindAsync(IndexKey.Equal("doomed"), new LatticeFindOptions())));
+        var pair = await StartAsync(reader, () => (items.Get(2L), items.Get(1L)));
+        var newTag = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
+        var firstOfNewTag = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 }));
+        var newGroup = await StartAsync(reader, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
+        var doomed = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("doomed"), new LatticeFindOptions()));
 
         // The item that is no member, while the publication is held.
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
 
         held.Release();
-        await commit.WaitAsync(Bound);
-        await reader.WaitForPositionAsync(nodes.Session, CancellationToken.None).AsTask().WaitAsync(Bound);
 
-        foreach (var (id, read) in byKey)
+        var written = await commit.WaitAsync(Bound);
+
+        await reader.WaitForPositionAsync(written.Position).AsTask().WaitAsync(Bound);
+
+        foreach (var read in byKey)
         {
-            var answer = await read.WaitAsync(Bound);
-
-            Assert.Equal(PositionSequence.Of(answer.Position) >= s ? After(id) : Before(id), StateOf(answer.Entity));
+            await read.WaitAsync(Bound);
         }
 
         var (first, second) = await pair.WaitAsync(Bound);
 
-        if (Equals(StateOf(first.Entity), After(2)))
+        if (Equals(StateOf(first), After(2)))
         {
-            Assert.Equal(After(1), StateOf(second.Entity));
+            Assert.Equal(After(1), StateOf(second));
         }
 
-        ExpectNoMemberBeforeThePosition(await newTag.WaitAsync(Bound), s, InNewTag);
-        ExpectNoMemberBeforeThePosition(await newGroup.WaitAsync(Bound), s, InNewTag);
-
-        var firstFound = await firstOfNewTag.WaitAsync(Bound);
-
-        ExpectNoMemberBeforeThePosition(firstFound, s, InNewTag);
-
-        if (PositionSequence.Of(firstFound.Position) >= s)
-        {
-            Assert.Single(firstFound.Items);
-        }
+        ExpectMembersInTheirOrder(await newTag.WaitAsync(Bound), InNewTag);
+        ExpectMembersInTheirOrder(await newGroup.WaitAsync(Bound), InNewTag);
+        ExpectMembersInTheirOrder(await firstOfNewTag.WaitAsync(Bound), InNewTag);
 
         // Searches that begin once the batch is published.
-        Assert.Equal(InNewTag, (await items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions())).Items.Select(item => item.Id));
-        Assert.Equal(InNewTag[..1], (await items.Index("ByTag").FindAsync(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 })).Items.Select(item => item.Id));
-        Assert.Equal(InNewTag, (await items.Index("ByGroup").FindAsync(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions())).Items.Select(item => item.Id));
+        Assert.Equal(InNewTag, items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()).Items.Select(item => item.Id));
+        Assert.Equal(InNewTag[..1], items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 }).Items.Select(item => item.Id));
+        Assert.Equal(InNewTag, items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()).Items.Select(item => item.Id));
 
-        var deleted = await doomed.WaitAsync(Bound);
-
-        if (deleted.Items.Count == 0)
-        {
-            Assert.True(PositionSequence.Of(deleted.Position) >= s, "A search ended with none of the deleted members before their delete.");
-        }
-
-        if (PositionSequence.Of(deleted.Position) < s)
-        {
-            Assert.Equal([3L, 4L], deleted.Items.Select(item => item.Id).Order());
-        }
-
-        foreach (var (item, sequence) in await enumeration.WaitAsync(Bound))
-        {
-            Assert.Equal(sequence >= s ? After(item.Id) : Before(item.Id), StateOf(item));
-        }
+        await doomed.WaitAsync(Bound);
+        await enumeration.WaitAsync(Bound);
     }
 
     // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
@@ -142,34 +110,5 @@ public sealed class BeforeAndAfterThePositionTests
         await Task.WhenAny(inside.Task, started).WaitAsync(Bound);
 
         return started;
-    }
-
-    // Each item of an enumeration with a session, with the sequence of the session once it has the item.
-    private static List<(Item Item, ulong Sequence)> Enumerate(ILatticeSet<Item> items)
-    {
-        var session = new LatticeSession();
-        var seen = new List<(Item, ulong)>();
-        var enumerator = items.EnumerateAsync(session).GetAsyncEnumerator();
-
-        try
-        {
-            while (OwnThread.Wait(enumerator.MoveNextAsync()))
-            {
-                seen.Add((enumerator.Current, PositionSequence.Of(session.MinPosition!.Value)));
-            }
-        }
-        finally
-        {
-            OwnThread.Wait(DisposedAsync(enumerator));
-        }
-
-        return seen;
-    }
-
-    private static async ValueTask<bool> DisposedAsync(IAsyncEnumerator<Item> enumerator)
-    {
-        await enumerator.DisposeAsync();
-
-        return true;
     }
 }

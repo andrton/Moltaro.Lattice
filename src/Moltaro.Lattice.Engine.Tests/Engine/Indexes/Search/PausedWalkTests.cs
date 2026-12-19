@@ -17,7 +17,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 //   database: once the test lets go of its enumerator, the enumerator is collected.
 // - A walk in reverse, held inside its steps at the roots it takes (HeldSearch) while rows move, returns
 //   every row that kept its key, none twice, in the reverse of the index order: the paused form of the
-//   reverse, which FindAsync takes in one call.
+//   reverse, which Find with options takes in one call.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class PausedWalkTests
 {
@@ -115,7 +115,7 @@ public sealed class PausedWalkTests
 
         using var held = await HeldSearch<LatticeFindResult<IndexSchema.Counted>>.StartAsync(
             database,
-            () => OwnThread.Wait(byNumber.FindAsync(Range, new LatticeFindOptions { Reverse = true })));
+            () => byNumber.Find(Range, new LatticeFindOptions { Reverse = true }));
 
         await MoveAsync(counted);
         await held.NextAsync();

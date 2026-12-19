@@ -85,7 +85,7 @@ public sealed class CollectionEntityBytesTests
             await items.InsertAsync(item);
         }
 
-        return (await items.Index("ByValue").FindAsync(IndexKey.Equal(1), new LatticeFindOptions())).Items;
+        return items.Index("ByValue").Find(IndexKey.Equal(1), new LatticeFindOptions()).Items;
     }
 
     private static LatticeRecord Item(ILatticeSet items, long id, int count) => new(items.EntityType)

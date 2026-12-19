@@ -134,6 +134,22 @@ public sealed class LatticeRecord
     // form LatticeValueDeclaration.ValueType gives, so that nothing is copied twice.
     internal object?[] Values => _values;
 
+    // For an entity type with a version: the version of the state given, which a read fills and a successful
+    // write leaves in the record it was passed (VersionValues.ValueOf).
+    internal void SetVersion(in RevisionParts state)
+    {
+        var version = EntityType.Version!;
+        _values[version.Ordinal] = VersionValues.ValueOf(version, state);
+    }
+
+    // For an entity type with a version: what a replace or a delete given the record expects of the state it
+    // finds, from the version the record holds.
+    internal ExpectedState ExpectedVersion()
+    {
+        var version = EntityType.Version!;
+        return VersionValues.Expected(version, _values[version.Ordinal]);
+    }
+
     private LatticeField Field(string fieldName)
     {
         ArgumentNullException.ThrowIfNull(fieldName);

@@ -154,5 +154,6 @@ public sealed class DeclarationDepthFormTests
         writer.Write("Deep");
         writeDeep(writer);
         writer.Write(0); // indexes
+        writer.Write((byte)0); // no version
     }
 }

@@ -149,7 +149,13 @@ public sealed class ReleasedWriteTests
 
         await ExpectRefusedAsync(LatticeErrorEnum.DuplicateKey, () => places.InsertAsync(new TextSchema.Place { Id = 1, Region = "duplicate", Label = "label" }));
         await ExpectRefusedAsync(LatticeErrorEnum.NotFound, () => places.ReplaceAsync(new TextSchema.Place { Id = 404, Region = "not found", Label = "label" }));
-        await ExpectRefusedAsync(LatticeErrorEnum.RevisionConflict, () => places.ReplaceAsync(new TextSchema.Place { Id = 1, Region = "conflict", Label = "label" }, revision));
+        await ExpectRefusedAsync(LatticeErrorEnum.RevisionConflict, () =>
+        {
+            var update = places.CreateUpdate(1L);
+            update.Assign("Region", "conflict");
+
+            return update.CommitAsync(revision);
+        });
         await ExpectRefusedAsync(LatticeErrorEnum.ValidationFailed, () => records.InsertAsync(TextSchema.RecordOf(records.EntityType, new TextSchema.Place { Id = 2, Region = "valid", Zone = "No\uD83Drth", Label = "label" })));
 
         EntryCounts.ExpectEqual(tally, database);

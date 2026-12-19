@@ -185,7 +185,7 @@ entries a List would use. Export substitutes the entries descriptor for the loca
 Lookup descriptor in the containing payload. Both stored export and write forwarding
 use an out-of-line descriptor for short packed entries of a hashed collection. The
 receiver rejects an inline descriptor for a hashed collection. Existing List bodies
-retain their byte layout. Wire format 9 carries ordered key parts and keeps
+retain their byte layout. Ordered key parts have travelled since wire format 8; wire format 10 keeps them,
 sparse committed effects and whole-root layout version 2.
 Peers with older wire formats are refused at the
 handshake. [Replication transport](milestone-1-engine-contract.md#replication-transport-and-initial-loading)
@@ -343,8 +343,7 @@ reads that could see it have left. A read cannot follow an old entry to a recrea
 A close waits for reads in progress before freeing memory. An owned copy is taken in one
 step inside the epoch. Application code that builds an owned result runs after the
 read leaves. A read that meets an unpublished stamp waits for that publication in memory.
-A read of an absent key repeats its lookup when a write was published
-during it; the step ends with the first lookup no write crossed. The publishing thread
+A read by key looks its key up once, and a view confirms a miss ("What a read sees"). The publishing thread
 looks at the readers when the items retired since its last look reach the number of slots
 or their bytes reach one segment, and whenever memory is short, a drain is asked for or
 the database closes; an array a structure handed over to wait for the reads counts as an
@@ -418,15 +417,14 @@ retirement after a reader leaves without another application write.
 
 ### Protected views
 
-`TryView` and `ViewAsync` on sets by name and class sets use the same epoch
-table and take one stamped root. A generated view binds its field paths once
+`TryView` on sets by name and class sets uses the same epoch
+table and takes one stamped root. A generated view binds its field paths once
 for the actual schema before entering the epoch. Both sets run the synchronous
 viewer inside the epoch and read every field from that root. A hit samples the root, its member revision and the answer's
-sequence together. A raced delete answers at its tombstone's stamp. A stable miss
-answers at the sequence that remained unchanged across the lookup. `ViewAsync`
-waits for its session before entering an epoch and advances it to the captured answer
-position after the operation returns. The callback can borrow only read-only parts of
-the stored bytes. A scalar split across chunks is gathered by value from its parts.
+sequence together; a version field of the view answers from that revision, since no
+version is stored. A raced delete answers at its tombstone's stamp. A stable miss
+answers at the sequence that remained unchanged across the lookup. The callback can
+borrow only read-only parts of the stored bytes. A scalar split across chunks is gathered by value from its parts.
 `GetString` decodes the parts in the schema encoding into an owned string.
 
 An open view holds its original state across later writes. Publication proceeds while
@@ -575,18 +573,24 @@ A deleted entry is released, and its slot given to another root, only after the 
 could have found it have left, so a read never follows an old entry to a key that was
 created again.
 
-### The position of an answer
+### What a read sees
 
-For a root it copied: the sequence of the database read right after the first read of the
-entry's sequence, which is never below it, since a read does not take a stamp above the
-position; the state copied is the entity's at that position, because every write of the
-entity up to that position stored its stamp before the position was published, and the
-second read of the entry's sequence finds it. For a root deleted before the read reached it: the sequence of
-its delete. For an absent key: the sequence of the database read before the lookup, when
-the lookup ended with the sequence unchanged; otherwise the read looks up again. An insert
-publishes its entry in the index before the sequence of the database and a delete the
-sequence before it removes the entry, so an absence seen at an unchanged sequence holds at
-that sequence.
+A read reports no position. What it may return rests on the order of a publication: a write
+stores every entity it changes, with its stamp, before it publishes its position, an insert
+publishes its entry in the index before that position, and a delete publishes the position
+before it removes the entry. A read takes no stamp above the position it loaded right after
+the first read of the entry's sequence, so the state it copies is the entity's at a position
+the database has published. Once a node has reached a position, a read that begins then
+finds every entity inserted up to it with one lookup, in its state at that position or a
+later one; an absent key is absent at that position or later.
+
+A view does one thing more. When its lookup misses, it loads the sequence of the database,
+looks again, and answers that the key is absent only when the sequence is unchanged after
+that lookup; otherwise it looks again. So a view whose lookup a write crossed finds an
+entity that write inserted. A read by key does not need this: the guarantee above holds
+with one lookup. The view keeps the confirmation because the engine's tests of views state
+it; no other guarantee rests on it. It costs only a miss: a second lookup and two loads of
+the sequence.
 
 ### An enumeration
 
@@ -617,10 +621,9 @@ of work, however many entries a step has to pass, as after a growth. A round:
    outside the protection. Room made for an entry that then turns out deleted is counted all
    the same: the limit counts the capacity the pass holds, and the pass holds it whether or
    not that key is remembered.
-4. At the end of the table, the sequence of the database read when the round began is the
-   position of the end when it is unchanged after the walk, as for an absent key; otherwise,
-   and when the round walked its words without finding an entity, the next round goes on
-   from the position.
+4. At the end of the table the pass ends, when the sequence of the database read as the round
+   began is unchanged after the walk; otherwise, and when the round walked its words without
+   finding an entity, the next round goes on from the position.
 
 The pass counts the time of every step, its rounds and what lies between them included, and
 fails the round that would exceed a limit.

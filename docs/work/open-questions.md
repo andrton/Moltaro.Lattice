@@ -156,4 +156,14 @@ in the meantime.
 | **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
 | **Decides** | The planner, at the architect's review at the end of stage 7: a place in the plan, or a written refusal. |
 
+### Q92. Does a view confirm a miss, or only a test say so?
+
+| | |
+| --- | --- |
+| **Found** | 19 December 2026, by the code review of [S33F](epic-1/sprints/s33f.md) step 2. |
+| **Question** | After a wait for a position, a read by key looks its key up once: an insert publishes its index entry before its position, so one lookup finds every key inserted up to that position. `TryView` still looks again when a write was published during its lookup, so it also finds a key inserted after it began. `ViewPositionTests.A_view_retries_a_negative_lookup_if_the_position_changes_before_it_can_confirm_a_miss` asserts that retry, and no decision record or the engine contract states it; an engine test has to state an invariant of one of them. Is the view's stronger rule a guarantee? |
+| **Until answered** | Nothing changes (the planner, 19 December 2026). The retry stays, and `docs/design/arena-protocol.md` says that the test is its only reason. |
+| **Answers** | Either a decision record states the stronger rule, and a read by key gets it too, which costs a read of an absent key a second lookup when a write was published during the first; or the test and the retry go, in a sprint that changes behavior, and a view and a read by key look up once alike. |
+| **Decides** | The planner, at the architect's review at the end of stage 7. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

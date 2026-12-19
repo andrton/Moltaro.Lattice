@@ -91,8 +91,8 @@ writes wait and reads go on from what was already published. The master connects
 checks whether the commit arrived, and then completes each waiting write once. It waits at
 most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first failure. A
 longer wait rides out longer outages, and callers wait longer before they learn of one. A
-write repeated with `LatticeSession.ForRetry`, or forwarded by a child, waits for the server
-in the same way before it checks its operation ID.
+write repeated with `repeatOf`, or forwarded by a child, waits for the server in the same way
+before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes

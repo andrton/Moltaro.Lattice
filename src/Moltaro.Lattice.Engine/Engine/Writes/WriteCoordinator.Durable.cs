@@ -18,7 +18,7 @@ internal sealed partial class WriteCoordinator
     public void Attach(DurableStore store) => _store = store;
 
     private ValueTask<LatticeWriteResult> AdmitDurableAsync(DurableStore store, in WriteSubmission submission,
-        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope,
+        LatticeOperationId id, long started, LatticeOperationId repeatOf, CloseBarrier.Scope scope,
         bool waited, bool reserved, CancellationToken cancellationToken)
     {
         var admissions = store.Admissions;
@@ -42,7 +42,7 @@ internal sealed partial class WriteCoordinator
 
                 if (!active)
                 {
-                    return WaitForCapacityAsync(store, submission, id, started, session, scope, false, cancellationToken);
+                    return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, false, cancellationToken);
                 }
             }
 
@@ -63,7 +63,7 @@ internal sealed partial class WriteCoordinator
                 }
                 else if (entered)
                 {
-                    write = StartAdmission(store, submission, session, scope, operation, reserved, ref hold, cancellationToken);
+                    write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, ref hold, cancellationToken);
                     // Either the active attempt or the wait for the single
                     // delete reserve now owns the slot.
                     waitForDelete = write is null;
@@ -88,14 +88,14 @@ internal sealed partial class WriteCoordinator
         if (duplicate is { } answer)
         {
             return join
-                ? ReplayAsync(answer, submission, id, started, session, scope, cancellationToken)
-                : WaitForLookupAsync(answer, submission, id, session, scope, started, cancellationToken);
+                ? ReplayAsync(answer, submission, id, started, scope, cancellationToken)
+                : WaitForLookupAsync(answer, submission, id, repeatOf, scope, started, cancellationToken);
         }
 
         if (write is null)
         {
             // The active ID may have settled while we checked the fingerprint.
-            return WaitForCapacityAsync(store, submission, id, started, session, scope, waitForDelete, cancellationToken);
+            return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, waitForDelete, cancellationToken);
         }
 
         CarryOutDecisions(ref hold);
@@ -128,18 +128,18 @@ internal sealed partial class WriteCoordinator
     // reserve instead. Any other write reserves its estimate at its first try, and a refusal goes to the
     // resolution, as on a MemoryOnly master (MemoryRefusal). A fresh ID has no receipt to read, so its write
     // starts now; the commit of its group is its durable admission.
-    private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeSession? session,
+    private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeOperationId repeatOf,
         CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
     {
         // The record of the outcomes of the commands of an update is made with the estimate (TryReserveEstimate).
         var write = new PendingWrite(this);
-        write.Begin(submission, operation.Id, new UpdateBitmap(submission.CommandCount(), null), session, cancellationToken, ++_admitted);
+        write.Begin(submission, operation.Id, new UpdateBitmap(submission.CommandCount(), null), cancellationToken, ++_admitted);
         if (submission.IsDelete && !reserved && !TryReserveEstimate(write))
         {
             return null;
         }
 
-        var lookup = submission.Forwarded is not null || session?.RetryOperationId is not null;
+        var lookup = submission.Forwarded is not null || repeatOf.IsValid;
         write.HoldScope(ref scope);
         store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
         _queued++;
@@ -186,7 +186,7 @@ internal sealed partial class WriteCoordinator
     // for the active attempt to leave the index, then resolve this request
     // against the provider with the original ID and admission deadline.
     private async ValueTask<LatticeWriteResult> WaitForLookupAsync(ValueTask<OperationAnswer> active,
-        WriteSubmission submission, LatticeOperationId id, LatticeSession? session, CloseBarrier.Scope scope,
+        WriteSubmission submission, LatticeOperationId id, LatticeOperationId repeatOf, CloseBarrier.Scope scope,
         long started, CancellationToken cancellationToken)
     {
         try
@@ -199,13 +199,13 @@ internal sealed partial class WriteCoordinator
             return await RefuseBeforeAdmission(submission.Forwarded, scope, id, failure).ConfigureAwait(false);
         }
 
-        var outcome = Identify(submission, id, started, false, session, scope, cancellationToken);
+        var outcome = Identify(submission, id, started, false, repeatOf, scope, cancellationToken);
         submission = default;
         return await outcome.ConfigureAwait(false);
     }
 
     private async ValueTask<LatticeWriteResult> WaitForCapacityAsync(DurableStore store, WriteSubmission submission,
-        LatticeOperationId id, long started, LatticeSession? session, CloseBarrier.Scope scope, bool delete,
+        LatticeOperationId id, long started, LatticeOperationId repeatOf, CloseBarrier.Scope scope, bool delete,
         CancellationToken cancellationToken)
     {
         ValueTask<LatticeWriteResult> outcome;
@@ -226,7 +226,7 @@ internal sealed partial class WriteCoordinator
                 throw;
             }
 
-            outcome = AdmitDurableAsync(store, submission, id, started, session, scope, true, delete, cancellationToken);
+            outcome = AdmitDurableAsync(store, submission, id, started, repeatOf, scope, true, delete, cancellationToken);
         }
         catch (Exception failure)
         {

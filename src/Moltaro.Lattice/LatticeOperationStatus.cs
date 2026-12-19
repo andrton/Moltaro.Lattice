@@ -4,8 +4,8 @@ namespace Moltaro.Lattice;
 
 /// <summary>
 /// An independent observation of a write's outcome. Even a confirmed commit says
-/// nothing about application on a child. For a dependent read, advance the session
-/// to the committed position and pass it to the read.
+/// nothing about application on a child. For a dependent read, wait for the committed
+/// position with <see cref="ILatticeDatabase.WaitForPositionAsync"/> on the node that reads.
 /// </summary>
 public sealed class LatticeOperationStatus
 {

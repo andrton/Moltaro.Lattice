@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
+using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -338,11 +339,18 @@ internal static class RootValues
     // for a Reference the key of its target —, a new string or array for a String or Binary value, and a
     // new LatticeOwnedValue or List for an owned value or a List, made at every depth. The reverse of Write, for a read that copies
     // a root as a record (Sets.RecordCopy) and for a forwarded write a master writes again
-    // (WriteExecutor).
+    // (WriteExecutor). The version is the unset value every root stores (VersionValues.Unset), given without
+    // boxing it again; a read that returns the record fills the version of the state it read.
     public static void Read(in RootReader reader, LatticeEntityType entityType, object?[] values)
     {
         foreach (var field in entityType.FieldsByOrdinal)
         {
+            if (ReferenceEquals(field, entityType.Version))
+            {
+                values[field.Ordinal] = VersionValues.Unset(field);
+                continue;
+            }
+
             var type = field.Declaration.ScalarType;
             if (type is LatticeFieldTypeEnum.Owned or LatticeFieldTypeEnum.List or LatticeFieldTypeEnum.Map or LatticeFieldTypeEnum.Set
                 or LatticeFieldTypeEnum.Reference)

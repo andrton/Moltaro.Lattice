@@ -22,8 +22,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 //   and sender, the master's receiver and the reply.
 // - Load. 16 callers forward replaces through the child for a window; then the same beside 4 callers that
 //   replace on the master and 4 readers of the master; and the 4 and 4 alone, as the control.
-// - Reads of the child. 4 readers read the child by key, alone and beside 16 callers forwarding through it;
-//   and 4 readers read it with a session the child has reached, which reads the clock first.
+// - Reads of the child. 4 readers read the child by key, alone and beside 16 callers forwarding through it.
 // Every part runs twice, in turn, so that a drift of the machine shows. The callers and readers are
 // threads of their own; the callers block on each write.
 internal static class ForwardingScenario
@@ -71,14 +70,12 @@ internal static class ForwardingScenario
             var ownWriters = Enumerable.Range(0, 4).Select(caller => (Action)(() => users.Replace(100_000 - 1 - caller))).ToArray();
             var masterReaders = Enumerable.Range(0, 4).Select(reader => Reader(users.ByName, keys, reader)).ToArray();
             var childReaders = Enumerable.Range(0, 4).Select(reader => Reader(childUsers, keys, reader)).ToArray();
-            var sessionReaders = Enumerable.Range(0, 4).Select(reader => SessionReader(childUsers, child, keys, reader)).ToArray();
 
             lines.Add($"16 callers forwarding through the child: {Series(("forwarded", callers))}");
             lines.Add($"16 callers forwarding beside 4 callers and 4 readers of the master: {Series(("forwarded", callers), ("master writes", ownWriters), ("master reads", masterReaders))}");
             lines.Add($"4 callers and 4 readers of the master alone: {Series(("master writes", ownWriters), ("master reads", masterReaders))}");
             lines.Add($"4 readers of the child alone: {Series(("child reads", childReaders))}");
             lines.Add($"4 readers of the child beside 16 callers forwarding through it: {Series(("child reads", childReaders), ("forwarded", callers))}");
-            lines.Add($"4 readers of the child with a session it has reached: {Series(("session reads", sessionReaders))}");
             lines.Add("");
         }
 
@@ -101,23 +98,6 @@ internal static class ForwardingScenario
         return () =>
         {
             if (set.Get(keys[next]) is null)
-            {
-                throw new InvalidOperationException($"The user {keys[next]} was not found.");
-            }
-
-            next = next + 1 == keys.Length ? 0 : next + 1;
-        };
-    }
-
-    // A reader with a session at the position the child has reached when it starts.
-    private static Action SessionReader(ILatticeSet set, EngineDatabase child, long[] keys, int reader)
-    {
-        var session = new LatticeSession(child.Position);
-        var next = reader * (keys.Length / 4);
-
-        return () =>
-        {
-            if (!set.GetAsync(keys[next], session).AsTask().GetAwaiter().GetResult().Found)
             {
                 throw new InvalidOperationException($"The user {keys[next]} was not found.");
             }

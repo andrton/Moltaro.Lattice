@@ -196,7 +196,7 @@ public sealed class TextLocatorTrimTests
         {
             if (delete)
             {
-                batch.Delete<TextSchema.Depot>(key);
+                batch.Delete<TextSchema.Depot, int>(key);
             }
             else
             {

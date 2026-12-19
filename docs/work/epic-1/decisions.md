@@ -147,6 +147,24 @@ While the tests of part 5 were written, the planner settled three readings on 19
   65,536 apart share a value. Another history matches only by chance. The `String` form
   has no such bound, and no batch is refused for it.
 
+During the review of part 5, the planner decided three more points the same day:
+
+- **A version has no bytes.** The value view of a version refuses its byte accessors with
+  `InvalidOperationException`: the version is not stored, and a requested form is refused,
+  not replaced. Its typed accessors work as for any field. Generic code recognises the
+  field by comparing it with `LatticeEntityType.Version`.
+- **A generated view leaves out an unstored property.** Without a schema file, the
+  generator gives a view no member for a property marked `[LatticeNotStored]`, so the
+  property needs no second mark. A view whose projection has no field can then come only
+  from a class that is refused at `Set<T>()`, so the test of a view refused for it at its
+  first binding was deleted. With a schema file, the view's member is still checked at
+  first binding.
+- **A repeat is never cancelled by another caller.** If the attempt a repeat joined is
+  withdrawn before dispatch, the repeat ends with `Unavailable`: nothing was executed, and
+  the application repeats with the same operation ID, which executes at most once. A
+  caller's `OperationCanceledException` means that its own call was withdrawn and nothing
+  was executed. The same holds on the master and through a child, in both modes.
+
 ## S33F part 4: the cost of removing receipts
 
 On 19 December 2026 the planner accepted part 4 at its measured cost. No stated requirement

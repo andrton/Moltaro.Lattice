@@ -67,7 +67,7 @@ public sealed class BuilderChargeTests
         var pieces = node.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 8));
         using var batch = node.CreateWriteBatch();
-        batch.Delete<PieceSchema.Piece>(1L);
+        batch.Delete<PieceSchema.Piece, long>(1L);
 
         // A builder pays for its input. Earlier independent submissions
         // can still fill all ordinary slots before the batch is submitted.
@@ -110,7 +110,7 @@ public sealed class BuilderChargeTests
             {
                 try
                 {
-                    batch.Delete<PieceSchema.Piece>(1_000_000L * (builder + 1) + key);
+                    batch.Delete<PieceSchema.Piece, long>(1_000_000L * (builder + 1) + key);
                 }
                 catch (LatticeException failure) when (failure.Error == LatticeErrorEnum.WriteRejected)
                 {
@@ -127,7 +127,7 @@ public sealed class BuilderChargeTests
         var batch = node.CreateWriteBatch();
         for (var key = 10L; key < 13; key++)
         {
-            batch.Delete<PieceSchema.Piece>(key);
+            batch.Delete<PieceSchema.Piece, long>(key);
         }
 
         ExpectInFlight(node, allocator, BuilderEstimate + 3 * BatchInputCharge.PerMemberBytes);

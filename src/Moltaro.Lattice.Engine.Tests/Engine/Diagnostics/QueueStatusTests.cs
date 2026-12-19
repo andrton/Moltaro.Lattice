@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Diagnostics;
 public sealed class QueueStatusTests
 {
     [Fact]
-    public async Task The_master_counts_admitted_writes_once_until_decided_and_excludes_a_session_still_waiting()
+    public async Task The_master_counts_admitted_writes_once_until_decided_and_drops_a_withdrawn_one()
     {
         var persistence = new HeldPersistence();
         await using var master = await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs
@@ -22,9 +22,6 @@ public sealed class QueueStatusTests
         });
         var pieces = master.Set<PieceSchema.Piece>();
         using var token = new CancellationTokenSource();
-        var later = new LatticeSession(new LatticePosition(master.Position.History, 1000)) { SynchronizationTimeout = Bound };
-        var waiting = pieces.InsertAsync(PieceSchema.Of(1, 8), later, token.Token).AsTask();
-        Assert.False(waiting.IsCompleted);
         Assert.Equal(0, master.GetLocalStatus().QueuedWrites);
 
         try
@@ -41,7 +38,6 @@ public sealed class QueueStatusTests
             Assert.Equal(3, active.QueuedWrites);
             Budget(master.Budget, active);
             await token.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => withdrawn.WaitAsync(Bound));
             Assert.Equal(2, master.GetLocalStatus().QueuedWrites);
             persistence.ReleaseAll();

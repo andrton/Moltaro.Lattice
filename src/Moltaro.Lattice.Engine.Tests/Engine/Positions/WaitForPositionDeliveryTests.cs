@@ -6,11 +6,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 
-// WaitForPositionAsync, with a position and with a session, delivers what depends on the state of the
-// database through the task it returns, also on a path that needs no wait, by the rule of every
-// asynchronous member (AGENTS.md, "Shape of the public API"). The scenario tests state the cases the public
-// API can bring about (Moltaro.Lattice.Tests, Database.WaitForPositionDeliveryTests); these two need the
-// engine:
+// WaitForPositionAsync delivers what depends on the state of the database through the task it returns,
+// also on a path that needs no wait, by the rule of every asynchronous member (AGENTS.md, "Shape of the
+// public API"). The scenario tests state the cases the public API can bring about (Moltaro.Lattice.Tests,
+// Database.WaitForPositionDeliveryTests); these two need the engine:
 // - Unavailable once the database faulted: a fault point of the engine (EngineDatabase.ArmFault,
 //   exception X3) fails the publication of a write, which faults the instance;
 // - SynchronizationTimeout for a position a child has not reached once it has lost its master: a relay
@@ -33,10 +32,8 @@ public sealed class WaitForPositionDeliveryTests
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, database.State);
 
         var withPosition = database.WaitForPositionAsync(position);
-        var withSession = database.WaitForPositionAsync(new LatticeSession(position));
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.Unavailable);
-        await ExpectThroughTheTaskAsync(withSession, LatticeErrorEnum.Unavailable);
     }
 
     [Fact]
@@ -60,10 +57,8 @@ public sealed class WaitForPositionDeliveryTests
         await relay.ChildEndedAsync();
 
         var withPosition = child.WaitForPositionAsync(unreached, Bound);
-        var withSession = child.WaitForPositionAsync(new LatticeSession(unreached));
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.SynchronizationTimeout);
-        await ExpectThroughTheTaskAsync(withSession, LatticeErrorEnum.SynchronizationTimeout);
     }
 
     private static async Task ExpectThroughTheTaskAsync(ValueTask wait, LatticeErrorEnum error)

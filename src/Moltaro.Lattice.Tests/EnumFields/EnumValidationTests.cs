@@ -136,7 +136,7 @@ public sealed class EnumValidationTests
         await TestData.ExpectValidationFailedAsync(field, () => records.UpsertAsync(RecordOf(1)));
         await TestData.ExpectValidationFailedAsync(field, () => records.ReplaceAsync(RecordOf(1)));
         await TestData.ExpectValidationFailedAsync(field, () => alarms.InsertAsync(ObjectOf(1)));
-        await TestData.ExpectValidationFailedAsync(field, () => alarms.UpsertAsync(ObjectOf(1), new LatticeSession()));
+        await TestData.ExpectValidationFailedAsync(field, () => alarms.UpsertAsync(ObjectOf(1)));
         await TestData.ExpectValidationFailedAsync(field, () => alarms.ReplaceAsync(ObjectOf(1)));
 
         // Added to a batch, by name and by class.
@@ -144,7 +144,7 @@ public sealed class EnumValidationTests
         TestData.ExpectValidationFailed(field, () => batch.Insert(RecordOf(1)));
         TestData.ExpectValidationFailed(field, () => batch.Replace(RecordOf(2)));
         TestData.ExpectValidationFailed(field, () => batch.Upsert(ObjectOf(3)));
-        TestData.ExpectValidationFailed(field, () => batch.Replace(ObjectOf(4), default(LatticeRevision)));
+        TestData.ExpectValidationFailed(field, () => batch.Replace(ObjectOf(4)));
         Assert.Equal(0, batch.Count);
 
         Assert.Empty(records.Enumerate());
@@ -224,13 +224,15 @@ public sealed class EnumValidationTests
         Assert.True(alarms.TryGet(1L, out _, out var revision));
 
         // An insert of the stored key, which would otherwise be DuplicateKey; a replace of an absent
-        // key, which would otherwise be NotFound; a replace with a revision the entity does not have,
+        // key, which would otherwise be NotFound; an update with a revision the entity does not have,
         // which would otherwise be RevisionConflict; and an upsert of the stored key, which would
         // otherwise replace it.
         await TestData.ExpectValidationFailedAsync("Level", () => alarms.InsertAsync(new Alarm { Id = 1, Level = (LevelEnum)3 }));
         await TestData.ExpectValidationFailedAsync("Level", () => records.ReplaceAsync(RecordWith(records, 404, "Level", 3)));
-        await TestData.ExpectValidationFailedAsync("Rights", () => alarms.ReplaceAsync(new Alarm { Id = 1, Rights = (RightsEnum)8 }, default(LatticeRevision)));
-        await TestData.ExpectValidationFailedAsync("Signal", () => records.UpsertAsync(RecordWith(records, 1, "Signal", 2), new LatticeSession()));
+        var update = alarms.CreateUpdate(1L);
+        update.Assign("Rights", (RightsEnum)8);
+        await TestData.ExpectValidationFailedAsync("Rights", () => update.CommitAsync(default(LatticeRevision)));
+        await TestData.ExpectValidationFailedAsync("Signal", () => records.UpsertAsync(RecordWith(records, 1, "Signal", 2)));
 
         ExpectAsStored(alarms, stored, revision);
     }
@@ -272,7 +274,6 @@ public sealed class EnumValidationTests
 
         await TestData.ExpectValidationFailedAsync("Level", () => records.InsertAsync(withoutLevel));
         await TestData.ExpectValidationFailedAsync("Rights", () => records.ReplaceAsync(RecordWith(records, 404, "Rights", null)));
-        await TestData.ExpectValidationFailedAsync("Text", () => alarms.ReplaceAsync(new Alarm { Id = 1, Text = null! }, default(LatticeRevision)));
 
         ExpectAsStored(alarms, stored, revision);
     }

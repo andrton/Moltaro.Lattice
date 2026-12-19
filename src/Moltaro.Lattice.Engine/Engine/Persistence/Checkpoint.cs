@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 
@@ -95,7 +96,7 @@ internal sealed class Checkpoint
 
                 if (retry > TimeSpan.Zero)
                 {
-                    await Task.Delay(retry, unsaved.Time, closing).ConfigureAwait(false);
+                    await Task.Delay(PositionClock.TimerDelay(retry), unsaved.Time, closing).ConfigureAwait(false);
                 }
                 else if (due != TimeSpan.Zero)
                 {

@@ -30,7 +30,7 @@ public sealed class LockReplayTests
                 for (var index = 0; index < 16; index++)
                 {
                     var arms = nodes.Time.ArmCount;
-                    var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+                    var retry = pieces.DeleteAsync(1L, id).AsTask();
                     await nodes.ExpectDeadlineArmedAsync(retry, arms);
                     Advance(nodes.Time, timeout);
                     await ErrorAsync(retry, LatticeErrorEnum.IndeterminateOutcome);
@@ -76,7 +76,7 @@ public sealed class LockReplayTests
             await nodes.ExpectDeadlineArmedAsync(waiting, before);
             var arms = nodes.Time.ArmCount;
 
-            var replay = records.DeleteAsync(5L, LatticeSession.ForRetry(original.OperationId)).AsTask();
+            var replay = records.DeleteAsync(5L, original.OperationId).AsTask();
             await Eventually.HoldsAsync(() => replay.IsCompleted || nodes.Master.Budget.HasWaiter,
                 "The full master neither replied nor began to wait for the request.");
             Assert.False(nodes.Master.Budget.HasWaiter, "An in-place retry waited for a copy of the request.");

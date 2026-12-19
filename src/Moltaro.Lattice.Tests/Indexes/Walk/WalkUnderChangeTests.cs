@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // A walk beside a writer (docs/decisions/queries.md, Q07.3.5: a live traversal returns no identity twice
 // and every unchanged match, and the order it was asked for; docs/design/ordered-index.md, "How a range
 // will be walked"). Readers walk the index ByAB of Row by the leading value A = 1 alone and with the range
-// of B from "b" to "u", forwards and in reverse, through the lazy Find and through FindAsync, while one
+// of B from "b" to "u", forwards and in reverse, through the lazy Find and through Find with options, while one
 // writer:
 // - moves rows of A = 1 from one B to the next, through values below the range, inside it and above it,
 //   so that a key moves ahead of a walk and behind it;
@@ -82,8 +82,8 @@ public sealed class WalkUnderChangeTests
             var key = ranged ? IndexKey.Equal<int?>(1).Range(IndexBound.Inclusive("b"), IndexBound.Inclusive("u")) : IndexKey.Equal<int?>(1);
             var reverse = form >= 2;
             var found = reverse
-                ? OwnThread.Wait(byAB.FindAsync(key, new LatticeFindOptions { Reverse = true })).Items.ToList()
-                : walk % 3 == 0 ? OwnThread.Wait(byAB.FindAsync(key, new LatticeFindOptions())).Items.ToList() : [.. byAB.Find(key)];
+                ? byAB.Find(key, new LatticeFindOptions { Reverse = true }).Items.ToList()
+                : walk % 3 == 0 ? byAB.Find(key, new LatticeFindOptions()).Items.ToList() : [.. byAB.Find(key)];
             var name = $"{(ranged ? "the range from \"b\" to \"u\"" : "the leading value")}{(reverse ? " in reverse" : "")}";
 
             Assert.True(found.Count == found.Select(row => row.Id).Distinct().Count(), $"The walk of {name} returned a row twice.");

@@ -12,22 +12,25 @@ public readonly ref struct LatticeRecordView
     private readonly IViewStorage _storage;
     private readonly ViewRecord _row;
 
+    // The state the view reads, whose revision and version it gives.
+    private readonly RevisionParts _state;
+
     // For the tests of the engine: the stored state the view reads.
     internal ViewRecord Row => _row;
 
-    internal LatticeRecordView(IViewStorage storage, ViewRecord row, LatticeEntityType entityType, LatticeRevision revision)
+    internal LatticeRecordView(IViewStorage storage, ViewRecord row, LatticeEntityType entityType, RevisionParts state)
     {
         _storage = storage;
         _row = row;
         EntityType = entityType;
-        Revision = revision;
+        _state = state;
     }
 
     /// <summary>The schema's declaration of this entity type.</summary>
     public LatticeEntityType EntityType { get; }
 
     /// <summary>The revision of the entity state held by this view.</summary>
-    public LatticeRevision Revision { get; }
+    public LatticeRevision Revision => _state.Revision;
 
     /// <summary>Finds and views one field by its declared name, compared ordinally and case-sensitively.</summary>
     /// <param name="fieldName">The name of one field directly on this entity type.</param>
@@ -38,7 +41,7 @@ public readonly ref struct LatticeRecordView
         get
         {
             var field = EntityType.GetField(fieldName);
-            return new LatticeValueView(_storage, _row, field.Ordinal, field.Declaration);
+            return View(field, field.Ordinal);
         }
     }
 
@@ -52,7 +55,13 @@ public readonly ref struct LatticeRecordView
         {
             ArgumentNullException.ThrowIfNull(field);
             var position = field.OrdinalIn(EntityType.FieldsByOrdinal);
-            return new LatticeValueView(_storage, _row, position, field.Declaration);
+            return View(field, position);
         }
     }
+
+    // The root stores no value of the version, which is made from the state the view reads.
+    private LatticeValueView View(LatticeField field, int position) =>
+        ReferenceEquals(field, EntityType.Version)
+            ? new LatticeValueView(_storage, _row, _state, field.Declaration)
+            : new LatticeValueView(_storage, _row, position, field.Declaration);
 }

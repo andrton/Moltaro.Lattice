@@ -27,6 +27,11 @@ await settings.Index("BySectionAndName").FindAsync(
     IndexKey.Equal("mail", "sender"), readOptions);
 ```
 
+**Amended on 18 December 2026:** there is no session object; see
+[session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+A search is synchronous, `Find(key)` or `Find(key, findOptions)`, and its options carry no position:
+an application that depends on a write waits once with `WaitForPositionAsync` before it.
+
 The first index covers Email. The second covers the ordered pair (Section, Name).
 Named or typed handles can be resolved once and reused.
 
@@ -54,6 +59,12 @@ First-milestone capability set:
   explicit [position wait](session-consistency.md#explicit-local-position-wait)
   can precede indexed reads; the following access retains the dependency in its
   options or request context and revalidates current readiness/history.
+
+  **Amended on 18 December 2026:** there is no session object; see
+  [session-consistency.md#no-session-object-amended-on-18-december-2026](session-consistency.md#no-session-object-amended-on-18-december-2026).
+  A search takes no `MinPosition` and returns no token: the application waits once with
+  `WaitForPositionAsync` and the `Position` of its last write, and the search then sees
+  that position or a later one.
 
 **Several values and several indexes, the owner, 5 December 2026.** Two capabilities
 join this set:

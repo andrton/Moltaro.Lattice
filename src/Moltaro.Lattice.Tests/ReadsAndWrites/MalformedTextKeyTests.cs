@@ -40,36 +40,29 @@ public sealed class MalformedTextKeyTests
         var tags = database.Set<Tag>();
         var tagRecords = database.Set("Tag");
         await tags.InsertAsync(new Tag { Name = "urgent", Color = "red" });
-        Assert.True(tags.TryGet("urgent", out _, out var revision));
+        Assert.True(tags.TryGet("urgent", out _));
 
         // Reads, through the class and by name.
         Assert.Throws<ArgumentException>(() => tags.Get(Bad));
         Assert.Throws<ArgumentException>(() => tags.TryGet(Bad, out _));
         Assert.Throws<ArgumentException>(() => tags.TryGet(Bad, out _, out _));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await tags.GetAsync(Bad, new LatticeSession()));
         Assert.Throws<ArgumentException>(() => tagRecords.Get(Bad));
         Assert.Throws<ArgumentException>(() => tagRecords.TryGet(Bad, out _, out _));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await tagRecords.GetAsync(Bad, new LatticeSession()));
 
-        // Deletes of a set, without and with a revision and a session.
+        // Deletes of a set, through the class and by name.
         await Assert.ThrowsAsync<ArgumentException>(async () => await tags.DeleteAsync(Bad));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await tags.DeleteAsync(Bad, revision));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await tags.DeleteAsync(Bad, new LatticeSession()));
         await Assert.ThrowsAsync<ArgumentException>(async () => await tagRecords.DeleteAsync(Bad));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await tagRecords.DeleteAsync(Bad, revision, new LatticeSession()));
 
         // Deletes added to a batch.
         var batch = database.CreateWriteBatch();
-        Assert.Throws<ArgumentException>(() => batch.Delete<Tag>(Bad));
-        Assert.Throws<ArgumentException>(() => batch.Delete<Tag>(Bad, revision));
+        Assert.Throws<ArgumentException>(() => batch.Delete<Tag, string>(Bad));
         Assert.Throws<ArgumentException>(() => batch.Delete("Tag", Bad));
-        Assert.Throws<ArgumentException>(() => batch.Delete("Tag", Bad, revision));
         Assert.Equal(0, batch.Count);
 
         // The values of a key to search an index with, an equal value and a bound of a range.
         var byEmail = database.Set<User>().Index("ByEmail");
         Assert.Throws<ArgumentException>(() => byEmail.Find(IndexKey.Equal(Bad)));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await byEmail.FindAsync(IndexKey.Equal(Bad), new LatticeFindOptions()));
+        Assert.Throws<ArgumentException>(() => byEmail.Find(IndexKey.Equal(Bad), new LatticeFindOptions()));
         Assert.Throws<ArgumentException>(() => database.Set("User").Index("ByEmail").Find(IndexKey.Equal(Bad)));
         Assert.Throws<ArgumentException>(() => database.Set<User>().Index("ByAgeAndName").Find(IndexKey.Equal(36).Range(IndexBound.Inclusive(Bad), null)));
 

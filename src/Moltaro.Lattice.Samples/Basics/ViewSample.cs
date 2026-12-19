@@ -16,7 +16,6 @@ internal static class ViewSample
         });
 
         var settings = database.Set("Setting");
-        var session = new LatticeSession();
         await settings.InsertAsync(new LatticeRecord(settings.EntityType)
         {
             ["Id"] = "ui.theme",
@@ -24,7 +23,7 @@ internal static class ViewSample
             ["Name"] = "theme",
             ["Value"] = "dark",
             ["Priority"] = 10,
-        }, session);
+        });
 
         if (settings.TryView("ui.theme", static view => view["Priority"].Get<int>(), out var priority))
         {
@@ -34,17 +33,16 @@ internal static class ViewSample
         // Resolve a field once for repeated reads. The result is an ordinary number
         // that can be kept after the synchronous viewer has returned.
         var valueField = settings.EntityType.GetField("Value");
-        var answer = await settings.ViewAsync("ui.theme", session, valueField, static (view, field) => view[field].ByteLength);
-        if (answer.Found)
+        if (settings.TryView("ui.theme", valueField, static (view, field) => view[field].ByteLength, out var length))
         {
-            Console.WriteLine($"Stored theme value: {answer.Result} bytes");
+            Console.WriteLine($"Stored theme value: {length} bytes");
         }
 
         Console.WriteLine();
         Console.WriteLine("== A generated protected view ==");
 
         var users = database.Set<User>();
-        await users.InsertAsync(new User { Id = 1, Name = "Ada", Enabled = true }, session);
+        await users.InsertAsync(new User { Id = 1, Name = "Ada", Enabled = true });
 
         if (users.TryView(1L, static (UserView view) => view.Enabled, out var enabled))
         {

@@ -12,17 +12,37 @@ to ignore. An entity type may name the .NET class that represents it (`ClrType`)
 optional.
 
 The class is bound through the fields of its entity type: each field needs a property of
-that name and type, or the class is refused with `BindingFailed`. A property with no field
-in the schema is neither stored nor checked by the set. A write leaves it out, and an object
-a read returns has the value the class's constructor gives it. So a property you add to the
-class is kept only once you add its field to the schema. For a durable store that is a
+that name and type, or the class is refused with `BindingFailed`. The schema is the only
+source of what is stored, and a write of the whole object must never drop a value quietly.
+So each public property with a setter (`set` or `init`, private ones included) needs a field
+of its name or the mark `[LatticeNotStored]` of `Moltaro.Lattice.Access`. Otherwise the class
+is refused with `BindingFailed`, and the message names every such property. The same holds
+for the class of an owned type.
+
+```csharp
+public sealed class User
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Department { get; set; }
+
+    [LatticeNotStored]
+    public bool IsSelected { get; set; }   // the application's own state, never stored
+}
+```
+
+The database never reads or writes a marked property. In an object a read returns, a marked
+property has the value the class's constructor gives it. A get-only property needs no mark.
+A mark on a property that has a field is refused with `BindingFailed`. To store a new
+property, add its field to the schema and remove the mark. For a durable store that is a
 change of the schema, and there is no migration yet ([status](../../README.md#status)): the
 next open with the changed schema is refused with `InvalidSchema`.
 
-A [generated view](reading.md#generated-views-for-a-class) is stricter. Built without a
-schema file, it projects every property of the class, and a read through it fails with
-`BindingFailed` when a property has no field. Mark such a property on the view with
-`[LatticeViewField(nameof(User.Note), Ignore = true)]`.
+A [generated view](reading.md#generated-views-for-a-class) built without a schema file has
+no member for a marked property, and the view needs no mark of its own for it. A view built
+from a schema file has a member for each field the file declares. If the file declares a field
+for a marked property and the database's schema does not, the first view checks its fields
+and is refused with `BindingFailed`.
 
 Text has three settings:
 
@@ -108,6 +128,40 @@ for the ordered declarations. A reference to such an entity holds the whole key 
 as one field in an index search. In a class use `PrimaryKey` for a required reference and
 `PrimaryKey?` for an optional one; in a record an absent reference is null. See the
 [order sample](../../src/Moltaro.Lattice.Samples/Basics/CompositeKeySample.cs).
+
+## Versions
+
+An entity type may name one of its fields as its version. A replace of a stale copy then
+fails instead of undoing someone else's change; [writes and their
+outcomes](writes-and-outcomes.md#versions) says what the database does with it. Here the
+`User` of the README gets one:
+
+```json
+{
+  "Id": 1,
+  "Name": "User",
+  "ClrType": "MyApp.User",
+  "Fields": [
+    { "Id": 1, "Name": "Id", "Type": "Int64" },
+    { "Id": 2, "Name": "Name", "Type": "String" },
+    { "Id": 3, "Name": "Department", "Type": "String", "Nullable": true },
+    { "Id": 4, "Name": "ConcurrencyStamp", "Type": "String", "Nullable": true }
+  ],
+  "PrimaryKey": [1],
+  "Version": "ConcurrencyStamp"
+}
+```
+
+The class gets a property for it: `public string? ConcurrencyStamp { get; set; }`.
+
+- The version is a top-level field of type `String` or `Int64`, nullable or not. It is not a
+  key field, not in any index and not inside an owned value. Anything else is refused when
+  the schema compiles. Choose `String` unless you need a number; [writes and their
+  outcomes](writes-and-outcomes.md#versions) states the bounds of an `Int64` version.
+- The database owns the value and does not store it: a write needs none, and every read
+  computes the version from the state it reads.
+- The declaration is part of `schema.Fingerprint` but not of the `LayoutFingerprint`, since
+  it changes nothing that is stored.
 
 ## Open enums
 

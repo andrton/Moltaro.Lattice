@@ -9,9 +9,9 @@ namespace Moltaro.Lattice;
 /// </summary>
 /// <remarks>
 /// Use <see cref="ILatticeDatabase.GetOperationStatusAsync"/> to resolve a lost reply.
-/// To repeat the request, keep its original inputs as well and use
-/// <see cref="LatticeSession.ForRetry"/>. IDs have no order and cannot establish
-/// which writes a node has applied.
+/// To repeat the request, keep its original inputs as well and pass the ID as
+/// <c>repeatOf</c> to the overload of the same write. IDs have no order and cannot
+/// establish which writes a node has applied.
 /// </remarks>
 public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
 {
@@ -42,6 +42,11 @@ public readonly struct LatticeOperationId : IEquatable<LatticeOperationId>
     /// A valid ID may already have expired.
     /// </summary>
     public bool IsValid => History != 0 && Generation > 0 && Value != Guid.Empty;
+
+    // The ID a repeat submits, checked at the call of every repeatOf overload: below them the default
+    // value means an ordinary new write.
+    internal static LatticeOperationId ForRepeat(LatticeOperationId repeatOf) =>
+        repeatOf.IsValid ? repeatOf : throw new ArgumentException("The default value is not an operation ID.", nameof(repeatOf));
 
     /// <summary>
     /// Reads an ID written by <see cref="ToString"/>. Returns false and the default

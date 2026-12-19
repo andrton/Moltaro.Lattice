@@ -110,7 +110,6 @@ public sealed class PublicationFaultTests
             ExpectUnavailable(() => records.Get(2L));
             ExpectUnavailable(() => stamps.Enumerate().ToList());
             ExpectUnavailable(() => database.Position);
-            await ExpectUnavailableAsync(() => stamps.GetAsync(2L, new LatticeSession()).AsTask());
             await ExpectUnavailableAsync(() => stamps.ReplaceAsync(StampSchema.StampOf(2, 1)).AsTask());
             await ExpectUnavailableAsync(() => records.InsertAsync(StampSchema.RecordOf(records.EntityType, 3, 0)).AsTask());
         }

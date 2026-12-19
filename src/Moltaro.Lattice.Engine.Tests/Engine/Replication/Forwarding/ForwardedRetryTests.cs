@@ -32,14 +32,14 @@ public sealed class ForwardedRetryTests
             new ReadOnlySequence<byte>(buffer.WrittenMemory), id, status: true, commands: 0, onlyUpdates: false));
     }
 
+    // A write through a child carries no dependency, so its request has no position part.
     [Fact]
-    public async Task The_first_request_format_hashes_the_schema_and_the_supplied_delete_without_session_or_transport_fields()
+    public async Task The_first_request_format_carries_no_position_and_its_body_follows_the_time_left()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
-        var session = new LatticeSession(child.Position);
-        var result = await child.Set("Piece").DeleteAsync(42, session);
+        var result = await child.Set("Piece").DeleteAsync(42);
 
         // Delete, type 1, no revision, supplied Int32 and the Int64 key.
         byte[] body = [3, 1, 0, 0, 0, 0, 6, 42, 0, 0, 0, 0, 0, 0, 0];
@@ -47,18 +47,16 @@ public sealed class ForwardedRetryTests
         var request = ForwardPayload.BodyOf([frame]);
         const int Identity = 32;
         const int TimeLeft = sizeof(long);
-        const int MinimumPosition = 1 + (2 * sizeof(ulong));
         var timeLeft = TimeSpan.FromTicks(BinaryPrimitives.ReadInt64LittleEndian(request.AsSpan(Identity)));
         Assert.InRange(timeLeft, TimeSpan.FromTicks(1), new LatticeDatabaseOptions().SlowPeerTimeout);
-        Assert.Equal(1, request[Identity + TimeLeft]);
-        Assert.Equal(body, request[(Identity + TimeLeft + MinimumPosition)..]);
+        Assert.Equal(body, request[(Identity + TimeLeft)..]);
 
         var schema = PieceSchema.Schema.Fingerprint;
         byte[] expected = [1, .. Convert.FromHexString(schema.ToString()), .. body];
         var local = RequestEncoding.Fingerprint(schema, master.Parts!.Tables.Stored(1), WriteKindEnum.Delete,
             EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, 42), null, null, null, [(byte)LatticeFieldTypeEnum.Int32]);
         Assert.Equal(SHA256.HashData(expected), local);
-        Assert.Equal(result, await master.Set("Piece").DeleteAsync(42, LatticeSession.ForRetry(result.OperationId)));
+        Assert.Equal(result, await master.Set("Piece").DeleteAsync(42, result.OperationId));
     }
 
     [Fact]
@@ -86,7 +84,7 @@ public sealed class ForwardedRetryTests
             await storage.NextAsync();
             Assert.True(id.IsValid);
             var records = other.Set("Piece");
-            duplicate = records.InsertAsync(PieceSchema.RecordOf(records.EntityType, 4, 8), LatticeSession.ForRetry(id)).AsTask();
+            duplicate = records.InsertAsync(PieceSchema.RecordOf(records.EntityType, 4, 8), id).AsTask();
             // This child sent the repeat before asking for status on the same connection.
             Assert.Equal(LatticeOperationStateEnum.Pending, (await other.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
             Assert.False(duplicate.IsCompleted);
@@ -102,49 +100,6 @@ public sealed class ForwardedRetryTests
         Assert.Equal(committed, await duplicate.WaitAsync(Bound));
         Assert.Equal(committed.Position, other.Position);
         Assert.Single(storage.Commits);
-    }
-
-    [Fact]
-    public async Task Repeating_a_lost_delete_waits_for_the_later_creation_but_returns_the_original_absence()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
-        var id = await LoseReplyAsync(master, child => child.Set<PieceSchema.Piece>().DeleteAsync(1L));
-        var absent = master.Position;
-        Assert.Null(master.Set("Piece").Get(1L));
-
-        var local = new ControlledTime();
-        var hold = new DelayedTransaction();
-        await using var relay = FrameRelay.Start(master.ListenUri!, hold.PassReplies);
-        await using var connected = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = local });
-        Assert.Equal(absent, connected.Position);
-        var created = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        var session = new LatticeSession(created.Position) { SynchronizationTimeout = Interval };
-        var records = connected.Set("Piece");
-        var first = records.DeleteAsync(1L, LatticeSession.ForRetry(id, session)).AsTask();
-        await AwaitApplicationAsync(local, first);
-        local.Advance(Interval);
-        Assert.Equal(1, local.DeliverDueTimers());
-        var failure = await Assert.ThrowsAsync<LatticeException>(() => first.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
-        Assert.Equal(id, failure.OperationId);
-        Assert.Equal(absent, failure.CommittedPosition);
-        Assert.Equal(created.Position, session.MinPosition);
-
-        var retry = records.DeleteAsync(1L, LatticeSession.ForRetry(id, session)).AsTask();
-        await AwaitApplicationAsync(local, retry);
-        Assert.Equal(absent, connected.Position);
-        Assert.Null(records.Get(1L));
-        hold.Release();
-        await connected.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
-        var result = await retry.WaitAsync(Bound);
-        Assert.Equal(id, result.OperationId);
-        Assert.False(result.Changed);
-        Assert.Equal(absent, result.Position);
-        Assert.Equal(created.Position, session.MinPosition);
-        Assert.Equal(created.Position, connected.Position);
-        Assert.Equal(created.Position, master.Position);
-        Assert.NotNull(records.Get(1L));
-        Assert.NotNull(master.Set("Piece").Get(1L));
     }
 
     [Fact]
@@ -169,10 +124,9 @@ public sealed class ForwardedRetryTests
         Assert.Null(child.Set("Item").Get("bob"));
 
         using var repeat = Batch(child, out var existing, out var added);
-        var writing = repeat.CommitAsync(LatticeSession.ForRetry(id)).AsTask();
+        var writing = repeat.CommitAsync(id).AsTask();
         await AwaitApplicationAsync(local, writing);
-        var dependency = new LatticeSession(known.Result!.Value.Position);
-        var reading = child.Set<UpdateItem>().GetAsync("bob", dependency).AsTask();
+        var reading = child.WaitForPositionAsync(known.Result!.Value.Position).AsTask();
         Assert.False(reading.IsCompleted);
         Assert.Throws<InvalidOperationException>(() => added.Changed);
         time.Advance(TimeSpan.FromMinutes(16));
@@ -182,9 +136,8 @@ public sealed class ForwardedRetryTests
         hold.Release();
         await child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
         var result = await writing.WaitAsync(Bound);
-        var observed = await reading.WaitAsync(Bound);
-        Assert.Equal(committed, observed.Position);
-        Assert.Equal("bob", observed.Entity?.Id);
+        await reading.WaitAsync(Bound);
+        Assert.Equal("bob", child.Set<UpdateItem>().Get("bob")?.Id);
         Assert.Equal(id, result.OperationId);
         Assert.Equal(committed, result.Position);
         Assert.Equal(committed, master.Position);
@@ -326,7 +279,7 @@ public sealed class ForwardedRetryTests
         }
         else
         {
-            var retry = child.Set("Piece").DeleteAsync(4L, LatticeSession.ForRetry(original.OperationId)).AsTask();
+            var retry = child.Set("Piece").DeleteAsync(4L, original.OperationId).AsTask();
             await ExpectFailureAsync(retry, LatticeErrorEnum.IndeterminateOutcome);
         }
 

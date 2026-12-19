@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 //   of the oracle over the stored values, which are the bound value, the smallest and the largest value
 //   of the field type, and the values a wrong binding would find instead, such as 0.1 beside the Float32
 //   0.1. A value that is refused is the ArgumentException of a key the index cannot serve in all five
-//   forms, through the class and by name, by Find and by FindAsync.
+//   forms, through the class and by name, by both forms of Find.
 // - The rows: an integer one under and one over each end of an integer type; any integer for a Decimal;
 //   for a Float32 and a Float64 an integer only where the type holds it exactly, around 2^24 and 2^53 and
 //   at the ends of Int64 and UInt64; a Float32 for a Float64, NaN, the infinities and -0 kept; a Float64

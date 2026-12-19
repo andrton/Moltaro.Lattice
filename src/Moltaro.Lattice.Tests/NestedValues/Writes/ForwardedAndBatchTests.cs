@@ -26,7 +26,7 @@ public sealed class ForwardedAndBatchTests
         batch.Insert(inserted);
         batch.Upsert(NestedSchema.RecordOf(database.Schema, upserted));
         batch.Replace(replacement);
-        batch.Delete<Person>("deleted");
+        batch.Delete<Person, string>("deleted");
 
         // The batch took the values when they were added: a change made afterwards is not written.
         var expectedInserted = NestedSchema.Describe(database.Schema, inserted);
@@ -59,10 +59,10 @@ public sealed class ForwardedAndBatchTests
         Assert.Equal(expected, NestedSchema.Describe(master.Set("Person").Get("forwarded")));
 
         var written = await child.Set("Person").ReplaceAsync(NestedSchema.RecordOf(child.Schema, replacement));
-        var session = new LatticeSession(written.Position);
+        await child.WaitForPositionAsync(written.Position);
 
         Assert.Equal(NestedSchema.Describe(master.Schema, replacement), NestedSchema.Describe(master.Set("Person").Get("forwarded")));
-        Assert.Equal(NestedSchema.Describe(child.Schema, replacement), NestedSchema.Describe((await child.Set("Person").GetAsync("forwarded", session)).Entity));
+        Assert.Equal(NestedSchema.Describe(child.Schema, replacement), NestedSchema.Describe(child.Set("Person").Get("forwarded")));
     }
 
     [Fact]

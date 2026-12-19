@@ -45,7 +45,7 @@ public sealed class OperationRecoveryTests
         try
         {
             await storage.NextAsync();
-            var repeat = items.DeleteAsync(1L, LatticeSession.ForRetry(id), cancel.Token).AsTask();
+            var repeat = items.DeleteAsync(1L, id, cancel.Token).AsTask();
             Assert.False(repeat.IsCompleted);
             using var registration = cancel.Token.Register(pause.Hold);
             var withdrawing = cancel.CancelAsync();
@@ -84,7 +84,7 @@ public sealed class OperationRecoveryTests
             var items = node.Set("Piece");
             var original = items.DeleteAsync(1L).AsTask();
             await storage.NextAsync();
-            var duplicate = items.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+            var duplicate = items.DeleteAsync(1L, id).AsTask();
             Assert.False(duplicate.IsCompleted);
             var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             time.OnNextTimer(armed.SetResult);
@@ -141,7 +141,7 @@ public sealed class OperationRecoveryTests
             var update = items.CreateUpdate(1L);
             update.Assign("Data", new byte[length]);
             var weak = new WeakReference(update.ValidateContent().Commands[0].First);
-            return (weak, update.CommitAsync(LatticeSession.ForRetry(id)).AsTask());
+            return (weak, update.CommitAsync(id).AsTask());
         }
     }
 
@@ -215,8 +215,8 @@ public sealed class OperationRecoveryTests
             var second = await prepared.WaitAsync(Bound);
             Assert.Equal(first, (await node.GetOperationStatusAsync(first.OperationId)).Result);
             Assert.Equal(second, (await node.GetOperationStatusAsync(second.OperationId)).Result);
-            Assert.Equal(first, await items.DeleteAsync(2L, LatticeSession.ForRetry(first.OperationId)));
-            Assert.Equal(second, await items.DeleteAsync(3L, LatticeSession.ForRetry(second.OperationId)));
+            Assert.Equal(first, await items.DeleteAsync(2L, first.OperationId));
+            Assert.Equal(second, await items.DeleteAsync(3L, second.OperationId));
             Assert.Equal(second.Position, node.Position);
             Assert.Equal(baseline, node.InspectHeld().Charged);
         }
@@ -248,7 +248,7 @@ public sealed class OperationRecoveryTests
         }
 
         Assert.Equal(last, (await node.GetOperationStatusAsync(last.OperationId)).Result);
-        Assert.Equal(last, await items.DeleteAsync(1L, LatticeSession.ForRetry(last.OperationId)));
+        Assert.Equal(last, await items.DeleteAsync(1L, last.OperationId));
         Assert.Equal(baseline, node.InspectHeld().Charged);
     }
 }

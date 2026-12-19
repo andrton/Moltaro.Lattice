@@ -137,8 +137,8 @@ public sealed class IndexPathTests
 
         Assert.Throws<ArgumentException>(() => byRecord.Find(IndexKey.Equal<string?>(null)).ToList());
         Assert.Throws<ArgumentException>(() => byClass.Find(IndexKey.Equal<string?>(null)).ToList());
-        await Assert.ThrowsAsync<ArgumentException>(async () => await byRecord.FindAsync(IndexKey.Equal<string?>(null), new LatticeFindOptions()));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await byClass.FindAsync(IndexKey.Equal<string?>(null), new LatticeFindOptions()));
+        Assert.Throws<ArgumentException>(() => byRecord.Find(IndexKey.Equal<string?>(null), new LatticeFindOptions()));
+        Assert.Throws<ArgumentException>(() => byClass.Find(IndexKey.Equal<string?>(null), new LatticeFindOptions()));
 
         // A value is checked against the indexed field, as for a field of the entity type.
         Assert.Throws<ArgumentException>(() => byRecord.Find(IndexKey.Equal(42)).ToList());

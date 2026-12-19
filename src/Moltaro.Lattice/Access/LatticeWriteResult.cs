@@ -15,7 +15,7 @@ public readonly struct LatticeWriteResult
         new(Position, Changed) { OperationId = operationId };
 
     /// <summary>
-    /// The ID assigned before submission. A repeat with <see cref="LatticeSession.ForRetry"/>
+    /// The ID assigned before submission. A repeat that passes it as <c>repeatOf</c>
     /// returns this same ID and the original outcome.
     /// </summary>
     public LatticeOperationId OperationId { get; private init; }

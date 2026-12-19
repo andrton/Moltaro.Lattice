@@ -139,7 +139,7 @@ public sealed class IncompleteBaseTests
             if (saves == 2)
             {
                 using var batch = master.CreateWriteBatch();
-                batch.Delete<PieceSchema.Piece>(1L);
+                batch.Delete<PieceSchema.Piece, long>(1L);
                 batch.Replace(PieceSchema.Of(4, 3));
                 batch.Insert(PieceSchema.Of(5, 3));
                 await batch.CommitAsync(token);

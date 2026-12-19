@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Tests.ReadsAndWrites;
 // accessor, and separately the constructor, that reads the entity being read, reads another entity,
 // enumerates the entity type, replaces or deletes the entity being read, waits for a write of it by
 // another thread, or disposes the database completes, and so does the read. An enumeration builds
-// each of its objects the same way, synchronous and asynchronous alike.
+// each of its objects the same way.
 //
 // What the read returns: one written state, the one it copied before the code of the application
 // ran, so the state the entity had when it was read, "first"; the replace, the delete or the close
@@ -44,9 +44,9 @@ public sealed class ApplicationCodeDuringReadsTests
         "disposes the database",
     ];
 
-    private static readonly string[] Reads = ["TryGet with its revision", "GetAsync", "Enumerate", "EnumerateAsync"];
+    private static readonly string[] Reads = ["TryGet with its revision", "Enumerate"];
 
-    private static readonly string[] Enumerations = ["Enumerate", "EnumerateAsync"];
+    private static readonly string[] Enumerations = ["Enumerate"];
 
     // What the code of the application does during an enumeration that the read by key does not
     // already show: it removes or changes the entity the pass is on, or ends the database under it.
@@ -87,7 +87,7 @@ public sealed class ApplicationCodeDuringReadsTests
 
     // The enumerations through the class, with each hook.
     public static IEnumerable<TheoryDataRow<string, string>> EnumerationsAndHooks =>
-        from enumeration in new[] { EnumerationForms.ByClass, EnumerationForms.ByClassWithASession }
+        from enumeration in new[] { EnumerationForms.ByClass }
         from hook in Hooks
         select new TheoryDataRow<string, string>(enumeration, hook);
 
@@ -178,15 +178,13 @@ public sealed class ApplicationCodeDuringReadsTests
                 ? () => seen = entities.Get(1L)?.Text
                 : () => Completes(entities.ReplaceAsync(new HookedEntity { Id = 1, Text = "second" }).AsTask());
 
-            var returned = await Task.Run(async () =>
+            var returned = await Task.Run(() =>
             {
                 HookedEntity.ArmSetText(code);
                 return read switch
                 {
                     "TryGet with its revision" => entities.TryGet(1L, out var entity, out _) ? [entity] : [],
-                    "GetAsync" => [(await entities.GetAsync(1L, new LatticeSession())).Entity!],
                     "Enumerate" => entities.Enumerate().ToList(),
-                    "EnumerateAsync" => await entities.EnumerateAsync(new LatticeSession()).ToListAsync(),
                     _ => throw new ArgumentOutOfRangeException(nameof(read), read, "No such read."),
                 };
             }).WaitAsync(Bound);
@@ -234,10 +232,10 @@ public sealed class ApplicationCodeDuringReadsTests
             if (action == "waits for a write of it by another thread")
             {
                 // A replace does not end the pass, and the pass returns the key once.
-                var returned = await Task.Run(async () =>
+                var returned = await Task.Run(() =>
                 {
                     Arm(hook, code);
-                    return await AllItemsAsync(entities, enumeration);
+                    return AllItems(entities, enumeration);
                 }).WaitAsync(Bound);
 
                 Assert.Equal("first", Assert.Single(returned).Text);
@@ -249,10 +247,10 @@ public sealed class ApplicationCodeDuringReadsTests
             // The delete and the dispose return, and the item being built reaches the caller. The
             // test takes no further step of the enumeration: what a step after a delete or a close
             // does is stated by the tests of the enumeration.
-            var item = await Task.Run(async () =>
+            var item = await Task.Run(() =>
             {
                 Arm(hook, code);
-                return await FirstItemAsync(entities, enumeration);
+                return FirstItem(entities, enumeration);
             }).WaitAsync(Bound);
 
             Assert.Equal(1, item.Id);
@@ -372,30 +370,27 @@ public sealed class ApplicationCodeDuringReadsTests
     }
 
     // The first step of an enumeration, and only that step.
-    private static async Task<HookedEntity> FirstItemAsync(ILatticeSet<HookedEntity> entities, string enumeration)
+    private static HookedEntity FirstItem(ILatticeSet<HookedEntity> entities, string enumeration)
     {
-        if (enumeration == "Enumerate")
+        if (enumeration != "Enumerate")
         {
-            using var enumerator = entities.Enumerate().GetEnumerator();
-
-            Assert.True(enumerator.MoveNext());
-            return enumerator.Current;
+            throw new ArgumentOutOfRangeException(nameof(enumeration), enumeration, "No such enumeration.");
         }
 
-        await using var asyncEnumerator = entities.EnumerateAsync(new LatticeSession()).GetAsyncEnumerator();
+        using var enumerator = entities.Enumerate().GetEnumerator();
 
-        Assert.True(await asyncEnumerator.MoveNextAsync());
-        return asyncEnumerator.Current;
+        Assert.True(enumerator.MoveNext());
+        return enumerator.Current;
     }
 
-    private static async Task<List<HookedEntity>> AllItemsAsync(ILatticeSet<HookedEntity> entities, string enumeration)
+    private static List<HookedEntity> AllItems(ILatticeSet<HookedEntity> entities, string enumeration)
     {
-        if (enumeration == "Enumerate")
+        if (enumeration != "Enumerate")
         {
-            return entities.Enumerate().ToList();
+            throw new ArgumentOutOfRangeException(nameof(enumeration), enumeration, "No such enumeration.");
         }
 
-        return await entities.EnumerateAsync(new LatticeSession()).ToListAsync();
+        return entities.Enumerate().ToList();
     }
 
     // The code of the application waits for what it started, within the bound.

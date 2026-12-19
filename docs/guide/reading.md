@@ -10,8 +10,14 @@ network call. The examples use the `User` and `Setting` types of the
 when the database changes, and editing a copy changes nothing until you write it. A read is
 coherent for one entity; several reads are not a snapshot.
 
-`TryGet` also returns the entity's revision. Pass it to `ReplaceAsync`, `DeleteAsync` or a
-batch, and the write fails with `RevisionConflict` if the entity changed since you read it.
+When the entity type declares a [version](schema.md#versions), every read fills it with the
+version of the state it read in a class and a `LatticeRecord`, and a view shows it. Replace
+the copy, or delete it given the copy, and the write fails with `RevisionConflict` if the
+entity changed since you read it ([versions](writes-and-outcomes.md#versions)).
+
+`TryGet` also returns the entity's revision, which identifies the state you read; every change
+gives the entity a new one. Pass it to a partial update's `CommitAsync`, and the update fails
+with `RevisionConflict` if the entity changed since you read it.
 
 ## Reading in place
 
@@ -26,25 +32,23 @@ if (settings.TryView("ui.theme", static view => view["Priority"].Get<int>(), out
 }
 
 var valueField = settings.EntityType.GetField("Value");
-var theme = await settings.ViewAsync(
-    "ui.theme", session, valueField,
-    static (view, field) => view[field].GetString());
-if (theme.Found)
+if (settings.TryView("ui.theme", valueField, static (view, field) => view[field].GetString(), out var theme))
 {
-    Console.WriteLine(theme.Result);
+    Console.WriteLine(theme);
 }
 ```
 
 The callback can read scalars, nested fields, collections and the stored bytes of text or
 binary values. `GetPart` borrows a read-only span and `GetString` returns an owned string.
 For a composite reference check `IsNull`, then use `GetKeyPart(index)` to borrow one part at
-a time in primary-key order. `ViewAsync` waits for the session first and advances it to the
-position of the answer.
+a time in primary-key order. A version is not stored: read it with `Get<long>` or
+`GetString`; its byte accessors, such as `ByteLength` and `GetPart`, throw
+`InvalidOperationException`.
 
 > **Keep view callbacks short and synchronous.** Do not wait, perform I/O or call any
 > database from the callback. Calling `Dispose()` on the same database would deadlock,
 > because it waits for this reader to finish. For asynchronous work or I/O, use an owned copy
-> from `Get` or `GetAsync`.
+> from `Get`.
 
 A write may publish while the view reads the earlier state. An active view delays the reuse
 of memory retired meanwhile. Under memory pressure that can delay a write, a child's
@@ -97,8 +101,8 @@ foreach (var row in bySectionAndName.Find(IndexKey.Equal("ui", "theme")))
 
 // All names in the section from "a" up to, but excluding, "z", last first, 20 per page.
 var range = IndexKey.Equal("ui").Range(IndexBound.Inclusive("a"), IndexBound.Exclusive("z"));
-var page = await bySectionAndName.FindAsync(range,
-    new LatticeFindOptions { Session = session, Reverse = true, Limit = 20 });
+var page = bySectionAndName.Find(range, new LatticeFindOptions { Reverse = true, Limit = 20 });
+Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 ```
 
 - `Index(name)` looks the name up and makes a new object on every call. Keep the object it
@@ -117,33 +121,39 @@ See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs)
 
 ## Reading your own writes
 
-A child can lag behind its master. A `LatticeSession` carries "what I have already seen"
-from one operation to the next. An operation that takes a session first waits until its node
-has caught up, and fails with `SynchronizationTimeout` rather than answer from older data.
+A child can lag behind its master, and every read answers at once from what its node has.
+Every write returns the `Position` at which it took effect. To read what a write left, on
+any node, wait for that position once on the node that serves the read, then read as usual.
 
 ```csharp
-var session = new LatticeSession();
 var ada = new User { Id = 1, Name = "Ada" };
 
 // Written on one node ...
-await master.Set<User>().InsertAsync(ada, session);
+var written = await master.Set<User>().InsertAsync(ada);
 
-// ... and read on another: the read waits until that node has the write.
-var read = await child.Set<User>().GetAsync(ada.Id, session);
+// ... and read on another, once that node has the write.
+await child.WaitForPositionAsync(written.Position);
+User? read = child.Set<User>().Get(ada.Id);
 ```
 
-- The synchronous reads, `Get`, `TryGet`, `Enumerate` and an index's `Find`, take no session
-  and answer from what the node has. `GetAsync` and `EnumerateAsync` require a session;
-  `FindAsync` takes one in its options. A result from `GetAsync` carries a position even
-  when the key is absent.
-- A write through a child completes once the child has applied it, so its next read sees it.
-- To wait once and then read as often as you need, call
-  `await child.WaitForPositionAsync(session)`.
-- The wait is bounded by `SynchronizationTimeout`: the session's value if set, otherwise the
-  database's, 10 seconds by default.
+- No read takes a position. Once the wait has succeeded, the reads that follow on that node,
+  `Get`, `TryGet`, `TryView`, `Enumerate` and an index's `Find`, see that position or a
+  later one.
+- The wait fails with `SynchronizationTimeout` rather than let you read older data as
+  current. It is bounded by the timeout you pass, otherwise by the database's
+  `SynchronizationTimeout`, 10 seconds by default. A position of another database history
+  fails with `HistoryMismatch`.
 
-Between HTTP requests, carry the position as text: `session.MinPosition!.Value.ToString()`,
-and on the next request `new LatticeSession(LatticePosition.Parse(text))`. Keep it in trusted
-server-side storage, or protect it against tampering before you send it to the client and
-verify that on return. Reject a malformed position (`LatticePosition.TryParse` returns
-`false`) instead of starting a fresh session and losing the dependency.
+  When the wait fails, do not read anyway: answer with an error the caller can retry, or
+  serve the request from a node that has caught up. `HistoryMismatch` means the database was
+  replaced since that write, for example a MemoryOnly master restarted, and the write is not
+  part of it.
+- A write through a child completes once the child has applied it, so its next read on that
+  child sees it without a wait.
+
+Wait once per request, for the position of the last write the request depends on. Between
+HTTP requests, carry that position as text: `written.Position.ToString()`, and on the next
+request `LatticePosition.Parse(text)`. Keep it in trusted server-side storage, or protect it
+against tampering before you send it to the client and verify that on return. Reject a
+malformed position (`LatticePosition.TryParse` returns `false`) instead of reading without
+it and losing the dependency.

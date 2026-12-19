@@ -58,7 +58,7 @@ public sealed class OwnedPathIndexTests
         Assert.Equal(["alan", "grace"], CodesOf(members.Index("ByWorkCity").Find(IndexKey.Equal("Oslo"))));
         Assert.Equal(["ada"], CodesOf(members.Index("ByHomeLat").Find(IndexKey.Equal(59.9))));
         Assert.Equal(["grace"], CodesOf(members.Index("ByHomeZip").Find(IndexKey.Equal(152))));
-        Assert.Equal(["ada", "grace"], CodesOf((await members.Index("ByHomeCity").FindAsync(IndexKey.Equal("Oslo"), new LatticeFindOptions())).Items));
+        Assert.Equal(["ada", "grace"], CodesOf(members.Index("ByHomeCity").Find(IndexKey.Equal("Oslo"), new LatticeFindOptions()).Items));
     }
 
     [Fact]

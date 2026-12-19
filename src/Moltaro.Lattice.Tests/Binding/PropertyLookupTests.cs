@@ -110,7 +110,7 @@ public sealed class PropertyLookupTests
         ExpectBindingFailed(() => batch.Insert(note));
         ExpectBindingFailed(() => batch.Replace(note));
         ExpectBindingFailed(() => batch.Upsert(note));
-        ExpectBindingFailed(() => batch.Delete<TNote>(1L));
+        ExpectBindingFailed(() => batch.Delete<TNote, long>(1L));
         Assert.Equal(0, batch.Count);
 
         void ExpectBindingFailed(Action bind)

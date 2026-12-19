@@ -23,7 +23,7 @@ public sealed class CompositeInputTests
         var budget = node.Budget;
         var idle = budget.Charged;
         using var small = node.CreateWriteBatch();
-        small.Delete<CompositeRow>(PrimaryKey.Create(1, "x", 2L, Guid.Empty, 3));
+        small.Delete<CompositeRow, PrimaryKey>(PrimaryKey.Create(1, "x", 2L, Guid.Empty, 3));
         var minimum = budget.Charged - idle;
         small.Dispose();
         Assert.Equal(idle, budget.Charged);
@@ -118,9 +118,9 @@ public sealed class CompositeInputTests
             var first = batch.CommitAsync().AsTask();
             await answer.ReachedAsync(first);
             batch.Dispose();
-            // Operation ID, time left, batch header and member header, three integer type tags
+            // Operation ID, time left, batch header (kind and count) and member header, three integer type tags
             // and values, one Guid and a length-prefixed UTF-8 string.
-            Assert.Equal(32 + 8 + 6 + 6 + 3 * (1 + 8) + 16 + 4 + Characters, body);
+            Assert.Equal(32 + 8 + 5 + 6 + 3 * (1 + 8) + 16 + 4 + Characters, body);
             Assert.True(child.Budget.Charged >= idle + held + body);
 
             // The one sender reaching the second request proves the first send has

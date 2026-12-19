@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 using Moltaro.Lattice.TestSupport.Positions;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 
@@ -44,11 +43,9 @@ public sealed class StampsAboveThePositionTests
 
         foreach (var id in new[] { HeldLoad.Copied[0], HeldLoad.NotCopied[0], 500L })
         {
-            var read = await onChild.GetAsync(id, new LatticeSession(last.Position)).AsTask().WaitAsync(Bound);
-
-            Assert.True(read.Found);
+            Assert.True(onChild.TryGet(id, out _, out var read));
             Assert.True(pieces.TryGet(id, out _, out var onMaster));
-            Assert.Equal(onMaster, read.Revision);
+            Assert.Equal(onMaster, read);
         }
 
         Pieces.ExpectSameAt(master, child);

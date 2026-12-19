@@ -49,8 +49,8 @@ public sealed class PositionTests
         var settings = database.Set("Setting");
         await users.InsertAsync(new User { Id = 1, Name = "Ada" });
         await settings.InsertAsync(new LatticeRecord(settings.EntityType) { ["Name"] = "theme", ["Value"] = "dark", ["Priority"] = 1 });
-        Assert.True(users.TryGet(1, out var user, out var userRevision));
-        Assert.True(settings.TryGet("theme", out var setting, out var settingRevision));
+        Assert.True(users.TryGet(1, out _, out var userRevision));
+        Assert.True(settings.TryGet("theme", out _, out var settingRevision));
 
         // Through a class and by name.
         Assert.False((await users.DeleteAsync(404)).Changed);
@@ -60,7 +60,13 @@ public sealed class PositionTests
         Assert.True(settings.TryGet("theme", out _, out var settingRevisionAfter));
         Assert.Equal(userRevision, userRevisionAfter);
         Assert.Equal(settingRevision, settingRevisionAfter);
-        await users.ReplaceAsync(user, userRevision);
-        await settings.ReplaceAsync(setting, settingRevision);
+
+        var userUpdate = users.CreateUpdate(1);
+        userUpdate.Assign("Name", "Ada");
+        await userUpdate.CommitAsync(userRevision);
+
+        var settingUpdate = settings.CreateUpdate("theme");
+        settingUpdate.Assign("Value", "dark");
+        await settingUpdate.CommitAsync(settingRevision);
     }
 }

@@ -24,7 +24,7 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <remarks>
     /// Does not contact another node or wait for readiness, writes, readers or
     /// application code. Counters may change while sampled. To require a position
-    /// on a subsequent read, use a <see cref="LatticeSession"/>.
+    /// for the reads that follow, use <see cref="WaitForPositionAsync"/>.
     /// </remarks>
     LatticeDatabaseStatus GetLocalStatus();
 
@@ -41,9 +41,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// A lookup that times out after the sender took it disconnects the child and returns
     /// <see cref="LatticeOperationStateEnum.Unknown"/>. See <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
     /// The lookup neither repeats the write nor waits for it to finish. A committed result
-    /// does not advance a session or prove local application. Pass the committed position
-    /// to <see cref="LatticeSession.Advance"/> before a dependent read. For an unresolved
-    /// outcome, keep the same ID and inputs for <see cref="LatticeSession.ForRetry"/>.
+    /// does not prove local application. Wait for the committed position with
+    /// <see cref="WaitForPositionAsync"/> before a dependent read. For an unresolved
+    /// outcome, keep the same ID and inputs, and repeat the write with the ID as its
+    /// <c>repeatOf</c>.
     /// </remarks>
     /// <param name="id">The ID assigned to the write.</param>
     /// <param name="cancellationToken">Cancels only the lookup.</param>
@@ -102,15 +103,18 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Use it to admit a request once and then read several times, for example through
-    /// indexes. If the instance is already there, the call completes at once. It does not
+    /// An application carries one position between related requests: the
+    /// <see cref="Access.LatticeWriteResult.Position"/> of its last write. It waits for it once
+    /// per request on the node that serves the request, then reads and writes as usual; no read
+    /// or write takes a position. If the instance is already there, the call completes at once. It does not
     /// contact the master, does not wait for other nodes and does not follow newer writes:
     /// the target is the position given.
     /// </para>
     /// <para>
     /// Success is a lower bound, not a snapshot: later writes may already be visible, and
-    /// nothing is locked. To keep the guarantee if the instance reloads in between, pass
-    /// the same position, through a <see cref="LatticeSession"/>, to the reads that follow.
+    /// nothing is locked. Once the wait has succeeded, the reads that follow on this
+    /// instance see that position or a later one. A reload or a change of history between
+    /// the wait and a read never gives that read older or unrelated data as current.
     /// </para>
     /// <para>
     /// A wait in flight when the instance is closed ends in <see cref="LatticeErrorEnum.Unavailable"/>.
@@ -138,27 +142,6 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// The database was closed; through the returned task.
     /// </exception>
     ValueTask WaitForPositionAsync(LatticePosition position, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Waits until this instance has applied the position the session depends on, with the
-    /// session's timeout. Completes at once for a session without a position. See
-    /// <see cref="WaitForPositionAsync(LatticePosition, TimeSpan?, CancellationToken)"/>.
-    /// </summary>
-    /// <remarks>
-    /// A wait in flight when the instance is closed ends in <see cref="LatticeErrorEnum.Unavailable"/>.
-    /// </remarks>
-    /// <param name="session">The consistency context of the caller.</param>
-    /// <param name="cancellationToken">Cancels the wait, nothing else.</param>
-    /// <exception cref="ArgumentNullException">The session is <see langword="null"/>; thrown by the call.</exception>
-    /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>,
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/> or
-    /// <see cref="LatticeErrorEnum.Unavailable"/>, as for a position, through the returned task.
-    /// </exception>
-    /// <exception cref="ObjectDisposedException">
-    /// The database was closed; through the returned task.
-    /// </exception>
-    ValueTask WaitForPositionAsync(LatticeSession session, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Opens the database and completes when it is <see cref="LatticeDatabaseStateEnum.Ready"/>.
@@ -250,8 +233,13 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// read from and written to it.
     /// </para>
     /// <para>
-    /// A property with no field in the entity type is not bound: the database neither stores
-    /// nor checks it, and an object a read returns has the value its constructor gives it.
+    /// The schema is the only source of stored fields, and a whole-object write never drops a
+    /// value quietly. A public property with a set accessor, <c>set</c> or <c>init</c> of any
+    /// accessibility, and no field of its name is therefore refused, unless it is marked
+    /// <see cref="LatticeNotStoredAttribute"/>: add the field to the schema, or mark the property.
+    /// The database never reads or writes a marked property, and an object a read returns has the
+    /// value its constructor gives it there. A get-only property needs no mark and is skipped. A
+    /// mark on the property of a field is refused. The marks are read once, here.
     /// </para>
     /// <para>
     /// The property of a field has a public get accessor and a set accessor of any
@@ -343,9 +331,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// indexer, without a public get accessor or without a set accessor, or of another type
     /// than the table gives, a .NET enum that does not agree with its enum type included; a
     /// field at any position is of an owned type that names no <c>ClrType</c>; or a property,
-    /// an element or a value is a <see cref="LatticeOwnedValue"/>. The message names the
+    /// an element or a value is a <see cref="LatticeOwnedValue"/>; a public property with a set
+    /// accessor has no field and no <see cref="LatticeNotStoredAttribute"/>, or the property of a
+    /// field has that mark, in the class or in the class of an owned type. The message names the
     /// class and, where one is concerned, the property or the member that stands in its
-    /// place; for the last two causes it names the owned type as well.
+    /// place, every property without a field among them; for a field of an owned type that names
+    /// no <c>ClrType</c> and for a <see cref="LatticeOwnedValue"/> it names the owned type as well.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
     /// </exception>
     ILatticeSet<TEntity> Set<TEntity>()
@@ -404,7 +395,7 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// A child closes without waiting for its master. A confirmed refusal stands. A
     /// known commit whose application the child could not confirm gives
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with the committed position
-    /// and the reason the wait ended. The session advances. Do not repeat the write.
+    /// and the reason the wait ended. Do not repeat the write.
     /// Otherwise, if the whole request could have reached the master, the call reports
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> even if the send never completed.
     /// If the child knows the write could not execute, for example because it was still

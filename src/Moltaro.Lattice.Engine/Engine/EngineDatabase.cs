@@ -232,13 +232,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         return WaitAfterChecksAsync(position, timeout ?? _options.SynchronizationTimeout, cancellationToken);
     }
 
-    public ValueTask WaitForPositionAsync(LatticeSession session, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-
-        return WaitAfterChecksAsync(session, cancellationToken);
-    }
-
     // The wait of WaitForPositionAsync for a position, once the call has checked its arguments: every
     // failure, also one that needs no wait, comes through the task (WaitForPositionAsync). In a Release build
     // an asynchronous method allocates nothing when it completes within its call: its state machine is a
@@ -246,12 +239,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private async ValueTask WaitAfterChecksAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         await ClockOfWait(cancellationToken).WaitAsync(position, timeout, cancellationToken).ConfigureAwait(false);
-    }
-
-    // The same for the position a session depends on, with the timeout of the session or of the options.
-    private async ValueTask WaitAfterChecksAsync(LatticeSession session, CancellationToken cancellationToken)
-    {
-        await ClockOfWait(cancellationToken).WaitAsync(session, _options.SynchronizationTimeout, cancellationToken).ConfigureAwait(false);
     }
 
     // The clock that decides a wait for a position (PositionClock.WaitAsync). Before the parts are made,
@@ -441,7 +428,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // every refusal, come through the task. A batch whose parts the close has let go of is refused at the call:
     // its token, then Closed.
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
-        LatticeSession? session, CancellationToken cancellationToken)
+        LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
         var parts = _parts;
 
@@ -469,19 +456,19 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
 
             var key = KeyArgument.OfNormalized(table, operation.Key);
-            members[place] = new BatchMember(operation.Kind, table, key, operation.ExpectedRevision, operation.Root,
+            members[place] = new BatchMember(operation.Kind, table, key, operation.Expected, operation.Root,
                 operation.Update, operation.InputWidths);
         }
 
         if (parts.Forwarder is not { } forwarder)
         {
-            return parts.Coordinator.SubmitBatchAsync(members, session, cancellationToken);
+            return parts.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
         }
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return forwarder.WriteBatchAsync(members, attempted, charge, OperationId(session), session, cancellationToken);
+            return forwarder.WriteBatchAsync(members, attempted, charge, OperationId(repeatOf), cancellationToken);
         }
         catch (Exception exception)
         {
@@ -1153,7 +1140,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             foreach (var table in tables.InSchemaOrder)
             {
-                var forType = new SetOperations(this, table, coordinator, forwarder, clock, _options, reads, views);
+                var forType = new SetOperations(this, table, coordinator, forwarder, reads, views);
 
                 operations.Add(table.EntityType, forType);
                 recordSets.Add(table.EntityType, new RecordSet(forType));

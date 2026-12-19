@@ -23,7 +23,6 @@ public sealed class SetAccessorTests
         ExpectTicket(tickets.Get(1L), 1, "Printer", "Ada", 3, "T-1");
         Assert.True(tickets.TryGet(1L, out var read, out _));
         ExpectTicket(read, 1, "Printer", "Ada", 3, "T-1");
-        ExpectTicket((await tickets.GetAsync(1L, new LatticeSession())).Entity, 1, "Printer", "Ada", 3, "T-1");
         ExpectTicket(Assert.Single(tickets.Enumerate()), 1, "Printer", "Ada", 3, "T-1");
 
         // Written through the class, which shows its values through its public get accessors.

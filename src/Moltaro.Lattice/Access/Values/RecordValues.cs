@@ -60,7 +60,8 @@ internal static class RecordValues
     {
         foreach (var field in entityType.FieldsByOrdinal)
         {
-            if (values[field.Ordinal] is { } value && !ValueBound.Holds(field.Declaration, value, entityType.StringEncoding))
+            if (values[field.Ordinal] is { } value && !ReferenceEquals(field, entityType.Version) &&
+                !ValueBound.Holds(field.Declaration, value, entityType.StringEncoding))
             {
                 throw new Place(entityType, entityType.Name, field).Fail(ValueBound.Problem);
             }
@@ -153,6 +154,13 @@ internal static class RecordValues
     {
         foreach (var field in fields)
         {
+            // The version of the entity is not taken: the root stores the unset value whatever the record holds.
+            if (ReferenceEquals(field, entityType?.Version))
+            {
+                into[field.Ordinal] = VersionValues.Unset(field);
+                continue;
+            }
+
             var place = new Place(entityType, owner, field);
             var value = values[field.Ordinal];
             if (value is not null)

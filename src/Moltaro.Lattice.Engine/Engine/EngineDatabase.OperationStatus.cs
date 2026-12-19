@@ -31,20 +31,20 @@ internal sealed partial class EngineDatabase
             : await parts.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
-    // A child uses the generation supplied by the master. The master captures
-    // its local calls after reserving a place for a single delete.
-    internal LatticeOperationId OperationId(LatticeSession? session)
+    // For a child: the ID a repeat gives, or a new one of the generation supplied by the master. The master
+    // captures its local calls after reserving a place for a single delete.
+    internal LatticeOperationId OperationId(LatticeOperationId repeatOf)
     {
         ThrowIfNotReady();
         var parts = Part(_parts);
-        if (session?.RetryOperationId is { } retry)
+        if (repeatOf.IsValid)
         {
-            if (retry.History != parts.Clock.History)
+            if (repeatOf.History != parts.Clock.History)
             {
                 throw PositionClock.OtherHistory();
             }
 
-            return retry;
+            return repeatOf;
         }
 
         var id = new LatticeOperationId(parts.Clock.History, parts.Forwarder!.Generation, Guid.NewGuid());

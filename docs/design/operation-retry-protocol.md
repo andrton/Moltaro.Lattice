@@ -44,11 +44,11 @@ with a successful result or an indeterminate error. A new call made with
 the same arguments alone gets a new ID.
 
 `GetOperationStatusAsync` consults the master. After a lost reply,
-resubmit only the original command with `LatticeSession.ForRetry` if
-the application decides to retry. An incoming session dependency can
-exceed the original position. Return the original result, advance the
-session monotonically and require both positions on a child. A query
-of status alone neither advances the session nor proves local application.
+resubmit only the original command, with the original ID as its
+`repeatOf`, if the application decides to retry. The repeat returns the
+original result at the original position; on a child it completes once
+the child has applied that position. A query of status alone does not
+prove local application.
 For a child lookup the master queues just the ID. It observes the outcome
 when preparing the reply so queued lookups do not accumulate copies of
 command results. Only semantic refusals can establish a rejected outcome.
@@ -173,7 +173,7 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 
 | Authoritative state | Same-token submission / status |
 | --- | --- |
-| Active matching attempt | Join bounded coordination or return Unknown on timeout; never run another mutation concurrently. Status is Unknown until its group commits |
+| Active matching attempt | Join bounded coordination or return Unknown on timeout; never run another mutation concurrently. Status is Unknown until its group commits. Unavailable when the attempt is withdrawn before dispatch (below) |
 | Active attempt, different request | Wait within the admission deadline for the attempt to finish, then resolve against the receipt; never run both |
 | Committed, unexpired | Return the original compact result/position; satisfy publication and calling-child application before ordinary write success |
 | Rejected, unexpired | Return the stored rejection; do not re-evaluate against newer objects |
@@ -182,6 +182,22 @@ These are SQL locks, not arena/root locks; readers retain local access during I/
 | No receipt after the retention window from the start of its generation | Expired; refuse new admission and do not silently obtain a new token |
 | Expired receipt or retired generation | Expired/Unknown, no new effects; application reconciliation is required |
 | Different history | HistoryMismatch; never execute against the restored/replacement history |
+
+### A repeat of a withdrawn attempt
+
+A caller's cancellation belongs to that caller. An attempt whose token is cancelled before
+its dispatch is withdrawn: its call ends in `OperationCanceledException`, which means that
+this call was withdrawn and nothing was executed. It is not a promise about the ID: a
+later repeat of the ID can still execute the write. A repeat that joined the withdrawn
+attempt is never reported as cancelled because of that token. It ends with `Unavailable`:
+the attempt it joined was withdrawn before dispatch, nothing was executed, repeat it. The
+application repeats the write with the same ID, and that repeat executes it at most once.
+The rule is the same on a MemoryOnly and a Durable master and through a child.
+
+A join does not take the withdrawn attempt over. A direct single write keeps no operands
+while it joins, since nothing charges them to the budget, so it has nothing to execute; one
+answer on every path keeps every join free of a reservation. An attempt dispatched before
+the cancellation is not withdrawn, and its callers get its real outcome.
 
 A commit whose reply is lost is settled by the master itself while it can: it takes its
 leadership back, and only once no transaction of an earlier connection can still commit

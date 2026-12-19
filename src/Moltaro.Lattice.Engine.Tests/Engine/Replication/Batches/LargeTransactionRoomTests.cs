@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -24,20 +25,19 @@ public sealed class LargeTransactionRoomTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
 
         using (var held = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition))
         {
-            await CommitLargeAsync(master, session);
+            var large = await CommitLargeAsync(master);
             await held.ReachedAsync();
 
             var room = WatchRoom(child);
 
             held.Release();
-            await child.WaitForPositionAsync(session).AsTask().WaitAsync(Bound);
+            await child.WaitForPositionAsync(large.Position).AsTask().WaitAsync(Bound);
 
-            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Effects + 1, name: 1), session);
-            await child.WaitForPositionAsync(session).AsTask().WaitAsync(Bound);
+            var next = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Effects + 1, name: 1));
+            await child.WaitForPositionAsync(next.Position).AsTask().WaitAsync(Bound);
 
             Assert.Equal(0, Collect(room));
         }
@@ -47,7 +47,7 @@ public sealed class LargeTransactionRoomTests
 
     // The batch of the inserts, apart from the test, so that nothing of it stays on the stack of the test.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task CommitLargeAsync(EngineDatabase master, LatticeSession session)
+    private static async Task<LatticeWriteResult> CommitLargeAsync(EngineDatabase master)
     {
         var batch = master.CreateWriteBatch();
 
@@ -56,7 +56,7 @@ public sealed class LargeTransactionRoomTests
             batch.Insert(PieceSchema.Of(id, name: 1));
         }
 
-        await batch.CommitAsync(session).AsTask().WaitAsync(Bound);
+        return await batch.CommitAsync().AsTask().WaitAsync(Bound);
     }
 
     // A weak reference to every array that the list of the prepared changes and the set of the named keys of the

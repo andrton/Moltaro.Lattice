@@ -110,14 +110,11 @@ public sealed class IndexSeedTests
 
         foreach (var entityType in new[] { "String", "Int64" })
         {
-            foreach (var withSession in new[] { false, true })
-            {
-                var ofFirst = await KeysOfAsync(first, entityType, withSession);
-                var ofSecond = await KeysOfAsync(second, entityType, withSession);
+            var ofFirst = EnumeratedKeys(first, entityType);
+            var ofSecond = EnumeratedKeys(second, entityType);
 
-                Assert.Equal(Count, ofFirst.Count);
-                Assert.True(ofFirst.SetEquals(ofSecond), $"The two instances returned other {entityType} entities.");
-            }
+            Assert.Equal(Count, ofFirst.Count);
+            Assert.True(ofFirst.SetEquals(ofSecond), $"The two instances returned other {entityType} entities.");
         }
     }
 
@@ -203,14 +200,12 @@ public sealed class IndexSeedTests
         _ => [.. Enumerable.Range(0, Count).Select(key => (object)GuidOf(key))],
     };
 
-    // The keys an enumeration by name returns, with a session or without, as a set.
-    private static async Task<HashSet<object>> KeysOfAsync(EngineDatabase database, string entityType, bool withSession)
+    // The keys an enumeration by name returns, as a set.
+    private static HashSet<object> EnumeratedKeys(EngineDatabase database, string entityType)
     {
         var records = database.Set(entityType);
         var key = records.EntityType.PrimaryKey[0].Name;
-        var returned = withSession
-            ? await records.EnumerateAsync(new LatticeSession()).Select(record => record[key]!).ToListAsync()
-            : records.Enumerate().Select(record => record[key]!).ToList();
+        var returned = records.Enumerate().Select(record => record[key]!).ToList();
 
         Assert.Equal(returned.Count, returned.Distinct().Count());
 

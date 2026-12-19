@@ -42,6 +42,20 @@ From the independent review of `0730040f`, part "architecture, code health and t
   `EngineDatabase` once per instance. S34 builds it per connection in `Child`; its first
   commit moves the code and changes nothing else.
 
+## After the last review round of S33F
+
+From the code review of [S33F](epic-1/sprints/s33f.md) step 2, 19 December 2026. Paths are
+in `src/Moltaro.Lattice.Engine/Engine`.
+
+- **B10, taken (S33FR).** A wait on a `TimeProvider` drops what is below a millisecond,
+  so a timer armed with less ends at once. Three places round a remaining time up, each in
+  its own way: `PositionClock.TimerDelay`, `PendingRequests.ArmReceive` with a floor of
+  1 ms, and `LockWaiter.ShortestDelay`. Timers re-armed with a remaining time in
+  `PeerDeadline`, `PendingRequests`, `DeliveryTail` and the loop of `Checkpoint` round
+  nothing, so each fires early and is armed again until the clock catches up, which is
+  within a millisecond. Every such timer goes through `TimerDelay`, and the other two
+  forms go.
+
 ## After S33 and S34A
 
 Architectural review of the whole engine at `fc96c847`, 18 December 2026. Paths are in

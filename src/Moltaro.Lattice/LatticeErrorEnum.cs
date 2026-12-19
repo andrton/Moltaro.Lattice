@@ -57,7 +57,7 @@ public enum LatticeErrorEnum
     /// response does not prove a rollback, so the write must not be blindly repeated.
     /// Check <see cref="LatticeException.OperationId"/> with
     /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. To resubmit the same
-    /// request use <see cref="LatticeSession.ForRetry"/>.
+    /// request, pass that ID as <c>repeatOf</c> to the overload of the same write.
     /// </summary>
     /// <remarks>
     /// A Durable master that loses the answer to a commit waits for its store and settles the
@@ -119,16 +119,16 @@ public enum LatticeErrorEnum
     /// A wait for a position the child has yet to reach ends when it loses its master.
     /// Once the child knows a write committed, it reports this error with the position
     /// if it closes, faults or loses the connection before it can confirm application,
-    /// or if the separate synchronization wait expires. The supplied session advances
-    /// to cover that position. The message explains why the application wait ended
-    /// when known, and the inner exception preserves the failure of that wait.
+    /// or if the separate synchronization wait expires. The message explains why the
+    /// application wait ended when known, and the inner exception preserves the failure of
+    /// that wait.
     /// </remarks>
     SynchronizationTimeout = 11,
 
     /// <summary>
     /// The required position or operation ID belongs to another database history, for example to the
     /// database as it was before a restore. Positions of different histories are never
-    /// compared; start a new session.
+    /// compared; carry a position of the current history instead.
     /// </summary>
     HistoryMismatch = 12,
 

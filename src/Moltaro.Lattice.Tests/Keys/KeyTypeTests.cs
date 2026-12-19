@@ -227,21 +227,22 @@ public sealed class KeyTypeTests
             await items.InsertAsync(new Item<TKey> { Id = first, Text = "first" });
             await records.InsertAsync(RecordOf(records, second, "second"));
 
-            // Read, through the class and by name, with and without a session; the absent key finds
-            // nothing.
+            // Read, through the class and by name; the absent key finds nothing.
             Assert.Equal(first, items.Get(first)!.Id);
             Assert.Equal("first", items.Get(first)!.Text);
             Assert.Equal((object)second, records.Get(second)!["Id"]);
             Assert.Equal("second", records.Get(second)!["Text"]);
             Assert.True(items.TryGet(second, out var stored, out var revision));
             Assert.Equal("second", stored.Text);
-            Assert.Equal("first", (await records.GetAsync(first, new LatticeSession())).Entity!["Text"]);
-            Assert.Equal("second", (await items.GetAsync(second, new LatticeSession())).Entity!.Text);
+            Assert.Equal("first", records.Get(first)!["Text"]);
+            Assert.Equal("second", items.Get(second)!.Text);
             Assert.Null(items.Get(absent));
             Assert.Null(records.Get(absent));
 
-            // Replace, through the class with the revision read, and by name.
-            await items.ReplaceAsync(new Item<TKey> { Id = second, Text = "second, replaced" }, revision);
+            // An update through the class with the revision read, and a replace by name.
+            var update = items.CreateUpdate(second);
+            update.Assign("Text", "second, replaced");
+            await update.CommitAsync(revision);
             await records.ReplaceAsync(RecordOf(records, first, "first, replaced"));
 
             Assert.Equal("second, replaced", items.Get(second)!.Text);

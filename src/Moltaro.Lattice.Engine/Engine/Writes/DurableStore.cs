@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -241,12 +242,15 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // For the check of the leadership: waits for the next one; false once the close has begun.
     public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
 
-    // For the rotation of the master's own work: waits until the current generation is due, or a generation
-    // duration once it is due and was not rotated; false once the close has begun.
+    // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
+    // generation duration when it is due already or not within one; false once the close has begun. The clock, not
+    // Now, which stands still while the clock is behind the confirmed floor; the bound measures again a clock that is
+    // far behind or is corrected.
     public ValueTask<bool> WaitForRotationAsync()
     {
-        var left = _state.UntilDue(Now);
-        return WaitAsync(left > 0 ? TimeSpan.FromTicks(left) : WriteCoordinator.GenerationDuration, time);
+        var left = _state.UntilDue(time.GetUtcNow().UtcTicks);
+        var period = WriteCoordinator.GenerationDuration;
+        return WaitAsync(left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period, time);
     }
 
     // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
@@ -256,7 +260,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     {
         try
         {
-            await Task.Delay(delay, clock, closing).ConfigureAwait(false);
+            // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
+            // a rotation due in less than a millisecond would loop without a timer until that time.
+            await Task.Delay(PositionClock.TimerDelay(delay), clock, closing).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)

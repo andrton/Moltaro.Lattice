@@ -476,7 +476,7 @@ public sealed class ForwardedLockSettlementTests
             var pieces = master.Set("Piece");
             var writing = pieces.DeleteAsync(1L).AsTask();
             await storage.NextAsync();
-            var repeat = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+            var repeat = pieces.DeleteAsync(1L, id).AsTask();
             time.Advance(timeout);
             time.DeliverDueTimers();
             await ErrorAsync(repeat, LatticeErrorEnum.IndeterminateOutcome);

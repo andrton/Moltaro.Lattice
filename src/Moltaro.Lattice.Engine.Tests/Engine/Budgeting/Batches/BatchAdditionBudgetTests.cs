@@ -129,7 +129,7 @@ public sealed class BatchAdditionBudgetTests
         var estimates = BuilderEstimate + MemberEstimate(node, kept);
         open.Insert(kept);
         var submitted = node.CreateWriteBatch();
-        submitted.Delete<PieceSchema.Piece>(20L);
+        submitted.Delete<PieceSchema.Piece, long>(20L);
         await submitted.CommitAsync();
         var closing = node.CreateWriteBatch();
         var valid = pieces.CreateUpdate(1L);

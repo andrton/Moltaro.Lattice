@@ -33,7 +33,7 @@ public sealed class BatchOwnershipBudgetTests
         var batch = node.CreateWriteBatch();
         if (second)
         {
-            batch.Delete<PieceSchema.Piece>(1L);
+            batch.Delete<PieceSchema.Piece, long>(1L);
             Assert.Equal(idle + First, budget.Charged);
         }
 
@@ -44,11 +44,11 @@ public sealed class BatchOwnershipBudgetTests
             Assert.Equal(free, budget.Limit - budget.Charged);
             if (free < (second ? Member : First))
             {
-                ExpectMemory(Assert.Throws<LatticeException>(() => batch.Delete<PieceSchema.Piece>(2L)));
+                ExpectMemory(Assert.Throws<LatticeException>(() => batch.Delete<PieceSchema.Piece, long>(2L)));
             }
             else
             {
-                batch.Delete<PieceSchema.Piece>(2L);
+                batch.Delete<PieceSchema.Piece, long>(2L);
             }
 
             Assert.Equal(count, batch.Count);
@@ -65,10 +65,10 @@ public sealed class BatchOwnershipBudgetTests
             }
 
             var next = node.CreateWriteBatch();
-            next.Delete<PieceSchema.Piece>(1L);
+            next.Delete<PieceSchema.Piece, long>(1L);
             if (count == 2)
             {
-                next.Delete<PieceSchema.Piece>(2L);
+                next.Delete<PieceSchema.Piece, long>(2L);
             }
 
             var reused = idle + held + Math.Max(First, accepted);
@@ -105,7 +105,7 @@ public sealed class BatchOwnershipBudgetTests
         using (LeaveAbout(node, cost, out _))
         {
             var idle = node.Budget.Charged;
-            batch.Delete<PieceSchema.Piece>(2L);
+            batch.Delete<PieceSchema.Piece, long>(2L);
             ExpectMemory(Assert.Throws<LatticeException>(() => batch.Update(update)));
             Assert.Equal(1, batch.Count);
             Assert.Equal(idle + First, node.Budget.Charged);
@@ -134,7 +134,7 @@ public sealed class BatchOwnershipBudgetTests
         await using var node = await OpenAsync(8L * Segment, new CountingNativeAllocator());
         var budget = node.Budget;
         var batch = node.CreateWriteBatch();
-        batch.Delete<PieceSchema.Piece>(1L);
+        batch.Delete<PieceSchema.Piece, long>(1L);
         await node.CloseAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(0, budget.Charged);
 

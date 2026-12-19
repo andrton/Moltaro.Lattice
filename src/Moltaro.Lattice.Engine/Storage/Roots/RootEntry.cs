@@ -56,7 +56,7 @@ internal struct RootEntry
 
     // The number of the member of the write batch whose publication made the last mutation, 0 for a single
     // write, in the four bytes the milestone contract gave to the claims of lookups, which reads protected by
-    // epochs do not take: part of the revision (Engine.Entities.EntityTable.RevisionOf), so that the members
+    // epochs do not take: part of the revision (RevisionParts), so that the members
     // of one batch, which share its position, have revisions of their own while a single write keeps its
     // revision bit for bit. Read with the state as one aligned word (AcquireState), so that a read loads
     // nothing more for it; a replace stores it after the mark and before the stamp of the mutation, with

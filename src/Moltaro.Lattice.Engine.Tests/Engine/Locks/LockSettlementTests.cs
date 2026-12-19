@@ -72,7 +72,7 @@ public sealed class LockSettlementTests
         await commit.ReachedAsync(original);
         Assert.Equal(id, Assert.Single(provider.Commits[^1]));
         using var cancel = new CancellationTokenSource();
-        var joined = pieces.InsertAsync(PieceSchema.Of(1, 8), LatticeSession.ForRetry(id), cancel.Token).AsTask();
+        var joined = pieces.InsertAsync(PieceSchema.Of(1, 8), id, cancel.Token).AsTask();
         Assert.False(joined.IsCompleted);
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => joined.WaitAsync(Bound));
@@ -190,7 +190,7 @@ public sealed class LockSettlementTests
     {
         Assert.True(id.IsValid);
         var pieces = master.Set<PieceSchema.Piece>();
-        var repeated = pieces.InsertAsync(PieceSchema.Of(2, 8), LatticeSession.ForRetry(id)).AsTask();
+        var repeated = pieces.InsertAsync(PieceSchema.Of(2, 8), id).AsTask();
         Assert.False(repeated.IsCompleted);
         time.Advance(JoinTimeout);
         time.DeliverDueTimers();
@@ -347,7 +347,7 @@ public sealed class LockSettlementTests
     {
         Assert.True(id.IsValid);
         using var cancellation = new CancellationTokenSource();
-        var repeated = master.Set("Piece").DeleteAsync(1L, LatticeSession.ForRetry(id), cancellation.Token).AsTask();
+        var repeated = master.Set("Piece").DeleteAsync(1L, id, cancellation.Token).AsTask();
         Assert.False(repeated.IsCompleted);
         if (cancel)
         {

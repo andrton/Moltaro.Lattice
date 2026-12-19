@@ -177,7 +177,6 @@ public sealed class UpdateSubmissionTests
         Assert.Throws<InvalidOperationException>(() => database.CreateWriteBatch().Update(update));
         Assert.Throws<ArgumentException>(() => other.CreateWriteBatch().Update(update));
         var command = update.SetAdd("Tags", "member");
-        Assert.Throws<ArgumentNullException>(() => { _ = update.CommitAsync(null!); });
 
         var duplicate = database.CreateWriteBatch();
         duplicate.Delete("Item", "ada");

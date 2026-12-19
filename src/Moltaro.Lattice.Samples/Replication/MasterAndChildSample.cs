@@ -31,11 +31,10 @@ internal static class MasterAndChildSample
 
         // The child allows 30 seconds by default from queuing Ada's insert to confirming
         // the master's answer. After a commit it allows another 10 seconds for local application.
-        var session = new LatticeSession();
         try
         {
             await child.Set<User>().InsertAsync(
-                new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true }, session);
+                new User { Id = 1, Name = "Ada", Department = "Research", Enabled = true });
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
         {
@@ -48,10 +47,10 @@ internal static class MasterAndChildSample
             Console.WriteLine("Ada's insert may still run. Reconcile the outcome before submitting another write.");
             return;
         }
-        catch (LatticeException exception) when (exception.CommittedPosition is not null)
+        catch (LatticeException exception) when (exception.CommittedPosition is { } committed)
         {
-            Console.WriteLine($"Ada was saved at {session.MinPosition}. Do not insert again.");
-            Console.WriteLine("Use the session on the next read to wait for that change.");
+            Console.WriteLine($"Ada was saved at {committed}. Do not insert again.");
+            Console.WriteLine("Wait for that position before the next read to see the change.");
             return;
         }
 
@@ -66,22 +65,18 @@ internal static class MasterAndChildSample
         Console.WriteLine($"Child reads its own batch: {child.Set<User>().Get(4)}; {child.Set<User>().Get(5)}");
 
         // A write somewhere else, here on the master, reaches the child a moment later.
-        // A session carries "what I have already seen" from one operation to the next:
-        // the read below waits until the child has caught up with the write above it.
-        await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace", Department = "Compilers", Enabled = true }, session);
+        // The position of a write carries "what I have already seen" to the next request: the
+        // child waits for it once, and every read after the wait sees the write.
+        var written = await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace", Department = "Compilers", Enabled = true });
 
-        var grace = await child.Set<User>().GetAsync(2, session);
-        Console.WriteLine($"Child reads the master's write through the session: {grace.Entity}");
+        await child.WaitForPositionAsync(written.Position);
+        Console.WriteLine($"Child reads the master's write after waiting for its position: {child.Set<User>().Get(2)}");
 
         // Keep the position in trusted storage between requests. If it travels in an HTTP
         // header, protect it against tampering and reject malformed or unverified values.
-        Console.WriteLine($"Session position as text: {session.MinPosition}");
-        var nextRequest = new LatticeSession(LatticePosition.Parse(session.MinPosition!.Value.ToString()));
-        var listed = new List<User>();
-        await foreach (var user in child.Set<User>().EnumerateAsync(nextRequest))
-        {
-            listed.Add(user);
-        }
+        Console.WriteLine($"Position as text: {written.Position}");
+        await child.WaitForPositionAsync(LatticePosition.Parse(written.Position.ToString()));
+        var listed = child.Set<User>().Enumerate().ToList();
 
         Console.WriteLine($"Next request on the child sees: {string.Join("; ", listed.OrderBy(user => user.Id))}");
 
@@ -125,7 +120,7 @@ internal static class MasterAndChildSample
         }
 
         Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
-        Console.WriteLine("Local reads can be out of date. Use a session when a read must include a particular write.");
+        Console.WriteLine("Local reads can be out of date. Wait for the position of a write when a read must include it.");
         Console.WriteLine("If the master is still available, open a new child to resume replication.");
         Console.WriteLine("Closing this in-memory master ended its history.");
 

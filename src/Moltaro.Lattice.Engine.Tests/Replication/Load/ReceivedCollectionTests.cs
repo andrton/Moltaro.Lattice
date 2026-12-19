@@ -32,9 +32,9 @@ public sealed class ReceivedCollectionTests
     private const int Entries = Descriptor + 16;
 
     [Fact]
-    public void Wire_nine_keeps_the_root_layout_at_version_two()
+    public void Wire_ten_keeps_the_root_layout_at_version_two()
     {
-        Assert.Equal(9, Protocol.WireFormat);
+        Assert.Equal(10, Protocol.WireFormat);
         Assert.Equal(2u, RootLayout.Version);
     }
 

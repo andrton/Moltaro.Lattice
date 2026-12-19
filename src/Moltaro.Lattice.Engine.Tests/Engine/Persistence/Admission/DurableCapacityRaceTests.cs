@@ -53,8 +53,8 @@ public sealed class DurableCapacityRaceTests
             await cancelling.WaitAsync(Bound);
         }
 
-        var retry = pieces.DeleteAsync(lastKey, LatticeSession.ForRetry(retryId)).AsTask();
-        var duplicate = pieces.DeleteAsync(lastKey, LatticeSession.ForRetry(retryId)).AsTask();
+        var retry = pieces.DeleteAsync(lastKey, retryId).AsTask();
+        var duplicate = pieces.DeleteAsync(lastKey, retryId).AsTask();
         Assert.Equal(CommitGroup.MaxOperations, master.Counters.QueuedWrites);
         Assert.False(commit.HasContinued);
         commit.Release();

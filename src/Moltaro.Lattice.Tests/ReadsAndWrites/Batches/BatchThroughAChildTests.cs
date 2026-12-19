@@ -64,17 +64,16 @@ public sealed class BatchThroughAChildTests
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-        await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" }, session);
-        await master.Set<Tag>().InsertAsync(new Tag { Name = "obsolete", Color = "grey" }, session);
-        await master.Set("Setting").InsertAsync(SettingOf(master, "language", "en"), session);
-        await master.Set("Setting").InsertAsync(SettingOf(master, "old", "x"), session);
-        await child.WaitForPositionAsync(session);
+        await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" });
+        await master.Set<Tag>().InsertAsync(new Tag { Name = "obsolete", Color = "grey" });
+        await master.Set("Setting").InsertAsync(SettingOf(master, "language", "en"));
+        var written = await master.Set("Setting").InsertAsync(SettingOf(master, "old", "x"));
+        await child.WaitForPositionAsync(written.Position);
 
         var batch = child.CreateWriteBatch();
         batch.Insert(new User { Id = 1, Name = "Ada" });
         batch.Replace(new User { Id = 2, Name = "Grace Hopper" });
-        batch.Delete<Tag>("obsolete");
+        batch.Delete<Tag, string>("obsolete");
         batch.Insert(SettingOf(child, "theme", "dark"));
         batch.Replace(SettingOf(child, "language", "de"));
         batch.Delete("Setting", "old");
@@ -99,14 +98,13 @@ public sealed class BatchThroughAChildTests
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-        await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" }, session);
-        await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" }, session);
-        await child.WaitForPositionAsync(session);
+        await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
+        var written = await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" });
+        await child.WaitForPositionAsync(written.Position);
         var users = child.Set<User>();
-        Assert.True(users.TryGet(1L, out var ada, out var adaRevision));
-        await master.Set<User>().ReplaceAsync(new User { Id = 1, Name = "Ada Lovelace" }, session);
-        await child.WaitForPositionAsync(session);
+        Assert.True(users.TryGet(1L, out _, out var adaRevision));
+        var replaced = await master.Set<User>().ReplaceAsync(new User { Id = 1, Name = "Ada Lovelace" });
+        await child.WaitForPositionAsync(replaced.Position);
         var before = master.Position;
 
         var duplicate = child.CreateWriteBatch();
@@ -115,13 +113,15 @@ public sealed class BatchThroughAChildTests
         Assert.Equal(1, (await TestData.ExpectErrorAsync(LatticeErrorEnum.DuplicateKey, () => duplicate.CommitAsync())).OperationIndex);
 
         var stale = child.CreateWriteBatch();
-        stale.Replace(ada, adaRevision);
+        var outdated = users.CreateUpdate(1L);
+        outdated.Assign("Name", "Ada");
+        stale.Update(outdated, adaRevision);
         stale.Insert(new Tag { Name = "admin", Color = "red" });
         Assert.Equal(0, (await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => stale.CommitAsync())).OperationIndex);
 
         var absent = child.CreateWriteBatch();
         absent.Insert(new Tag { Name = "admin", Color = "red" });
-        absent.Delete<User>(2L);
+        absent.Delete<User, long>(2L);
         absent.Replace(new User { Id = 404, Name = "Nobody" });
         Assert.Equal(2, (await TestData.ExpectErrorAsync(LatticeErrorEnum.NotFound, () => absent.CommitAsync())).OperationIndex);
 
@@ -142,9 +142,8 @@ public sealed class BatchThroughAChildTests
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, TwoUniqueTypes);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-        await master.Set("Badge").InsertAsync(Row(master, "Badge", 1, "Code", "gold"), session);
-        await child.WaitForPositionAsync(session);
+        var written = await master.Set("Badge").InsertAsync(Row(master, "Badge", 1, "Code", "gold"));
+        await child.WaitForPositionAsync(written.Position);
         var before = master.Position;
 
         var batch = child.CreateWriteBatch();
@@ -170,10 +169,9 @@ public sealed class BatchThroughAChildTests
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, IndexesOutOfOrder);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-        await master.Set("Member").InsertAsync(Pair(master, "Member", 1, ("Login", "ada"), ("Mail", "ada@")), session);
-        await master.Set("Badge").InsertAsync(Pair(master, "Badge", 1, ("Code", "gold"), ("Serial", "s1")), session);
-        await child.WaitForPositionAsync(session);
+        await master.Set("Member").InsertAsync(Pair(master, "Member", 1, ("Login", "ada"), ("Mail", "ada@")));
+        var written = await master.Set("Badge").InsertAsync(Pair(master, "Badge", 1, ("Code", "gold"), ("Serial", "s1")));
+        await child.WaitForPositionAsync(written.Position);
         var before = master.Position;
 
         var conditionFirst = child.CreateWriteBatch();
@@ -205,24 +203,22 @@ public sealed class BatchThroughAChildTests
     }
 
     [Fact]
-    public async Task Batch_through_a_child_in_which_no_member_changes_anything_takes_a_position_of_its_own_and_moves_the_session()
+    public async Task Batch_through_a_child_in_which_no_member_changes_anything_takes_a_position_of_its_own_that_the_child_has_applied()
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
-        await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" }, session);
-        await child.WaitForPositionAsync(session);
-        var before = session.MinPosition!.Value;
+        var written = await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
+        await child.WaitForPositionAsync(written.Position);
+        var before = written.Position;
 
         var batch = child.CreateWriteBatch();
-        batch.Delete<User>(404L);
+        batch.Delete<User, long>(404L);
         batch.Delete("Setting", "absent");
-        var result = await batch.CommitAsync(session);
+        var result = await batch.CommitAsync();
 
         Assert.False(result.Changed);
         Assert.True(PositionSequence.Of(result.Position) > PositionSequence.Of(before), $"The batch has the position {result.Position}, not later than {before}.");
         Assert.Equal(result.Position, child.Position);
-        Assert.Equal(result.Position, session.MinPosition);
         Assert.NotNull(child.Set<User>().Get(1L));
     }
 

@@ -59,13 +59,13 @@ public sealed class DurableIsolationTests(PostgreSqlDatabase database) : IClassF
         var status = await master.GetOperationStatusAsync(original.OperationId);
         Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
         Assert.Equal(original, status.Result);
-        var repeat = await items.InsertAsync(Item(master, submitted), LatticeSession.ForRetry(original.OperationId));
+        var repeat = await items.InsertAsync(Item(master, submitted), original.OperationId);
         Assert.Equal(original, repeat);
 
         var lookup = await Assert.ThrowsAsync<LatticeException>(() => master.GetOperationStatusAsync(foreign).AsTask());
         Assert.Equal(LatticeErrorEnum.HistoryMismatch, lookup.Error);
         var write = await Assert.ThrowsAsync<LatticeException>(() =>
-            items.UpsertAsync(Item(master, 99), LatticeSession.ForRetry(foreign)).AsTask());
+            items.UpsertAsync(Item(master, 99), foreign).AsTask());
         Assert.Equal(LatticeErrorEnum.HistoryMismatch, write.Error);
         Assert.Equal(position, master.Position);
         Assert.Equal(current, items.Get(PrimaryKey.Create(1, 2))!.Get<int>("Quantity"));

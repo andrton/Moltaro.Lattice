@@ -71,9 +71,8 @@ public sealed class PositionWaitOutcomeTests
         var deadline = TimeSpan.FromSeconds(1);
         var initial = master.Position;
         var target = PositionOf(HistoryOf(initial), PositionSequence.Of(initial) + 1);
-        var session = new LatticeSession(target) { SynchronizationTimeout = deadline };
         using var cancellation = new CancellationTokenSource();
-        var cancelledWait = master.WaitForPositionAsync(session, cancellation.Token).AsTask();
+        var cancelledWait = master.WaitForPositionAsync(target, deadline, cancellation.Token).AsTask();
         var otherWait = master.WaitForPositionAsync(target, deadline).AsTask();
         Assert.False(cancelledWait.IsCompleted);
         Assert.False(otherWait.IsCompleted);
@@ -119,7 +118,14 @@ public sealed class PositionWaitOutcomeTests
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         await master.Set<Item>().InsertAsync(Of(2, "already applied", group: 1)).AsTask().WaitAsync(Bound);
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = master.ListenUri!,
+            SynchronizationTimeout = deadline,
+        };
+        await using var child = await ReplicationNodes.OpenChildAsync(childOptions, new EngineTestInputs
         {
             PositionWaitTime = time,
             AfterCloseStatePublication = notification.Hold,
@@ -128,10 +134,9 @@ public sealed class PositionWaitOutcomeTests
         var items = child.Set<Item>();
         Assert.Equal("already applied", items.Get(2L)?.Tag);
 
-        var session = new LatticeSession { SynchronizationTimeout = deadline };
         using var publication = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
 
-        var writing = items.InsertAsync(Of(1, "forwarded", group: 1), session).AsTask();
+        var writing = items.InsertAsync(Of(1, "forwarded", group: 1)).AsTask();
         await publication.ReachedAsync();
         // The forwarding wait arms its timer only after receiving the master's reply.
         await timerArmed.Task.WaitAsync(Bound);
@@ -155,7 +160,6 @@ public sealed class PositionWaitOutcomeTests
             Assert.False(publication.HasContinued);
             Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
             Assert.Equal(committed, failure.CommittedPosition);
-            Assert.Equal(committed, session.MinPosition);
             Assert.Throws<ObjectDisposedException>(() => items.Get(2L));
         }
         finally
@@ -173,13 +177,19 @@ public sealed class PositionWaitOutcomeTests
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = master.ListenUri!,
+            SynchronizationTimeout = deadline,
+        };
+        await using var child = await ReplicationNodes.OpenChildAsync(childOptions, new EngineTestInputs { PositionWaitTime = time });
         var initial = child.Position;
-        var session = new LatticeSession { SynchronizationTimeout = deadline };
         using var published = HeldPublication.Arm(child, PublicationPointEnum.AfterPosition);
         using var suspension = child.SuspendApplying();
 
-        var writing = child.Set<Item>().InsertAsync(Of(1, "forwarded", group: 1), session).AsTask();
+        var writing = child.Set<Item>().InsertAsync(Of(1, "forwarded", group: 1)).AsTask();
         await timerArmed.Task.WaitAsync(Bound);
         var committed = master.Position;
         Assert.NotEqual(initial, committed);
@@ -196,7 +206,6 @@ public sealed class PositionWaitOutcomeTests
         var failure = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, failure.Error);
         Assert.Equal(committed, failure.CommittedPosition);
-        Assert.Equal(committed, session.MinPosition);
         Assert.Contains("deadline", failure.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("has not applied", failure.Message, StringComparison.OrdinalIgnoreCase);
     }

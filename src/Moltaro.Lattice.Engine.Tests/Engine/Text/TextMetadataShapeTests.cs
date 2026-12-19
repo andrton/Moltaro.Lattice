@@ -46,7 +46,7 @@ public sealed class TextMetadataShapeTests
         {
             if (!survivors.Contains(item.Id))
             {
-                delete.Delete<TextSchema.Depot>(item.Id);
+                delete.Delete<TextSchema.Depot, long>(item.Id);
             }
         }
 
@@ -80,7 +80,7 @@ public sealed class TextMetadataShapeTests
         var delete = node.CreateWriteBatch();
         foreach (var other in values[1..])
         {
-            delete.Delete<TextSchema.Depot>(other.Id);
+            delete.Delete<TextSchema.Depot, long>(other.Id);
         }
 
         await delete.CommitAsync().AsTask().WaitAsync(Bound);

@@ -20,13 +20,12 @@ public sealed class OperationAdmissionTests
             Assert.True(id.IsValid);
             Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(id)).State);
 
-            var retry = LatticeSession.ForRetry(id);
             var conflict = await Assert.ThrowsAsync<LatticeException>(() =>
-                items.InsertAsync(PieceSchema.Of(1, 9), retry).AsTask().WaitAsync(Bound));
+                items.InsertAsync(PieceSchema.Of(1, 9), id).AsTask().WaitAsync(Bound));
             Assert.Equal(LatticeErrorEnum.OperationConflict, conflict.Error);
-            var duplicate = items.InsertAsync(PieceSchema.Of(1, 8), retry).AsTask();
+            var duplicate = items.InsertAsync(PieceSchema.Of(1, 8), id).AsTask();
             using var cancel = new CancellationTokenSource();
-            var cancelled = items.InsertAsync(PieceSchema.Of(1, 8), retry, cancel.Token).AsTask();
+            var cancelled = items.InsertAsync(PieceSchema.Of(1, 8), id, cancel.Token).AsTask();
             await cancel.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
             Assert.False(original.IsCompleted);
@@ -36,7 +35,6 @@ public sealed class OperationAdmissionTests
             var result = await original.WaitAsync(Bound);
             Assert.Equal(result, await duplicate.WaitAsync(Bound));
             Assert.Equal(result, (await node.GetOperationStatusAsync(id)).Result);
-            Assert.Equal(result.Position, retry.MinPosition);
             Assert.Equal(1, Assert.Single(storage.Commits).Count);
         }
         finally
@@ -61,7 +59,7 @@ public sealed class OperationAdmissionTests
             var items = node.Set("Piece");
             var original = items.DeleteAsync(1L).AsTask();
             await storage.NextAsync();
-            var duplicate = items.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
+            var duplicate = items.DeleteAsync(1L, id).AsTask();
             Assert.False(duplicate.IsCompleted);
             time.Advance(timeout + TimeSpan.FromTicks(ticks));
             storage.ReleaseAll();

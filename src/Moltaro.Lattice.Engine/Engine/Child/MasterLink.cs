@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Loading;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;
@@ -145,8 +146,9 @@ internal sealed class MasterLink : IDisposable
             if (left > TimeSpan.Zero)
             {
                 var next = pause.Next();
+                var delay = PositionClock.TimerDelay(next < left ? next : left);
 
-                await Task.Delay(next < left ? next : left, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
         }
     }

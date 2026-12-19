@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 //   keeps its key is returned, none twice;
 // - a row returned, then deleted and inserted again under the same key, is returned once: the range form
 //   of RecreatedDuringASearchTests.
-// The forms in reverse and in the skipped prefix of an Offset, which FindAsync takes in one call, are
+// The forms in reverse and in the skipped prefix of an Offset, which Find with options takes in one call, are
 // stated by the tests of the engine, which hold a step of it inside the engine (MovedDuringAWalkTests in
 // Moltaro.Lattice.Engine.Tests).
 public sealed class MovedDuringAWalkTests

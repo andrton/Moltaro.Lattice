@@ -213,11 +213,11 @@ public sealed class ChildDeleteReserveProbes
     }
 
     // The longest region whose delete is one frame: a payload of the announced length and a body of the head, the
-    // minimum position, the kind, the type id, the expected revision, the width the caller gave the number, the
-    // length of the text, the text and the number (Engine.Writes.RequestEncoding).
+    // kind, the type id, the expected revision, the width the caller gave the number, the length of the text, the
+    // text and the number (Engine.Writes.RequestEncoding).
     private static int OneFrameRegion()
     {
-        const int body = 32 + 8 + 1 + 1 + 4 + 1 + 1 + 4 + 8;
+        const int body = 32 + 8 + 1 + 4 + 1 + 1 + 4 + 8;
         return Protocol.MaxDataPayload - sizeof(ulong) - body;
     }
 

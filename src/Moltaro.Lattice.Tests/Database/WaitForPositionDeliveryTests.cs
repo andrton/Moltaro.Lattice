@@ -1,12 +1,12 @@
 namespace Moltaro.Lattice.Tests.Database;
 
-// WaitForPositionAsync, with a position and with a session, delivers its failures by the rule of every
+// WaitForPositionAsync delivers its failures by the rule of every
 // asynchronous member: it throws at the call only what the caller can know from its own arguments, and
 // everything that depends on the state of the database comes through the task it returns, also on a path
 // that needs no wait, and a close as well (AGENTS.md, "Shape of the public API": ArgumentException reports
 // a caller's mistake, LatticeException with its code what the database decided):
-// - thrown by the call: the default of LatticePosition, which is no position, a timeout that is not finite
-//   and positive, and no session;
+// - thrown by the call: the default of LatticePosition, which is no position, and a timeout that is not finite
+//   and positive;
 // - through the task: SynchronizationTimeout once a wait for a position ahead of the master has run out;
 //   Unavailable before the open; HistoryMismatch for a position of another database; and
 //   ObjectDisposedException after a close, each of the last three without a wait.
@@ -24,7 +24,6 @@ public sealed class WaitForPositionDeliveryTests
 
         Assert.Throws<ArgumentException>(() => { _ = database.WaitForPositionAsync(default(LatticePosition)); });
         Assert.Throws<ArgumentOutOfRangeException>(() => { _ = database.WaitForPositionAsync(database.Position, Timeout.InfiniteTimeSpan); });
-        Assert.Throws<ArgumentNullException>(() => { _ = database.WaitForPositionAsync((LatticeSession)null!); });
     }
 
     [Fact]
@@ -34,10 +33,8 @@ public sealed class WaitForPositionDeliveryTests
         var ahead = TestData.Ahead(database.Position);
 
         var withPosition = database.WaitForPositionAsync(ahead, Short);
-        var withSession = database.WaitForPositionAsync(new LatticeSession(ahead) { SynchronizationTimeout = Short });
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.SynchronizationTimeout);
-        await ExpectThroughTheTaskAsync(withSession, LatticeErrorEnum.SynchronizationTimeout);
     }
 
     [Fact]
@@ -47,10 +44,8 @@ public sealed class WaitForPositionDeliveryTests
         await using var database = TestDatabases.Create(new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = TestData.Schema });
 
         var withPosition = database.WaitForPositionAsync(other.Position);
-        var withSession = database.WaitForPositionAsync(new LatticeSession());
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.Unavailable);
-        await ExpectThroughTheTaskAsync(withSession, LatticeErrorEnum.Unavailable);
     }
 
     [Fact]
@@ -61,10 +56,8 @@ public sealed class WaitForPositionDeliveryTests
         var foreign = (await other.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" })).Position;
 
         var withPosition = database.WaitForPositionAsync(foreign);
-        var withSession = database.WaitForPositionAsync(new LatticeSession(foreign));
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.HistoryMismatch);
-        await ExpectThroughTheTaskAsync(withSession, LatticeErrorEnum.HistoryMismatch);
     }
 
     [Fact]
@@ -76,10 +69,8 @@ public sealed class WaitForPositionDeliveryTests
         await database.CloseAsync();
 
         var withPosition = database.WaitForPositionAsync(position);
-        var withSession = database.WaitForPositionAsync(new LatticeSession(position));
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => withPosition.AsTask());
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => withSession.AsTask());
     }
 
     private static async Task ExpectThroughTheTaskAsync(ValueTask wait, LatticeErrorEnum error)

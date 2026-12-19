@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.Tests.Indexes.Unique;
 
-// A search through a unique index with FindAsync: by a complete key it returns the one owner, and with a
+// A search through a unique index with Find and options: by a complete key it returns the one owner, and with a
 // Limit of one it says that nothing follows; by leading parts and by a key with a null part, which several
 // entities may hold, it returns all of them and honors its Offset, its Limit and its direction as a search
 // of any index does (decision on unique indexes, "Non-null full-key equality has at most one matching root;
@@ -10,18 +10,18 @@ namespace Moltaro.Lattice.Tests.Indexes.Unique;
 public sealed class SearchOfAUniqueIndexTests
 {
     [Fact]
-    public async Task FindAsync_by_a_complete_key_of_a_unique_index_returns_its_owner_and_nothing_after_it()
+    public async Task Find_with_options_by_a_complete_key_of_a_unique_index_returns_its_owner_and_nothing_after_it()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");
         var byName = database.Set("Account").Index("ByTenantAndEmail");
         var key = IndexKey.Equal("t", "ada@t");
 
-        var all = await byClass.FindAsync(key, new LatticeFindOptions());
-        var one = await byClass.FindAsync(key, new LatticeFindOptions { Limit = 1 });
-        var reversed = await byClass.FindAsync(key, new LatticeFindOptions { Reverse = true, Limit = 1 });
-        var passed = await byClass.FindAsync(key, new LatticeFindOptions { Offset = 1 });
-        var named = await byName.FindAsync(key, new LatticeFindOptions { Limit = 1 });
+        var all = byClass.Find(key, new LatticeFindOptions());
+        var one = byClass.Find(key, new LatticeFindOptions { Limit = 1 });
+        var reversed = byClass.Find(key, new LatticeFindOptions { Reverse = true, Limit = 1 });
+        var passed = byClass.Find(key, new LatticeFindOptions { Offset = 1 });
+        var named = byName.Find(key, new LatticeFindOptions { Limit = 1 });
 
         Assert.Equal([4L], UniqueSchemas.IdsOf(all.Items));
         Assert.Equal([4L], UniqueSchemas.IdsOf(one.Items));
@@ -34,17 +34,17 @@ public sealed class SearchOfAUniqueIndexTests
     }
 
     [Fact]
-    public async Task FindAsync_by_leading_parts_of_a_unique_index_returns_every_entity_that_has_them()
+    public async Task Find_with_options_by_leading_parts_of_a_unique_index_returns_every_entity_that_has_them()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");
         var byName = database.Set("Account").Index("ByTenantAndEmail");
         var key = IndexKey.Equal("t");
 
-        var all = await byClass.FindAsync(key, new LatticeFindOptions());
-        var two = await byClass.FindAsync(key, new LatticeFindOptions { Limit = 2 });
-        var passed = await byClass.FindAsync(key, new LatticeFindOptions { Offset = 1 });
-        var reversed = await byName.FindAsync(key, new LatticeFindOptions { Reverse = true });
+        var all = byClass.Find(key, new LatticeFindOptions());
+        var two = byClass.Find(key, new LatticeFindOptions { Limit = 2 });
+        var passed = byClass.Find(key, new LatticeFindOptions { Offset = 1 });
+        var reversed = byName.Find(key, new LatticeFindOptions { Reverse = true });
 
         Assert.Equal([1L, 2L, 3L, 4L], UniqueSchemas.IdsOf(all.Items));
         Assert.Equal(2, two.Items.Count);
@@ -55,17 +55,17 @@ public sealed class SearchOfAUniqueIndexTests
     }
 
     [Fact]
-    public async Task FindAsync_by_a_key_with_a_null_part_of_a_unique_index_returns_every_entity_that_holds_it()
+    public async Task Find_with_options_by_a_key_with_a_null_part_of_a_unique_index_returns_every_entity_that_holds_it()
     {
         await using var database = await OpenWithAccountsAsync();
         var byClass = database.Set<Account>().Index("ByTenantAndEmail");
         var byName = database.Set("Account").Index("ByTenantAndEmail");
         var key = IndexKey.Equal("t", (string?)null);
 
-        var all = await byClass.FindAsync(key, new LatticeFindOptions());
-        var two = await byClass.FindAsync(key, new LatticeFindOptions { Limit = 2 });
-        var passed = await byClass.FindAsync(key, new LatticeFindOptions { Offset = 2 });
-        var reversed = await byName.FindAsync(key, new LatticeFindOptions { Reverse = true, Limit = 3 });
+        var all = byClass.Find(key, new LatticeFindOptions());
+        var two = byClass.Find(key, new LatticeFindOptions { Limit = 2 });
+        var passed = byClass.Find(key, new LatticeFindOptions { Offset = 2 });
+        var reversed = byName.Find(key, new LatticeFindOptions { Reverse = true, Limit = 3 });
 
         Assert.Equal([1L, 2L, 3L], UniqueSchemas.IdsOf(all.Items));
         Assert.Equal(2, two.Items.Count);

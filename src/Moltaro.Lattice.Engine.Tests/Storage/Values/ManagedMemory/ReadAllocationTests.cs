@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
+using static Moltaro.Lattice.Engine.Tests.ManagedAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Storage.Values.ManagedMemory;
 
@@ -102,17 +103,6 @@ public sealed class ReadAllocationTests
 
         Assert.Equal(value, read);
         Assert.Equal(expected, allocated);
-    }
-
-    // What the call allocates, measured after it ran once.
-    private static long Measure(Func<object> call)
-    {
-        _ = call();
-
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        _ = call();
-
-        return GC.GetAllocatedBytesForCurrentThread() - start;
     }
 
     private static void ReadEveryScalar(RootArena item, LatticeField[] fields, ArenaAddress root)

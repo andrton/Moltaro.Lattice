@@ -133,9 +133,8 @@ public sealed class ChildBatchChargeTests
     private static void ExpectSubmitted(ILatticeWriteBatch batch)
     {
         Assert.Equal(1, batch.Count);
-        Assert.Throws<InvalidOperationException>(() => batch.Delete<PieceSchema.Piece>(3L));
+        Assert.Throws<InvalidOperationException>(() => batch.Delete<PieceSchema.Piece, long>(3L));
         Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = batch.CommitAsync(new LatticeSession()); });
     }
 
     [Fact]

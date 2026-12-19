@@ -16,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 //
 // Where it is not kept, the walk makes its set at its first step, as any walk does:
 // - for a String primary key, whose text would have to be copied out of the root inside the protection;
-// - for FindAsync, which holds its answer and counts its first entity against the memory limit as it adds
+// - for Find with options, which holds its answer and counts its first entity against the memory limit as it adds
 //   it, with what the walk remembers;
 // - for a search by leading parts and a range, which stands after the entry of its entity and keeps that
 //   entry, detached, in the arrays of its WalkProgress.

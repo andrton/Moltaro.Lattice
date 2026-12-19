@@ -42,10 +42,9 @@ public sealed class PublisherScratchTests
         // from the reply of the master to the child's publication of the position; on a machine busy with
         // other work, the child's application of the 5,000 moves took longer than that.
         await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(master.ListenUri!), new EngineTestInputs());
-        var session = new LatticeSession();
 
-        await InsertInPartsAsync(master, session);
-        await child.WaitForPositionAsync(session).AsTask().WaitAsync(Bound);
+        await InsertInPartsAsync(master);
+        await child.WaitForPositionAsync(master.Position).AsTask().WaitAsync(Bound);
 
         List<WeakReference>? masterScratch = null;
         List<WeakReference>? childScratch = null;
@@ -53,14 +52,14 @@ public sealed class PublisherScratchTests
         child.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => childScratch = WatchScratch(child));
 
         var started = Stopwatch.GetTimestamp();
-        var commit = CommitMovesAsync(child, session);
+        var commit = CommitMovesAsync(child);
         await BoundedWait.ForAsync(commit, "The forwarded batch", BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
         TestContext.Current.TestOutputHelper?.WriteLine($"The forwarded batch committed after {Stopwatch.GetElapsedTime(started)}.");
         var result = await commit;
         Assert.True(result.Changed);
         Assert.NotNull(masterScratch);
         Assert.NotNull(childScratch);
-        await CheckScratchAfterAnotherWriteAsync(master, child, session, [.. masterScratch, .. childScratch]);
+        await CheckScratchAfterAnotherWriteAsync(master, child, [.. masterScratch, .. childScratch]);
     }
 
     [Fact]
@@ -77,15 +76,21 @@ public sealed class PublisherScratchTests
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
-        var session = new LatticeSession { SynchronizationTimeout = deadline };
-        await InsertInPartsAsync(master, session);
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = master.ListenUri!,
+            SynchronizationTimeout = deadline,
+        };
+        await using var child = await ReplicationNodes.OpenChildAsync(childOptions, new EngineTestInputs { PositionWaitTime = time });
+        await InsertInPartsAsync(master);
         await Eventually.AtAsync(child, master.Position);
 
         List<WeakReference>? masterScratch = null;
         master.ArmPublicationSwitch(PublicationPointEnum.BeforePosition, () => masterScratch = WatchScratch(master));
         using var childBefore = HeldPublication.Arm(child, PublicationPointEnum.BeforePosition);
-        var commit = CommitMovesAsync(child, session);
+        var commit = CommitMovesAsync(child);
 
         var started = Stopwatch.GetTimestamp();
         await childBefore.ReachedAsync(BatchBound, () => $"the child at {child.Position}, the master at {master.Position}");
@@ -127,16 +132,15 @@ public sealed class PublisherScratchTests
             await child.WaitForPositionAsync(committed, Bound).AsTask().WaitAsync(Bound);
         }
 
-        Assert.Equal(committed, session.MinPosition);
         Assert.NotNull(masterScratch);
-        await CheckScratchAfterAnotherWriteAsync(master, child, session, [.. masterScratch, .. childScratch]);
+        await CheckScratchAfterAnotherWriteAsync(master, child, [.. masterScratch, .. childScratch]);
     }
 
     private static async Task CheckScratchAfterAnotherWriteAsync(
-        EngineDatabase master, EngineDatabase child, LatticeSession session, List<WeakReference> watched)
+        EngineDatabase master, EngineDatabase child, List<WeakReference> watched)
     {
-        var followUp = await child.Set<Item>().InsertAsync(Of(Members + 1, "old", group: 1), session).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(session).AsTask().WaitAsync(Bound);
+        var followUp = await child.Set<Item>().InsertAsync(Of(Members + 1, "old", group: 1)).AsTask().WaitAsync(Bound);
+        await child.WaitForPositionAsync(followUp.Position).AsTask().WaitAsync(Bound);
 
         Assert.True(followUp.Changed);
         Assert.Equal(12UL, PositionSequence.Of(child.Position));
@@ -147,7 +151,7 @@ public sealed class PublisherScratchTests
     }
 
     // The items before the batch, in batches of Part through the master.
-    private static async Task InsertInPartsAsync(EngineDatabase master, LatticeSession session)
+    private static async Task InsertInPartsAsync(EngineDatabase master)
     {
         for (var first = 1; first <= Members; first += Part)
         {
@@ -158,14 +162,14 @@ public sealed class PublisherScratchTests
                 batch.Insert(Of(id, "old", group: 1));
             }
 
-            await batch.CommitAsync(session).AsTask().WaitAsync(Bound);
+            await batch.CommitAsync().AsTask().WaitAsync(Bound);
         }
     }
 
     // The batch of the moves, through the child, apart from the test, so that nothing of it stays on the
     // stack of the test.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<LatticeWriteResult> CommitMovesAsync(EngineDatabase child, LatticeSession session)
+    private static Task<LatticeWriteResult> CommitMovesAsync(EngineDatabase child)
     {
         var batch = child.CreateWriteBatch();
 
@@ -174,7 +178,7 @@ public sealed class PublisherScratchTests
             batch.Replace(new Item { Id = id, Tag = "old", Group = 1, Login = $"moved {id}" });
         }
 
-        return batch.CommitAsync(session).AsTask();
+        return batch.CommitAsync().AsTask();
     }
 
     // A weak reference to every array the scratch of the values set and freed of the node's publisher holds

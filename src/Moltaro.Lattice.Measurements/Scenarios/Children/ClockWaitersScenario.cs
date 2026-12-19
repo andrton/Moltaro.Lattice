@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
 // The scenario clock-waiters: what waits for a position cost the thread that publishes positions. A child
 // applies the transactions of its master on one thread, and an application may put every write through a
-// child and make every read with a session that is ahead on the clock of the child, so every such call
+// child and wait before every read for a position that is ahead on the clock of the child, so every such call
 // waits on that clock. PositionClock woke every waiter at every publication until this
 // scenario measured what that cost; it now wakes only the waiters a publication reaches (PositionClock).
 //

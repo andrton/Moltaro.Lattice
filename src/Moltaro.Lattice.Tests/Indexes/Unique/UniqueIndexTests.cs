@@ -188,7 +188,7 @@ public sealed class UniqueIndexTests
 
         // Deleting the owner and giving its value to a new entity, in one batch.
         var reclaim = database.CreateWriteBatch();
-        reclaim.Delete<Account>(1);
+        reclaim.Delete<Account, int>(1);
         reclaim.Insert(new Account { Id = 3, Login = "grace", Tenant = "acme", Email = "third@example.org" });
         await reclaim.CommitAsync();
 

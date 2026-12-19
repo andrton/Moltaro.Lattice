@@ -15,8 +15,7 @@ public sealed class DurableDispatchTests
         var initial = await pieces.InsertAsync(PieceSchema.Of(1, 5));
         using var commit = new HeldEngineCallback();
         provider.Committing = _ => commit.HoldAsync();
-        var session = new LatticeSession(initial.Position);
-        var write = pieces.ReplaceAsync(PieceSchema.Of(1, 8), session).AsTask();
+        var write = pieces.ReplaceAsync(PieceSchema.Of(1, 8)).AsTask();
         await commit.ReachedAsync(write);
         var operation = id;
         Assert.Equal(operation, Assert.Single(provider.Commits[^1]));
@@ -28,13 +27,11 @@ public sealed class DurableDispatchTests
         Assert.DoesNotContain(operation, provider.Lookups);
         Assert.Equal(5, pieces.Get(1L)!.Name.Length);
         Assert.Equal(initial.Position, master.Position);
-        Assert.Equal(initial.Position, session.MinPosition);
         Assert.False(write.IsCompleted);
         Assert.False(commit.HasContinued);
         commit.Release();
 
         var result = await write.WaitAsync(Bound);
-        Assert.Equal(result.Position, session.MinPosition);
         Assert.Equal(result.Position, master.Position);
         Assert.Equal(8, pieces.Get(1L)!.Name.Length);
         Assert.Equal(result, (await master.GetOperationStatusAsync(operation)).Result);
@@ -73,16 +70,15 @@ public sealed class DurableDispatchTests
         await master.CloseAsync();
 
         time.Advance(TimeSpan.FromSeconds(seconds));
-        var retry = LatticeSession.ForRetry(id);
         await using (var next = await OpenAsync(provider, time))
         {
-            var repeat = next.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask();
+            var repeat = next.Set<PieceSchema.Piece>().InsertAsync(piece, id).AsTask();
             if (executes)
             {
                 var result = await repeat.WaitAsync(Bound);
                 Assert.Contains(id, provider.Lookups);
                 Assert.Equal(id, result.OperationId);
-                Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, retry));
+                Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, id));
                 Assert.Single(provider.Journal, entry => entry.OperationId == id);
                 return;
             }
@@ -95,7 +91,7 @@ public sealed class DurableDispatchTests
         // The refusal rests on a saved clock floor: a wall clock set back cannot make the ID usable again.
         time.AdjustUtc(TimeSpan.FromSeconds(-2));
         await using var reversed = await OpenAsync(provider, time);
-        await FailureAsync(reversed.Set<PieceSchema.Piece>().InsertAsync(piece, retry).AsTask(),
+        await FailureAsync(reversed.Set<PieceSchema.Piece>().InsertAsync(piece, id).AsTask(),
             LatticeErrorEnum.OperationExpired, id);
         Assert.DoesNotContain(provider.Journal, entry => entry.OperationId == id);
     }
@@ -119,12 +115,11 @@ public sealed class DurableDispatchTests
         var pieces = master.Set("Piece");
         var first = pieces.DeleteAsync(1L, caller.Token).AsTask();
         await held.ReachedAsync(first);
-        var retry = LatticeSession.ForRetry(id);
-        var joining = pieces.DeleteAsync(1L, retry).AsTask();
-        var leaving = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id), waiter.Token).AsTask();
+        var joining = pieces.DeleteAsync(1L, id).AsTask();
+        var leaving = pieces.DeleteAsync(1L, id, waiter.Token).AsTask();
         await waiter.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leaving.WaitAsync(Bound));
-        var conflicting = pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
+        var conflicting = pieces.DeleteAsync(2L, id).AsTask();
         await caller.CancelAsync();
         Assert.False(engine.IsCancellationRequested);
         Assert.False(first.IsCompleted);
@@ -135,7 +130,6 @@ public sealed class DurableDispatchTests
 
         var result = await first.WaitAsync(Bound);
         Assert.Equal(result, await joining.WaitAsync(Bound));
-        Assert.Equal(result.Position, retry.MinPosition);
         await FailureAsync(conflicting, LatticeErrorEnum.OperationConflict, id);
         Assert.Single(provider.Receipts);
         Assert.Single(provider.Journal);
@@ -157,7 +151,7 @@ public sealed class DurableDispatchTests
         var unused = new LatticeOperationId(master.Position.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
         provider.Committing = null;
         provider.LookingUp = _ => lookup.HoldAsync();
-        var second = pieces.DeleteAsync(2L, LatticeSession.ForRetry(unused), caller.Token).AsTask();
+        var second = pieces.DeleteAsync(2L, unused, caller.Token).AsTask();
         var third = pieces.DeleteAsync(3L).AsTask();
         commit.Release();
         await lookup.ReachedAsync(second);

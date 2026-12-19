@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.Tests.Indexes.Search;
 
 // A search by the full key of a declared index returns exactly the entities whose current state has
 // that key (decision on index access: equality over the full key of a single-field or composite index;
-// docs/design/ordered-index.md, "The search by a full key"), through a class and by name alike, Find and
-// FindAsync alike:
+// docs/design/ordered-index.md, "The search by a full key"), through a class and by name alike, and
+// both forms of Find alike:
 // - an index on one field and composite indexes of two and of four fields, the most values a key takes;
 // - several entities with one key are all returned, also 3,000 of them, each once; entities of one key
 //   come in no order the contract states, so the tests compare sets;
@@ -31,13 +31,13 @@ public sealed class ExactSearchTests
 
             Assert.Equal(expected, MemberSchema.IdsOf(byClass.Find(IndexKey.Equal(group))));
             Assert.Equal(expected, MemberSchema.IdsOf(byName.Find(IndexKey.Equal(group))));
-            Assert.Equal(expected, MemberSchema.IdsOf((await byClass.FindAsync(IndexKey.Equal(group), new LatticeFindOptions())).Items));
-            Assert.Equal(expected, MemberSchema.IdsOf((await byName.FindAsync(IndexKey.Equal(group), new LatticeFindOptions())).Items));
+            Assert.Equal(expected, MemberSchema.IdsOf(byClass.Find(IndexKey.Equal(group), new LatticeFindOptions()).Items));
+            Assert.Equal(expected, MemberSchema.IdsOf(byName.Find(IndexKey.Equal(group), new LatticeFindOptions()).Items));
         }
 
         Assert.Empty(byClass.Find(IndexKey.Equal(5)));
         Assert.Empty(byName.Find(IndexKey.Equal(-1)));
-        Assert.Empty((await byClass.FindAsync(IndexKey.Equal(int.MaxValue), new LatticeFindOptions())).Items);
+        Assert.Empty(byClass.Find(IndexKey.Equal(int.MaxValue), new LatticeFindOptions()).Items);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public sealed class ExactSearchTests
 
         Assert.Equal(seven, MemberSchema.IdsOf(members.Index("ByGroup").Find(IndexKey.Equal(7))));
         Assert.Equal(seven, MemberSchema.IdsOf(database.Set("Member").Index("ByGroup").Find(IndexKey.Equal(7))));
-        Assert.Equal(seven, MemberSchema.IdsOf((await members.Index("ByGroup").FindAsync(IndexKey.Equal(7), new LatticeFindOptions())).Items));
+        Assert.Equal(seven, MemberSchema.IdsOf(members.Index("ByGroup").Find(IndexKey.Equal(7), new LatticeFindOptions()).Items));
         Assert.Equal(100, members.Index("ByGroup").Find(IndexKey.Equal(6)).Count());
         Assert.Equal(100, members.Index("ByGroup").Find(IndexKey.Equal(8)).Count());
     }
@@ -119,8 +119,8 @@ public sealed class ExactSearchTests
 
         var withoutCode = IndexKey.Equal<int, string, Guid?, DateOnly?>(1, "login 31", null, JoinedOf(31));
 
-        var classResult = await byClass.FindAsync(withoutCode, new LatticeFindOptions());
-        var nameResult = await byName.FindAsync(withoutCode, new LatticeFindOptions());
+        var classResult = byClass.Find(withoutCode, new LatticeFindOptions());
+        var nameResult = byName.Find(withoutCode, new LatticeFindOptions());
 
         Assert.Equal([31L], MemberSchema.IdsOf(byClass.Find(withoutCode)));
         Assert.Equal([31L], MemberSchema.IdsOf(byName.Find(withoutCode)));
@@ -162,8 +162,8 @@ public sealed class ExactSearchTests
     {
         await using var database = await OpenWithMembersAsync(30);
         var byGroup = database.Set<Member>().Index("ByGroup");
-        var first = await byGroup.FindAsync(IndexKey.Equal(2), new LatticeFindOptions());
-        var second = await byGroup.FindAsync(IndexKey.Equal(2), new LatticeFindOptions());
+        var first = byGroup.Find(IndexKey.Equal(2), new LatticeFindOptions());
+        var second = byGroup.Find(IndexKey.Equal(2), new LatticeFindOptions());
 
         Assert.NotSame(first.Items, second.Items);
         Assert.Equal(6, first.Items.Count);

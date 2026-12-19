@@ -49,7 +49,7 @@ internal sealed class ForwardedDelete
         var member = _members[0];
         if (_members.Length == 1)
         {
-            _parts.Coordinator.Forward(member.Table, member.Kind, member.Key, Origin, null, null);
+            _parts.Coordinator.Forward(member.Table, member.Kind, member.Key, Origin, null);
             return;
         }
 
@@ -59,7 +59,7 @@ internal sealed class ForwardedDelete
             keys.Add((item.Table, item.Key));
         }
 
-        _parts.Coordinator.Forward(_members, keys, Origin, null);
+        _parts.Coordinator.Forward(_members, keys, Origin);
     }
 
     public async Task<RecordedReply> ReplyAsync()

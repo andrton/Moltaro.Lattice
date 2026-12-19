@@ -9,8 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // search through an index as it does for an enumeration, a wait inside the engine included
 // (ReadTimeInsideTheEngineTests): a search whose steps spend longer inside the engine than the limit fails
 // with LatticeException, ReadLimitExceeded and Limit ReadTime, and every further step of the lazy Find
-// fails the same way. And a cancellation is reported before a limit: a FindAsync whose step waits inside
-// the engine past the limit, and whose token is then cancelled, ends in OperationCanceledException.
+// fails the same way.
 //
 // The test keeps a step inside the engine for as long as it likes, as ReadTimeInsideTheEngineTests does: it
 // holds every slot of the epoch table with reads by key (FullEpochTable), so that the next step of a search
@@ -34,7 +33,7 @@ public sealed class SearchTimeInsideTheEngineTests
             var byNumber = warm.Set<IndexSchema.Counted>().Index("ByNumber");
 
             Assert.Equal(Rows, byNumber.Find(Walk).Count());
-            Assert.Equal(Rows, (await byNumber.FindAsync(Walk, new LatticeFindOptions())).Items.Count);
+            Assert.Equal(Rows, byNumber.Find(Walk, new LatticeFindOptions()).Items.Count);
         }
 
         var database = await OpenWithRowsAsync(ReadTimes.Limit);
@@ -64,7 +63,7 @@ public sealed class SearchTimeInsideTheEngineTests
             {
                 started.Signal();
 
-                return Record.Exception(() => OwnThread.Wait(byNumber.FindAsync(Walk, new LatticeFindOptions())));
+                return Record.Exception(() => byNumber.Find(Walk, new LatticeFindOptions()));
             });
 
             Assert.True(started.Wait(Bound), "The searches did not start.");
@@ -77,34 +76,6 @@ public sealed class SearchTimeInsideTheEngineTests
             ExpectReadTime(await lazy.WaitAsync(Bound));
             ExpectReadTime(await whole.WaitAsync(Bound));
             ExpectReadTime(Record.Exception(() => walk.MoveNext()));
-        }
-        finally
-        {
-            await database.CloseAsync().AsTask().WaitAsync(Bound);
-        }
-    }
-
-    [Fact]
-    public async Task FindAsync_cancelled_while_its_step_waits_inside_the_engine_past_the_time_limit_ends_in_cancellation()
-    {
-        var database = await OpenWithRowsAsync(ReadTimes.Limit);
-
-        try
-        {
-            var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
-            using var cancellation = new CancellationTokenSource();
-            using var table = await HoldEverySlotAsync(database);
-
-            // On a thread of its own: a search without a session takes its steps inside the call, which
-            // waits there for a slot.
-            var search = OwnThread.Run(() => OwnThread.Wait(byNumber.FindAsync(Walk, new LatticeFindOptions { Reverse = true, Limit = 2 }, cancellation.Token)));
-
-            await Task.Delay(ReadTimes.BeyondTheLimit);
-            table.ExpectWaiting(search);
-
-            await cancellation.CancelAsync();
-
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search.WaitAsync(Bound));
         }
         finally
         {

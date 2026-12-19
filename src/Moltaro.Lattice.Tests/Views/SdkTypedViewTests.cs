@@ -285,7 +285,6 @@ public sealed class SdkTypedViewTests
         [
             ("public static void Return(ILatticeSet<Entry> rows) => rows.TryView(1, static (EntryView v) => v, out EntryView result);", "CS9244"),
             ("public static void State(ILatticeSet<Entry> rows, scoped EntryView v) => rows.TryView(1, v, static (EntryView _, EntryView saved) => 0, out int result);", "CS9244"),
-            ("public static void ReturnAsync(ILatticeSet<Entry> rows, LatticeSession session) => _ = rows.ViewAsync(1, session, static (EntryView v) => v.Data.GetPart(0));", "CS9244"),
             ("public static Func<int> Capture(scoped EntryView v) => () => v.Age;", "CS9108"),
             ("public static ReadOnlySpan<byte> Escape(scoped EntryView v) => v.Data.GetPart(0);", "CS8352"),
             ("public static LatticeListView Collection(scoped EntryView v) => v.Weights;", "CS8352"),
@@ -518,6 +517,75 @@ public sealed class SdkTypedViewTests
             var ran = await sdk.RunAsync(project);
             Assert.True(ran.ExitCode == 0, ran.Output);
         }
+    }
+
+    // The schema file declares a field for a property the class marks LatticeNotStored, so the view generated from it
+    // has a member for that field; the schema the database opens with has no such field.
+    [Fact]
+    public async Task A_view_generated_from_a_schema_file_with_a_field_the_database_schema_lacks_is_refused_at_its_first_binding()
+    {
+        using var sdk = new SdkViewProject();
+        await PackViewPackagesAsync(sdk);
+        const string project = "MarkedConsumer";
+        sdk.Write(project, project + ".csproj", ConsumerProject(executable: true, analyzer: true, schema: true, packagedModel: false));
+        sdk.Write(project, "entry.schema.json", """
+            {
+              "EntityTypes": [
+                {
+                  "Id": 1, "Name": "Entry", "ClrType": "Entry",
+                  "Fields": [
+                    { "Id": 1, "Name": "Id", "Type": "Int32" },
+                    { "Id": 2, "Name": "DisplayOrder", "Type": "Int32" }
+                  ], "PrimaryKey": [1]
+                }
+              ]
+            }
+            """);
+        sdk.Write(project, "Program.cs", """"
+            using System;
+            using Moltaro.Lattice;
+            using Moltaro.Lattice.Access;
+            using Moltaro.Lattice.Schema;
+
+            var schema = LatticeSchema.Compile("""
+                { "EntityTypes": [ { "Id": 1, "Name": "Entry", "ClrType": "Entry",
+                  "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int32" } ], "PrimaryKey": [1] } ] }
+                """);
+            await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+            {
+                Schema = schema,
+                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            });
+            var entries = database.Set<Entry>();
+            await entries.InsertAsync(new Entry { Id = 1, DisplayOrder = 5 });
+            try
+            {
+                entries.TryView(1, static (EntryView view) => view.DisplayOrder, out _);
+                throw new InvalidOperationException("The view bound a member that the schema has no field for.");
+            }
+            catch (LatticeException error) when (error.Error == LatticeErrorEnum.BindingFailed)
+            {
+                Console.WriteLine("Refused: " + error.Message);
+            }
+
+            public sealed class Entry
+            {
+                public int Id { get; set; }
+
+                [LatticeNotStored]
+                public int DisplayOrder { get; set; }
+            }
+
+            [LatticeView(typeof(Entry))]
+            public readonly ref partial struct EntryView;
+            """");
+
+        var built = await sdk.BuildAsync(project);
+        Assert.True(built.ExitCode == 0, built.Output);
+        var ran = await sdk.RunAsync(project);
+        Assert.True(ran.ExitCode == 0, ran.Output);
+        Assert.Contains("Refused: Field 'DisplayOrder' of 'Entry' cannot bind to view 'EntryView': the schema has no matching field",
+            ran.Output, StringComparison.Ordinal);
     }
 
     [Fact]

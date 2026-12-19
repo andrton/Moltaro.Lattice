@@ -89,9 +89,9 @@ public sealed class OpenEnumTests
         var records = child.Set("Permission");
         Assert.Equal(ulong.MaxValue, records.Get(1)!["Mask"]);
         await records.InsertAsync(new LatticeRecord(records.EntityType) { ["Id"] = 3, ["Stage"] = 0, ["Mask"] = 0 });
-        var session = new LatticeSession();
-        await typed.InsertAsync(new Permission { Id = 4, Stage = (StageEnum)127, Mask = (AccessMaskEnum)(1UL << 63) }, session);
-        Assert.Equal((sbyte)127, (await records.GetAsync(4, session)).Entity!["Stage"]);
+        var written = await typed.InsertAsync(new Permission { Id = 4, Stage = (StageEnum)127, Mask = (AccessMaskEnum)(1UL << 63) });
+        await child.WaitForPositionAsync(written.Position);
+        Assert.Equal((sbyte)127, records.Get(4)!["Stage"]);
 
         foreach (var node in new[] { master, child })
         {

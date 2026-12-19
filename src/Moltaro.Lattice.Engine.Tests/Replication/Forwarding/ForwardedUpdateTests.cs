@@ -49,7 +49,6 @@ public sealed class ForwardedUpdateTests
         List<LatticeCommandResult> outcomes =
             [city, equalMember, inserted, missingKey, replacedOption, insertedOption, removedOption, removed, alreadyRemoved];
         List<bool> expected = [true, false, true, false, true, true, true, true, false];
-        var session = new LatticeSession(previous);
 
         Task<LatticeWriteResult> commit;
         using (child.SuspendApplying())
@@ -66,11 +65,11 @@ public sealed class ForwardedUpdateTests
                 batch.Update(update, revision);
                 batch.Insert(UpdateSchema.Item("grace"));
                 batch.Update(other);
-                commit = batch.CommitAsync(session).AsTask();
+                commit = batch.CommitAsync().AsTask();
             }
             else
             {
-                commit = update.CommitAsync(revision, session).AsTask();
+                commit = update.CommitAsync(revision).AsTask();
             }
 
             await Eventually.HoldsAsync(() => master.Position != previous, "The master did not publish the forwarded update.");
@@ -90,7 +89,6 @@ public sealed class ForwardedUpdateTests
         var result = await commit.WaitAsync(Bound);
         Assert.Equal(master.Position, result.Position);
         Assert.Equal(result.Position, child.Position);
-        Assert.Equal(result.Position, session.MinPosition);
         Assert.True(result.Changed);
         Assert.Equal(expected, outcomes.Select(outcome => outcome.Changed));
         Assert.True(parent.TryGet("ada", out var masterItem, out var masterRevision));
@@ -180,14 +178,20 @@ public sealed class ForwardedUpdateTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema);
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var childOptions = new LatticeDatabaseOptions
+        {
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = master.ListenUri!,
+            SynchronizationTimeout = TimeSpan.FromMilliseconds(100),
+        };
+        await using var child = await ReplicationNodes.OpenChildAsync(childOptions, new EngineTestInputs());
         var previous = child.Position;
         using var suspension = child.SuspendApplying();
         var update = child.Set("Item").CreateUpdate("ada");
         var changed = update.SetAdd("Tags", "friend");
-        var session = new LatticeSession { SynchronizationTimeout = TimeSpan.FromMilliseconds(100) };
 
-        var timeout = await Assert.ThrowsAsync<LatticeException>(() => update.CommitAsync(session).AsTask().WaitAsync(Bound));
+        var timeout = await Assert.ThrowsAsync<LatticeException>(() => update.CommitAsync().AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, timeout.Error);
         Assert.Equal(master.Position, timeout.CommittedPosition);
         Assert.NotEqual(previous, master.Position);

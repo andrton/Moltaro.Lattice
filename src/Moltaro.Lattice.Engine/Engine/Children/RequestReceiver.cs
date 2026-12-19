@@ -288,7 +288,7 @@ internal sealed class RequestReceiver : IDisposable
     // before the request registers (TryChargeAsync); the record of the write takes the charge (_charged).
     private async ValueTask SubmitAsync(ulong correlationId, ReadOnlySequence<byte> body, CancellationToken ending, CancellationToken finishing)
     {
-        var (id, timeLeft, minimum, status, write) = ReadHead(body);
+        var (id, timeLeft, status, write) = ReadHead(body);
         if (status)
         {
             _replies.Observe(correlationId, id);
@@ -312,7 +312,7 @@ internal sealed class RequestReceiver : IDisposable
 
             if (Register(correlationId, default, estimate, operation, deadline) is { } batch)
             {
-                _writes.Coordinator.Forward(members, keys, batch, SessionOf(minimum));
+                _writes.Coordinator.Forward(members, keys, batch);
             }
 
             return;
@@ -326,18 +326,17 @@ internal sealed class RequestReceiver : IDisposable
 
         if (Register(correlationId, single.Root, single.Estimate, operation, deadline) is { } origin)
         {
-            _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.ExpectedRevision, SessionOf(minimum), single.Update);
+            _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.Expected, single.Update);
         }
     }
 
     // The head of a request, and the write after it, which its fingerprint covers.
-    private static (LatticeOperationId Id, TimeSpan TimeLeft, LatticePosition? Minimum, bool Status, ReadOnlySequence<byte> Write) ReadHead(
-        ReadOnlySequence<byte> body)
+    private static (LatticeOperationId Id, TimeSpan TimeLeft, bool Status, ReadOnlySequence<byte> Write) ReadHead(ReadOnlySequence<byte> body)
     {
         var reader = new SequenceReader<byte>(body);
-        var (id, timeLeft, minimum, status) = ForwardEncoding.ReadRequestHead(ref reader);
+        var (id, timeLeft, status) = ForwardEncoding.ReadRequestHead(ref reader);
 
-        return (id, timeLeft, minimum, status, reader.UnreadSequence);
+        return (id, timeLeft, status, reader.UnreadSequence);
     }
 
     // The count of members a batch announces, the write then standing at its first member; null for a single write.
@@ -408,7 +407,7 @@ internal sealed class RequestReceiver : IDisposable
                 throw Protocol.Invalid($"A forwarded write batch names {table.EntityType.Name} '{key}' in two members.");
             }
 
-            members[place] = new BatchMember(member.Kind, table, key, member.ExpectedRevision, root, update);
+            members[place] = new BatchMember(member.Kind, table, key, member.Expected, root, update);
         }
 
         ForwardEncoding.ExpectEnd(reader);
@@ -534,10 +533,6 @@ internal sealed class RequestReceiver : IDisposable
     // The root of the write after its key, checked; empty for a delete, which has none.
     private ReadOnlySequence<byte> RootOf(EntityTable table, in ForwardedWrite write, in EntityKey key, ref SequenceReader<byte> reader) =>
         write.Kind == WriteKindEnum.Delete ? ReadOnlySequence<byte>.Empty : CheckRoot(table, write.TypeId, key, ForwardEncoding.ReadRoot(ref reader));
-
-    // The session a forwarded write is ordered after, of the position the child gave; none when it gave none.
-    private static LatticeSession? SessionOf(LatticePosition? minimumPosition) =>
-        minimumPosition is { } position ? new LatticeSession(position) : null;
 
     // The root of an insert, a replace or an upsert, with its envelope: its type id is the one of the
     // request, its last mutation is 0, and the rest passes the check of a received root and holds the key

@@ -29,7 +29,7 @@ public sealed class LatticeEntityType
     // take them as a span (FieldsByOrdinal).
     private readonly LatticeField[] _fields;
 
-    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, ReferenceTarget target, LatticeIndex[] indexes, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
+    internal LatticeEntityType(int id, string name, string? clrTypeName, LatticeField[] fields, ReferenceTarget target, LatticeIndex[] indexes, LatticeField? version, LatticeStringEncodingEnum stringEncoding, LatticeFingerprint layoutFingerprint)
     {
         Id = id;
         Name = name;
@@ -40,6 +40,7 @@ public sealed class LatticeEntityType
         Target = target;
         PrimaryKey = target.PrimaryKey;
         Indexes = new ReadOnlyArray<LatticeIndex>(indexes);
+        Version = version;
         StringEncoding = stringEncoding;
         LayoutFingerprint = layoutFingerprint;
         _fieldsByName = fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
@@ -100,6 +101,59 @@ public sealed class LatticeEntityType
     /// <summary>The declared secondary indexes, in declaration order.</summary>
     public IReadOnlyList<LatticeIndex> Indexes { get; }
 
+    /// <summary>
+    /// The field the schema names as the version of this entity type, or <see langword="null"/>
+    /// when it names none. The database owns its value.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The version is declared in the JSON schema as <c>"Version": "ConcurrencyStamp"</c>: one
+    /// top-level field of type <c>Int64</c> or <c>String</c>, not a key field, in no index and not
+    /// inside an owned value. Every read fills it with the revision of the state it read, in a
+    /// class, a <see cref="Access.LatticeRecord"/> and a view alike, and a successful insert,
+    /// replace or upsert writes the new version into the object that was passed. An insert and an
+    /// upsert ignore the value they are given, and a partial update may not assign it.
+    /// </para>
+    /// <para>
+    /// A replace, and a delete given the entity, succeed only when the version is the current one:
+    /// a stale version, a missing entity, an unset version (0, <see langword="null"/> or empty)
+    /// and any value the database did not assign fail with
+    /// <see cref="LatticeErrorEnum.RevisionConflict"/> and change nothing. A delete by key and an
+    /// upsert check no version.
+    /// </para>
+    /// <para>
+    /// A <c>String</c> version holds the text of <see cref="LatticeRevision.ToString"/>, the whole
+    /// revision, which <see cref="LatticeRevision.Parse"/> reads back. An <c>Int64</c> version holds
+    /// 64 of the 128 bits of the revision: the position of the write in 48 bits and the number of
+    /// its member in a batch in 16, mixed with the history. Its bounds follow from that:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>Two states of one entity have different values, and no state has the value 0, while its
+    /// history has fewer than 2^48 positions.</item>
+    /// <item>The states of two entities of one history never have the same value while a batch has
+    /// fewer than 65,536 members; beyond that, members 65,536 apart share a value.</item>
+    /// <item>A value of another history is equal only by chance.</item>
+    /// </list>
+    /// <para>
+    /// A batch of any size is still accepted; only these statements narrow beyond the bounds. A
+    /// <c>String</c> version has no such bounds. An <c>Int64</c> version does not convert to a
+    /// revision; a partial update takes its expected revision from <c>TryGet</c>.
+    /// </para>
+    /// <para>
+    /// A view of an entity (<see cref="Access.LatticeRecordView"/>) gives the version as any field gives its
+    /// value, through <see cref="Access.LatticeValueView.Get{TValue}"/> or <see cref="Access.LatticeValueView.GetString"/>.
+    /// The version is not stored, so the byte accessors of its view, <see cref="Access.LatticeValueView.ByteLength"/>,
+    /// <see cref="Access.LatticeValueView.PartCount"/> and <see cref="Access.LatticeValueView.GetPart"/>, refuse it with
+    /// <see cref="InvalidOperationException"/>. Generic code recognises the field by comparing it with
+    /// <see cref="Version"/>.
+    /// </para>
+    /// <para>
+    /// The declaration is part of <see cref="LatticeSchema.Fingerprint"/>, not of
+    /// <see cref="LayoutFingerprint"/>: it changes no storage.
+    /// </para>
+    /// </remarks>
+    public LatticeField? Version { get; }
+
     // The encoding of the schema, in which the text of an entity is stored: a write counts a String
     // value against the bound of one value in it (ValueBound).
     internal LatticeStringEncodingEnum StringEncoding { get; }
@@ -126,7 +180,7 @@ public sealed class LatticeEntityType
     /// referenced entity type changes, and when the key fields or their order change.
     /// </para>
     /// <para>
-    /// It does not change when a comparison, an index, a name or the .NET class changes, or
+    /// It does not change when a comparison, an index, a name, the version or the .NET class changes, or
     /// when another entity type changes in a way that does not alter what this one stores.
     /// The identity of the entity type is not part of it either: layout fingerprints are
     /// compared for one entity type in two versions of a schema, and two entity types with

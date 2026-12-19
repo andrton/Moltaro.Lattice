@@ -67,8 +67,8 @@ public sealed class DurableWaiterTests
         var original = pieces.DeleteAsync(1L).AsTask();
         await held.ReachedAsync(original);
         time.Advance(retention);
-        var matching = pieces.DeleteAsync(1L, LatticeSession.ForRetry(id)).AsTask();
-        var different = pieces.DeleteAsync(2L, LatticeSession.ForRetry(id)).AsTask();
+        var matching = pieces.DeleteAsync(1L, id).AsTask();
+        var different = pieces.DeleteAsync(2L, id).AsTask();
         time.AdjustUtc(-retention);
         Assert.False(original.IsCompleted);
         held.Release();
@@ -92,7 +92,7 @@ public sealed class DurableWaiterTests
         var unused = new LatticeOperationId(master.Position.History, master.Parts!.Coordinator.Generation, Guid.NewGuid());
         using var lookup = new HeldEngineCallback();
         provider.LookingUp = _ => lookup.HoldAsync();
-        var retry = pieces.DeleteAsync(1L, LatticeSession.ForRetry(unused)).AsTask();
+        var retry = pieces.DeleteAsync(1L, unused).AsTask();
         await lookup.ReachedAsync(retry);
         var fresh = pieces.DeleteAsync(2L).AsTask();
 
@@ -107,7 +107,7 @@ public sealed class DurableWaiterTests
         Assert.Equal(id, results[1].OperationId);
         provider.LookingUp = null;
         Assert.Equal(results[0], (await master.GetOperationStatusAsync(unused)).Result);
-        Assert.Equal(results[0], await pieces.DeleteAsync(1L, LatticeSession.ForRetry(unused)));
+        Assert.Equal(results[0], await pieces.DeleteAsync(1L, unused));
         Assert.Single(provider.Journal, entry => entry.OperationId == unused);
         Assert.Equal(2, provider.Journal.Count);
     }
@@ -138,7 +138,7 @@ public sealed class DurableWaiterTests
         var writes = new List<Task> { pieces.InsertAsync(PieceSchema.Of(key++, 1)).AsTask() };
         var held = await groups.Reader.ReadAsync().AsTask().WaitAsync(Bound);
         writes.Add(pieces.InsertAsync(PieceSchema.Of(key++, 1)).AsTask());
-        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), LatticeSession.ForRetry(original.OperationId)).AsTask();
+        var retry = pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
         Record("retry");
 
         // Every group that reaches the provider has a fresh write prepared behind it.

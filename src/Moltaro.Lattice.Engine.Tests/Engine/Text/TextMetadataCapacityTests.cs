@@ -131,7 +131,7 @@ public sealed class TextMetadataCapacityTests
             var delete = child.CreateWriteBatch();
             foreach (var place in staged)
             {
-                delete.Delete<TextSchema.Place>(place.Id);
+                delete.Delete<TextSchema.Place, long>(place.Id);
             }
 
             var removed = await delete.CommitAsync().AsTask().WaitAsync(Bound);

@@ -207,7 +207,46 @@ internal static class SchemaBuilder
 
         var indexes = IndexBuilder.Build(name, fields, draft.Indexes);
         var layoutFingerprint = SchemaFingerprints.Layout(stringEncoding, key, fields);
-        return new LatticeEntityType(draft.Id, name, draft.ClrTypeName, fields, target, indexes, stringEncoding, layoutFingerprint);
+        var version = BuildVersion(draft, fields, key, indexes);
+        return new LatticeEntityType(draft.Id, name, draft.ClrTypeName, fields, target, indexes, version, stringEncoding, layoutFingerprint);
+    }
+
+    // The version is one top-level Int64 or String field outside the key and every index; a field of
+    // an owned value has no top-level name, so naming it finds nothing.
+    private static LatticeField? BuildVersion(EntityTypeDraft draft, LatticeField[] fields, IReadOnlyList<LatticeField> key, LatticeIndex[] indexes)
+    {
+        if (draft.VersionFieldName is not { } versionName)
+        {
+            return null;
+        }
+
+        var name = draft.Name!;
+        var version = Array.Find(fields, field => field.Name == versionName)
+            ?? throw Invalid($"the version of entity type '{Shown(name)}' names no field '{Shown(versionName)}'.");
+
+        var shown = $"'{Shown(name)}.{Shown(version.Name)}'";
+        if (version.Declaration.Type is not (LatticeFieldTypeEnum.Int64 or LatticeFieldTypeEnum.String))
+        {
+            throw Invalid($"the version {shown} is a {version.Declaration.Type} field; a version is an Int64 or a String field.");
+        }
+
+        if (key.Contains(version))
+        {
+            throw Invalid($"the version {shown} is a primary key field; a version is not part of the key.");
+        }
+
+        foreach (var index in indexes)
+        {
+            foreach (var part in index.Parts)
+            {
+                if (ReferenceEquals(part.Path[0], version))
+                {
+                    throw Invalid($"the version {shown} is in index '{Shown(index.Name)}'; a version is in no index.");
+                }
+            }
+        }
+
+        return version;
     }
 
     // The fields of an entity type or of an owned type, which is the scope of their identities

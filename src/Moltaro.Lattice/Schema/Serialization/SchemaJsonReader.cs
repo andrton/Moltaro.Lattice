@@ -130,7 +130,7 @@ internal static class SchemaJsonReader
     private static EntityTypeDraft ReadEntityType(JsonElement element, int position)
     {
         var place = Place(element, "entity type", position, owner: null);
-        CheckProperties(element, place, "Id", "Name", "ClrType", "Fields", "PrimaryKey", "Indexes");
+        CheckProperties(element, place, "Id", "Name", "ClrType", "Fields", "PrimaryKey", "Indexes", "Version");
 
         var id = Identity(element, place);
         var name = OptionalString(element, "Name", place);
@@ -143,7 +143,9 @@ internal static class SchemaJsonReader
             ? ReadList(indexElements, "Indexes", place, (index, indexPosition) => ReadIndex(index, indexPosition, name))
             : [];
 
-        return new EntityTypeDraft(id, name, clrTypeName, fields, primaryKey, indexes);
+        var version = OptionalString(element, "Version", place);
+
+        return new EntityTypeDraft(id, name, clrTypeName, fields, primaryKey, indexes, version);
     }
 
     private static FieldDraft ReadField(JsonElement element, int position, string? owner)

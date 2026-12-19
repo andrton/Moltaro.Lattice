@@ -47,12 +47,11 @@ delivery source.
 
 A write forwarded through a child must wait for that child's coherent local
 application before returning success. The master's durable completion rule is
-unchanged. [Session consistency](../decisions/session-consistency.md) carries a
-minimum applied history/position across related requests. Any serving pod waits for
-that fixed target with a timeout. There is no all-replica completion barrier or
-mandatory sticky routing; unconstrained reads retain local-state semantics.
-An explicit asynchronous local-position wait can precede indexed reads; the same
-dependency stays in their request context. Waiting does not freeze data.
+unchanged. [Session consistency](../decisions/session-consistency.md) carries the
+position of the last write, with its history, across related requests. The serving pod
+waits once for that fixed target with a timeout, and the reads that follow there see it
+or a later position. There is no all-replica completion barrier or mandatory sticky
+routing; reads without a wait retain local-state semantics. Waiting does not freeze data.
 
 The [first-release diagnostic contract](storage-and-maintenance.md#control-and-maintenance-tools-q18)
 provides DI services and ready-made HTTP endpoints under an application-selected

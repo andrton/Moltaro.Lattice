@@ -75,7 +75,7 @@ public sealed class RefusedReplaceAndDeleteTests
     private static Task<LatticeWriteResult> DeleteInABatchAsync(EngineDatabase database, long key)
     {
         var batch = database.CreateWriteBatch();
-        batch.Delete<IndexSchema.Ranked>(key);
+        batch.Delete<IndexSchema.Ranked, long>(key);
 
         return batch.CommitAsync().AsTask();
     }

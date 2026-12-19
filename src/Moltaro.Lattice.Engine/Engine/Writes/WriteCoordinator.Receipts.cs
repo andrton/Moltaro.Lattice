@@ -28,7 +28,10 @@ internal sealed partial class WriteCoordinator
     // The master's own work on its store until the close, each part on its own so that none holds up another: the
     // check of the leadership, the rotation of a due generation and the retirement of the expired ones
     // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
-    public Task WatchStoreAsync() => Task.WhenAll(WatchLeadershipAsync(), RotateGenerationsAsync(), RetireGenerationsAsync());
+    public Task WatchStoreAsync() => Task.WhenAll(
+        InstanceWorker.Start(WatchLeadershipAsync),
+        InstanceWorker.Start(RotateGenerationsAsync),
+        InstanceWorker.Start(RetireGenerationsAsync));
 
     // Rotates the generation when it is due, whatever the interval of the check of the leadership, so the generation
     // a child reads is one this master admits.
@@ -131,8 +134,9 @@ internal sealed partial class WriteCoordinator
         }
     }
 
+    // A write without an ID, so no repeat, whose new ID waits for the next generation.
     private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(WriteSubmission submission, long started,
-        LatticeSession? session, CloseBarrier.Scope scope, CancellationToken cancellationToken)
+        CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         try
         {
@@ -145,7 +149,7 @@ internal sealed partial class WriteCoordinator
             throw;
         }
 
-        var result = Identify(submission, default, started, false, session, scope, cancellationToken);
+        var result = Identify(submission, default, started, false, default, scope, cancellationToken);
         submission = default;
         return await result.ConfigureAwait(false);
     }

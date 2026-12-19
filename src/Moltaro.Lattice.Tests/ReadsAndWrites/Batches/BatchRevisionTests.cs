@@ -23,15 +23,21 @@ public sealed class BatchRevisionTests
         var result = await batch.CommitAsync();
 
         Assert.Equal(PositionSequence.Of(before) + 1, PositionSequence.Of(result.Position));
-        Assert.True(users.TryGet(1L, out var ada, out var adaRevision));
-        Assert.True(users.TryGet(2L, out var grace, out var graceRevision));
+        Assert.True(users.TryGet(1L, out _, out var adaRevision));
+        Assert.True(users.TryGet(2L, out _, out var graceRevision));
         Assert.NotEqual(adaRevision, graceRevision);
 
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => users.ReplaceAsync(ada, graceRevision));
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => users.DeleteAsync(2L, adaRevision));
+        var adaUpdate = users.CreateUpdate(1L);
+        adaUpdate.Assign("Name", "Ada Lovelace");
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => adaUpdate.CommitAsync(graceRevision));
+        var graceUpdate = users.CreateUpdate(2L);
+        graceUpdate.Assign("Name", "Grace Hopper");
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => graceUpdate.CommitAsync(adaRevision));
 
         var crossed = database.CreateWriteBatch();
-        crossed.Replace(grace, adaRevision);
+        var crossedUpdate = users.CreateUpdate(2L);
+        crossedUpdate.Assign("Enabled", true);
+        crossed.Update(crossedUpdate, adaRevision);
         var refused = await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => crossed.CommitAsync());
 
         Assert.Equal(0, refused.OperationIndex);
@@ -39,10 +45,12 @@ public sealed class BatchRevisionTests
 
         // Each revision is the condition of its own entity.
         var own = database.CreateWriteBatch();
-        ada.Enabled = true;
-        grace.Enabled = true;
-        own.Replace(ada, adaRevision);
-        own.Replace(grace, graceRevision);
+        var adaEnabled = users.CreateUpdate(1L);
+        adaEnabled.Assign("Enabled", true);
+        var graceEnabled = users.CreateUpdate(2L);
+        graceEnabled.Assign("Enabled", true);
+        own.Update(adaEnabled, adaRevision);
+        own.Update(graceEnabled, graceRevision);
         await own.CommitAsync();
 
         Assert.True(users.Get(1L)!.Enabled);
@@ -54,13 +62,12 @@ public sealed class BatchRevisionTests
     {
         await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
         await using var following = await TestData.OpenChildAsync(master.ListenUri!);
-        var session = new LatticeSession();
 
         var batch = master.CreateWriteBatch();
         batch.Insert(new User { Id = 1, Name = "Ada" });
         batch.Insert(new User { Id = 2, Name = "Grace" });
         batch.Insert(new Tag { Name = "admin", Color = "red" });
-        await batch.CommitAsync(session);
+        var written = await batch.CommitAsync();
 
         await using var loading = await TestData.OpenChildAsync(master.ListenUri!);
         Assert.True(master.Set<User>().TryGet(1L, out _, out var onMaster));
@@ -68,22 +75,24 @@ public sealed class BatchRevisionTests
 
         foreach (var child in new[] { following, loading })
         {
-            var read = await child.Set<User>().GetAsync(1L, session);
+            await child.WaitForPositionAsync(written.Position);
 
-            Assert.True(read.Found);
-            Assert.Equal(onMaster, read.Revision);
+            Assert.True(child.Set<User>().TryGet(1L, out _, out var revision));
+            Assert.Equal(onMaster, revision);
         }
 
         // A write forwarded through the child is checked on the master against the revision the child read,
         // and that of the other member is no condition on it.
-        var ada = (await following.Set<User>().GetAsync(1L, session)).Entity!;
-        var grace = await following.Set<User>().GetAsync(2L, session);
+        Assert.True(following.Set<User>().TryGet(2L, out _, out var graceRevision));
 
-        ada.Name = "Ada Lovelace";
-        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => following.Set<User>().ReplaceAsync(ada, grace.Revision));
-        await following.Set<User>().ReplaceAsync(ada, onMaster);
+        var crossed = following.Set<User>().CreateUpdate(1L);
+        crossed.Assign("Name", "Ada Lovelace");
+        await TestData.ExpectErrorAsync(LatticeErrorEnum.RevisionConflict, () => crossed.CommitAsync(graceRevision));
+        var update = following.Set<User>().CreateUpdate(1L);
+        update.Assign("Name", "Ada Lovelace");
+        await update.CommitAsync(onMaster);
 
         Assert.Equal("Ada Lovelace", master.Set<User>().Get(1L)!.Name);
-        Assert.Equal(graceOnMaster, grace.Revision);
+        Assert.Equal(graceOnMaster, graceRevision);
     }
 }

@@ -51,7 +51,7 @@ public sealed class BuilderCollectionAtCloseTests
         for (var builder = 0; builder < Builders; builder++)
         {
             var batch = node.CreateWriteBatch();
-            batch.Delete<PieceSchema.Piece>(1_000L + builder);
+            batch.Delete<PieceSchema.Piece, long>(1_000L + builder);
         }
     }
 }

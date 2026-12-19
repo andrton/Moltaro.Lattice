@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // set an enumeration has), so that it returns none twice, also one deleted and created again while it
 // runs or one whose key moves ahead of it in the index (docs/decisions/queries.md, Q07.3.5); the entry it
 // stands after, in detached form, which owns its text (Storage.Ordered.IndexLayout.Detach), with the room
-// where a step detaches the entry it is about to return; and, for FindAsync, the bytes its answer holds
+// where a step detaches the entry it is about to return; and, for Find with options, the bytes its answer holds
 // until it returns. A search that finds one entity or none and passes over no match by Offset never makes
 // one: it is made at the first step that returns an entity without seeing the end of the search, or that
 // has to remember a key or stand at an entry (IndexSearch), and from then on everything the answer holds
@@ -25,7 +25,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // is counted and made, and the step reads its entry anew.
 //
 // Staged, then committed: a step detaches the entry of the entity it returns into the room for it, stages
-// its key and, for FindAsync under a memory limit, everything stored for it (RootReader.EntityBytes), and
+// its key and, for Find with options under a memory limit, everything stored for it (RootReader.EntityBytes), and
 // the search commits them once the entity is built (Commit), so that an entity whose build fails is read
 // again by the next step, which stages anew over what was staged for it. Commit swaps the two buffers.
 // Ordinary positions use two flat arrays. A position too large for one array is backed by segments,
@@ -149,7 +149,7 @@ internal sealed class WalkProgress
         _keyStaged = true;
     }
 
-    // Stages everything stored for the entity the step is about to return, for the answer of FindAsync.
+    // Stages everything stored for the entity the step is about to return, for the answer of Find with options.
     public void StageHeld(long bytes) => _stagedHeld = bytes;
 
     // Remembers at once the key of an entity the walk passes over by Offset, which the returned keys have
@@ -160,7 +160,7 @@ internal sealed class WalkProgress
         Returned.Commit();
     }
 
-    // Adds bytes the answer of FindAsync holds: the capacity its list grows by, before it grows.
+    // Adds bytes the answer of Find with options holds: the capacity its list grows by, before it grows.
     public void Hold(long bytes) => Held += bytes;
 
     // The entity the last step staged was built and is returned: the walk stands after its entry, and

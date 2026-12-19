@@ -168,7 +168,7 @@ public sealed class LockBudgetTests
                 for (var count = 1; count <= 4; count++)
                 {
                     var arms = nodes.Time.ArmCount;
-                    var retry = pieces.InsertAsync(PieceSchema.Of(1, 8), LatticeSession.ForRetry(id)).AsTask();
+                    var retry = pieces.InsertAsync(PieceSchema.Of(1, 8), id).AsTask();
                     await nodes.ExpectDeadlineArmedAsync(retry, arms);
                     Advance(nodes.Time, timeout);
                     await ErrorAsync(retry, LatticeErrorEnum.IndeterminateOutcome);

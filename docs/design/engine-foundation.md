@@ -278,13 +278,12 @@ reservation lifetime and publication-failure path remain required design work.
 
 A client-side Save can forward a command to the master without modifying its local
 replica independently. Success also waits for coherent application on the calling
-child. Related requests propagate a minimum history/position and wait for it with
-a timeout on any serving pod, without waiting for all replicas. The
-[session-consistency contract](../decisions/session-consistency.md) owns facade semantics;
-transport, exact signatures and bounded waiter implementation remain engineering work.
-An explicit local position wait is available before indexed reads. It waits for
-coherent data/index publication; following operations retain the dependency and
-revalidate readiness/history. Waiting creates neither a snapshot nor an arena pin.
+child. A related request carries the position of its last write and waits for it once,
+with a timeout, on whichever pod serves it, without waiting for all replicas; a write
+carries no position. The [session-consistency contract](../decisions/session-consistency.md)
+owns facade semantics. The explicit local position wait waits for coherent data/index
+publication; the reads that follow on that node see that position or a later one.
+Waiting creates neither a snapshot nor an arena pin.
 
 The [shared arena application contract](../decisions/replication-and-hosting.md#shared-arena-application-on-masters-and-replicas)
 reuses preparation/publication logic for master changes and received committed
@@ -402,7 +401,7 @@ open-mechanism notes in this overview must be read against that subsequent speci
 | Indexes | Selected Arc containers, reserved growth/nodes, shared text, typed comparison and bounded traversal; verify complete integration and memory targets |
 | Writes | Root reservations, preparation of one write at a time, ordered commit/publication, full WriteBatch boundaries and concrete operation-result protocol; verify all failure transitions |
 | Persistence | Independent binary roots in 256-byte units, transactional base/cursor/journal, receipt retirement and offline recovery; integrated crash tests remain required |
-| Replication | Framed TCP, fenced capture/remapping, ordered applied ACK, bounded tail/full reload and session dependencies; real multi-process tests remain required |
+| Replication | Framed TCP, fenced capture/remapping, ordered applied ACK, bounded tail/full reload and position waits; real multi-process tests remain required |
 | Schema | Stable IDs/layouts, typed/dynamic binding and explicit migration by an offline tool while the master is stopped; implement compatibility/recovery checks |
 | Operations | Diagnostic-only API, infrastructure backups and explicit restore activation; deployment/resource tests remain required |
 
