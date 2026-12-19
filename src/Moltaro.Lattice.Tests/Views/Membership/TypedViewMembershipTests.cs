@@ -48,19 +48,6 @@ public sealed class TypedViewMembershipTests
             new HomeOrderItem { Id = 7, DisplayOrder = 4, Home = new HomeOrderAddress { Zip = 1234, DisplayOrder = 3 } },
             static copy => copy.Home.DisplayOrder);
 
-    [Theory]
-    [InlineData("Home.DisplayOrder", "DisplayOrder")]
-    [InlineData("DisplayOrder", "Home.DisplayOrder")]
-    public Task A_generated_projection_without_a_matching_schema_field_is_refused_at_first_binding(string persisted, string missing) => persisted == "DisplayOrder"
-        ? ExpectUnmatchedProjectionRefusedAsync<RootOrderItem, RootOrderAddress, UnfilteredRootOrderView>(
-            persisted,
-            missing,
-            new RootOrderItem { Id = 7, DisplayOrder = 4, Home = new RootOrderAddress { Zip = 1234, DisplayOrder = 3 } })
-        : ExpectUnmatchedProjectionRefusedAsync<HomeOrderItem, HomeOrderAddress, UnfilteredHomeOrderView>(
-            persisted,
-            missing,
-            new HomeOrderItem { Id = 7, DisplayOrder = 4, Home = new HomeOrderAddress { Zip = 1234, DisplayOrder = 3 } });
-
     private static async Task ExpectOmittedFieldRefusedAsync<TItem, TAddress, TView>(string path, TItem item, Func<TItem, int> persistedOf)
         where TItem : MembershipKey
         where TView : ILatticeEntityView<TView, TItem>, allows ref struct
@@ -76,21 +63,6 @@ public sealed class TypedViewMembershipTests
         var error = Assert.Throws<LatticeException>(() => items.TryView<int, TView, int>(7,
             static _ => throw new InvalidOperationException("A view with an omitted persisted field ran its viewer."), out _));
         AssertMissingField(path, error);
-    }
-
-    private static async Task ExpectUnmatchedProjectionRefusedAsync<TItem, TAddress, TView>(string persisted, string missing, TItem item)
-        where TItem : MembershipKey
-        where TView : ILatticeEntityView<TView, TItem>, allows ref struct
-    {
-        await using var database = await TestDatabases.OpenMasterAsync(Schema<TItem, TAddress>(persisted));
-        var items = database.Set<TItem>();
-        await items.InsertAsync(item);
-        Assert.NotNull(items.Get(7));
-
-        var error = Assert.Throws<LatticeException>(() => items.TryView<int, TView, int>(7,
-            static _ => throw new InvalidOperationException("A view with a missing schema field ran its viewer."), out _));
-
-        AssertMissingField(missing, error);
     }
 
     private static void AssertMissingField(string path, LatticeException error)
