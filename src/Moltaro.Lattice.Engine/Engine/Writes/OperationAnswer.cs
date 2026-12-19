@@ -42,6 +42,9 @@ internal readonly record struct OperationAnswer(
     {
         if (Error == default)
         {
+            // Cancellation at the commit boundary (docs/decisions/mutation-commands.md): a write fails cancelled only
+            // when its own caller withdrew it before dispatch. A repeat that joined it is not cancelled but told to
+            // repeat (docs/design/operation-retry-protocol.md, "A repeat of a withdrawn attempt").
             return Transient is OperationCanceledException ? Withdrawn() : Transient;
         }
 
@@ -76,9 +79,6 @@ internal readonly record struct OperationAnswer(
         };
     }
 
-    // A write ends cancelled only when it was withdrawn before its dispatch (IPersistence.CommitAsync), and the
-    // token was its caller's: a repeat that joined it is not cancelled, and is told to repeat the write
-    // (docs/design/operation-retry-protocol.md, "A repeat of a withdrawn attempt").
     private static LatticeException Withdrawn() => new(LatticeErrorEnum.Unavailable,
         "The attempt this repeat joined was withdrawn before dispatch. Nothing was executed; repeat the write with the same operation ID.");
 }
