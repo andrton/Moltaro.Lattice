@@ -62,6 +62,11 @@ internal sealed class UnsavedChanges
 
     public int Count => _count;
 
+    // Under the lock: the position of the oldest delete whose stored root ID the list does not hold and that no
+    // checkpoint has taken; null when there is none.
+    public ulong? UnlistedSince =>
+        throw new NotSupportedException("A delete whose ID the list cannot hold is not read back from the journal yet.");
+
     // Released after the lock when a change made a checkpoint due or gave a waiting one its first deadline.
     public SemaphoreSlim Signal => _wake;
 
