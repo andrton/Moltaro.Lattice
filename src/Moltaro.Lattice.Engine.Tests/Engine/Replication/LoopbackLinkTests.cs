@@ -25,9 +25,13 @@ public sealed class LoopbackLinkTests
                 using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             }
 
+            // The reset can reach the attempt before its connect completes (Linux) or after it (Windows).
             using var later = Connect();
-            await later.ConnectAsync(IPAddress.Loopback, port).WaitAsync(Bound);
-            var reset = await Record.ExceptionAsync(() => later.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound));
+            var reset = await Record.ExceptionAsync(async () =>
+            {
+                await later.ConnectAsync(IPAddress.Loopback, port).WaitAsync(Bound);
+                await later.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
+            });
             Assert.Equal(SocketError.ConnectionReset, Assert.IsType<SocketException>(reset).SocketErrorCode);
 
             var taking = Record.Exception(() =>

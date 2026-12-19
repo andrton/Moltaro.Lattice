@@ -14,6 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 //   passes, and not before; it is closed and holds nothing (the allocator of the test counts its native
 //   memory, CountingNativeAllocator).
 // - A child whose master accepts its connection and then sends nothing fails in the same way.
+// - A child whose every connection is reset at once counts it as not reached and keeps trying, whether
+//   the reset reaches its connect (as on Linux, at times) or its first receive; it fails in the same way.
 // - A load that takes longer than OpenTimeout in total, while its parts keep arriving, becomes ready: a
 //   link lets what the master sends through one portion at a time (HeldLink.Stepped), and the test lets
 //   the next portion through a step after the last, until a step more than the timeout has passed since
@@ -78,6 +80,36 @@ public sealed class OpenTimeoutTests
         Assert.True(waited.Elapsed >= OpenTimeout - Tolerance, $"The open failed after {waited.Elapsed}, before its timeout of {OpenTimeout}.");
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
         allocator.ExpectEverythingReturned();
+    }
+
+    [Fact]
+    public async Task Child_whose_every_connection_is_reset_keeps_trying_and_fails_with_Unavailable_when_its_OpenTimeout_passes()
+    {
+        using var resetting = new TcpListener(IPAddress.Loopback, 0);
+        resetting.Start();
+        var address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)resetting.LocalEndpoint).Port}");
+        using var ending = new CancellationTokenSource();
+        var attempts = 0;
+        var resets = Task.Run(async () =>
+        {
+            while (!ending.IsCancellationRequested)
+            {
+                using var accepted = await resetting.AcceptSocketAsync(ending.Token);
+                accepted.LingerState = new LingerOption(true, 0);
+                Interlocked.Increment(ref attempts);
+            }
+        });
+        var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(address, OpenTimeout), new EngineTestInputs());
+        var waited = Stopwatch.StartNew();
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
+        await ending.CancelAsync();
+        await Record.ExceptionAsync(() => resets.WaitAsync(Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        Assert.True(waited.Elapsed >= OpenTimeout - Tolerance, $"The open failed after {waited.Elapsed}, before its timeout of {OpenTimeout}.");
+        Assert.True(Volatile.Read(ref attempts) >= 2, $"The child tried {attempts} times; a reset ended its open.");
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
     [Fact]
