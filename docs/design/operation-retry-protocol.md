@@ -70,7 +70,13 @@ but a repeat cannot start effects. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
 nondecreasing UTC floor for expiry and elapsed time for wait deadlines.
 
-Receipt storage counts against the instance budget. Keep space for
+Receipt storage counts against the instance budget once a receipt has its
+place. A fresh write whose place needs a page the budget refuses is admitted
+and takes its place at its first try, through the resolution of a refused write
+([write path](write-path.md#the-refusal)); until then its receipt is part of
+that waiting write, like its other bookkeeping, and the number of such
+receipts is the number of writes waiting. A repeat joins it; if it ends
+without a place, it leaves no receipt. Keep space for
 single-delete receipts separate from temporary delete workspace. At
 saturation a fresh direct delete waits for space before taking an ID.
 A repeat looks up the existing entry before paying for another.

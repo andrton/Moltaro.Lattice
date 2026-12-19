@@ -1093,9 +1093,15 @@ internal sealed partial class WriteCoordinator
     // for a partial update, the encoded length of its commands; for a forwarded write the estimate its request
     // gave (ForwardedOrigin.Estimate). The members of a batch made here are charged by its builder, so it reserves
     // nothing. The record of the outcomes of the commands of an update is made here, after its admission, on
-    // either kind of master (TryMakeUpdates). False when the budget cannot hold them.
+    // either kind of master (TryMakeUpdates). A receipt that waits for its place takes it first
+    // (OperationReceipts.TryPlace). False when the budget cannot hold them.
     private bool TryReserveEstimate(PendingWrite write)
     {
+        if (_receipts is { HasUnplaced: true } receipts && !receipts.TryPlace(write))
+        {
+            return false;
+        }
+
         if (write.Updates is { Count: not 0, Bits: null } && !TryMakeUpdates(write))
         {
             return false;
