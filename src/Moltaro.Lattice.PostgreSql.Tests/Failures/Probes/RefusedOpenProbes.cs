@@ -1,0 +1,244 @@
+using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
+
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
+
+// Probes of the breaker against "a refused open leaves the store unchanged, its leadership number included, and
+// free" (docs/work/epic-1/sprints/s33h.md, breaker target 3; ILatticePersistenceProvider.OpenAsync): the store of a
+// refused open is free when the open returns, whatever the check threw, the check runs while the open holds the store,
+// and no race of a refused open with another open or with the return of a running master moves the leadership number
+// or the data.
+public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
+{
+    private const int Rounds = 30;
+
+    // The refused opens of the probe of the lock. Measured on Docker for Windows: of 30 refused opens, 0 to 6 left the
+    // lock held, and 1 run in 20 found none.
+    private const int Refusals = 100;
+
+    // Whatever the check throws reaches the caller as it was thrown, and the store keeps its number and opens again.
+    [PostgreSqlFact]
+    public async Task An_exception_of_any_type_from_the_check_reaches_the_caller_unchanged_and_leaves_the_number()
+    {
+        const string store = "any_exception";
+        await CreateAsync(store);
+        var provider = database.Provider(store);
+        var number = await database.LeadershipNumberAsync(store);
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        var thrown = new InvalidOperationException("Not a refusal of the engine.");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.OpenAsync(null, _ => throw thrown, limit.Token).AsTask());
+
+        Assert.Same(thrown, refused);
+        Assert.Equal(number, await database.LeadershipNumberAsync(store));
+        await using var reopened = await OpenAsync(store, TestOptions.DatabaseName);
+        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+    }
+
+    // A check that cancels the open it runs in: the open ends as cancelled, and nothing of the store moved.
+    [PostgreSqlFact]
+    public async Task A_check_during_which_the_open_is_cancelled_leaves_the_number_and_the_store_free()
+    {
+        const string store = "cancelled_check";
+        await CreateAsync(store);
+        var provider = database.Provider(store);
+        var number = await database.LeadershipNumberAsync(store);
+        using var cancelled = new CancellationTokenSource();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.OpenAsync(null, _ => cancelled.Cancel(), cancelled.Token).AsTask());
+
+        Assert.Equal(number, await database.LeadershipNumberAsync(store));
+        await using var reopened = await OpenAsync(store, TestOptions.DatabaseName);
+    }
+
+    // While a slow check holds the store, another open is refused as occupied, and the open of the slow check then
+    // goes on and leads the store.
+    [PostgreSqlFact]
+    public async Task A_slow_check_holds_the_store_and_its_open_then_leads_it()
+    {
+        const string store = "slow_check";
+        await CreateAsync(store);
+        var provider = database.Provider(store);
+        var number = await database.LeadershipNumberAsync(store);
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        using var checking = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+
+        var slow = Task.Run(() => provider.OpenAsync(null, _ =>
+        {
+            checking.Set();
+            release.Wait(limit.Token);
+        }, limit.Token).AsTask());
+        Assert.True(checking.Wait(TestWait.Bound));
+
+        var occupied = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, limit.Token).AsTask());
+        Assert.Equal(LatticeErrorEnum.Unavailable, occupied.Error);
+        Assert.Equal(number, await database.LeadershipNumberAsync(store));
+
+        release.Set();
+        var session = await slow.WaitAsync(TestWait.Bound);
+        await session.CloseAsync(limit.Token);
+        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+    }
+
+    // Two masters of two names open one existing store at once, round after round: the one of another name never
+    // leads it, the number moves only with the opens of the stored name, and the data stays.
+    [PostgreSqlFact]
+    public async Task Two_masters_of_two_names_opening_one_store_at_once_move_the_number_only_for_the_stored_name()
+    {
+        const string store = "two_at_once";
+        var position = await CreateAsync(store);
+        var number = await database.LeadershipNumberAsync(store);
+
+        for (var round = 0; round < Rounds; round++)
+        {
+            using var start = new Barrier(2);
+            var right = Task.Run(async () =>
+            {
+                start.SignalAndWait(TestWait.Bound);
+                return await OpenAsync(store, TestOptions.DatabaseName);
+            });
+            var wrong = Task.Run(async () =>
+            {
+                start.SignalAndWait(TestWait.Bound);
+                return await OpenAsync(store, DatabaseNames.Other);
+            });
+
+            try
+            {
+                await using var master = await right;
+                Assert.Equal(position, master.Position);
+                number++;
+            }
+            catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
+            {
+                // The open of the other name held the store at that moment.
+            }
+
+            var refusal = await Assert.ThrowsAsync<LatticeException>(() => wrong);
+            Assert.True(refusal.Error is LatticeErrorEnum.InvalidConfiguration or LatticeErrorEnum.Unavailable, refusal.ToString());
+            Assert.Equal(number, await database.LeadershipNumberAsync(store));
+        }
+    }
+
+    // A running master whose leadership connection was ended takes its store back at a write while an open of another
+    // name, or of another schema, is refused at the same moment; round after round the number stays and the master
+    // writes on.
+    [PostgreSqlTheory]
+    [InlineData("racing_name", true)]
+    [InlineData("racing_schema", false)]
+    public async Task A_refused_open_racing_the_return_of_a_running_master_never_ends_that_master(string store, bool otherName)
+    {
+        await using var billing = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = DatabaseNames.Other,
+            PersistenceProvider = database.Provider(store),
+            Schema = DurableSchema.Compile(),
+            LeadershipCheckInterval = TimeSpan.FromDays(1),
+        });
+        var items = billing.Set("Item");
+        await items.InsertAsync(FailureMaster.Item(items, 1, 1));
+        var number = await database.LeadershipNumberAsync(store);
+        var refusals = 0;
+
+        for (var round = 0; round < Rounds; round++)
+        {
+            Assert.True(await database.EndLeadershipAsync(store));
+
+            using var start = new Barrier(2);
+            var write = Task.Run(async () =>
+            {
+                start.SignalAndWait(TestWait.Bound);
+                await items.InsertAsync(FailureMaster.Item(items, 2 + round, round));
+            });
+            var open = Task.Run(async () =>
+            {
+                start.SignalAndWait(TestWait.Bound);
+                await using var opened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+                {
+                    DatabaseName = otherName ? TestOptions.DatabaseName : DatabaseNames.Other,
+                    PersistenceProvider = database.Provider(store),
+                    Schema = DurableSchema.Compile(quantity: otherName ? "Int32" : "Int64"),
+                    OpenTimeout = TestWait.Bound,
+                });
+            });
+
+            await write.WaitAsync(TestWait.Bound);
+            var refusal = await Assert.ThrowsAsync<LatticeException>(() => open.WaitAsync(TestWait.Bound));
+            if (refusal.Error != LatticeErrorEnum.Unavailable)
+            {
+                Assert.Equal(otherName ? LatticeErrorEnum.InvalidConfiguration : LatticeErrorEnum.InvalidSchema, refusal.Error);
+                refusals++;
+            }
+
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, billing.State);
+            Assert.Equal(number, await database.LeadershipNumberAsync(store));
+        }
+
+        Assert.Equal(1 + Rounds, items.Enumerate().Count());
+        Assert.True(refusals > 0, "No round reached the check: every open found the store held.");
+    }
+
+    // The provider releases the store before it rethrows the refusal of the check: right after the refused open has
+    // returned, a connection already open finds no session holding the advisory lock of the store, which the provider
+    // takes (the key "LATT" and the OID of the schema), and an open made at that moment would take it.
+    [PostgreSqlFact]
+    public async Task The_advisory_lock_of_a_store_is_free_when_a_refused_open_returns()
+    {
+        const string store = "lock_after_refusal";
+        await CreateAsync(store);
+        var provider = database.Provider(store);
+        await using var watcher = new NpgsqlConnection(database.ConnectionString);
+        await watcher.OpenAsync();
+        await using var held = new NpgsqlCommand("""
+            SELECT count(*) FROM pg_locks l JOIN pg_namespace n ON l.objid = n.oid
+            WHERE l.locktype = 'advisory' AND l.classid = 1279349844 AND l.objsubid = 2 AND l.granted AND n.nspname = $1
+            """, watcher);
+        held.Parameters.AddWithValue(store);
+        await held.PrepareAsync();
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        var stillHeld = 0;
+
+        for (var round = 0; round < Refusals; round++)
+        {
+            await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
+                _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), limit.Token).AsTask());
+
+            if ((long)(await held.ExecuteScalarAsync())! != 0)
+            {
+                stillHeld++;
+            }
+        }
+
+        Assert.True(stillHeld == 0, $"In {stillHeld} of {Refusals} rounds the lock of the store was still held after the refused open had returned.");
+    }
+
+    // A master of the name of the tests creates the store and writes three items; the position of the last.
+    private async Task<LatticePosition> CreateAsync(string store)
+    {
+        await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            PersistenceProvider = database.Provider(store),
+            Schema = DurableSchema.Compile(),
+        });
+        var items = master.Set("Item");
+        for (var product = 1; product <= 3; product++)
+        {
+            await items.InsertAsync(FailureMaster.Item(items, product, product));
+        }
+
+        return master.Position;
+    }
+
+    private Task<ILatticeDatabase> OpenAsync(string store, string databaseName, LatticeSchema? schema = null) =>
+        LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = databaseName,
+            PersistenceProvider = database.Provider(store),
+            Schema = schema,
+            OpenTimeout = TestWait.Bound,
+        }).AsTask().WaitAsync(TestWait.Bound);
+}

@@ -20,6 +20,12 @@ internal static class DatabaseNames
     // A name of 63 characters that holds every kind the rule admits: letters, digits, '-' and '_'.
     public const string LongestOfEveryKind = "a0-_b1-_c2-_d3-_e4-_f5-_g6-_h7-_i8-_j9-_k0-_l1-_m2-_n3-_o4-_p5z";
 
+    // The rule of a name, written apart from the engine: one to 63 characters, each a lowercase ASCII letter, a
+    // digit, '-' or '_', the first a letter.
+    public static bool InTheRule(string name) =>
+        name.Length is >= 1 and <= 63 && name[0] is >= 'a' and <= 'z' &&
+        name.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_');
+
     public static byte[] Field(string name)
     {
         var field = new byte[FieldSize];
