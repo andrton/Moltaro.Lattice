@@ -79,6 +79,9 @@ internal static class ForwardPayload
     // The kind of a write batch, the value after those of WriteKindEnum, from the wire format 5.
     public const byte Batch = 4;
 
+    // The kind of a status lookup, which ends the body there, from the wire format 10.
+    public const byte Status = 6;
+
     // Where the last mutation sequence of a root stands: after its type id.
     private const int LastMutationAt = sizeof(uint);
 
