@@ -3,10 +3,10 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Writes;
 
 // What the saved base of a Durable master is missing: the stored root IDs of the roots deleted since it was
-// saved, and the journal bytes and the time of the oldest change since then, which start a checkpoint
-// (docs/design/checkpoint-and-load.md, "Checkpoint", steps 1, 3 and 5). Under the lock of the writes, but
-// Wake, which runs after it, the IDs a checkpoint reads, which no write changes once recorded, and the bytes
-// the schedule of a checkpoint reads (BytesSinceTake).
+// saved, or the position from which the journal holds those the list could not take, and the journal bytes and
+// the time of the oldest change since then, which start a checkpoint (docs/design/checkpoint-and-load.md,
+// "Checkpoint", steps 1 to 3 and 5). Under the lock of the writes, but Wake, which runs after it, the IDs a
+// checkpoint reads, which no write changes once recorded, and the bytes its schedule reads (BytesSinceTake).
 internal sealed class UnsavedChanges
 {
     public const int PageIds = 1024;
@@ -37,6 +37,8 @@ internal sealed class UnsavedChanges
 
     private bool _dueAtOnce;
 
+    private ulong? _unlistedSince;
+
     // At open, with the first page and the room for the first pages in the list; BudgetRefusedException when
     // the budget has no room for them.
     public UnsavedChanges(MemoryBudget budget, TimeProvider time, long journalBytes)
@@ -64,51 +66,24 @@ internal sealed class UnsavedChanges
 
     // Under the lock: the position of the oldest delete whose stored root ID the list does not hold and that no
     // checkpoint has taken; null when there is none.
-    public ulong? UnlistedSince =>
-        throw new NotSupportedException("A delete whose ID the list cannot hold is not read back from the journal yet.");
+    public ulong? UnlistedSince => _unlistedSince;
 
     // Released after the lock when a change made a checkpoint due or gave a waiting one its first deadline.
     public SemaphoreSlim Signal => _wake;
 
-    // Under the lock, when a group is encoded: room for its deletes so far, this write's included, so that
-    // recording a published delete never allocates and never fails. BudgetRefusedException, Memory, when there
-    // is none. It also keeps a free page ahead when the budget allows, so that only PageIds deletes in a row
-    // with the budget full find neither room in the pages nor in the budget for another page.
-    public void Reserve(int deletes)
+    // Under the lock, for a delete committed at the position, after its group committed or as the open replays
+    // it: lists its stored root ID while the pages have room or the budget gives a page within its limit;
+    // otherwise sets UnlistedSince to the position when it is null. Nothing is refused and nothing waits: the
+    // journal holds the ID, and the next checkpoint reads it back from there.
+    public void Record(long storedRootId, ulong position)
     {
-        var room = (long)_pages.Count * PageIds - _head - _count;
-        if (deletes == 0 || room >= deletes + PageIds)
+        var place = _head + _count;
+        if (place == _pages.Count * PageIds && !TryAddPage())
         {
+            _unlistedSince ??= position;
             return;
         }
 
-        while (room < deletes + PageIds)
-        {
-            if (!TryAddPage())
-            {
-                if (room < deletes)
-                {
-                    throw new BudgetRefusedException(LatticeLimitEnum.Memory);
-                }
-
-                return;
-            }
-
-            room += PageIds;
-        }
-    }
-
-    // At open, for a delete the journal replays: room and the ID at once.
-    public void Add(long storedRootId)
-    {
-        Reserve(1);
-        Record(storedRootId);
-    }
-
-    // Under the lock, after a group committed, within the room it reserved.
-    public void Record(long storedRootId)
-    {
-        var place = _head + _count;
         _pages[place / PageIds][place % PageIds] = storedRootId;
         _count = checked(_count + 1);
     }
@@ -196,6 +171,25 @@ internal sealed class UnsavedChanges
         _since = _since is { } later ? Math.Min(later, since) : since;
     }
 
+    // Under the lock, at the second take of a checkpoint: UnlistedSince, cleared, so that a delete unlisted
+    // after the take sets it afresh.
+    public ulong? TakeUnlisted()
+    {
+        var taken = _unlistedSince;
+        _unlistedSince = null;
+        return taken;
+    }
+
+    // Under the lock, when a checkpoint failed before its last save committed: the deletes from the taken
+    // position on are still to be read, so UnlistedSince is the older of the two.
+    public void GiveBackUnlisted(ulong? taken)
+    {
+        if (taken is { } since)
+        {
+            _unlistedSince = _unlistedSince is { } later ? Math.Min(later, since) : since;
+        }
+    }
+
     // Under the lock: the first count IDs, oldest first, in the pieces of the pages that hold them. They do
     // not change until Forget.
     public List<ReadOnlyMemory<long>> Oldest(int count)
@@ -215,7 +209,7 @@ internal sealed class UnsavedChanges
     }
 
     // Under the lock, once the rows of the oldest count IDs are removed for good: lets them go, and the
-    // pages they emptied, but one that stays ahead.
+    // pages they emptied, but the last, so that one page is always held.
     public void Forget(int count)
     {
         _head += count;

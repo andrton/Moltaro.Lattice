@@ -23,13 +23,24 @@ a set of changed roots writes only what changed, which suits hot data changed no
    and the stored root IDs of the roots deleted since. **[O]** The changed roots are not
    kept in a set: a root whose last mutation sequence is past the position has changed,
    so the checkpoint finds them by a scan of the root table, and a write records only
-   the ID of a root it deletes.
+   the ID of a root it deletes. It lists it in pages of 1,024 IDs, the first held from
+   open, while a page has room or the budget gives one within its limit. When neither
+   does, the ID is not listed; `UnlistedSince` keeps the position of the oldest such
+   delete that no checkpoint has taken, since the journal holds its ID, which every delete
+   effect carries. So a delete never needs memory for this record, and recording it
+   cannot fail. A delete replayed at open is listed, or sets `UnlistedSince`, the same way.
 2. Copy each changed root's image under the protection of reads, as a capture does.
    An image newer than P is allowed. Under the writes lock again, take the IDs deleted
-   meanwhile and the new end of the used slots; copy the slots between the two ends,
-   which writes after P filled, and remove the rows of the deleted IDs. A root copied and
-   then deleted before the IDs were taken is left out of the save that removes it: a save
-   never stores a root whose row it removes, so a store may apply the two in any order.
+   meanwhile, `UnlistedSince`, which this take clears, and the new end of the used slots;
+   a delete left unlisted after it sets `UnlistedSince` afresh. When the value taken is
+   set, read the journal from it through the position of this take (`ReadJournalAsync`,
+   `Journal.TryOpen`, as recovery reads it) and add the IDs of its delete effects to the
+   removals; an entry that does not open fails the checkpoint and is never skipped. An ID
+   both listed and read is removed twice, which is harmless: a stored root ID is never
+   reused. Copy the slots between the two ends, which writes after P filled, and remove
+   the rows of the deleted IDs. A root copied and then deleted before the IDs were taken
+   or read is left out of the save that removes it: a save never stores a root whose row
+   it removes, so a store may apply the two in any order.
 3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
    images and 16,384 removals. Move the checkpoint position to P only after the last of
    them committed: the position is written last, as every system studied does. After a
@@ -37,7 +48,14 @@ a set of changed roots writes only what changed, which suits hot data changed no
    the skip rule below is still exact. The deleted IDs are forgotten only after the
    move: a checkpoint that fails leaves them, and its journal bytes, missing again, gives
    back the memory it charged, and is started again after a pause that doubles from
-   100 ms up to the age trigger.
+   100 ms up to the age trigger. One that fails before its last save committed also gives
+   `UnlistedSince` back, the older of the value it took and the current one; once its
+   last save committed, every ID it read is in the base, and it gives back nothing,
+   whatever the move does. **Invariant: no journal entry from a taken or current
+   `UnlistedSince` on is discarded before a checkpoint that read it saved its
+   removals.** A provider discards journal only at or below a position a move committed,
+   a value is set above the base, and one taken is given back only before its move was
+   sent.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a

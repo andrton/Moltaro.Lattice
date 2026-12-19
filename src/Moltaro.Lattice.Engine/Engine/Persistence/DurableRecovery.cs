@@ -396,7 +396,7 @@ internal sealed class DurableRecovery
             if (kind == ChangeKindEnum.Delete)
             {
                 _missing.Remove(id);
-                _unsaved.Add(id);
+                _unsaved.Record(id, sequence);
             }
             else
             {
@@ -436,7 +436,7 @@ internal sealed class DurableRecovery
         if (kind == ChangeKindEnum.Delete)
         {
             _live.Remove((id, handle));
-            _unsaved.Add(id);
+            _unsaved.Record(id, sequence);
             change = new PreparedChange(kind, table, key, handle, default, previous) { Member = member };
             return true;
         }

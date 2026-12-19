@@ -1,8 +1,10 @@
+using System.Buffers;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
@@ -216,6 +218,9 @@ internal sealed class Checkpoint
         }
 
         CheckpointBatch? batch = null;
+        ulong? unlisted = null;
+        long[] read = [];
+        var saved = false;
         try
         {
             batch = new CheckpointBatch(_parts.Arena.Budget, _batchRoots);
@@ -234,19 +239,30 @@ internal sealed class Checkpoint
 
             int removed;
             int nextFence;
+            ulong through;
             List<ReadOnlyMemory<long>> removals;
             lock (_parts.Writes)
             {
                 removed = _store.Unsaved.Count;
                 removals = _store.Unsaved.Oldest(removed);
                 nextFence = _parts.Roots.SlotExtent;
+                through = _parts.Clock.Sequence;
+                unlisted = _store.Unsaved.TakeUnlisted();
+            }
+
+            var readCount = 0;
+            if (unlisted is { } since)
+            {
+                (read, readCount) = await ReadDeletesAsync(since, through, cancellationToken).ConfigureAwait(false);
+                removals.Add(read.AsMemory(0, readCount));
             }
 
             await CopyAsync(batch, fence, nextFence, schedule, cancellationToken).ConfigureAwait(false);
 
             // A root copied and then deleted before the removals were taken goes with its own removal.
             batch.LeaveOut(removals);
-            await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
+            await RemoveAsync(batch, removals, removed + readCount, schedule, cancellationToken).ConfigureAwait(false);
+            saved = true;
 
             using (var deadline = Deadline(cancellationToken))
             {
@@ -260,13 +276,18 @@ internal sealed class Checkpoint
                 ScannedSlots = nextFence;
             }
 
-            return new CheckpointResult(position, batch.Saves, batch.Roots, removed);
+            return new CheckpointResult(position, batch.Saves, batch.Roots, removed + readCount);
         }
         catch
         {
+            // Once the last save committed, every removal read from the journal is in the base.
             lock (_parts.Writes)
             {
                 _store.Unsaved.GiveBack(taken);
+                if (!saved)
+                {
+                    _store.Unsaved.GiveBackUnlisted(unlisted);
+                }
             }
 
             throw;
@@ -274,6 +295,68 @@ internal sealed class Checkpoint
         finally
         {
             batch?.Dispose();
+            _parts.Arena.Budget.Release(read);
+        }
+    }
+
+    // The stored root IDs of the deletes in the journal from the position given through the other, in an array
+    // charged to the budget, and how many it holds. An entry that does not open fails the checkpoint.
+    private async Task<(long[] Ids, int Count)> ReadDeletesAsync(ulong since, ulong through, CancellationToken cancellationToken)
+    {
+        var budget = _parts.Arena.Budget;
+        long[] ids = [];
+        var count = 0;
+        var next = since;
+        try
+        {
+            using (var deadline = Deadline(cancellationToken))
+            {
+                await foreach (var entry in _session.ReadJournalAsync(since - 1, through, deadline.Token).ConfigureAwait(false))
+                {
+                    if (entry.Sequence != next || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
+                    {
+                        throw DurableRecovery.Damaged();
+                    }
+
+                    AddDeletes(budget, effects, effectCount, ref ids, ref count);
+                    next++;
+                }
+            }
+
+            if (next != through + 1)
+            {
+                throw DurableRecovery.Damaged();
+            }
+
+            return (ids, count);
+        }
+        catch
+        {
+            budget.Release(ids);
+            throw;
+        }
+    }
+
+    private static void AddDeletes(MemoryBudget budget, ReadOnlySequence<byte> effects, int effectCount, ref long[] ids,
+        ref int count)
+    {
+        var input = new SequenceReader<byte>(effects);
+        for (var index = 0; index < effectCount; index++)
+        {
+            if (!Journal.TryReadEffect(ref input, out var effect))
+            {
+                throw DurableRecovery.Damaged();
+            }
+
+            if (effect.Kind == ChangeKindEnum.Delete)
+            {
+                if (count == ids.Length)
+                {
+                    budget.Grow(ref ids, Math.Max(16, 2 * ids.Length));
+                }
+
+                ids[count++] = effect.RootId;
+            }
         }
     }
 

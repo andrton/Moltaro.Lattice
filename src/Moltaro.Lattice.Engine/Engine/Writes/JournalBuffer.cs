@@ -4,53 +4,112 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The first segment owns the writer and the charge until the provider returns.
-// A direct delete has a fixed envelope covered by the write estimate, even when
-// the key occupies many blocks. Longer entries reserve each array before use.
-// Only the publishing thread writes, then the provider borrows the sequence.
+// The bytes of one journal entry in pieces that follow from its length alone (Charge), made at once, so that what
+// they charge is reserved when the write is prepared and the encoding takes nothing new. A request the rest of a
+// piece cannot hold is written at the start of the next one and moved into place by Advance. Only the publishing
+// thread writes, then the provider borrows the sequence; the first segment owns the charge until it returns.
 internal sealed class JournalBuffer : ReadOnlySequenceSegment<byte>, IBufferWriter<byte>
 {
-    private readonly MemoryBudget _budget;
     private readonly byte[] _bytes;
-    private JournalBuffer _tail;
-    private long _reserved;
 
-    public JournalBuffer(MemoryBudget budget, int capacity, bool fixedEnvelope)
+    private readonly bool _charged;
+
+    private JournalBuffer _tail;
+
+    // Whether the last request was handed the start of the piece after the tail.
+    private bool _staged;
+
+    // The pieces of an entry of the length given, charged to the budget when the preparation of its write
+    // reserved them.
+    public JournalBuffer(long length, bool charged)
+        : this(new byte[FirstPiece(length)])
     {
-        _budget = budget;
+        _charged = charged;
+        var last = this;
+        for (var piece = 0L; piece < LaterPieces(length); piece++)
+        {
+            var next = new JournalBuffer(new byte[TransferBuffer.PieceSize])
+            {
+                RunningIndex = last.RunningIndex + last._bytes.Length,
+            };
+            last.Next = next;
+            last = next;
+        }
+    }
+
+    private JournalBuffer(byte[] bytes)
+    {
+        _bytes = bytes;
         _tail = this;
-        _bytes = fixedEnvelope ? new byte[capacity] : budget.Allocate<byte>(capacity);
-        _reserved = fixedEnvelope ? 0 : MemoryBudget.ArrayBytes<byte>(capacity);
     }
 
     public ReadOnlySequence<byte> Sequence => new(this, 0, _tail, _tail.Memory.Length);
 
-    public void Advance(int count) => _tail.Memory = _tail._bytes.AsMemory(0, _tail.Memory.Length + count);
+    // What the pieces of an entry of the length given charge: the first holds what pieces of PieceSize leave over,
+    // every later one is a full piece, which holds any request (TransferBuffer.PieceSize).
+    public static long Charge(long length) =>
+        MemoryBudget.ArrayBytes<byte>(FirstPiece(length)) + (LaterPieces(length) * MemoryBudget.ArrayBytes<byte>(TransferBuffer.PieceSize));
 
     public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
 
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
-        if (_tail._bytes.Length - _tail.Memory.Length < Math.Max(1, sizeHint))
+        var tail = _tail;
+        var free = tail._bytes.Length - tail.Memory.Length;
+        _staged = false;
+        if (free >= Math.Max(1, sizeHint))
         {
-            var capacity = Math.Max(sizeHint, Math.Min(_tail._bytes.Length * 2, TransferBuffer.PieceSize));
-            var next = new JournalBuffer(_budget, capacity, fixedEnvelope: false)
-            {
-                RunningIndex = checked(_tail.RunningIndex + _tail.Memory.Length),
-            };
-            _reserved += next._reserved;
-            _tail.Next = next;
+            return tail._bytes.AsMemory(tail.Memory.Length);
+        }
+
+        var next = (JournalBuffer)tail.Next!;
+        if (free == 0)
+        {
             _tail = next;
         }
+        else
+        {
+            _staged = true;
+        }
 
-        return _tail._bytes.AsMemory(_tail.Memory.Length);
+        return next._bytes;
     }
 
-    public void Release()
+    public void Advance(int count)
     {
-        if (_reserved != 0)
+        var tail = _tail;
+        if (!_staged)
         {
-            _budget.Release(_reserved);
+            tail.Memory = tail._bytes.AsMemory(0, tail.Memory.Length + count);
+            return;
+        }
+
+        // Written at the start of the next piece: its first bytes fill the rest of the tail, and the others move
+        // to the start of the next piece.
+        _staged = false;
+        var next = (JournalBuffer)tail.Next!;
+        var free = tail._bytes.Length - tail.Memory.Length;
+        var first = Math.Min(free, count);
+        next._bytes.AsSpan(0, first).CopyTo(tail._bytes.AsSpan(tail.Memory.Length));
+        tail.Memory = tail._bytes.AsMemory(0, tail.Memory.Length + first);
+        if (count > free)
+        {
+            next._bytes.AsSpan(free, count - free).CopyTo(next._bytes);
+            next.Memory = next._bytes.AsMemory(0, count - free);
+            _tail = next;
         }
     }
+
+    // Gives back the charge of the pieces of an entry of the length given, when its preparation reserved it.
+    public void Release(MemoryBudget budget, long length)
+    {
+        if (_charged)
+        {
+            budget.Release(Charge(length));
+        }
+    }
+
+    private static long LaterPieces(long length) => (length - 1) / TransferBuffer.PieceSize;
+
+    private static int FirstPiece(long length) => (int)(length - (LaterPieces(length) * TransferBuffer.PieceSize));
 }

@@ -500,7 +500,7 @@ internal sealed partial class WriteCoordinator
 
                 case PendingWriteStateEnum.Prepared:
                     _prepared.Remove(write);
-                    _changes.Release(write.Prepared!.Changes);
+                    GiveBack(write.Prepared!);
                     DecideFailure(write, cancelled, ref hold);
                     break;
 
@@ -1024,7 +1024,7 @@ internal sealed partial class WriteCoordinator
     {
         if (write.Token.IsCancellationRequested)
         {
-            _changes.Release(prepared.Changes);
+            GiveBack(prepared);
             DecideFailure(write, new OperationCanceledException(write.Token), ref hold);
 
             return false;
@@ -1068,6 +1068,7 @@ internal sealed partial class WriteCoordinator
     // releases (MarkCompleted): a refusal of the estimate is a refusal for memory, before anything is
     // prepared. A structure that cannot grow in the budget refuses with BudgetRefusedException, after the
     // preparation gave back what it took: a refusal for memory, or for a root slot the table cannot address.
+    // On a Durable master a try that ends Prepared reserves the journal charge last (TryReserveJournal).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private PreparationEnum TryPrepare(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
@@ -1087,13 +1088,56 @@ internal sealed partial class WriteCoordinator
 
         try
         {
-            return PrepareWrite(write, ref hold, out prepared, out refusal);
+            var preparation = PrepareWrite(write, ref hold, out prepared, out refusal);
+            if (preparation == PreparationEnum.Prepared && _store is not null && !TryReserveJournal(prepared!))
+            {
+                prepared = null;
+                refusal = WriteRejection.Of(LatticeLimitEnum.Memory);
+                return PreparationEnum.RefusedForMemory;
+            }
+
+            return preparation;
         }
         catch (BudgetRefusedException exception)
         {
             prepared = null;
             refusal = WriteRejection.Of(exception.Limit);
             return PreparationEnum.RefusedForMemory;
+        }
+    }
+
+    // Under the lock, the last step of a preparation that ends Prepared on a Durable master: reserves what the
+    // pieces of the write's journal entry charge, but for an entry of a fixed envelope (docs/design/write-path.md,
+    // "The refusal"). False, with what the preparation took given back, when the budget cannot hold it: a refusal
+    // for memory.
+    private bool TryReserveJournal(PreparedWrite prepared)
+    {
+        if (Journal.HasFixedEnvelope(prepared.Changes))
+        {
+            return true;
+        }
+
+        var length = Journal.Length(prepared, _store!.Arena);
+        if (!_budget.TryReserve(JournalBuffer.Charge(length)))
+        {
+            _changes.Release(prepared.Changes);
+            prepared.Withdraw();
+            return false;
+        }
+
+        prepared.HoldJournalCharge(length);
+        return true;
+    }
+
+    // Under the lock, for a prepared write that is never encoded: gives back what its preparation took, its
+    // journal charge included.
+    private void GiveBack(PreparedWrite prepared)
+    {
+        _changes.Release(prepared.Changes);
+        var charged = prepared.TakeJournalCharge();
+        if (charged != 0)
+        {
+            _budget.Release(JournalBuffer.Charge(charged));
         }
     }
 
@@ -1483,7 +1527,7 @@ internal sealed partial class WriteCoordinator
             if (write.Token.IsCancellationRequested || (_receipts?.IsExpired(write.OperationId) ?? false))
             {
                 _prepared.TakeFirst();
-                _changes.Release(write.Prepared!.Changes);
+                GiveBack(write.Prepared!);
                 Exception failure = write.Token.IsCancellationRequested
                     ? new OperationCanceledException(write.Token)
                     : OperationReceipts.Expired(write.OperationId);
@@ -1711,7 +1755,7 @@ internal sealed partial class WriteCoordinator
         {
             if (!abandon)
             {
-                _changes.Release(prepared.Prepared!.Changes);
+                GiveBack(prepared.Prepared!);
             }
 
             DecideFailure(prepared, InstanceLifecycle.FaultedRefusal(), ref hold);

@@ -488,6 +488,24 @@ refusal for memory after the resolution, a cancellation or a deadline. Its ID is
 Unknown, and a repeat joined while it waited gets its outcome, or `Unavailable` when the write
 was withdrawn. Once the receipt has its place, a transient refusal stays bound to its request.
 
+On a Durable master a write also needs the buffer of its journal entry, whose length is known
+exactly only once the write is prepared: the image of an inserted or replaced root exists only
+then. So the last step of a preparation that ends prepared, at every try, measures the entry,
+its header, the envelope and body of each effect and its digest (`Journal.Length`), and
+reserves what the pieces of its buffer charge (`WriteCoordinator.TryReserveJournal`). The
+pieces follow from the length alone: every piece but the first holds `TransferBuffer.PieceSize`
+bytes, the first what they leave over, so an entry within one piece charges
+`MemoryBudget.ArrayBytes<byte>` of its length (`JournalBuffer.Charge`). A refusal gives the
+preparation back, as a write that waits for a claim does, and is a refusal for memory: it goes
+through the resolution below. The reservation belongs to the prepared write. `Journal.Encode`
+takes it over and charges nothing new, and `Journal.Release` gives it back once the provider's
+borrow ends, also after a definite failure of the group. A write that is never encoded, because
+it was withdrawn, cancelled or met an exhausted counter, gives it back with the rest of its
+preparation (`WriteCoordinator.GiveBack`). An entry of no change or of one delete keeps its fixed
+envelope, which the estimate covers and which is not charged, so the reserve for one delete needs
+no journal bytes. Encoding a group therefore refuses nothing for memory; only an exhausted counter
+withdraws a write there. The sequence and the stored IDs of inserts are still assigned then.
+
 Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
