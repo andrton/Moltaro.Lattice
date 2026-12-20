@@ -368,7 +368,7 @@ public sealed class DeliverySendTests
     }
 
     // A child that has not read its master's reply yet takes a reset of a held load for a master not reached
-    // and connects again (Child.MasterLink), and its second load is not held. Loading: it has read the reply.
+    // and connects again (Opening.ReplyResetTests), and its second load is not held. Loading: it has read the reply.
     private static Task ReplyReadAsync(ILatticeDatabase child) =>
         Eventually.HoldsAsync(() => child.State == LatticeDatabaseStateEnum.Loading, "The child did not read the reply of its master.");
 
