@@ -188,11 +188,22 @@ public sealed class ChildDeleteReserveProbes
         // LoadRoom reads the child's charge at rest. The child's sender releases the request of a delete when its send
         // ends, which may come after the reply, and sends the next Applied after that release.
         await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+
+        // The two long roots leave idle pieces in the child's buffer of transactions, which a write takes back before
+        // the reserve (MemoryBudget.TryReserveTakingIdle); given back first, they leave the delete only the reserve,
+        // whose bytes lent pass the limit.
+        nodes.Child.Follower!.Assembler.ReturnIdlePieces();
         var full = LoadRoom.Leave(nodes.Child, 0);
+        var lent = false;
         try
         {
-            nodes.AtNextChildAdmission(full.Dispose);
+            nodes.AtNextChildAdmission(() =>
+            {
+                lent = nodes.Child.Budget.Charged > nodes.Child.Counters.MemoryLimit;
+                full.Dispose();
+            });
             Assert.True((await records.DeleteAsync(KeyOf(length, 1)).AsTask().WaitAsync(Bound)).Changed);
+            Assert.True(lent, "The delete of one frame did not take the reserve.");
         }
         finally
         {
