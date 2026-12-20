@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
@@ -48,8 +47,7 @@ public sealed class HeldGenerationTests
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
         operation.Advance(Half);
 
-        var holder = new LockHolder(master.Parts!.Delivery.Writes);
-        try
+        using (HeldWrites.Start(master.Parts!.Delivery.Writes))
         {
             operation.Advance(WriteCoordinator.GenerationDuration);
             var previous = sending.ArmCount;
@@ -58,10 +56,6 @@ public sealed class HeldGenerationTests
             Assert.Equal(1, await Task.Run(sending.DeliverDueTimers).WaitAsync(Bound));
             await Eventually.HoldsAsync(() => sending.ArmCount > previous && sending.ArmedTimers == 1,
                 "The sender did not wait idle again while the lock was held.");
-        }
-        finally
-        {
-            await holder.ReleaseAsync(() => { });
         }
 
         var received = receiving.ArmCount;
