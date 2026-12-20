@@ -180,6 +180,11 @@ public sealed class HeldWriteHeartbeatProbes
         {
             await nodes.ExpectHeartbeatWhileHeldAsync();
             expiring = Task.Run(nodes.Delivery.DeliverDueTimers);
+
+            // The tail's timer is the only one armed on the clock of delivery. Taken after the holder, it could find a
+            // child's acknowledgement first in the lock, which revokes the expired claim itself and disarms the timer.
+            await Eventually.HoldsAsync(() => nodes.Delivery.ArmedTimers == 0 || expiring.IsCompleted,
+                "The delivery did not run while the lock was held.");
         }
 
         Assert.True(await expiring.WaitAsync(Bound) >= 1, "The tail's timer was not due.");
