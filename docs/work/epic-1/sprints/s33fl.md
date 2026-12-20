@@ -18,8 +18,10 @@ record. The raw outputs and dumps are kept outside the repository.
 
 ## The failures
 
-Counts are from sixteen loaded engine suites at `913a826f` (two rounds of eight), and about
-2,300 runs of the PostgreSQL probes beside them.
+Counts are from sixteen loaded engine suites at `913a826f` on the workstation (two rounds of
+eight), and about 2,300 runs of the PostgreSQL probes beside them. The same load on the ARM64
+machine showed none of 1 to 5 in sixteen suites, failures 7 and 8 once each, and the case of
+`LateCommitProbes` at line 75 in 95 of 2,104 probe runs.
 
 | # | Test | Failure | Count |
 | --- | --- | --- | --- |
@@ -29,6 +31,8 @@ Counts are from sixteen loaded engine suites at `913a826f` (two rounds of eight)
 | 4 | `ChildDeleteReserveProbes.A_composite_delete_of_exactly_one_frame_commits_on_a_full_child_...` | `HeldInventory.LeaveAbout`: 65,532 bytes left where 8 to 15 were expected | 1 of 16 |
 | 5 | `TwoChildrenLoadingTests.Two_children_that_load_at_the_same_time_under_writes_...` | The connection was closed by the master during the load | 1 of 16 |
 | 5 | `UnlistedDeleteReadTests.Entries_of_one_read_that_each_come_within_the_attempt_timeout_...` | `OperationCanceledException` from the controlled provider's journal read | 1 of 16 |
+| 7 | `LoadReservationOwnershipProbes.Close_or_abort_at_each_point_of_a_load_leaves_no_array_of_the_connection_reachable`, (load, abort) and (reservation, abort) | The master cannot listen: the address is already in use | ARM64, 1 of 16 suites each |
+| 8 | `TextMetadataMigrationTests.Texts_stay_unique_and_allocate_nothing_per_hit_while_colliding_entries_migrate`, Utf8 and Utf16 | `HeldInventory.ExpectAtRest`: 7,245 bytes more held at rest than expected | ARM64, 1 of 16 suites each |
 | 6 | PostgreSQL probes (`LateCommitProbes`, `LateBaseSaveProbes`, `JournalPartitionProbes`) | Npgsql and `CREATE DATABASE` timeouts in class fixtures; `LateCommitProbes ...runs_exactly_once(terminated: True)` at line 75, where ending the leadership found no session holding the lock | 34 of 2,328 runs; the latter 18 times |
 
 A P4, only if the fix is plain: the two `HeadroomTests` take four to five minutes each under
