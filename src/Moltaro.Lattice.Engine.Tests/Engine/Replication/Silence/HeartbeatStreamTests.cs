@@ -1,6 +1,9 @@
+using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
@@ -59,6 +62,39 @@ public sealed class HeartbeatStreamTests
         await Eventually.HoldsAsync(() => sending.LiveTimers == 0, "The master did not release its idle wait.");
         Assert.Equal(0, sending.LiveTimers);
         Assert.Equal(0, receiving.LiveTimers);
+    }
+
+    // A write holds the lock of the writes for as long as it executes, which for a large one on a busy machine
+    // is longer than the silence a child allows. A sender never waits for that lock (Delivery.DeliveryTail),
+    // also when a generation of the operations begins meanwhile, so an idle child still has its frame in time.
+    [Fact]
+    public async Task A_write_that_holds_the_lock_of_the_writes_when_a_generation_begins_does_not_hold_up_an_idle_send()
+    {
+        var sending = new ControlledTime();
+        var operation = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = sending,
+            OperationTime = operation,
+        });
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
+        var sent = relay.FromMaster.Count;
+
+        using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
+        var writing = OwnThread.Run(() => OwnThread.Wait(master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8))));
+        await held.ReachedAsync();
+        await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection did not wait idle while the write was held.");
+        operation.Advance(WriteCoordinator.GenerationDuration);
+        sending.Advance(DefaultTimeout / 3);
+        var waking = Task.Run(sending.DeliverDueTimers);
+
+        await Eventually.HoldsAsync(() => relay.FromMaster.Count > sent, "The master sent its idle child nothing while a write held the lock of the writes.");
+        Assert.False(held.HasContinued, "The master sent its idle child a frame only once the write that held the lock of the writes went on.");
+        held.Release();
+        await writing.WaitAsync(Bound);
+        await waking.WaitAsync(Bound);
     }
 
     [Fact]
