@@ -12,8 +12,9 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
 - **Order.** One commit each, so that every commit builds and passes: B7, B1, the counter,
   B10, the test wait. Comments never ride in a commit that moves code.
 - **B7.** `Journal`, `JournalBuffer`, `JournalEffect`, `TransactionEncoder`,
-  `RequestEncoding` and `StoreRecovery` move to `Writes/Journal`, namespace
-  `Moltaro.Lattice.Engine.Writes.Journal`; their users gain a `using`. Moves only. If a
+  `RequestEncoding` and `StoreRecovery` move to `Writes/Journaling`, namespace
+  `Moltaro.Lattice.Engine.Writes.Journaling` (a namespace `Journal` would hide the class
+  `Journal` inside `Writes`); their users gain a `using`. Moves only. If a
   moved type needs a type of `Writes`, that edge is reported in the record; if the
   folder test refuses the new folder, stop and report it.
 - **B1.** The partial files of `WriteCoordinator` regrouped as B1 says, without a new type:
@@ -26,9 +27,9 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
   method body is identical to the byte; only the callers of a removed pass-through change.
 - **MemoryOnly's own counter.** `MemoryOnlyPersistence._next` always equals the clock's
   sequence plus one, since one group is in flight under the lock. It goes: the sequence
-  comes from the clock, as the durable commit takes it. The same counter in the test
-  double `HeldPersistence` goes with it if it holds the same equality. If a test gives a
-  persistence step a sequence other than the clock's next, stop and report it.
+  comes from the clock, as the durable commit takes it; `IPersistence` is unchanged. The
+  test doubles `HeldPersistence` and `YieldingPersistence` keep their counters: they have
+  no clock, and tests assert the sequence they return.
 - **B10.** `PositionClock.TimerDelay` is the one form: zero for a remaining time at or below
   zero, otherwise rounded up to the whole millisecond. Every timer armed or re-armed with a
   remaining time goes through it — `PeerDeadline`, `PendingRequests`, `DeliveryTail`, the
@@ -45,8 +46,9 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
   `Moltaro.Lattice.TestSupport/Concurrency`, replaces the private polling loops of the
   PostgreSQL tests that wait for a condition: `LeadershipTests`, `LostCommitTests`,
   `LateBaseSaveProbes`, `LateCommitProbes`, `RefusedOpenProbes`, `RefusedOpenTests`,
-  `KilledMasterTests`. The condition, the bound and the message of each stay; a loop that
-  does something other than wait for a condition stays, with its reason in the record.
+  `KilledMasterTests`. The condition of each stays; each wait has the bound of a test wait
+  and fails with a message when it ends, as `Eventually.HoldsAsync` does. A loop that
+  retries an action and returns its result is not such a wait and stays.
 - **Checks.** Before (`913a826f`) and after: the whole Release suite with the PostgreSQL
   lane, the format check after a Debug build, the samples to the end.
 - **Measured.** B7, B1 and the test wait change no compiled path but the removed
