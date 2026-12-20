@@ -70,6 +70,21 @@ public sealed class DatabaseNameProbes
             outcome.ToString()));
     }
 
+    // A child of a flood dials billing's address until its open timeout ends, also after billing has closed and freed
+    // its port; a master that another test opens there under the name tests give their masters refuses it as billing
+    // does.
+    [Fact]
+    public async Task A_child_of_a_flood_that_reaches_a_master_of_another_test_at_the_freed_port_is_refused()
+    {
+        var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
+        var address = billing.ListenUri!;
+        await billing.DisposeAsync();
+
+        await using var other = await OpenMasterAsync(TestOptions.DatabaseName, address);
+
+        Assert.Equal((LatticeErrorEnum.InvalidConfiguration, LatticeDatabaseStateEnum.Closed), await OpenChildAsync(address, OneDay));
+    }
+
     // A peer that sends more frames right behind its Hello of another name: the master ends the connection and holds
     // nothing for it, whatever the peer received.
     [Theory]
