@@ -166,4 +166,40 @@ in the meantime.
 | **Answers** | Either a decision record states the stronger rule, and a read by key gets it too, which costs a read of an absent key a second lookup when a write was published during the first; or the test and the retry go, in a sprint that changes behavior, and a view and a read by key look up once alike. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
 
+### Q95. A connection in its handshake breaks a reading at rest
+
+| | |
+| --- | --- |
+| **Found** | 20 December 2026, by an implementer of [S33FL](epic-1/sprints/s33fl.md). |
+| **Question** | Once in about 10,000 runs under load, `TextMetadataMigrationTests` found 400 B held on the master beyond its charge at rest. A raw connection that sends nothing to a test's master gives exactly that: the two buffers of a handshake, which are held and, by design, not charged. The test's own child does not open such a connection there, so the likely source is a foreign peer reaching a reused port. Should a reading at rest exclude connections in their handshake, or should tests listen where no foreign peer can reach them? |
+| **Until answered** | Nothing changes. If it appears in a loaded round of the final head of S33FL or in CI, it stops that merge. |
+| **Decides** | The planner, at the architect's review at the end of stage 7. |
+
+### Q96. A child's status request waits for a write
+
+| | |
+| --- | --- |
+| **Found** | 20 December 2026, by an implementer of [S33FL](epic-1/sprints/s33fl.md). |
+| **Question** | The master answers a child's request for the status of an operation through `StatusAsync`, which takes the lock of the writes in both modes. During a long write the child gets no frame for it until the write ends. That request is the natural next call after `IndeterminateOutcome`. Should it answer without the lock, as the heartbeat now does? |
+| **Until answered** | Nothing changes. A status request still has its own deadline and fails at it. |
+| **Decides** | The planner, with [S34](epic-1/sprints/s34.md), which owns reconnect and the status of an operation after a loss. |
+
+### Q97. Two failures of `BatchMemberChargeTests` that were not reproduced
+
+| | |
+| --- | --- |
+| **Found** | 20 December 2026, in a load on the workstation during [S33FL](epic-1/sprints/s33fl.md). |
+| **Question** | Twice, `BatchMemberChargeTests` ended `Unavailable` after 30.1 s. The 30 s is a silence or slow-peer timeout. The heartbeat cause of failure 3 does not explain it. It did not fail in 372 runs on the workstation afterwards, nor in the 32 loaded engine suites on the ARM64 machine. That load also exhausted the workstation's ephemeral ports, which could explain it. What was its cause? |
+| **Until answered** | Nothing changes. A failure of it in CI or on the ARM64 machine stops the merge until its cause is found. |
+| **Decides** | The coordinator of the sprint in which it fails again. |
+
+### Q98. A close waits for a checkpoint's attempt to reach its deadline
+
+| | |
+| --- | --- |
+| **Found** | 20 December 2026, by the breaker of [S33FL](epic-1/sprints/s33fl.md). |
+| **Question** | A close cancels an attempt of a checkpoint that a caller started, but not one of the background worker. That one ends at its deadline, so a close of a master whose store hangs takes up to `PersistenceAttemptTimeout`. `AttemptDeadlineProbes` states that. Should the close cancel it as well? |
+| **Until answered** | Nothing changes. The close completes within the attempt timeout. |
+| **Decides** | The planner, at the architect's review at the end of stage 7. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

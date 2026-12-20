@@ -67,4 +67,68 @@ not a defect.
 
 ## Record
 
-Not started.
+One coordinator. Implementers of five parts, reviewer and breaker Opus 5.5; reviewer, breaker and
+the implementer of an engine fix at xhigh, the others at high. Raw outputs are kept outside the
+repository. From the owner's word of 20 December the workstation ran no load: it built, checked the
+format and ran focused classes, and every count under load below is from the ARM64 machine unless
+it says otherwise.
+
+| # | Cause | Reproduced | Fix | Before → after |
+| --- | --- | --- | --- | --- |
+| 1 | Code not yet optimized, or instrumented by tiered compilation, boxes both halves of `$"{_high:x16}{_low:x16}"` in `LatticeRevision.ToString`: 2 × 24 B | `f07c30f3`–`a830a8ec`, a case in its own process with optimization put off | `ea41067c`, `string.Create` and `TryFormat`, in the product | 6 of 6 → 0 of 6 |
+| 2 | The leadership watcher ran between the two removals and faulted the master | The probe repeated under load | `385bdb6b`, `e3659685`, `ac154b57`: a check of the leadership between the removals, each store lost where it is lost | Workstation load 4 of 440 → 0 of 440 |
+| 3 | A MemoryOnly master's sender waited for the lock of the writes to advance a due generation, and the check of claims before a send took that lock; a large write held it past the child's silence | `051738b2`, `d6d7177f` | `4cf1ff48`, `315248df` in the engine: a sender never waits for that lock and retries a due generation within a second | Workstation 7 of 16 suites at `main`; ARM64 2 → 0 in the focused pair, 0 in 16 loaded suites |
+| 4, 8 | A forwarded request's charge is released when its send ends, which can come after its reply: a reading at rest came too early | The probes repeated under load; `c0e46070` states the order | `98dc62e5`, `559c697b`, `2262f66b`, `1ee8a68c`: wait for the master's receipt of the next `Applied` | Workstation load 1 of 4,080 and 5 of 1,020 → 0 |
+| 5 | A held load outlived the master's `SlowPeerTimeout` of 30 s | `273588c5` | `c4be1b70`: that master waits beyond the bound | 1 of 4 → 0 of 10 |
+| 5 | The read of unlisted deletes timed its attempt on the system clock | `dafb77dc`, `0dbd4f2b` | `89e0decd`–`bedb58c3`, in the engine: every attempt of a checkpoint has its deadline on the checkpoint's clock | Workstation load 4 of 520 → 0 of 520 |
+| 7 | A port saved after a close was taken by another test's connection before the second listen | `d861c699` | `77b40c83`, `4d6ebbd7`, `16b6e42f`: listen at a separate 127/8 address | ARM64 1 of 16 suites → 0 of 16 |
+| 6 | `LateCommitProbes:75` polled `pg_locks` over the whole cluster and saw another test's lock; the timeouts were a disk stall of `CREATE DATABASE` on the workstation's container | Server log 5 of 158 early polls | `0dbbafd2`, `f250eb29`: polls scoped to their own database and backend; `ac6633c8`: a connection waits the bound of a test | ARM64 probes 95 of 2,104 → 0 of 2,200 |
+
+**The workstation's disk.** `CREATE DATABASE` there took 8 to 14 s, writing its relation map under a
+lock with a sync to the disk of the container, against a test attempt of one second. The master
+then faults, which is correct. The probes on the workstation ran on a server with `fsync=off`;
+nothing in Git changed for it, and the ARM64 machine and CI keep the default.
+
+**Failures on the way, all in test code, no assertion changed.**
+
+- `DeliverySendTests`: a reset before the child had read the master's reply. That is a master not
+  reached, so the child loaded again. `85bb3ea4`, stated by `6bbb426b`.
+- `WithdrawnRequestTests`: the link saw the child's `Applied` before its sender disarmed the timer
+  of that send. Reproduced by a send that reports completion late; fixed in `5bfa553f`. ARM64:
+  1 of 8 suites → 0 of 200 runs.
+- `LineOfMemoryTests`: the tail revoked a child whose `Applied` came late: 7,340,858 B against a
+  ceiling of 6,710,886. Reproduced with a held receipt, 5 of 5; fixed in `f2a6657a`.
+- `ForwardedBatchHeadTests`, already on `main`: the master let go of the child that supplied the
+  Hello after the reading at rest. That frees 344,312 B, the buffers of one connected child.
+  `971edfe1`. ARM64 at `main`: 4 of 400 namespace runs.
+- `PieceWaitTests`: the test counted the bytes the child had sent, while the master counts what has
+  arrived. Reproduced with held bytes, 3 of 3; fixed in `400bf00f`.
+
+**Review.**
+
+- Round 1: one P2 (no committed case stated the order behind 4 and 8) and two P4s.
+- Round 2: one P1, the unoptimized case, whose launcher waited inside a region without collection.
+  - Three P2s: the breaker's probes on system-clock margins, and a wrong `OperationExpired` that
+    `4cf1ff48` opened.
+  - Three P3s.
+- Round 3: one P2, a race between the two reads of the generation (`315248df`), and three P3s.
+- Every finding is fixed.
+- The hardest part, per the reviewer: whether one second of retry closes the generation for every
+  thread that can advance it.
+
+**Breaker.** It probed the checkpoint deadlines, the held lock (heartbeats, claims and revocation)
+and the generation retry. Every probe passes, and each one on the lock fails against the engine
+before its fix. It found one more case of a write refused as expired, a wake just before the due
+time; that case was already on `main` and goes to S34 with
+[Q94](../../open-questions-answered.md).
+
+**Open questions.** [Q95 to Q98](../../open-questions.md):
+- a connection in its handshake at a reading at rest;
+- a status request that waits for a write;
+- two failures of `BatchMemberChargeTests` that were not reproduced;
+- a close that waits for a checkpoint's attempt.
+
+`TextMetadataMigrationTests` failed its check of no allocation only in a harness that ran it
+outside its collection, so that failure is not one of the suite.
+
+**Final.** At the final commit: pending.
