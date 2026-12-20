@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Sets;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Storage;

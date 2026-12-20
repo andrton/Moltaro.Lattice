@@ -8,6 +8,148 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 internal sealed partial class WriteCoordinator
 {
+    // For a batch builder whose addition the budget refused: frees what is retired and no read can reach, as a write
+    // refused for memory does first (docs/design/write-path.md, "The refusal"). Nothing once the master closes or
+    // faults.
+    public void FreeRetired() => FreeRetiredNow(readsToWaitFor: false);
+
+    // For a forwarded request whose charge the budget refused once what is retired was freed: whether memory will be
+    // released without it, held by reads of retired memory or by writes admitted and not completed, so that it waits
+    // for that memory rather than being refused (docs/design/write-path.md, "The refusal").
+    public bool ReleasesMemory()
+    {
+        if (FreeRetiredNow(readsToWaitFor: true) != 0)
+        {
+            return true;
+        }
+
+        lock (_writes)
+        {
+            return HoldsPreparedMemory() || _oldestWaiter is not null;
+        }
+    }
+
+    // For a connection whose piece the budget refused, while it waits in the line of memory: frees what is retired now
+    // and, by the one wait of the pieces (WaitForReadsOfPieces), what reads hold once they have left; the token ends
+    // the wait of this piece. That free wakes the line; a read that leaves frees nothing itself.
+    public void FreeRetired(CancellationToken cancellationToken)
+    {
+        var epoch = FreeRetiredNow(readsToWaitFor: true);
+
+        if (epoch == 0)
+        {
+            return;
+        }
+
+        bool start;
+        lock (_writes)
+        {
+            _readsEpochs.Add(epoch);
+            _piecesWaiting++;
+            start = _readsWait is null;
+            if (start)
+            {
+                _readsWait = new CancellationTokenSource();
+            }
+        }
+
+        cancellationToken.UnsafeRegister(static coordinator => ((WriteCoordinator)coordinator!).StopWaitingForReads(), this);
+        if (start)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static coordinator => coordinator.WaitForReadsOfPieces(), this, preferLocal: false);
+        }
+    }
+
+    // On the thread pool: for the oldest epoch asked for first, waits until the reads before it have left, frees what
+    // they held and goes on to the next. It ends once none is left, or once no piece waits, which cancels it.
+    private void WaitForReadsOfPieces()
+    {
+        while (true)
+        {
+            long epoch;
+            CancellationToken stop;
+            lock (_writes)
+            {
+                epoch = _readsEpochs.Min;
+                stop = _readsWait!.Token;
+            }
+
+            try
+            {
+                _epochs.WaitForReadsBefore(epoch, stopOnFault: true, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                // No piece waits.
+            }
+
+            FreeRetiredNow(readsToWaitFor: false);
+
+            lock (_writes)
+            {
+                if (!stop.IsCancellationRequested)
+                {
+                    _readsEpochs.Remove(epoch);
+                }
+
+                if (_piecesWaiting == 0 || _readsEpochs.Count == 0)
+                {
+                    _readsEpochs.Clear();
+                    _readsWait!.Dispose();
+                    _readsWait = null;
+                    return;
+                }
+
+                // A piece came after the last one had cancelled the wait.
+                if (stop.IsCancellationRequested)
+                {
+                    _readsWait!.Dispose();
+                    _readsWait = new CancellationTokenSource();
+                }
+            }
+        }
+    }
+
+    // Under no lock, from the token of a piece that no longer waits: the last such piece cancels the wait for reads.
+    // Nothing is registered on the token of that wait, so its cancel runs nothing under the lock.
+    private void StopWaitingForReads()
+    {
+        lock (_writes)
+        {
+            _piecesWaiting--;
+            if (_piecesWaiting == 0)
+            {
+                _readsWait?.Cancel();
+            }
+        }
+    }
+
+    // Inside the barrier of the close and under the lock: frees what is retired and no read can reach, and returns
+    // the epoch before which reads still hold retired memory when asked for it, 0 otherwise, when none does or once
+    // the master closes or faults.
+    private long FreeRetiredNow(bool readsToWaitFor)
+    {
+        if (!_barrier.TryEnter(out var scope))
+        {
+            return 0;
+        }
+
+        using (scope)
+        {
+            lock (_writes)
+            {
+                if (_lifecycle.Read().IsFaulted)
+                {
+                    return 0;
+                }
+
+                _retired.Drain();
+
+                return readsToWaitFor ? _retired.ReadsToWaitFor() : 0;
+            }
+        }
+    }
+
     // One resolution at a time per coordinator (docs/design/write-path.md, "The refusal").
     // Only the oldest waiter may stop later preparations. It waits for prepared writes to
     // release their memory, then for readers to release retired memory, and tries alone.
@@ -41,20 +183,6 @@ internal sealed partial class WriteCoordinator
 
             return preparation;
         }
-
-        // Under the lock: frees what is retired and no read can reach (WriteCoordinator.FreeRetired), and returns
-        // the epoch before which reads still hold retired memory when asked for it, 0 otherwise or when none does.
-        public long FreeRetired(bool readsToWaitFor)
-        {
-            retired.Drain();
-
-            return readsToWaitFor ? retired.ReadsToWaitFor() : 0;
-        }
-
-        // Outside the lock: returns once no read that entered before the epoch is inside, or the master faults; the
-        // token ends the wait with OperationCanceledException.
-        public void WaitForReads(long epoch, CancellationToken cancellationToken) =>
-            epochs.WaitForReadsBefore(epoch, stopOnFault: true, cancellationToken);
 
         private bool CanRetry(LatticeException refusal)
         {

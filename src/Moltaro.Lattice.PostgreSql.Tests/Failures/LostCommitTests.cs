@@ -38,11 +38,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
                 Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
             }
 
-            using var limit = new CancellationTokenSource(TestWait.Bound);
-            while (master.State != LatticeDatabaseStateEnum.Faulted)
-            {
-                await Task.Delay(10, limit.Token);
-            }
+            await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not fault.");
 
             Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(() => items.Get(Key(1))).Error);
         }
@@ -91,11 +87,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
                 await lose.ExecuteNonQueryAsync();
             }
 
-            using var limit = new CancellationTokenSource(TestWait.Bound);
-            while (master.State != LatticeDatabaseStateEnum.Faulted)
-            {
-                await Task.Delay(10, limit.Token);
-            }
+            await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not fault.");
         }
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, store));

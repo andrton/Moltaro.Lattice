@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;

@@ -112,10 +112,7 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
             """, observer);
         Assert.True((bool)(await session.ExecuteScalarAsync())!);
         await master.KillAsync();
-        using var limit = new CancellationTokenSource(TestWait.Bound);
-        while ((bool)(await session.ExecuteScalarAsync(limit.Token))!)
-        {
-            await Task.Delay(10, limit.Token);
-        }
+        await Eventually.HoldsAsync(async limit => !(bool)(await session.ExecuteScalarAsync(limit))!,
+            "PostgreSQL still saw the session of the killed master.");
     }
 }

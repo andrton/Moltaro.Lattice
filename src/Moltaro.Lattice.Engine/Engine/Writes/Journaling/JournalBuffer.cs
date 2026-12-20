@@ -2,7 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Budgeting;
 
-namespace Moltaro.Lattice.Engine.Writes;
+namespace Moltaro.Lattice.Engine.Writes.Journaling;
 
 // The bytes of one journal entry in pieces that follow from its length alone (Charge), made at once, so that what
 // they charge is reserved when the write is prepared and the encoding takes nothing new. A request the rest of a

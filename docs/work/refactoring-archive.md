@@ -7,10 +7,38 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Review of 18 December 2026
+
+The rest of this review, with its live entries, is in the [backlog](refactoring.md#review-of-18-december-2026).
+
+- **B7, done in [S33FR](epic-1/sprints/s33fr.md#record), `cb83faff` and `09e8aff5`: the journal alone, the encoders and `StoreRecovery` stay in `Writes`.** The journal's format and its encoders (`Journal`,
+  `JournalBuffer`, `TransactionEncoder`, `RequestEncoding`, `StoreRecovery`) lie among
+  the 44 files of `Writes`, and `Persistence` reaches into `Writes` for them. S36 and S37
+  read the journal and the base without the coordinator. They move to a sub-folder of
+  `Writes` with B1; moves only.
+
 ## After S33 and S34A
 
 The rest of this review, with its live entries, is in the [backlog](refactoring.md#after-s33-and-s34a).
 
+- **B1, done in [S33FR](epic-1/sprints/s33fr.md#record), `002329af` and `332b3cb6`.** The write coordinator's logic is split rightly: one lock, one
+  `Hold`, one state machine of `PendingWrite`, `MemoryRefusal` its only separate owner.
+  Its files are not. `WriteCoordinator.Admission.cs` holds only the durable lookup,
+  `.Receipts.cs` and `.Commit.cs` serve only the durable path, and the wait for reads of
+  request pieces (`FreeRetired(token)`, `WaitForReadsOfPieces`, `StopWaitingForReads`)
+  serves `RequestReceiver` and the batch builder. Regroup without a new type: the main
+  file keeps the fields, the entry points and the pipeline; `Admission.cs` takes the
+  barrier, identity, the first hold of MemoryOnly, replay and join and the refusal before
+  admission; `Durable.cs` takes today's `Durable`, `Admission` and `Receipts`;
+  `DurableCommit.cs` takes `Commit`; `MemoryRefusal.cs` takes both `FreeRetired`
+  overloads and the piece wait, and its two pass-throughs go. Moves only: the method
+  bodies stay identical. After S33F, whose part 5 removes the session from admission and
+  whose part 4 changes the durable receipts. Classes per stage or an interface over the
+  two modes are refused: they would share the same lock and state, and an interface puts
+  a virtual call on the MemoryOnly path. With it, `MemoryOnlyPersistence` takes its
+  sequence from the clock, as the durable commit does: its own counter `_next` always
+  equals the clock's sequence plus one, since one group is in flight under the lock
+  ([Q90](open-questions-answered.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam)).
 - **B3, done in [S33R](epic-1/sprints/s33r.md#record), `23383bb3`.** `Locks/ChildLockConnection` and `Locks/MasterLockConnection` take
   a nullable budget, which S24B removed from the engine; four cost tests of locks build
   the master connection without one, a path the product never runs. The budget becomes

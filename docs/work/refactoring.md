@@ -24,11 +24,6 @@ From the independent review of `0730040f`, part "architecture, code health and t
 ([decisions](epic-1/decisions.md#the-review-of-18-december-2026)). Paths are in
 `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B7, taken (S33FR).** The journal's format and its encoders (`Journal`,
-  `JournalBuffer`, `TransactionEncoder`, `RequestEncoding`, `StoreRecovery`) lie among
-  the 44 files of `Writes`, and `Persistence` reaches into `Writes` for them. S36 and S37
-  read the journal and the base without the coordinator. They move to a sub-folder of
-  `Writes` with B1; moves only.
 - **B8, open, for the architect's review at the end of stage 7.** The folders reach each
   other through the root namespace: `DatabaseParts` names Writes, Sets, Entities and
   Protection, and Writes, Maintenance and Persistence take the whole bag;
@@ -47,8 +42,13 @@ From the independent review of `0730040f`, part "architecture, code health and t
 From the code review of [S33F](epic-1/sprints/s33f.md) step 2, 19 December 2026. Paths are
 in `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B10, taken (S33FR).** A wait on a `TimeProvider` drops what is below a millisecond,
-  so a timer armed with less ends at once. Three places round a remaining time up, each in
+- **B10, joined to [S34](epic-1/sprints/s34.md); not a refactoring.** Tried in S33FR:
+  rounding every re-armed timer up to the whole millisecond moves deadlines that six
+  engine tests state exactly under controlled time — `HeartbeatHandshakeTests` (three
+  cases) and `ReceiveDeadlineTests` at `PendingRequests.ArmReceive`, two
+  `DeliveryDeadlineTests` at `DeliveryTail.Schedule`. S34 rebuilds the timers of
+  `PendingRequests` and takes it as a behavior item. A wait on a `TimeProvider` drops what
+  is below a millisecond, so a timer armed with less ends at once. Three places round a remaining time up, each in
   its own way: `PositionClock.TimerDelay`, `PendingRequests.ArmReceive` with a floor of
   1 ms, and `LockWaiter.ShortestDelay`. Timers re-armed with a remaining time in
   `PeerDeadline`, `PendingRequests`, `DeliveryTail` and the loop of `Checkpoint` round
@@ -68,24 +68,6 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
 
 The rest of this review is in the [archive](refactoring-archive.md#after-s33-and-s34a).
 
-- **B1, taken (S33FR).** The write coordinator's logic is split rightly: one lock, one
-  `Hold`, one state machine of `PendingWrite`, `MemoryRefusal` its only separate owner.
-  Its files are not. `WriteCoordinator.Admission.cs` holds only the durable lookup,
-  `.Receipts.cs` and `.Commit.cs` serve only the durable path, and the wait for reads of
-  request pieces (`FreeRetired(token)`, `WaitForReadsOfPieces`, `StopWaitingForReads`)
-  serves `RequestReceiver` and the batch builder. Regroup without a new type: the main
-  file keeps the fields, the entry points and the pipeline; `Admission.cs` takes the
-  barrier, identity, the first hold of MemoryOnly, replay and join and the refusal before
-  admission; `Durable.cs` takes today's `Durable`, `Admission` and `Receipts`;
-  `DurableCommit.cs` takes `Commit`; `MemoryRefusal.cs` takes both `FreeRetired`
-  overloads and the piece wait, and its two pass-throughs go. Moves only: the method
-  bodies stay identical. After S33F, whose part 5 removes the session from admission and
-  whose part 4 changes the durable receipts. Classes per stage or an interface over the
-  two modes are refused: they would share the same lock and state, and an interface puts
-  a virtual call on the MemoryOnly path. With it, `MemoryOnlyPersistence` takes its
-  sequence from the clock, as the durable commit does: its own counter `_next` always
-  equals the clock's sequence plus one, since one group is in flight under the lock
-  ([Q90](open-questions-answered.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam)).
 - **B2, joined to [S25Q](epic-1/sprints/s25q.md).** How an enumeration returns each
   entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
   extends that guarantee; it moves the text into the

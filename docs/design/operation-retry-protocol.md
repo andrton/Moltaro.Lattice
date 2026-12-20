@@ -254,7 +254,7 @@ durable; a crash between marking and deletion only retains excess rows. The expe
 performs both in one tiny transaction. Missing generation rows at/below the boundary
 always mean retired, never a new operation. Do not retain a tombstone per UUID forever.
 
-As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.Receipts`):
+As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.Durable.cs`):
 
 - The admission state keeps the consecutive generations of one retention as one range:
   each starts one generation duration after the one before, and the range keeps the
