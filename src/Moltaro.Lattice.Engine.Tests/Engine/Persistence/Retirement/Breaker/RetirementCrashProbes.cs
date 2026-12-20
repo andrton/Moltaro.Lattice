@@ -22,7 +22,8 @@ public sealed class RetirementCrashProbes
 
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
-    // The master checks its leadership between the two removals, as it may at any time.
+    // The master checks its leadership between the two removals, as it may at any time; the store is lost only where
+    // the process stops, so that check finds it led.
     [Fact]
     public async Task A_crash_between_two_removals_leaves_only_expired_receipts_whose_IDs_execute_nothing_and_the_next_retirement_removes_them()
     {
@@ -35,10 +36,9 @@ public sealed class RetirementCrashProbes
             guard.Then = (call, _) => call switch
             {
                 1 => CheckLeadershipAfterAsync(leadership),
-                2 => throw Stopped(),
+                2 => throw StoppedAndLost(provider),
                 _ => Task.CompletedTask,
             };
-            provider.Confirming = _ => Task.FromResult(false);
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
@@ -242,6 +242,13 @@ public sealed class RetirementCrashProbes
         provider.Receipts.Keys.Count(id => id.Generation == generation);
 
     private static LatticeException Stopped() => new(LatticeErrorEnum.LeadershipLost, "The process stopped here.");
+
+    // The process stops here and its store is lost for good from now on.
+    private static LatticeException StoppedAndLost(ControlledProvider provider)
+    {
+        provider.Confirming = _ => Task.FromResult(false);
+        return Stopped();
+    }
 
     // Starts the master's check of its leadership while a removal holds the turn of the store: the check waits for
     // that turn, which it takes before the next removal (DurableStore.CheckLeadershipAsync).
