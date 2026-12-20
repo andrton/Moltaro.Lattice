@@ -1341,9 +1341,11 @@ decides under it against that call's own deadline. A timely refusal stands
 even if sending the remaining bytes stalls. The request remains charged
 while the sender owns it. Its deadline retires once both send and reply
 have settled. The caller can receive a terminal decision before a socket
-completion releases the buffers. The sender releases the request when its
-send ends and before it sends anything after it, so an `Applied` that
-follows the send reaches the master only after that release.
+completion releases the buffers. When the reply comes first, the sender
+releases the request when its send ends and before it sends anything
+else; otherwise the reply releases it. The master sends a write's reply
+before its transaction, so the child's `Applied` of that transaction
+always follows the release.
 
 **Loss, close and expiry.** For each unanswered call, proof the master could
 not execute it gives `Unavailable`. Otherwise the result is
