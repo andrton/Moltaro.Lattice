@@ -23,7 +23,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_save");
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
-        var session = await provider.OpenAsync(new byte[] { 1 }, token);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
         try
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
@@ -68,9 +68,10 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var token = limit.Token;
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_checkpoint"),
             Schema = DurableSchema.Compile(),
-            PersistenceAttemptTimeout = TimeSpan.FromSeconds(1),
+            PersistenceAttemptTimeout = TestWait.Bound,
             LeadershipCheckInterval = TimeSpan.FromDays(1),
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });
         await using (master)
@@ -82,9 +83,17 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
             await items.InsertAsync(FailureMaster.Item(items, 2, 2));
             var maintenance = await MaintenanceBackendAsync(token);
 
-            // The checkpoint that saves item 2 is held in the network on the connection for the base, and gives up.
+            // The checkpoint that saves item 2 is held in the network on the connection for the base, and gives up. It
+            // gives up when its request is held, not by the attempt timeout, which would bound every other call as well.
             proxy.StallLast();
-            await Assert.ThrowsAnyAsync<Exception>(() => master.CheckpointAsync(token));
+            using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var late = master.CheckpointAsync(attempt.Token);
+                await HoldsAsync(() => proxy.HeldBytes > 0, token);
+                await attempt.CancelAsync();
+                await Assert.ThrowsAnyAsync<Exception>(() => late);
+            }
+
             proxy.Restore();
 
             // Item 2 is deleted; the next checkpoint removes its row and moves the base past the delete.

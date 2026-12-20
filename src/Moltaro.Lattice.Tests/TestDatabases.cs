@@ -19,6 +19,7 @@ internal static class TestDatabases
     public static ValueTask<ILatticeDatabase> OpenMasterAsync(LatticeSchema? schema = null) =>
         OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema ?? TestData.Schema,
         });
@@ -31,6 +32,7 @@ internal static class TestDatabases
     {
         var master = Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema ?? TestData.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -45,6 +47,7 @@ internal static class TestDatabases
     public static ValueTask<ILatticeDatabase> OpenChildAsync(ILatticeDatabase master) =>
         OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

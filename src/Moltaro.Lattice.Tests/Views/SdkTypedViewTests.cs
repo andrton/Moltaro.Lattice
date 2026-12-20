@@ -127,6 +127,7 @@ public sealed class SdkTypedViewTests
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "entries",
             Schema = LatticeSchema.Compile(File.ReadAllText("entry.schema.json")),
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });
@@ -153,6 +154,7 @@ public sealed class SdkTypedViewTests
             .Replace("\"Age\", \"Type\": \"Int32\"", "\"GetterOnly\", \"Type\": \"Int32\"", StringComparison.Ordinal));
         await using var rejected = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "entries",
             Schema = getterOnly,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });
@@ -419,6 +421,7 @@ public sealed class SdkTypedViewTests
             var schema = LatticeSchema.Compile(File.ReadAllText("entry.schema.json"));
             await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = "entries",
                 Schema = schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             });
@@ -480,6 +483,7 @@ public sealed class SdkTypedViewTests
 
                 await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
                 {
+                    DatabaseName = "entries",
                     Schema = LatticeSchema.Compile(File.ReadAllText("entry.schema.json")),
                     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 });
@@ -553,6 +557,7 @@ public sealed class SdkTypedViewTests
                 """);
             await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = "entries",
                 Schema = schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             });
@@ -609,6 +614,7 @@ public sealed class SdkTypedViewTests
                 """);
             await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = "entries",
                 Schema = schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             });

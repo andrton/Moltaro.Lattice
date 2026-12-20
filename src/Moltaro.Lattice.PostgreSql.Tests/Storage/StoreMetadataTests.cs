@@ -10,7 +10,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     public async Task Control_receipts_journal_and_base_are_persistent_and_separate_from_leadership_and_catalog()
     {
         var provider = database.Provider("durable_layout");
-        var session = await provider.OpenAsync(new byte[] { 1 }, default);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default);
         await session.CloseAsync(default);
         await using var connection = await ConnectAsync();
         await using var layout = new NpgsqlCommand("""
@@ -45,7 +45,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     {
         var provider = database.Provider("metadata");
         byte[] catalog = [0, 1, 255];
-        var first = await provider.OpenAsync(catalog, default);
+        var first = await provider.OpenAsync(catalog, AnyCatalog.Accepted, default);
         await first.CloseAsync(default);
 
         await using var connection = await ConnectAsync();
@@ -68,7 +68,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         await using var number = new NpgsqlCommand("SELECT number FROM metadata.leadership", connection);
         Assert.Equal(1L, await number.ExecuteScalarAsync());
 
-        var next = await provider.OpenAsync(new byte[] { 4 }, default);
+        var next = await provider.OpenAsync(new byte[] { 4 }, AnyCatalog.Accepted, default);
         await next.CloseAsync(default);
         await using var state = new NpgsqlCommand("""
             SELECT data, number FROM metadata.catalog CROSS JOIN metadata.leadership
@@ -92,12 +92,12 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         };
         var first = database.Provider("inventory");
         var other = new LatticePostgreSqlProvider(settings.ConnectionString, " Inventory.\"west\"; ");
-        var leader = await first.OpenAsync(new byte[] { 1 }, default);
+        var leader = await first.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default);
         try
         {
             using (var transaction = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
             {
-                var store = await other.OpenAsync(new byte[] { 2 }, default);
+                var store = await other.OpenAsync(new byte[] { 2 }, AnyCatalog.Accepted, default);
                 await store.CloseAsync(default);
             }
 
@@ -106,7 +106,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
                 SELECT data FROM " Inventory.""west""; ".catalog
                 """, connection);
             Assert.Equal(new byte[] { 2 }, Assert.IsType<byte[]>(await read.ExecuteScalarAsync()));
-            var reopened = await other.OpenAsync(null, default);
+            var reopened = await other.OpenAsync(null, AnyCatalog.Accepted, default);
             await reopened.CloseAsync(default);
         }
         finally
@@ -160,7 +160,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     private async Task CheckDamageAsync(string name, string damage)
     {
         var provider = database.Provider(name);
-        var first = await provider.OpenAsync(new byte[] { 1 }, default);
+        var first = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default);
         await first.CloseAsync(default);
 
         await using var connection = await ConnectAsync();
@@ -168,10 +168,10 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         await command.ExecuteNonQueryAsync();
 
         var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
-            await provider.OpenAsync(new byte[] { 2 }, default));
+            await provider.OpenAsync(new byte[] { 2 }, AnyCatalog.Accepted, default));
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         var stillDamaged = await Assert.ThrowsAsync<LatticeException>(async () =>
-            await provider.OpenAsync(null, default));
+            await provider.OpenAsync(null, AnyCatalog.Accepted, default));
         Assert.Equal(LatticeErrorEnum.Unavailable, stillDamaged.Error);
     }
 
@@ -180,12 +180,14 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     {
         var damaged = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = database.Provider("damaged"),
         };
         var healthy = database.Provider("healthy");
         await using var other = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = damaged.Schema,
             PersistenceProvider = healthy,
         });
@@ -205,7 +207,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         Assert.Equal(bytes, Assert.IsType<byte[]>(await read.ExecuteScalarAsync()));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, other.State);
         await other.CloseAsync();
-        await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = healthy });
+        await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = healthy });
         Assert.Equal(originalPosition, reopened.Position);
     }
 
@@ -216,9 +218,9 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     {
         var inventory = database.Provider($"inventory_{table}");
         var orders = database.Provider($"orders_{table}");
-        var first = await inventory.OpenAsync(new byte[] { 1 }, default);
+        var first = await inventory.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default);
         await first.CloseAsync(default);
-        var other = await orders.OpenAsync(new byte[] { 2 }, default);
+        var other = await orders.OpenAsync(new byte[] { 2 }, AnyCatalog.Accepted, default);
         await using var connection = await ConnectAsync();
         try
         {
@@ -230,7 +232,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
                 """, connection);
             await damage.ExecuteNonQueryAsync();
             var failure = await Assert.ThrowsAsync<LatticeException>(async () =>
-                await inventory.OpenAsync(new byte[] { 3 }, default));
+                await inventory.OpenAsync(new byte[] { 3 }, AnyCatalog.Accepted, default));
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         }
         finally
@@ -238,7 +240,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
             await other.CloseAsync(default);
         }
 
-        var linked = await Assert.ThrowsAsync<LatticeException>(async () => await orders.OpenAsync(null, default));
+        var linked = await Assert.ThrowsAsync<LatticeException>(async () => await orders.OpenAsync(null, AnyCatalog.Accepted, default));
         Assert.Equal(LatticeErrorEnum.Unavailable, linked.Error);
         await using var repair = new NpgsqlCommand($"""
             ALTER TABLE orders_{table}.{table} NO INHERIT inventory_{table}.{table}
@@ -246,7 +248,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         await repair.ExecuteNonQueryAsync();
         await using var number = new NpgsqlCommand($"SELECT number FROM orders_{table}.leadership", connection);
         Assert.Equal(1L, await number.ExecuteScalarAsync());
-        var reopened = await orders.OpenAsync(null, default);
+        var reopened = await orders.OpenAsync(null, AnyCatalog.Accepted, default);
         try
         {
             Assert.Equal(new byte[] { 2 }, reopened.Catalog.ToArray());

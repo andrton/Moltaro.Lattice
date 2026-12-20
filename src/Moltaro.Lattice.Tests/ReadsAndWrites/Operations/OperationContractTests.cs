@@ -80,6 +80,7 @@ public sealed class OperationContractTests
 
         LatticeDatabaseOptions Options(TimeSpan retention, TimeSpan wait) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = role,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = role == LatticeRoleEnum.Master ? TestData.Schema : null,

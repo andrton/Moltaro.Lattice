@@ -17,6 +17,7 @@ public sealed class DurableInventoryTests
         var allocator = new CountingNativeAllocator();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,

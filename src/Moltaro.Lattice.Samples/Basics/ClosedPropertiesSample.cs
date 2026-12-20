@@ -31,6 +31,7 @@ internal static class ClosedPropertiesSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "orders",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LatticeSchema.Compile(SchemaJson),
         });

@@ -616,7 +616,11 @@ validate the other values of fields again: [trust between the nodes of one datab
 The handshake checks compatibility, not identity: it authenticates nobody. That the
 replication port is reachable only from the nodes of this database is a deployment
 precondition, accepted by the owner on 14 November 2026; the engine adds no shared
-secret and no TLS of its own. A child's open has a finite, configurable timeout for
+secret and no TLS of its own. The handshake also checks the database name
+(`DatabaseName`, decided by the owner on 19 December 2026): both nodes name their
+database, and a child loads only from a master of its own name. The name keeps a child
+from loading another database through a wrong address; it is not a secret and is no
+protection against a peer that lies. A child's open has a finite, configurable timeout for
 each wait: when the master cannot be reached, or nothing arrives from it, for that
 time, the open fails with Unavailable and the instance closes; a load that keeps
 arriving is not ended by it, and the cancellation of the open call bounds the whole open
@@ -629,15 +633,30 @@ invoke the same engine directly without transport or a mandatory local child.
 Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
-wire/layout compatibility and role. Reject unsupported formats before allocation.
-The frame protocol version is 4. A different version is a malformed frame.
-Hello and HelloReply each carry 76 payload bytes. After the role comes the
+wire/layout compatibility, role and the database name. Reject unsupported formats before allocation.
+The frame protocol version is 5. A different version is a malformed frame.
+Hello and HelloReply each carry 140 payload bytes. After the role comes the
 heartbeat interval in milliseconds as a little-endian Int32. A child requests
 one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
 (1 through 28,800,000). The master preserves the order of the other checks,
 including role, then refuses an invalid interval with `Refuse(Format)`
 before registration. A master sends zero. Any other reply interval fails
 the child's open. The data wire format and root layout remain unchanged.
+
+After the heartbeat interval comes the database name: one byte with its length, then
+63 bytes, the name in ASCII and zeros after it. A length above 63 or a byte after the
+name that is not zero is a malformed payload. A child names its database although it
+holds nothing yet: the name is configured. A master refuses a Hello whose name breaks
+the rule of `DatabaseName` with `Refuse(Format)`, and answers a Hello of another name
+with its HelloReply alone ([a connection on the master](#a-connection-on-the-master),
+step 2). A child refuses a reply whose name breaks the rule as it refuses a master that
+names no database, with `Unavailable`. It then compares the master's name with its own:
+a difference ends the open at once with `InvalidConfiguration`, whose message names the
+address of the master and both names; the instance is closed, nothing is loaded and the
+child does not retry, since the same master at that address answers the same. The
+refusal is the child's: a `Refuse` could not carry the two names. A child makes one
+connection to its master and that connection carries everything, so the one check covers
+the load, the stream, forwarded writes, lookups and locks; a reconnecting child repeats it.
 
 **Advisory lock frames.** A ready child sends LockRequest (16). The master
 returns LockReply (17). Each uses one frame, zero flags and zero header
@@ -860,7 +879,14 @@ at its other end, from its Hello to the end of the connection. In its order:
    sent to it.
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
-   registered for it.
+   registered for it. A child whose Hello names another database is sent the master's
+   HelloReply at once and nothing else, and the connection is closed in order, as after a
+   Refuse, so that no reset overtakes the reply: it takes no turn, is sent no `Waiting`
+   and no schema, and the master reserves no memory of a load and registers no capture
+   for it. The child refuses the master for the name. The name is compared right after
+   the formats and the rule of the name, before the role, the database, the history and
+   the schema, so that a child of another database learns that the name differs,
+   whatever it holds.
 3. The turn (LoadTurns): at most `ConcurrentChildLoadLimit` loads run at once, and the
    others wait in the order they came, with the buffers of the handshake only. Each turn
    that frees for another sends a waiting connection one `Waiting`; the master's OpenTimeout,
@@ -1732,6 +1758,21 @@ database identity separately and bind it in connection/open context. History is
 generated on create/explicit restore and preserved on ordinary reopen. Revision,
 position, schema version and operation token remain different types.
 
+The database name (`DatabaseName`) is what the application configures beside the
+database identity and the history: the same on the master and every child. The identity
+stays that of one store (Durable) or one run (MemoryOnly), and the history that of one
+line of positions; none of the three stands in for another. Two stores may share a name,
+and a restore keeps a store and its name and starts a new history. The catalog of a
+Durable store, version 2, holds the name after the database identity and the history, in
+the form of the handshake; a catalog of version 1 is unreadable. A store is created with
+the name of the options that create it and keeps it: there is no rename in place, and a
+database under a new name is a new store. An open reads the stored name before it
+compares the schema: another name fails the open with `InvalidConfiguration`, whose
+message names both names, and a name field outside the rule makes the catalog unreadable,
+as damage does. The engine checks the stored catalog — its readability, its name and its
+schema — inside the provider's open, before the leadership number advances
+([one store has one master at a time](#diagnostics-backup-and-deployment-boundary)).
+
 Migration is explicit, eager and offline, by the owner's decision of 15 December 2026
 ([Q03](../decisions/schema-and-types.md#q03-how-should-the-schema-change)). A separate tool
 runs while the master is stopped: it reads the source store with the old schema, converts
@@ -1897,6 +1938,16 @@ once with an error that names the reason. It does not wait, and nothing is taken
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
 of the engine.
+
+An open refused for the stored catalog changes nothing (decided by the owner on
+19 December 2026). Once the provider holds the store exclusively it reads the catalog
+and calls the engine's check (`ILatticePersistenceProvider.OpenAsync`), and only then
+advances the leadership number. A catalog that is unreadable, of another database name
+or of another schema ends the open there: the provider's transaction rolls back, the
+lock is released, and the error reaches the caller unchanged. The leadership number is
+the one it was, so a master running on the store, or taking its leadership back after
+its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
+the check of the layout, and reads the head after the advance.
 
 A master that lost its leadership while its process lives must not change the store
 either. Taking the leadership advances a leadership number kept in a row of its own.
@@ -2104,7 +2155,7 @@ authorization to change accepted engine contracts.
 | R7: durability | Mandatory first-milestone PostgreSQL path |
 | R8: optimistic concurrency | Accepted expected-revision check, and a version field on the entity that a replace and a delete given the entity check; adapter maps conflicts to its domain error |
 | R9: String/Guid keys and nullable time/Binary fields | Accepted type catalog; no auto-generated integer IDs required |
-| R10: named databases in DI | Independent engine instances; the facade/host owns names, with no shared partition abstraction |
+| R10: several databases in DI, each under a registration key | Independent engine instances; the facade/host owns the registration keys, with no shared partition abstraction |
 | R11: enumeration for administrative queries | Budgeted .NET enumeration is included; a live pass is not a database snapshot; adapter must expose limits/failures honestly |
 | R12: child writes and inter-request consistency | Engine position contract is included. The host propagates response/request positions through request context; a request-scoped store alone does not preserve a dependency across HTTP requests |
 

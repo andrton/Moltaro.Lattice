@@ -10,6 +10,34 @@ namespace Moltaro.Lattice;
 public sealed class LatticeDatabaseOptions
 {
     /// <summary>
+    /// The name of the database, the same on its master and on every child of it. Required for
+    /// every role; there is no default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A name has one to 63 characters, each a lowercase ASCII letter, a digit, <c>-</c> or
+    /// <c>_</c>, and starts with a letter: <c>orders</c> or <c>billing_eu-2</c>, for example. Names
+    /// are compared exactly; nothing is trimmed and no case is changed. <see cref="Validate"/>
+    /// refuses a missing name and a name that breaks this rule with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
+    /// </para>
+    /// <para>
+    /// The name belongs to the database, not to a node: the master and all of its children carry
+    /// the same name. An opening child refuses a master with another name: its open fails at once
+    /// with <see cref="LatticeErrorEnum.InvalidConfiguration"/>, whose message names the address of
+    /// the master and both names, and nothing is loaded. A Durable store keeps the name it was
+    /// created with: an open under another name fails with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>, whose message names both names, and
+    /// leaves the store as it was. A store is not renamed in place.
+    /// </para>
+    /// <para>
+    /// The name is not a secret and authenticates nobody. It keeps a child from loading another
+    /// database through a wrong address; it does not protect against a peer that lies about it.
+    /// </para>
+    /// </remarks>
+    public string? DatabaseName { get; init; }
+
+    /// <summary>
     /// Role of the instance. The default is <see cref="LatticeRoleEnum.Master"/>.
     /// </summary>
     public LatticeRoleEnum Role { get; init; } = LatticeRoleEnum.Master;
@@ -55,6 +83,8 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// The engine does not authenticate peers. Anyone who can reach this address can load
     /// the whole database and submit writes. Restrict access to the nodes of this database.
+    /// <see cref="DatabaseName"/> keeps a child from loading another database through a wrong
+    /// address; it is no protection against a peer that lies.
     /// </para>
     /// </remarks>
     public Uri? ListenUri { get; init; }
@@ -70,7 +100,9 @@ public sealed class LatticeDatabaseOptions
     /// The child connects to its master at this address over TCP, loads the whole database, as
     /// <see cref="ILatticeDatabase.OpenAsync"/> says, and then follows the writes of the master.
     /// The child trusts this endpoint. Protect the address, name resolution and network path.
-    /// The engine provides no peer authentication or TLS.
+    /// The engine provides no peer authentication or TLS. <see cref="DatabaseName"/> keeps a child
+    /// from loading another database through a wrong address; it is no protection against a peer
+    /// that lies.
     /// </remarks>
     public Uri? MasterUri { get; init; }
 
@@ -95,7 +127,10 @@ public sealed class LatticeDatabaseOptions
     /// the instance is closed. A failure that another attempt cannot mend ends the open at once
     /// with <see cref="LatticeErrorEnum.Unavailable"/>, without waiting for the time: the master
     /// refuses the child, what the master sent is not valid, or the <see cref="MemoryLimit"/> of
-    /// the child cannot hold the database. The message names the reason.
+    /// the child cannot hold the database. The message names the reason. A master with another
+    /// <see cref="DatabaseName"/> ends the open at once as well, with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>, and so does a Durable store created under
+    /// another name.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> refuses zero, a negative value, <see cref="Timeout.InfiniteTimeSpan"/>
@@ -555,19 +590,33 @@ public sealed class LatticeDatabaseOptions
     // checks a ListenUri and a MasterUri against.
     internal const string AddressScheme = "lattice";
 
+    // The rule of DatabaseName as the refusals of Validate state it.
+    private const string DatabaseNameRule = "one to 63 characters, each a lowercase ASCII letter, a digit, '-' or '_', the first a letter";
+
     /// <summary>
     /// Checks that the options describe a supported instance.
     /// When an address has an invalid form, the error names the option and the required form
     /// without including the supplied address.
     /// </summary>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: a required value is missing, a
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>: a required value is missing, the
+    /// <see cref="DatabaseName"/> breaks the rule it states, a
     /// timeout or a limit is out of its range, such as a limit that is set and not positive or a
     /// <see cref="MemoryLimit"/> that is set and smaller than 4 MiB, an address does not have the
     /// form that <see cref="ListenUri"/> states, or the values are incompatible.
     /// </exception>
     public void Validate()
     {
+        if (string.IsNullOrEmpty(DatabaseName))
+        {
+            throw Invalid($"{nameof(DatabaseName)} is required for every role: {DatabaseNameRule}.");
+        }
+
+        if (!IsDatabaseName(DatabaseName))
+        {
+            throw Invalid($"{nameof(DatabaseName)} must have {DatabaseNameRule}.");
+        }
+
         if (!IsFiniteTimeout(OperationRetention))
         {
             throw Invalid($"{nameof(OperationRetention)} must be positive and at most one day.");
@@ -686,6 +735,26 @@ public sealed class LatticeDatabaseOptions
     // A wait must end: zero, negative, infinite and absurdly long values are refused.
     internal static bool IsFiniteTimeout(TimeSpan timeout) =>
         timeout > TimeSpan.Zero && timeout <= TimeSpan.FromDays(1);
+
+    // The rule of a DatabaseName: a rule of the contract, the same in every process, so that a name means
+    // the same on every node. Every check of a name is made by it.
+    internal static bool IsDatabaseName(string name)
+    {
+        if (name.Length is < 1 or > 63 || !char.IsAsciiLetterLower(name[0]))
+        {
+            return false;
+        }
+
+        foreach (var character in name)
+        {
+            if (!char.IsAsciiLetterLower(character) && !char.IsAsciiDigit(character) && character is not ('-' or '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private void ValidateMaster()
     {

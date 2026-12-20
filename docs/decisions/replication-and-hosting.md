@@ -921,6 +921,10 @@ is not required; a valid local base and a retained replayable tail are required.
 Acknowledged receive position alone is insufficient: local data, indexes and applied
 progress must agree. Retransmission must not repeat already applied collection edits.
 
+**Amended on 19 December 2026:** each connection of a child repeats the check of the
+database name that an opening child makes ([Q15](#q15-configured-master-and-child-connection)):
+a child does not load from or follow a master whose name differs from its own.
+
 If the complete tail is available, send the missing committed logical changes, then
 continue live push without a gap. The protocol must coordinate retained-range access
 with trimming: history cannot disappear after an availability check and before replay
@@ -1491,6 +1495,25 @@ timeout, 30 seconds by default; an empty child whose master stays unreachable fa
 its open with Unavailable instead of waiting without end. The replication handshake
 authenticates nobody; that the port is reachable only from the nodes of the database
 is a deployment precondition, and the engine adds no shared secret or TLS of its own.
+
+**Amended on 19 December 2026: the handshake checks the database name.** The owner
+decided that a database has a required name, `DatabaseName`, set by the application in
+its options and the same on the master and every child. Both nodes send it in the
+handshake, and an opening child loads only from a master of its own name. A child given
+the address of a master of another database fails its open at once with
+`InvalidConfiguration`, its message naming the address and both names, and the master
+spends no turn, memory or capture on it. The name keeps a child from loading another
+database through a wrong address. It is not a secret and authenticates nobody: the
+deployment precondition above is unchanged. On the same day the owner approved the rule
+for stored data: a Durable store is created with the name and keeps it, and an open
+under another name fails at once with `InvalidConfiguration` and leaves the store, its
+leadership number included, as it was. There is no rename in place: a MemoryOnly
+database is renamed by changing the options of its master and its children together, a
+Durable one by copying it into a new store with the offline tool of migration. The
+[milestone contract](../design/milestone-1-engine-contract.md#replication-transport-and-initial-loading)
+has the handshake, and its
+[schema identity section](../design/milestone-1-engine-contract.md#schema-identity-migration-and-facade-integration)
+the stored name.
 
 ### Connection and recovery contract
 

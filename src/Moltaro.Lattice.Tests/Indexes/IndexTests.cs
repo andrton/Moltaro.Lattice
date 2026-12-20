@@ -276,6 +276,7 @@ public sealed class IndexTests
         await using var other = await TestData.OpenMasterAsync();
         var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
         });

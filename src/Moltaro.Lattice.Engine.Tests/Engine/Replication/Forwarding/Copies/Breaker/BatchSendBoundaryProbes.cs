@@ -220,6 +220,7 @@ public sealed class BatchSendBoundaryProbes
     private Task<EngineDatabase> OpenChildAsync(Uri address, CountingNativeAllocator allocator) =>
         ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = address,

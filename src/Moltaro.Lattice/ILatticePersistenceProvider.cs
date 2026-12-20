@@ -15,6 +15,14 @@ public interface ILatticePersistenceProvider
     /// or null to require an existing store. The provider may borrow these bytes until
     /// this call completes. Never initialize over a damaged or incomplete store.
     /// </param>
+    /// <param name="checkCatalog">
+    /// The engine's check of the stored catalog. For an existing store the provider calls it
+    /// once with the stored catalog, after it holds the store exclusively and before it advances
+    /// the leadership number or changes anything. An exception from the check ends the open:
+    /// the provider releases the store with nothing changed and rethrows that exception
+    /// unchanged, not wrapped in another. For a new store it is not called: the store is
+    /// installed with <paramref name="initialCatalog"/>. The bytes are borrowed for the call.
+    /// </param>
     /// <param name="cancellationToken">Bounds acquisition, including provider I/O.</param>
     /// <remarks>
     /// Release acquired resources before reporting failure or cancellation. A lost
@@ -22,6 +30,8 @@ public interface ILatticePersistenceProvider
     /// Only initial connection negotiation may outlive cancellation, up to a finite
     /// driver timeout. In that case issue no store commands, acquire no leadership,
     /// execute no work and discard the connection as soon as negotiation ends.
+    /// Let whatever <paramref name="checkCatalog"/> throws, of whatever type, reach the caller
+    /// unchanged.
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a catalog.
@@ -31,5 +41,5 @@ public interface ILatticePersistenceProvider
     /// </exception>
     /// <exception cref="OperationCanceledException">Acquisition was cancelled.</exception>
     ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken);
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken);
 }

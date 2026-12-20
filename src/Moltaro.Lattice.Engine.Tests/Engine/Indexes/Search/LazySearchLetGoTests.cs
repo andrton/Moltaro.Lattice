@@ -108,6 +108,7 @@ public sealed class LazySearchLetGoTests
     {
         var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = IndexSchema.Utf8,
             ReadTimeLimit = readTimeLimit,

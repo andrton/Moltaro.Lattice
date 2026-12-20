@@ -93,6 +93,7 @@ public sealed class NestedValueProbes
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = NestedRoot.Schema,
             OpenTimeout = Bound,

@@ -20,6 +20,7 @@ public sealed class ReadLimitsTests
         await using var unlimited = await TestDatabases.OpenMasterAsync();
         await using var largest = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             ReadMemoryLimit = long.MaxValue,

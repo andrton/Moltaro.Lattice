@@ -19,6 +19,7 @@ public sealed class HeartbeatStreamTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,

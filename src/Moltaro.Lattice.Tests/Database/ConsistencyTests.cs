@@ -173,6 +173,7 @@ public sealed class ConsistencyTests
         {
             var options = new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = TestData.Schema,
                 SynchronizationTimeout = timeout,
@@ -188,6 +189,7 @@ public sealed class ConsistencyTests
     private static ValueTask<ILatticeDatabase> OpenChildAsync(Uri masterUri, TimeSpan synchronizationTimeout) =>
         LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

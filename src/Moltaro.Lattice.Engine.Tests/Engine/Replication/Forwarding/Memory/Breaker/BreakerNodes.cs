@@ -58,6 +58,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
         {
             nodes.Master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema ?? PieceSchema.Schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 ListenUri = MasterAndChild.Loopback,
@@ -74,6 +75,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
@@ -128,6 +130,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
     public Task<EngineDatabase> OpenAnotherChildAsync(ControlledTime deliveryTime) =>
         ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = Master.ListenUri,

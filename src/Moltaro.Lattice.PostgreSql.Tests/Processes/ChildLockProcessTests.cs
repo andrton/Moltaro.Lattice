@@ -12,6 +12,7 @@ public sealed class ChildLockProcessTests
     {
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ListenUri = MasterAndChild.Loopback,

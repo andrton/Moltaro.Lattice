@@ -70,6 +70,7 @@ public sealed class OperationIdentityTests
 
         await using var master = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -77,6 +78,7 @@ public sealed class OperationIdentityTests
         });
         await using var child = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
@@ -118,6 +120,7 @@ public sealed class OperationIdentityTests
 
         await using var master = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -125,6 +128,7 @@ public sealed class OperationIdentityTests
         });
         await using var child = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

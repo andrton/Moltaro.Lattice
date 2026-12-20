@@ -149,6 +149,7 @@ public sealed class PreparedDictionaryGrowthTests
         var allocator = new CountingNativeAllocator();
         await using var node = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = TextSchema.Utf8,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MemoryLimit = limit,

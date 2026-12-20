@@ -92,6 +92,7 @@ public sealed class DurableCapacityTests
         using var notification = new HeldEngineCallback();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceProvider = provider,
             OperationSubmitting = ids.Add,
@@ -166,6 +167,7 @@ public sealed class DurableCapacityTests
         var timeout = TimeSpan.FromSeconds(1);
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceProvider = provider,
             OperationSubmitting = ids.Add,

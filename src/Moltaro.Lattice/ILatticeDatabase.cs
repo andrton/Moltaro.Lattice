@@ -199,7 +199,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a schema
     /// or a master could not listen at its
     /// <see cref="LatticeDatabaseOptions.ListenUri"/>, because the address is already in use for
-    /// example; the message gives the reason the system reports, and the instance is closed.
+    /// example; the message gives the reason the system reports, and the instance is closed. The
+    /// same code if a child's master, or the store of a Durable master, has another
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>; the message names both names, and the
+    /// instance is closed.
     /// <see cref="LatticeErrorEnum.InvalidSchema"/> if the supplied schema has an
     /// unsupported layout or differs from the saved one. The stored schema is never
     /// replaced by opening.
@@ -212,7 +215,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// nothing from it, for <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or a failure that
     /// another attempt cannot mend ended its open at once, as
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> says; the message names the reason, and the
-    /// instance is closed.
+    /// instance is closed. A master with another <see cref="LatticeDatabaseOptions.DatabaseName"/>
+    /// ends a child's open at once as well, with <see cref="LatticeErrorEnum.InvalidConfiguration"/>,
+    /// and so does a Durable store created under another name.
     /// </exception>
     /// <exception cref="OperationCanceledException">Opening was cancelled or the instance was closed while waiting.</exception>
     ValueTask OpenAsync(CancellationToken cancellationToken = default);

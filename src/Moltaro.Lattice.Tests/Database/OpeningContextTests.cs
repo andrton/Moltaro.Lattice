@@ -144,6 +144,7 @@ public sealed class OpeningContextTests
     private static ILatticeDatabase Master(Uri? listenUri) =>
         LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = TestData.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ListenUri = listenUri,
@@ -152,6 +153,7 @@ public sealed class OpeningContextTests
     private static ILatticeDatabase Child(Uri masterUri) =>
         LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

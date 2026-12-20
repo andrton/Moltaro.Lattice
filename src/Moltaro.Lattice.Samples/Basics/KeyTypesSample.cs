@@ -32,6 +32,7 @@ internal static class KeyTypesSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "devices",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LatticeSchema.Compile(SchemaJson),
         });

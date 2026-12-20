@@ -28,6 +28,7 @@ public sealed class StoreSelectionTests(PostgreSqlDatabase database) : IClassFix
             var name = $"store_{count}_{index}";
             await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema,
                 PersistenceProvider = new LatticePostgreSqlProvider(settings.ConnectionString, name)
             });
@@ -39,6 +40,7 @@ public sealed class StoreSelectionTests(PostgreSqlDatabase database) : IClassFix
         {
             await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceProvider = new LatticePostgreSqlProvider(settings.ConnectionString, name)
             });
             Assert.Equal(original.Position, master.Position);

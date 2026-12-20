@@ -194,6 +194,7 @@ public sealed class LockDeadlineTests
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             LockAcquisitionTimeout = DefaultWait,

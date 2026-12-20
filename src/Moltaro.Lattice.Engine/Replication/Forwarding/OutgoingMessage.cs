@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 internal sealed class OutgoingMessage : IBufferWriter<byte>
 {
     // The first capacity of a piece, enough for the body of a small write without growing.
-    private const int FirstCapacity = 512;
+    internal const int FirstCapacity = 512;
 
     private const int FrameBytes = Protocol.MaxDataPayload;
 

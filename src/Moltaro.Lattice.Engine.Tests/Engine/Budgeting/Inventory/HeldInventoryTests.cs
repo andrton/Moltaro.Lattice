@@ -60,6 +60,7 @@ public sealed class HeldInventoryTests
         var held = ExpectAtRest(master, masterAllocator);
         Assert.Equal(Headroom.For(IndexSchema.Utf8, new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = IndexSchema.Utf8,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             ListenUri = MasterAndChild.Loopback,

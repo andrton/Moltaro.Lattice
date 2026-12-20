@@ -29,6 +29,7 @@ public sealed class AnnouncedLengthTests
         var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback);
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = options.PersistenceMode,
             Schema = options.Schema,
             ListenUri = options.ListenUri,
@@ -79,6 +80,7 @@ public sealed class AnnouncedLengthTests
         var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback);
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = options.PersistenceMode,
             Schema = options.Schema,
             ListenUri = options.ListenUri,

@@ -146,6 +146,7 @@ public sealed class DurableListenerTests
 
     private static LatticeDatabaseOptions Options(ControlledProvider provider) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Schema = PieceSchema.Schema,
         PersistenceProvider = provider,
         ListenUri = new Uri("lattice://localhost:0"),

@@ -19,6 +19,7 @@ public sealed class PositionWaitOutcomeTests
     {
         await using var master = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = BatchSchema.Schema,
         });
@@ -120,6 +121,7 @@ public sealed class PositionWaitOutcomeTests
 
         var childOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,
@@ -179,6 +181,7 @@ public sealed class PositionWaitOutcomeTests
         await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
         var childOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,

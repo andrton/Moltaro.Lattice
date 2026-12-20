@@ -38,6 +38,7 @@ internal static class CompositeKeySample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "orders",
             Schema = schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });

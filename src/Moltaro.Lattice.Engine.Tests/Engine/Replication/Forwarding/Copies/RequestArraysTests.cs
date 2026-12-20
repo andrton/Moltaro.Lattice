@@ -231,9 +231,12 @@ public sealed class RequestArraysTests
 
     // A delete is sized from its key and a batch from its members before they are written, so the child allocates the
     // pieces of the request once: from the call to its admission, what the request holds and at most the overhead more.
-    // The first use of the shared pool on a thread is a cost of the thread, not of the request: a first request warms
-    // it, and the least of three requests of the same shape is the figure. The overhead is above the least measured on
-    // the workstation, 621 bytes for the delete and 991 for the batch, by less than a first piece of 512 bytes would add.
+    // The first piece is borrowed from the shared pool, which keeps an array returned on a thread for that thread. On a
+    // thread that holds none, and an await may move the test to one, the pool allocates it, a cost of the thread and not
+    // of the request, so each call follows a rent and a return of a first piece on its own thread. A first request takes
+    // the one-time costs of the path, and the least of three is the figure, since a collection under high memory pressure
+    // empties the pool of every thread. The overhead is above the least measured on the workstation, 630 bytes for the
+    // delete and 1,016 for the batch, by less than a first piece of 512 bytes would add.
     [Theory]
     [InlineData("a delete with a long key", 1_024)]
     [InlineData("a batch with a long update", 1_280)]
@@ -272,6 +275,7 @@ public sealed class RequestArraysTests
             batch.Update(update);
             allocated = -1;
 
+            ArrayPool<byte>.Shared.Return(ArrayPool<byte>.Shared.Rent(OutgoingMessage.FirstCapacity));
             thread = Environment.CurrentManagedThreadId;
             before = GC.GetAllocatedBytesForCurrentThread();
             var writing = write == "a delete with a long key" ? wide.DeleteAsync(key) : batch.CommitAsync();

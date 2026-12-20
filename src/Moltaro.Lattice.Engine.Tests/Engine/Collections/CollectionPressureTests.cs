@@ -380,6 +380,7 @@ public sealed class CollectionPressureTests
     {
         var database = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
         }, new EngineTestInputs

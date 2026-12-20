@@ -22,9 +22,11 @@ if (args is not [var phase, var store, var port, var rows, var size, ..] || args
 
 var address = new Uri($"lattice://127.0.0.1:{port}");
 var openTimeout = TimeSpan.FromMinutes(5);
+const string databaseName = "products";
 var options = phase is "child1" or "child2"
     ? new LatticeDatabaseOptions
     {
+        DatabaseName = databaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = address,
@@ -32,6 +34,7 @@ var options = phase is "child1" or "child2"
     }
     : new LatticeDatabaseOptions
     {
+        DatabaseName = databaseName,
         PersistenceProvider = new LatticePostgreSqlProvider(
             Environment.GetEnvironmentVariable("LATTICE_SAMPLE_POSTGRES") ??
                 throw new InvalidOperationException("Set LATTICE_SAMPLE_POSTGRES to a disposable database."),

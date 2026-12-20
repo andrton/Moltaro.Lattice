@@ -23,6 +23,7 @@ internal static class WalkSchema
     public static ValueTask<ILatticeDatabase> OpenAsync(string encoding, long? readMemoryLimit = null, TimeSpan? readTimeLimit = null) =>
         TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Of(encoding),
             ReadMemoryLimit = readMemoryLimit,

@@ -18,7 +18,7 @@ internal static class PostgreSqlSample
 
         // The provider creates its own PostgreSQL schema. The Lattice schema describes the directory.
         var provider = new LatticePostgreSqlProvider(connectionString, "lattice_sample");
-        var options = new LatticeDatabaseOptions { PersistenceProvider = provider, Schema = schema };
+        var options = new LatticeDatabaseOptions { DatabaseName = "directory", PersistenceProvider = provider, Schema = schema };
         var ada = new User { Id = 1, Name = "Ada", Enabled = true };
         LatticeWriteResult write;
         using var original = new MemoryStream();
@@ -32,6 +32,7 @@ internal static class PostgreSqlSample
         // Closing the first master releases leadership. The next master loads the saved schema.
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "directory",
             PersistenceProvider = provider,
         });
         using var loaded = new MemoryStream();

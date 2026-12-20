@@ -27,7 +27,7 @@ public sealed class OldMasterFormatProbes
             using var accepted = await listener.AcceptSocketAsync().WaitAsync(TestWait.Bound);
             await ReceiveFrameAsync(accepted);
 
-            var hello = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 0) with { WireFormat = 9 };
+            var hello = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 0, TestOptions.DatabaseName) with { WireFormat = 9 };
             var body = new ArrayBufferWriter<byte>();
             FrameCodec.WriteHelloBody(body, hello);
             var frame = new ArrayBufferWriter<byte>();

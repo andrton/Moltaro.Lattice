@@ -49,6 +49,7 @@ internal static class ReplicationNodes
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = MasterAndChild.Loopback,
@@ -62,6 +63,7 @@ internal static class ReplicationNodes
 
     public static LatticeDatabaseOptions MasterOptions(LatticeSchema schema, Uri listenUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = schema,
         ListenUri = listenUri,
@@ -93,6 +95,7 @@ internal static class ReplicationNodes
     // SlowPeerTimeout, 30 s. A test that states what such a timeout does gives its own value.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,
@@ -104,6 +107,7 @@ internal static class ReplicationNodes
     // holds a write there for as long as it needs never sees it end by its time.
     public static LatticeDatabaseOptions ChildWaitingBeyondTheBound(Uri masterUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,
@@ -114,6 +118,7 @@ internal static class ReplicationNodes
     // given, null for the default limit, and the patience of a test for its waits for a position, as above.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri, TimeSpan openTimeout, long? memoryLimit = null) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,

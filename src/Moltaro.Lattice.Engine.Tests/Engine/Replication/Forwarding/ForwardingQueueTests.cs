@@ -33,6 +33,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
 
         LatticeDatabaseOptions ForRole(TimeSpan timeout) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = role,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = role == LatticeRoleEnum.Master ? PieceSchema.Schema : null,

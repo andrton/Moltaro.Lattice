@@ -123,6 +123,7 @@ public sealed class PositionWaitPrecedenceTests
         {
             return (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = PieceSchema.Schema,
             });

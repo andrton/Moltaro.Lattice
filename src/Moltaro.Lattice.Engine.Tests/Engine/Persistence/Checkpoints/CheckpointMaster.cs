@@ -13,9 +13,13 @@ internal static class CheckpointMaster
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = schema,
             OpenTimeout = Bound,
+
+            // A call of the provider that a test holds ends when the test releases it, not at the attempt timeout.
+            PersistenceAttemptTimeout = Bound,
         }, new EngineTestInputs
         {
             DisableBackgroundMaintenance = true,

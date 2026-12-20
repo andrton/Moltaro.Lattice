@@ -117,6 +117,7 @@ public sealed class ForwardedRequestRefusalTests
             {
                 nodes._master = EngineDatabase.Create(new LatticeDatabaseOptions
                 {
+                    DatabaseName = TestOptions.DatabaseName,
                     Schema = PieceSchema.Schema,
                     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                     ListenUri = MasterAndChild.Loopback,

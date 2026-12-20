@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -18,6 +19,9 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Frames;
 // - a wrong magic, another protocol version, an unknown kind, a body length over the largest of its kind,
 //   a damaged check and a damaged body each fail with ValidationFailed, and a body length is refused
 //   from the header alone, before anything is allocated for the body it announces;
+// - a Hello of protocol version 4 fails with ValidationFailed;
+// - a Hello body whose field of the name has a length above 63 or a byte after the name that is not zero fails with
+//   ValidationFailed;
 // - the header is 32 bytes, and the bytes of a header, of its check and of a Hello are the same on every
 //   machine: little-endian, given here byte for byte. The check is the CRC32C of the header and of the
 //   body before it (Crc32C);
@@ -112,6 +116,29 @@ public sealed class FrameCodecTests
         ExpectValidationFailed(damaged.Bytes);
     }
 
+    // Version 4 is the protocol before the Hello carried the name of the database.
+    [Fact]
+    public void Hello_of_protocol_version_4_is_malformed()
+    {
+        var hello = new WireFrame(Written(FrameKindEnum.Hello, PayloadOf(Protocol.HelloPayloadSize)));
+
+        ExpectValidationFailed(hello.WithProtocolVersion(4).Bytes);
+    }
+
+    // ReadHelloBody reads the values as they are and leaves them to HelloCheck, so any bytes stand for the fields before
+    // the name (HelloName).
+    [Theory]
+    [InlineData("a length of 64")]
+    [InlineData("a byte after the name that is not zero")]
+    public void Hello_body_whose_name_field_does_not_have_the_form_of_one_is_malformed(string field)
+    {
+        byte[] body = [.. PayloadOf(HelloName.Offset), .. DatabaseNames.FieldOutsideTheRule(field)];
+
+        var exception = Assert.Throws<LatticeException>(() => FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(body)));
+
+        Assert.Equal(LatticeErrorEnum.ValidationFailed, exception.Error);
+    }
+
     [Fact]
     public void Body_length_over_the_largest_is_refused_from_the_header_alone_before_anything_is_allocated_for_it()
     {
@@ -151,7 +178,7 @@ public sealed class FrameCodecTests
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x04, 0x00,                                             // the protocol version, 4
+            0x05, 0x00,                                             // the protocol version, 5
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
@@ -180,7 +207,8 @@ public sealed class FrameCodecTests
             LayoutFormat: 0x05060708,
             CaseTableVersion: 1,
             LatticeRoleEnum.Child,
-            HeartbeatIntervalMilliseconds: 0x01060708);
+            HeartbeatIntervalMilliseconds: 0x01060708,
+            DatabaseName: "orders");
         byte[] expected =
         [
             0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes
@@ -192,6 +220,9 @@ public sealed class FrameCodecTests
             0x01, 0x00, 0x00, 0x00,                                 // the version of the case table
             0x01, 0x00, 0x00, 0x00,                                 // the role, Child
             0x08, 0x07, 0x06, 0x01,                                 // the heartbeat interval in milliseconds
+            0x06,                                                   // the length of the database name
+            .. "orders"u8,                                          // the name, in ASCII
+            .. new byte[63 - 6],                                    // zeros after it, to 63 bytes
         ];
         var output = new ArrayBufferWriter<byte>();
 

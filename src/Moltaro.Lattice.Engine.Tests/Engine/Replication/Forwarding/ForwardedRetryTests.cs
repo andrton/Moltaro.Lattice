@@ -71,6 +71,7 @@ public sealed class ForwardedRetryTests
         var id = default(LatticeOperationId);
         await using var sending = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

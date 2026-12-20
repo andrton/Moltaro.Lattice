@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.TestNode;
@@ -21,6 +22,7 @@ internal static class Program
         {
             await using var memory = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = DurableSchema.Compile(),
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly
             });
@@ -48,6 +50,7 @@ internal static class Program
     {
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             MasterUri = address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -83,6 +86,7 @@ internal static class Program
             Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store, command == "interrupt");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = command switch
             {
                 "create" or "interrupt" => DurableSchema.Compile(),
@@ -103,6 +107,7 @@ internal static class Program
         var provider = new HeldSaveProvider(Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store);
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = provider,
             CheckpointJournalBytes = 1,

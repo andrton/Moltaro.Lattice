@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -42,7 +43,7 @@ public sealed class ConnectionDeadlineTests
         var provider = new LatticePostgreSqlProvider(settings.ConnectionString, "inventory");
         using var cancel = new CancellationTokenSource();
         using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var opening = provider.OpenAsync(new byte[] { 1 }, cancel.Token).AsTask();
+        var opening = provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, cancel.Token).AsTask();
         using var peer = await listener.AcceptTcpClientAsync(bound.Token);
         var stream = peer.GetStream();
         var request = new byte[8];

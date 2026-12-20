@@ -30,9 +30,10 @@ internal static class IdentitySample
         // Whatever the schema comes from, this tells at once whether the stores can use it.
         LatticeIdentitySchema.Validate<Account, IdentityRole>(schema);
 
-        // A database of its own for the Identity data, registered under a name.
+        // A database of its own for the Identity data, registered under a key.
         services.AddLattice("identity", new LatticeDatabaseOptions
         {
+            DatabaseName = "identity",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });

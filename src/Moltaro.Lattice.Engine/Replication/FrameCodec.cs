@@ -123,7 +123,8 @@ internal static class FrameCodec
 
     // Writes the payload of a Hello or a HelloReply: the database identity in the order of
     // Guid.TryWriteBytes, the history, the 32 bytes of the fingerprint in their order, then the wire
-    // format, layout format, case table version, role and heartbeat interval, each an Int32.
+    // format, layout format, case table version, role and heartbeat interval, each an Int32, then the field of
+    // the database name (NameField).
     public static void WriteHelloBody(IBufferWriter<byte> output, in HelloBody hello)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -138,12 +139,14 @@ internal static class FrameCodec
         BinaryPrimitives.WriteInt32LittleEndian(span[64..], hello.CaseTableVersion);
         BinaryPrimitives.WriteInt32LittleEndian(span[68..], (int)hello.Role);
         BinaryPrimitives.WriteInt32LittleEndian(span[72..], hello.HeartbeatIntervalMilliseconds);
+        NameField.Write(span[76..], hello.DatabaseName);
 
         output.Advance(Protocol.HelloPayloadSize);
     }
 
     // Reads the payload of a Hello or a HelloReply, as WriteHelloBody writes it. ValidationFailed when it
-    // is not Protocol.HelloPayloadSize bytes long. Whether the values are acceptable is HelloCheck's.
+    // is not Protocol.HelloPayloadSize bytes long or its name field does not have the form of one. Whether the
+    // values are acceptable, the name included, is HelloCheck's.
     public static HelloBody ReadHelloBody(ReadOnlySequence<byte> body)
     {
         if (body.Length != Protocol.HelloPayloadSize)
@@ -155,6 +158,9 @@ internal static class FrameCodec
 
         body.CopyTo(span);
 
+        var name = NameField.Read(span[76..])
+            ?? throw Protocol.Invalid($"The name field of a Hello holds no name of at most {NameField.Size - 1} characters followed by zeros.");
+
         return new HelloBody(
             new Guid(span[..16]),
             BinaryPrimitives.ReadUInt64LittleEndian(span[16..]),
@@ -163,7 +169,8 @@ internal static class FrameCodec
             BinaryPrimitives.ReadInt32LittleEndian(span[60..]),
             BinaryPrimitives.ReadInt32LittleEndian(span[64..]),
             (LatticeRoleEnum)BinaryPrimitives.ReadInt32LittleEndian(span[68..]),
-            BinaryPrimitives.ReadInt32LittleEndian(span[72..]));
+            BinaryPrimitives.ReadInt32LittleEndian(span[72..]),
+            name);
     }
 
     // Writes the payload of a Refuse: the reason as a UInt16.

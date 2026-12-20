@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.DependencyInjection;
 /// <remarks>
 /// <para>
 /// An application can have any number of databases: one default database and any number
-/// of named ones, masters and children alike. They are independent of each other.
+/// registered under keys, masters and children alike. They are independent of each other.
 /// </para>
 /// <para>
 /// Every registered database is one instance for the whole application. A background
@@ -54,7 +54,7 @@ public static class LatticeServiceCollectionExtensions
 
         if (services.Any(service => service.ServiceType == typeof(ILatticeDatabase) && !service.IsKeyedService))
         {
-            throw new InvalidOperationException("A default Lattice database is already registered. Give the other databases names.");
+            throw new InvalidOperationException("A default Lattice database is already registered. Register the other databases under keys.");
         }
 
         services.AddSingleton(provider => LatticeDatabase.Create(configure(provider)));
@@ -63,45 +63,51 @@ public static class LatticeServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Adds a named database. Services get it as <see cref="ILatticeDatabase"/> by its
-    /// name, as a keyed service: a constructor parameter marked
-    /// <c>[FromKeyedServices("name")]</c>, or <c>GetRequiredKeyedService</c>.
+    /// Adds a database under a key. Services get it as <see cref="ILatticeDatabase"/> by its
+    /// key, as a keyed service: a constructor parameter marked
+    /// <c>[FromKeyedServices("key")]</c>, or <c>GetRequiredKeyedService</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="name">The name of the database within the application.</param>
+    /// <param name="key">
+    /// The key of the registration within the application. It is often the
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/> of the database, but need not be.
+    /// </param>
     /// <param name="options">The configuration of the database instance.</param>
-    /// <exception cref="InvalidOperationException">A database with this name is already registered.</exception>
-    public static IServiceCollection AddLattice(this IServiceCollection services, string name, LatticeDatabaseOptions options)
+    /// <exception cref="InvalidOperationException">A database is already registered under this key.</exception>
+    public static IServiceCollection AddLattice(this IServiceCollection services, string key, LatticeDatabaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return services.AddLattice(name, _ => options);
+        return services.AddLattice(key, _ => options);
     }
 
     /// <summary>
-    /// Adds a named database. Services get it as <see cref="ILatticeDatabase"/> by its
-    /// name, as a keyed service: a constructor parameter marked
-    /// <c>[FromKeyedServices("name")]</c>, or <c>GetRequiredKeyedService</c>.
+    /// Adds a database under a key. Services get it as <see cref="ILatticeDatabase"/> by its
+    /// key, as a keyed service: a constructor parameter marked
+    /// <c>[FromKeyedServices("key")]</c>, or <c>GetRequiredKeyedService</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="name">The name of the database within the application.</param>
+    /// <param name="key">
+    /// The key of the registration within the application. It is often the
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/> of the database, but need not be.
+    /// </param>
     /// <param name="configure">
     /// Creates the configuration of the database instance; it can read other services,
     /// such as the application configuration.
     /// </param>
-    /// <exception cref="InvalidOperationException">A database with this name is already registered.</exception>
-    public static IServiceCollection AddLattice(this IServiceCollection services, string name, Func<IServiceProvider, LatticeDatabaseOptions> configure)
+    /// <exception cref="InvalidOperationException">A database is already registered under this key.</exception>
+    public static IServiceCollection AddLattice(this IServiceCollection services, string key, Func<IServiceProvider, LatticeDatabaseOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(configure);
 
-        if (services.Any(service => service.ServiceType == typeof(ILatticeDatabase) && service.IsKeyedService && Equals(service.ServiceKey, name)))
+        if (services.Any(service => service.ServiceType == typeof(ILatticeDatabase) && service.IsKeyedService && Equals(service.ServiceKey, key)))
         {
-            throw new InvalidOperationException($"A Lattice database named '{name}' is already registered.");
+            throw new InvalidOperationException($"A Lattice database is already registered under the key '{key}'.");
         }
 
-        services.AddKeyedSingleton(name, (provider, _) => LatticeDatabase.Create(configure(provider)));
-        services.AddSingleton<IHostedService>(provider => new LatticeBackgroundService(provider.GetRequiredKeyedService<ILatticeDatabase>(name)));
+        services.AddKeyedSingleton(key, (provider, _) => LatticeDatabase.Create(configure(provider)));
+        services.AddSingleton<IHostedService>(provider => new LatticeBackgroundService(provider.GetRequiredKeyedService<ILatticeDatabase>(key)));
         return services;
     }
 }

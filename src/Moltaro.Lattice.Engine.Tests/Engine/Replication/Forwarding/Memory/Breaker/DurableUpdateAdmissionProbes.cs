@@ -32,6 +32,7 @@ public sealed class DurableUpdateAdmissionProbes
         Action? atRequestFrame = null;
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -45,6 +46,7 @@ public sealed class DurableUpdateAdmissionProbes
         await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

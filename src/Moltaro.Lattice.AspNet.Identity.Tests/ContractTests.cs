@@ -69,6 +69,7 @@ public sealed class ContractTests
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });
@@ -165,6 +166,7 @@ public sealed class ContractTests
     {
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = AppSchema.Compiled,
         });
@@ -185,6 +187,7 @@ public sealed class ContractTests
     {
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = AppSchema.CompileWith(tables => tables.Remove(tables.Table("IdentityUserLogin"))),
         });

@@ -22,6 +22,7 @@ public sealed class OpeningAndClosingTests
         // The object exists and can be handed around before the database is open.
         await using var database = TestDatabases.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
         });
@@ -42,6 +43,7 @@ public sealed class OpeningAndClosingTests
     {
         var database = TestDatabases.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
         });
@@ -59,6 +61,7 @@ public sealed class OpeningAndClosingTests
 
         var child = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = port.Address,

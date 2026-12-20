@@ -37,6 +37,7 @@ internal static class EngineMaster
 
     private static LatticeDatabaseOptions OptionsOf(LatticeSchema schema) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = schema,
     };

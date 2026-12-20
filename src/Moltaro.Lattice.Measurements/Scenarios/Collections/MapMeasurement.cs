@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Collections;
 
@@ -41,6 +42,7 @@ internal static class MapMeasurement
     {
         var database = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             MemoryLimit = 1L << 30,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,

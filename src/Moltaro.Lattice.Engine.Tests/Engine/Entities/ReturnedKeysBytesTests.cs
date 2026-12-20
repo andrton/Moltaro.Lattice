@@ -131,6 +131,7 @@ public sealed class ReturnedKeysBytesTests
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = KeySchema.Of("Utf8", "Ordinal", "String"),
             ReadMemoryLimit = limit,

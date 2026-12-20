@@ -175,7 +175,18 @@ internal sealed class ChildConnection
 
             var peer = FrameCodec.ReadHelloBody(new(hello.Payload));
 
-            var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer);
+            var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer, out var otherName);
+
+            // A child of another database has its reply at once, before a turn, and refuses this master for its name
+            // (Child.MasterLink). The connection ends in order, so that no reset overtakes the reply.
+            if (otherName)
+            {
+                _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
+                await _connection.SendAsync(finishing).ConfigureAwait(false);
+                inOrder = true;
+
+                return;
+            }
 
             if (refusal is { } reason)
             {

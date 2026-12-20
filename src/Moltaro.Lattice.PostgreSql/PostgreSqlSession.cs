@@ -528,6 +528,13 @@ internal sealed partial class PostgreSqlSession(
         }
     }
 
+    // Frees the store at once. A dropped connection frees it only when its server process ends, a moment later.
+    internal static async Task UnlockAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()", connection);
+        await release.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
     {
         await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -545,8 +552,7 @@ internal sealed partial class PostgreSqlSession(
                 return;
             }
 
-            await using var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()", connection);
-            await release.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
         }
         catch (NpgsqlException error)
         {

@@ -36,7 +36,7 @@ depends on Entity Framework. Checked against .NET 10.0.15:
 - A user store and a role store on `UserStoreBase` and `RoleStoreBase`.
 - A default declaration of the Identity data, which the application may use as it is or
   change, and the check that the application's schema has what the stores need.
-- Registration in dependency injection, including the choice of a named database.
+- Registration in dependency injection, including the choice of a database registered under a key.
 - A sample and a test suite that checks the stores through `UserManager` and `RoleManager`.
 
 **Not included:**
@@ -55,7 +55,7 @@ The contract of the package, in `src/Moltaro.Lattice.AspNet.Identity`:
 | `identity.schema.json` | The default declaration: seven entity types with their fields and indexes, five of the indexes unique |
 | `LatticeIdentitySchema.CreateDescriptor<TUser, TRole>()` | Works: returns the default declaration bound to the application's classes |
 | `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Works: refuses a schema that lacks an entity type, a field or an index, and lists everything it found |
-| `AddLatticeStores(databaseName)` on the Identity builder | Works: the stores are registered and resolved, for the default or a named database; the schema of that database is checked when a store is created |
+| `AddLatticeStores(key)` on the Identity builder | Works: the stores are registered and resolved, for the default database or the one registered under the key; the schema of that database is checked when a store is created |
 | `LatticeUserStore`, `LatticeRoleStore` | Declared on the base classes; every operation throws `NotSupportedException` and names, in a comment, what it will do in the database |
 | Tests | 15 run and pass; 15 scenarios through `UserManager` and `RoleManager` are written and skipped |
 | Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, connected to the Lattice stores by `LatticeSpecificationTests` and skipped |
