@@ -88,9 +88,9 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
         await QueryAsync(observer, "SELECT pg_advisory_lock(735012)");
 
         // The predecessor loses the connection that holds the store; its connection for the base stays.
-        await QueryAsync(observer, """
+        await QueryAsync(observer, $"""
             SELECT pg_terminate_backend(pid) FROM pg_locks
-            WHERE locktype = 'advisory' AND objsubid = 2 AND classid = 1279349844 AND granted
+            WHERE locktype = 'advisory' AND objsubid = 2 AND classid = {PostgreSqlDatabase.StoreLockKey} AND granted
                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
             """);
 

@@ -37,9 +37,10 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
     }
 
-    // A check that cancels the open it runs in: the open ends as cancelled, and nothing of the store moved.
+    // A check that cancels the open it runs in: the open ends as cancelled, the number is unchanged and the store
+    // opens again. A cancelled open only drops its connection, so the lock may be held a moment after it returns.
     [PostgreSqlFact]
-    public async Task A_check_during_which_the_open_is_cancelled_leaves_the_number_and_the_store_free()
+    public async Task A_check_during_which_the_open_is_cancelled_leaves_the_number_and_the_store_opens_again()
     {
         const string store = "cancelled_check";
         await CreateAsync(store);
@@ -192,10 +193,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         var provider = database.Provider(store);
         await using var watcher = new NpgsqlConnection(database.ConnectionString);
         await watcher.OpenAsync();
-        await using var held = new NpgsqlCommand("""
-            SELECT count(*) FROM pg_locks l JOIN pg_namespace n ON l.objid = n.oid
-            WHERE l.locktype = 'advisory' AND l.classid = 1279349844 AND l.objsubid = 2 AND l.granted AND n.nspname = $1
-            """, watcher);
+        await using var held = new NpgsqlCommand(PostgreSqlDatabase.StoreLockHeld, watcher);
         held.Parameters.AddWithValue(store);
         await held.PrepareAsync();
         using var limit = new CancellationTokenSource(TestWait.Bound);
@@ -206,7 +204,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
             await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
                 _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), limit.Token).AsTask());
 
-            if ((long)(await held.ExecuteScalarAsync())! != 0)
+            if ((bool)(await held.ExecuteScalarAsync())!)
             {
                 stillHeld++;
             }

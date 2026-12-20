@@ -34,21 +34,38 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         }
     }
 
+    // The first key of the advisory lock that the provider takes for a store, "LATT"; the second is the OID of the
+    // schema of the store, so the lock has two keys (objsubid 2).
+    public const string StoreLockKey = "1279349844";
+
+    // The granted lock of the store whose schema $1 names, in the database of the test class.
+    private const string StoreLock = $"""
+        pg_locks l JOIN pg_namespace n ON l.objid = n.oid
+        WHERE l.locktype = 'advisory' AND l.classid = {StoreLockKey} AND l.objsubid = 2 AND l.granted
+            AND n.nspname = $1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        """;
+
+    // True while a session holds the lock of the store whose schema $1 names.
+    public const string StoreLockHeld = $"SELECT EXISTS (SELECT FROM {StoreLock})";
+
     // Ends the session that holds the leadership of the store, as an administrator or a dropped network ends it
-    // while the master lives, and waits until it has ended. The lock is the one the provider takes: the key
-    // "LATT" and the OID of the schema. True when there was such a session.
+    // while the master lives, and waits until it has ended. True when there was such a session.
     public async Task<bool> EndLeadershipAsync(string schemaName)
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
-        await using var end = new NpgsqlCommand("""
-            SELECT coalesce(bool_and(pg_terminate_backend(l.pid, 10000)), false)
-            FROM pg_locks l JOIN pg_namespace n ON l.objid = n.oid
-            WHERE l.locktype = 'advisory' AND l.classid = 1279349844 AND l.objsubid = 2 AND l.granted
-                AND n.nspname = $1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-            """, connection);
+        await using var end = new NpgsqlCommand($"SELECT coalesce(bool_and(pg_terminate_backend(l.pid, 10000)), false) FROM {StoreLock}", connection);
         end.Parameters.AddWithValue(schemaName);
         return (bool)(await end.ExecuteScalarAsync())!;
+    }
+
+    public async Task<bool> StoreLockHeldAsync(string schemaName)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var held = new NpgsqlCommand(StoreLockHeld, connection);
+        held.Parameters.AddWithValue(schemaName);
+        return (bool)(await held.ExecuteScalarAsync())!;
     }
 
     // The leadership number of the store, as the provider keeps it in its schema.

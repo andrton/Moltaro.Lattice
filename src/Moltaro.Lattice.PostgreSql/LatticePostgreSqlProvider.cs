@@ -113,9 +113,10 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                         await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
                     }
                 }
-                catch (NpgsqlException)
+                catch (Exception unlocking) when (unlocking is NpgsqlException or OperationCanceledException)
                 {
-                    // Dropping the connection frees the store a moment later, and the refusal is what the caller gets.
+                    // Dropping the connection frees the store a moment later. The refusal is what the caller gets,
+                    // even when the open was cancelled meanwhile: the engine decided before the release.
                 }
                 finally
                 {

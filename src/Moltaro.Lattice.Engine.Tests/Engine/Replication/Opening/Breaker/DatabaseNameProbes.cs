@@ -226,8 +226,6 @@ public sealed class DatabaseNameProbes
                 return !watched.IsAlive;
             },
             "A closed child refused for its name is still reachable.");
-
-        Assert.False(watched.IsAlive, "A closed child refused for its name is still reachable.");
     }
 
     // The child and its open, apart from the test, so that nothing of them stays on the stack of the test.
