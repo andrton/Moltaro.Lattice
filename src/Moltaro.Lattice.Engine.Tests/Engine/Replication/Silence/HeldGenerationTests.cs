@@ -22,7 +22,16 @@ public sealed class HeldGenerationTests
     // generation, while a holder that publishes nothing keeps the lock from before the due time S + 60 s. Just before
     // S + 120 s, where the first generation closes, the child must hold the second.
     [Fact]
-    public async Task A_forwarded_write_of_an_idle_child_is_admitted_after_a_generation_boundary_when_a_holder_of_the_lock_kept_the_sender_from_advancing_the_generation_due_before_it()
+    public Task A_forwarded_write_of_an_idle_child_is_admitted_after_a_generation_boundary_when_a_holder_of_the_lock_kept_the_sender_from_advancing_the_generation_due_before_it() =>
+        ExpectAdmittedAfterTheBoundaryAsync(advancedAtTheWake: false);
+
+    // As above, but the holder ends, and the generation advances as a maintenance turn advances it, after the sender has
+    // read the generation it gives its child and before it decides how long to wait.
+    [Fact]
+    public Task A_forwarded_write_of_an_idle_child_is_admitted_after_a_generation_boundary_when_the_generation_advances_between_the_senders_reading_of_it_and_its_wait() =>
+        ExpectAdmittedAfterTheBoundaryAsync(advancedAtTheWake: true);
+
+    private static async Task ExpectAdmittedAfterTheBoundaryAsync(bool advancedAtTheWake)
     {
         var operation = new ControlledTime();
         var sending = new ControlledTime();
@@ -47,15 +56,35 @@ public sealed class HeldGenerationTests
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
         operation.Advance(Half);
 
-        using (HeldWrites.Start(master.Parts!.Delivery.Writes))
+        var writes = master.Parts!.Delivery.Writes;
+        HeldWrites? held = HeldWrites.Start(writes);
+        try
         {
             operation.Advance(WriteCoordinator.GenerationDuration);
             var previous = sending.ArmCount;
             sending.Advance(WriteCoordinator.GenerationDuration);
+            if (advancedAtTheWake)
+            {
+                // The sender reads its clock of the silence, for the time to its heartbeat, after the generation and
+                // before it decides how long to wait.
+                sending.OnNextTimestamp(() =>
+                {
+                    Interlocked.Exchange(ref held, null)?.Dispose();
+                    lock (writes)
+                    {
+                        master.Parts!.Coordinator.MaintainReceipts();
+                    }
+                });
+            }
 
             Assert.Equal(1, await Task.Run(sending.DeliverDueTimers).WaitAsync(Bound));
             await Eventually.HoldsAsync(() => sending.ArmCount > previous && sending.ArmedTimers == 1,
-                "The sender did not wait idle again while the lock was held.");
+                "The sender did not wait idle again after its wake.");
+            Assert.Equal(advancedAtTheWake, held is null);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref held, null)?.Dispose();
         }
 
         var received = receiving.ArmCount;

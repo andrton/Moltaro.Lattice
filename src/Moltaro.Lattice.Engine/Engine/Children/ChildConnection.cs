@@ -699,7 +699,7 @@ internal sealed class ChildConnection
             // An idle link still needs the next generation before this one closes: a due one that a write kept this
             // sender from advancing is tried again well inside the generation.
             var delay = PositionClock.TimerDelay(remaining);
-            var bound = _writes.Coordinator.AdvertisedGenerationDue ? DueGenerationRetry : WriteCoordinator.GenerationDuration;
+            var bound = _writes.Coordinator.HasAdvertised(_generation) ? WriteCoordinator.GenerationDuration : DueGenerationRetry;
             if (delay > bound)
             {
                 delay = bound;

@@ -75,8 +75,8 @@ internal sealed class OperationReceipts
     }
 
     // The generation a sender gives its child. It advances a due generation only when no write holds the lock
-    // of the writes, and gives the one advanced last otherwise, which the sender tries again soon (Due), so that no
-    // send waits for a write (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    // of the writes, and gives the one advanced last otherwise, which the sender tries again soon (IsAdvertised), so
+    // that no send waits for a write (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
     public long AdvertisedGeneration
     {
         get
@@ -98,11 +98,18 @@ internal sealed class OperationReceipts
         }
     }
 
-    // Whether the generation is due and nothing has advanced it yet.
-    public bool Due => !IsCurrent();
+    // Whether the generation a sender gave its child is the current one and not due. The start is read first: an
+    // advance writes the generation before the start, so the generation read after a new start is the new one.
+    public bool IsAdvertised(long generation)
+    {
+        var start = Volatile.Read(ref _generationStart);
 
-    private bool IsCurrent() =>
-        _time.GetUtcNow().UtcTicks - Volatile.Read(ref _generationStart) < WriteCoordinator.GenerationDuration.Ticks;
+        return generation == Volatile.Read(ref _generation) && IsCurrent(start);
+    }
+
+    private bool IsCurrent() => IsCurrent(Volatile.Read(ref _generationStart));
+
+    private bool IsCurrent(long start) => _time.GetUtcNow().UtcTicks - start < WriteCoordinator.GenerationDuration.Ticks;
 
     public void ChangeRetention(TimeSpan retention)
     {
