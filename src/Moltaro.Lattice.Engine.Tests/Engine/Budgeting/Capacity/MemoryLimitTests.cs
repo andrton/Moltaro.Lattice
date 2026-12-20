@@ -55,6 +55,7 @@ public sealed class MemoryLimitTests
 
     private static LatticeDatabaseOptions OptionsOf(long memoryLimit) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = PieceSchema.Schema,
         MemoryLimit = memoryLimit,

@@ -6,6 +6,7 @@ using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Measurements.Scenarios.Writes;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -225,6 +226,7 @@ internal static class ClockWaitersScenario
     {
         var child = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

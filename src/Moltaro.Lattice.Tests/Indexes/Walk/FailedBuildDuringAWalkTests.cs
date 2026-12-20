@@ -35,6 +35,7 @@ public sealed class FailedBuildDuringAWalkTests
     {
         await using var database = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
         });

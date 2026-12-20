@@ -26,6 +26,7 @@
     <Using Include="Microsoft.AspNetCore.Identity" />
     <Using Include="Microsoft.Extensions.DependencyInjection" />
     <Using Include="Moltaro.Lattice.Schema" />
+    <Using Include="Moltaro.Lattice.TestSupport.Options" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

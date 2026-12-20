@@ -51,6 +51,7 @@ public sealed class ChildReceiveBudgetTests
         var attempts = 0;
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,

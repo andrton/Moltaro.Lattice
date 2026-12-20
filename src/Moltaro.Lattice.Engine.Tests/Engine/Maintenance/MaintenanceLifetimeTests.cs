@@ -31,7 +31,7 @@ public sealed class MaintenanceLifetimeTests
             ? await ReplicationNodes.OpenMasterAsync(Schema, new EngineTestInputs { DisableBackgroundMaintenance = true })
             : null;
         var options = upstream is null
-            ? new LatticeDatabaseOptions { Schema = Schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }
+            ? new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Schema = Schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }
             : ReplicationNodes.ChildOptions(upstream.ListenUri!);
         var allocator = new CountingNativeAllocator();
         using var pause = new ViewerPause();
@@ -106,7 +106,7 @@ public sealed class MaintenanceLifetimeTests
             ? await ReplicationNodes.OpenMasterAsync(Schema, new EngineTestInputs { DisableBackgroundMaintenance = true })
             : null;
         var options = upstream is null
-            ? new LatticeDatabaseOptions { Schema = Schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }
+            ? new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Schema = Schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }
             : ReplicationNodes.ChildOptions(upstream.ListenUri!);
         var allocator = new CountingNativeAllocator();
         using var pause = new ViewerPause();

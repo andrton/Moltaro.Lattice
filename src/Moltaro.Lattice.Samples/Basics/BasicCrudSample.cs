@@ -12,6 +12,7 @@ internal static class BasicCrudSample
         // Open. The database is ready when OpenAsync completes; "await using" closes it.
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });

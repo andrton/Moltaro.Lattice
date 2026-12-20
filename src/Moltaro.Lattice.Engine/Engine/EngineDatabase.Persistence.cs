@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
@@ -65,11 +66,18 @@ internal sealed partial class EngineDatabase
         try
         {
             CheckDeadline();
-            var candidate = _options.Schema is { } schema ? new DurableCatalog(schema) : null;
+            var name = _options.DatabaseName!;
+            var candidate = _options.Schema is { } schema ? new DurableCatalog(schema, name) : null;
             CheckDeadline();
-            session = await provider.OpenAsync(candidate?.Bytes, token).ConfigureAwait(false);
+
+            // The provider has the stored catalog read inside its open, before it advances the leadership number, so
+            // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
+            // checked: its catalog is the candidate this open installed.
+            (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
+            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), token)
+                .ConfigureAwait(false);
             CheckDeadline();
-            var catalog = DurableCatalog.Read(session.Catalog.Span, candidate);
+            var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
             CheckDeadline();
             var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
             CheckDeadline();

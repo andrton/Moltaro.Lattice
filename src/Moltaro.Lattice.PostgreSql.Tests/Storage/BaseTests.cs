@@ -14,7 +14,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
     public async Task The_base_is_keyed_by_type_and_key_finds_rows_by_root_id_and_leaves_room_for_updates_in_place()
     {
         var provider = database.Provider("base_layout");
-        var session = await provider.OpenAsync(new byte[] { 1 }, default);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, default);
         await session.CloseAsync(default);
         await using var connection = await ConnectAsync();
         await using var indexes = new NpgsqlCommand("""
@@ -171,7 +171,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             """, mover);
         await move.ExecuteNonQueryAsync(limit.Token);
 
-        var opening = provider.OpenAsync(null, limit.Token).AsTask();
+        var opening = provider.OpenAsync(null, AnyCatalog.Accepted, limit.Token).AsTask();
         await BlockedOrDoneAsync(opening, mover.ProcessID, limit.Token);
         await using var commit = new NpgsqlCommand("COMMIT", mover);
         await commit.ExecuteNonQueryAsync(limit.Token);

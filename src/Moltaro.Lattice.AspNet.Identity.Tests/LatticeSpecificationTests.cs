@@ -32,6 +32,7 @@ public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<Ap
 
         var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = AppSchema.Compiled,
         });

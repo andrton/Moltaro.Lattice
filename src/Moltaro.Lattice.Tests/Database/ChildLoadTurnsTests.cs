@@ -12,6 +12,7 @@ public sealed class ChildLoadTurnsTests
     {
         await using var master = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             ListenUri = MasterAndChild.Loopback,

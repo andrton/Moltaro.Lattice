@@ -81,6 +81,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
         // and the refused one never ran.
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider("long_outage"),
         });
         var state = (await reopened.GetOperationStatusAsync(ids[1])).State;

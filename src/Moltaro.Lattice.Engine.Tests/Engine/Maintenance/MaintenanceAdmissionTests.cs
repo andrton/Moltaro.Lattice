@@ -117,6 +117,7 @@ public sealed class MaintenanceAdmissionTests
             ? ReplicationNodes.ChildOptions(new Uri("lattice://127.0.0.1:7400"))
             : new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = StampSchema.StampsOnly,
             };

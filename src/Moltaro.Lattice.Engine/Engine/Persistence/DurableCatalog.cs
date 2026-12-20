@@ -1,22 +1,25 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// One opaque value per store. The provider preserves the outer boundary. The last
-// 32 bytes protect the complete header and the exact binary schema that follows it.
-// The digest detects damage, not authorship. See milestone-1-engine-contract.md.
+// One opaque value per store. The provider preserves the outer boundary. The header holds the database name
+// the store was created with, in the field of the handshake (Replication.NameField). The last 32 bytes protect
+// the complete header and the exact binary schema that follows it. The digest detects damage, not authorship.
+// See milestone-1-engine-contract.md.
 internal sealed class DurableCatalog
 {
-    private const int Version = 1;
+    private const int Version = 2;
     private const int IdentityOffset = sizeof(int);
     private const int HistoryOffset = IdentityOffset + 16;
-    private const int HeaderSize = HistoryOffset + sizeof(ulong);
+    private const int NameOffset = HistoryOffset + sizeof(ulong);
+    private const int HeaderSize = NameOffset + NameField.Size;
     private const int DigestSize = SHA256.HashSizeInBytes;
 
-    public DurableCatalog(LatticeSchema schema)
+    public DurableCatalog(LatticeSchema schema, string databaseName)
     {
         Layout = new DatabaseLayout(schema);
         using var buffer = new MemoryStream();
@@ -29,6 +32,7 @@ internal sealed class DurableCatalog
         BinaryPrimitives.WriteInt32LittleEndian(body, Version);
         Guid.NewGuid().TryWriteBytes(body[IdentityOffset..], bigEndian: true, out _);
         BinaryPrimitives.WriteUInt64LittleEndian(body[HistoryOffset..], NewHistory());
+        NameField.Write(body[NameOffset..], databaseName);
         SHA256.HashData(body, catalog.Span[^DigestSize..]);
         Bytes = catalog;
     }
@@ -39,8 +43,9 @@ internal sealed class DurableCatalog
 
     public static ulong NewHistory() => (ulong)Random.Shared.NextInt64(1, long.MaxValue);
 
+    // The stored name is read before the schema: a store of another name is refused for its name, whatever its schema.
     public static (Guid Id, ulong History, DatabaseLayout Layout) Read(
-        ReadOnlySpan<byte> catalog, DurableCatalog? candidate)
+        ReadOnlySpan<byte> catalog, DurableCatalog? candidate, string databaseName)
     {
         if (catalog.Length <= HeaderSize + DigestSize)
         {
@@ -57,9 +62,16 @@ internal sealed class DurableCatalog
 
         var id = new Guid(body[IdentityOffset..HistoryOffset], bigEndian: true);
         var history = BinaryPrimitives.ReadUInt64LittleEndian(body[HistoryOffset..]);
-        if (id == Guid.Empty || history == 0)
+        var name = NameField.Read(body[NameOffset..]);
+        if (id == Guid.Empty || history == 0 || name is null || !LatticeDatabaseOptions.IsDatabaseName(name))
         {
             throw Unreadable();
+        }
+
+        if (name != databaseName)
+        {
+            throw new LatticeException(LatticeErrorEnum.InvalidConfiguration,
+                $"The durable store was created for the database '{name}', and this master is configured for '{databaseName}'. Check {nameof(LatticeDatabaseOptions.PersistenceProvider)} and {nameof(LatticeDatabaseOptions.DatabaseName)} of this master.");
         }
 
         // Equality to the complete, locally saved form proves validity and keeps

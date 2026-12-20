@@ -180,6 +180,7 @@ public sealed class ForwardedUpdateTests
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
         var childOptions = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,

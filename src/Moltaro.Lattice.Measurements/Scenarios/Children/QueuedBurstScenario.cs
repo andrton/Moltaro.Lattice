@@ -4,6 +4,7 @@ using System.Globalization;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -57,6 +58,7 @@ internal static class QueuedBurstScenario
         var decisions = new List<long>();
         using var child = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

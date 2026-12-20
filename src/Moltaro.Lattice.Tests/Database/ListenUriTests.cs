@@ -34,6 +34,7 @@ public sealed class ListenUriTests
     {
         var database = TestDatabases.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
         });

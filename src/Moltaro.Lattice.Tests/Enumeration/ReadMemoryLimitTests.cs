@@ -98,6 +98,7 @@ public sealed class ReadMemoryLimitTests
     // A master of the engine whose options limit the memory of a read.
     private static ValueTask<ILatticeDatabase> OpenAsync(long readMemoryLimit) => TestDatabases.OpenAsync(new LatticeDatabaseOptions
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = TestData.Schema,
         ReadMemoryLimit = readMemoryLimit,

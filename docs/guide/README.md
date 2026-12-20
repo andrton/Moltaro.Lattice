@@ -10,7 +10,7 @@ pages add what you need once the first program runs.
 | [Reading](reading.md) | You read data: owned copies, reading in place, searching an index, waiting for the position of a write before you read |
 | [Writes and their outcomes](writes-and-outcomes.md) | You write data: batches, partial updates, versions, and what to do when a write fails or its reply is lost |
 | [Named advisory locks](advisory-locks.md) | Callers on different nodes need to coordinate an edit across reads and writes |
-| [Master and children](replication.md) | You run read replicas: securing the port, a child that falls behind or disconnects, local status |
+| [Master and children](replication.md) | You run read replicas: naming the database, securing the port, a child that falls behind or disconnects, local status |
 | [Hosting a database](hosting.md) | You keep data in PostgreSQL, size the memory budget, close a database, register it with dependency injection |
 
 The [samples](../../src/Moltaro.Lattice.Samples/README.md) run every feature in order, from

@@ -18,6 +18,7 @@ internal sealed class IdentityApp : IAsyncDisposable
     {
         var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = AppSchema.Compiled,
         });

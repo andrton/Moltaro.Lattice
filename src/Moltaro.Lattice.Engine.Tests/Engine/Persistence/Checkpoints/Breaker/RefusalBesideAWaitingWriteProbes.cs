@@ -30,6 +30,7 @@ public sealed class RefusalBesideAWaitingWriteProbes
         var provider = new ControlledProvider();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,

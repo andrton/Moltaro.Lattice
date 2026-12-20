@@ -11,10 +11,10 @@ internal sealed class ReportingProvider(string connectionString, string store, b
     public byte[] Catalog { get; private set; } = null!;
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
     {
         var provider = new LatticePostgreSqlProvider(connectionString, store);
-        var session = await provider.OpenAsync(initialCatalog, cancellationToken);
+        var session = await provider.OpenAsync(initialCatalog, checkCatalog, cancellationToken);
         Catalog = session.Catalog.ToArray();
         if (interrupt)
         {

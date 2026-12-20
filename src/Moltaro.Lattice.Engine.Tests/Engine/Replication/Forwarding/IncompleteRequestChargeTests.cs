@@ -33,6 +33,7 @@ public sealed class IncompleteRequestChargeTests
         var requestFrames = 0;
         var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
             ListenUri = MasterAndChild.Loopback,

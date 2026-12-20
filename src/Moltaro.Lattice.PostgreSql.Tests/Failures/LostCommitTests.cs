@@ -20,6 +20,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         var store = writing ? "lost_commit_write" : "lost_commit_idle";
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider(store),
             Schema = DurableSchema.Compile(),
             LeadershipCheckInterval = writing ? TimeSpan.FromDays(1) : TimeSpan.FromMilliseconds(200),
@@ -58,6 +59,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         const string store = "lost_state_commit";
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider(store),
             Schema = DurableSchema.Compile(),
             LeadershipCheckInterval = TimeSpan.FromMilliseconds(200),

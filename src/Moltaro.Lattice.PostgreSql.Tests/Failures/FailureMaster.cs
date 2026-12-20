@@ -10,6 +10,7 @@ internal static class FailureMaster
     public static LatticeDatabaseOptions Options(string connectionString, string store, TimeSpan? recovery = null,
         TimeSpan? interval = null, Action<LatticeOperationId>? capture = null) => new()
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
             Schema = DurableSchema.Compile(),
             PersistenceRecoveryTimeout = recovery ?? TimeSpan.FromSeconds(30),
@@ -31,6 +32,7 @@ internal static class FailureMaster
     {
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
         });
         return master.Set("Item").Enumerate().ToDictionary(item => item.Get<int>("Product"), item => item.Get<int>("Quantity"));

@@ -84,6 +84,7 @@ public sealed class DependencyInjectionTests
         builder.Services.AddSingleton(TestApp.Schema);
         builder.Services.AddLattice(services => new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = services.GetRequiredService<LatticeSchema>(),
         });
@@ -141,7 +142,7 @@ public sealed class DependencyInjectionTests
     public async Task Application_does_not_start_with_invalid_options()
     {
         // A Durable master without storage.
-        using var app = TestApp.BuildApp(new LatticeDatabaseOptions());
+        using var app = TestApp.BuildApp(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName });
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => app.StartAsync());
 

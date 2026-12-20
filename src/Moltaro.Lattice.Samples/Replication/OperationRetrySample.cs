@@ -9,6 +9,7 @@ internal static class OperationRetrySample
         Console.WriteLine("== Recovering a delete reply ==");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -20,6 +21,7 @@ internal static class OperationRetrySample
         string? savedId = null;
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

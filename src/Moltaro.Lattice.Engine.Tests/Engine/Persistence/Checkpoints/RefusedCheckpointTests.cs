@@ -99,6 +99,7 @@ public sealed class RefusedCheckpointTests
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,

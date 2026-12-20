@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.TestNode;
@@ -14,6 +15,7 @@ internal static class LoadWriters
     {
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = new Moltaro.Lattice.PostgreSql.LatticePostgreSqlProvider(
                 Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store),

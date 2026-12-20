@@ -95,6 +95,7 @@ public sealed class JournalReplayTests
 
         await using var reopened = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             ListenUri = MasterAndChild.Loopback,
         }, new EngineTestInputs());
@@ -168,6 +169,7 @@ public sealed class JournalReplayTests
         var address = port.Address;
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             ListenUri = address,
             OpenTimeout = TestWait.Bound,

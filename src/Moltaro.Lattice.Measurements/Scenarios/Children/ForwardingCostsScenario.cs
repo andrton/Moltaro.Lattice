@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Scenarios.Remote;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Measurements.Scenarios.Writes;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
@@ -216,6 +217,7 @@ internal static class ForwardingCostsScenario
     {
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LargeWritesScenario.Schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -240,6 +242,7 @@ internal static class ForwardingCostsScenario
     {
         var child = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = masterUri,

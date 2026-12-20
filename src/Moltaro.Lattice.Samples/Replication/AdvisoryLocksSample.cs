@@ -10,6 +10,7 @@ internal static class AdvisoryLocksSample
 
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = new Uri("lattice://127.0.0.1:0"),
@@ -17,6 +18,7 @@ internal static class AdvisoryLocksSample
 
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

@@ -6,6 +6,7 @@ using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.PostgreSql;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 
@@ -51,7 +52,7 @@ internal static class DurableReopenScenario
             $"Fixture: the scalar form without its Unique marks, seed {ReferenceFixture.Seed}, {ReadSeries.Number(records.Count)} records, digest {ReferenceFixture.Digest(records)}",
         };
 
-        await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider, Schema = schema }))
+        await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, Schema = schema }))
         {
             var byName = master.Set("User");
             var many = Stopwatch.StartNew();
@@ -96,7 +97,7 @@ internal static class DurableReopenScenario
             var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
             var started = Stopwatch.GetTimestamp();
 
-            await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { PersistenceProvider = provider });
+            await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider });
 
             var time = Stopwatch.GetElapsedTime(started);
             var allocated = GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore;

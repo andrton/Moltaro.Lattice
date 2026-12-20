@@ -95,6 +95,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         {
             nodes.Master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema ?? PieceSchema.Schema,
                 PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
                 PersistenceProvider = store,
@@ -112,6 +113,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,

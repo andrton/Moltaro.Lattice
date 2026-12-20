@@ -19,6 +19,7 @@ public sealed class LockReleaseRaceTests
         };
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         }, hooks);

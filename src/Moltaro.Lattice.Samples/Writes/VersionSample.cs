@@ -30,6 +30,7 @@ internal static class VersionSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "profiles",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LatticeSchema.Compile(SchemaJson),
         });

@@ -17,6 +17,7 @@ internal static class DurableMaster
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceProvider = provider,
             OperationSubmitting = capture,
@@ -49,6 +50,7 @@ internal static class DurableMaster
         Func<CancellationToken, Task>? beforeRemovals = null, NativeAllocator? allocator = null, TimeSpan? attempt = null) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = schema,
             OpenTimeout = Bound,

@@ -39,6 +39,7 @@ internal static class IndexSample
         var address = new Uri("lattice://localhost:7401");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = address,
@@ -113,6 +114,7 @@ internal static class IndexSample
     {
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "orders",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = LatticeSchema.Compile(OrderSchema),
         });
@@ -134,6 +136,7 @@ internal static class IndexSample
     {
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = address,

@@ -39,6 +39,7 @@ internal static class TestApp
 
     public static LatticeDatabaseOptions MasterOptions(Uri? listenUri = null) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = Schema,
         ListenUri = listenUri,
@@ -49,6 +50,7 @@ internal static class TestApp
     // for longer than the default of the options.
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,

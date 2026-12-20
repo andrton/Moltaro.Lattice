@@ -8,6 +8,7 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Allocation;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.StorageChurn;
 
@@ -90,6 +91,7 @@ internal static class ChurnScenario
         {
             await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema,
                 ListenUri = new Uri("lattice://127.0.0.1:0"),
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -101,6 +103,7 @@ internal static class ChurnScenario
             Console.Error.WriteLine($"loaded {initialCount} pinned fixture rows");
             await using var child = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = master.ListenUri,

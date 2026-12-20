@@ -1,6 +1,5 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
-using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -32,7 +31,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             interval: Interval));
         Assert.True(await database.EndLeadershipAsync("idle_taken_back"));
 
-        await HoldsAsync(() => LeadsAsync("idle_taken_back"), "The master did not take its store back.");
+        await HoldsAsync(() => database.StoreLockHeldAsync("idle_taken_back"), "The master did not take its store back.");
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
@@ -89,6 +88,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
 
         await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = database.Provider("given_up"),
         });
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(ids[1])).State);
@@ -107,6 +107,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             {
                 return await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
                 {
+                    DatabaseName = TestOptions.DatabaseName,
                     PersistenceProvider = database.Provider(store),
                     LeadershipCheckInterval = TimeSpan.FromDays(1),
                 }, limit.Token);
@@ -116,19 +117,6 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
                 await Task.Delay(10, limit.Token);
             }
         }
-    }
-
-    // A session holds the advisory lock of the store.
-    private async Task<bool> LeadsAsync(string store)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
-        await using var held = new NpgsqlCommand("""
-            SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_namespace n ON l.objid = n.oid
-                WHERE l.locktype = 'advisory' AND l.classid = 1279349844 AND l.objsubid = 2 AND l.granted AND n.nspname = $1)
-            """, connection);
-        held.Parameters.AddWithValue(store);
-        return (bool)(await held.ExecuteScalarAsync())!;
     }
 
     private static async Task HoldsAsync(Func<Task<bool>> condition, string failure)

@@ -109,6 +109,7 @@ public sealed class MaintenanceFailureTests
         using var trial = new FailedReclamation();
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MemoryLimit = limit,

@@ -40,6 +40,7 @@ public sealed class ReceiptRetirementTests
         {
             var master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = PieceSchema.Schema,
                 PersistenceProvider = provider,
                 OperationRetention = retention,

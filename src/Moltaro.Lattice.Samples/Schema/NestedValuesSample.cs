@@ -107,6 +107,7 @@ internal static class NestedValuesSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "teams",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = loaded,
         });

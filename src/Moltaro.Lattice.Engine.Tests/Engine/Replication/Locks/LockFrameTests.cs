@@ -23,6 +23,7 @@ public sealed class LockFrameTests
         Assert.NotEqual(MasterOptions(PieceSchema.Schema, master.ListenUri!).LockAcquisitionTimeout, timeout);
         await using var child = await OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             MasterUri = relay.Address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -86,7 +87,7 @@ public sealed class LockFrameTests
         Assert.Equal(Protocol.MaxFrame, requests[2].Bytes.Length);
         foreach (var frame in requests.Concat(replies))
         {
-            Assert.Equal(4, frame.ProtocolVersion);
+            Assert.Equal(5, frame.ProtocolVersion);
             Assert.Equal(0U, frame.Flags);
             Assert.Equal(0UL, frame.CorrelationId);
         }

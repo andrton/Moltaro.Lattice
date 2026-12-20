@@ -44,9 +44,12 @@ MemoryOnly must be selected explicitly and is the only mode for a child.
 
 A Durable master opens an exclusive session through
 `ILatticePersistenceProvider`. The engine owns the versioned catalog,
-which binds a database ID and history to the saved schema and checks
-their integrity. A supplied definition must match the full saved
-representation, including names and version. The provider holds the
+which binds a database ID, history and the database name the store was
+created with to the saved schema and checks their integrity. A supplied
+definition must match the full saved representation, including names and
+version, and the master's `DatabaseName` must be the stored one. The engine
+checks the stored catalog before the provider advances the leadership
+number, so an open refused for it leaves the store as it was. The provider holds the
 catalog bytes and leadership until the engine closes the session.
 Direct and forwarded writes use the same path. One transaction per
 group, sent with its commit in one round trip, checks leadership and
@@ -284,6 +287,9 @@ proves commit. Wait for the position before a dependent read.
 ## Replica lifecycle
 
 Initial loading and live updates come from master memory over the internal connection.
+Its handshake checks that both nodes speak the same formats and serve the same
+`DatabaseName`: a master answers a child of another name with its reply alone, and the
+child's open fails at once with `InvalidConfiguration`, both names in the message.
 Children that start together load in parallel, at most `ConcurrentChildLoadLimit` at once,
 10 by default. A child beyond it waits for a turn, in the order it came, holding only the
 buffers of its handshake; each turn that frees for another tells it to wait on, and the
@@ -369,8 +375,9 @@ reopened. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
-nodes of the database. An application pod can embed a child; its open has a finite,
-configurable timeout. The engine reports ready only
+nodes of the database. The database name keeps a child from loading another database
+through a wrong address; it authenticates nobody. An application pod can embed a
+child; its open has a finite, configurable timeout. The engine reports ready only
 when its database state and indexes are complete; how a pod's probes use that is a
 hosting decision.
 

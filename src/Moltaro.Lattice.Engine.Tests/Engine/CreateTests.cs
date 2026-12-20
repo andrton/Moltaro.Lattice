@@ -36,6 +36,7 @@ public sealed class CreateTests
     {
         using var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
         });
@@ -48,12 +49,14 @@ public sealed class CreateTests
     {
         using var master = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
             ListenUri = MasterAndChild.Loopback,
         });
         using var child = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = new Uri("lattice://127.0.0.1:7400"),
@@ -65,13 +68,13 @@ public sealed class CreateTests
 
     private static LatticeDatabaseOptions Invalid(string options) => options switch
     {
-        "a Durable master without a provider" => new LatticeDatabaseOptions { Schema = Schema },
-        "a Durable master with an infinite synchronization timeout" => new LatticeDatabaseOptions { PersistenceProvider = new UnusedPersistenceProvider(), SynchronizationTimeout = Timeout.InfiniteTimeSpan },
-        "a Durable child" => new LatticeDatabaseOptions { Role = LatticeRoleEnum.Child, MasterUri = new Uri("lattice://127.0.0.1:7400") },
-        "a child with a schema" => new LatticeDatabaseOptions { Role = LatticeRoleEnum.Child, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, MasterUri = new Uri("lattice://127.0.0.1:7400"), Schema = Schema },
-        "a child without the address of its master" => new LatticeDatabaseOptions { Role = LatticeRoleEnum.Child, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly },
-        "a master with a relative ListenUri" => new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = Schema, ListenUri = new Uri("master", UriKind.Relative) },
-        "a MemoryOnly master with a ListenUri and without a schema" => new LatticeDatabaseOptions { PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, ListenUri = new Uri("lattice://127.0.0.1:7400") },
+        "a Durable master without a provider" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Schema = Schema },
+        "a Durable master with an infinite synchronization timeout" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = new UnusedPersistenceProvider(), SynchronizationTimeout = Timeout.InfiniteTimeSpan },
+        "a Durable child" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Role = LatticeRoleEnum.Child, MasterUri = new Uri("lattice://127.0.0.1:7400") },
+        "a child with a schema" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Role = LatticeRoleEnum.Child, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, MasterUri = new Uri("lattice://127.0.0.1:7400"), Schema = Schema },
+        "a child without the address of its master" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Role = LatticeRoleEnum.Child, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly },
+        "a master with a relative ListenUri" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, Schema = Schema, ListenUri = new Uri("master", UriKind.Relative) },
+        "a MemoryOnly master with a ListenUri and without a schema" => new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly, ListenUri = new Uri("lattice://127.0.0.1:7400") },
         _ => throw new ArgumentOutOfRangeException(nameof(options), options, "No such options."),
     };
 }

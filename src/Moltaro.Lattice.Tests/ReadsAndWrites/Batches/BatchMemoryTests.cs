@@ -15,6 +15,7 @@ public sealed class BatchMemoryTests
     {
         await using var database = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             MemoryLimit = 21L * Mebibyte,

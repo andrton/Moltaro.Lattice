@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Measurements.Workload;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Sides;
 
@@ -42,7 +43,7 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(inputs);
 
-        var database = EngineDatabase.Create(new LatticeDatabaseOptions { Schema = schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }, inputs);
+        var database = EngineDatabase.Create(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, Schema = schema, PersistenceMode = LatticePersistenceModeEnum.MemoryOnly }, inputs);
 
         try
         {

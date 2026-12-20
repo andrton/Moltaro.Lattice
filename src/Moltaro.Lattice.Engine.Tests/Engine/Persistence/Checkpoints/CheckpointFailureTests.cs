@@ -20,6 +20,7 @@ public sealed class CheckpointFailureTests
         var time = new ControlledTime();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,

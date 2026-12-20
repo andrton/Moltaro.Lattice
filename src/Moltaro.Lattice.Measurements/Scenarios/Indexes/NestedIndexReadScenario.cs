@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 
@@ -45,6 +46,7 @@ internal static class NestedIndexReadScenario
         {
             using var database = LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = schema,
                 ReadMemoryLimit = limit,

@@ -26,6 +26,7 @@ public sealed class HeartbeatHandshakeTests
         {
             var options = new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Role = child ? LatticeRoleEnum.Child : LatticeRoleEnum.Master,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = child ? null : PieceSchema.Schema,
@@ -58,6 +59,7 @@ public sealed class HeartbeatHandshakeTests
         var timeout = TimeSpan.FromTicks(ticks);
         var options = new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,
@@ -79,8 +81,8 @@ public sealed class HeartbeatHandshakeTests
 
         static int ReadInterval(WireFrame frame)
         {
-            Assert.Equal(4, frame.ProtocolVersion);
-            Assert.Equal(76, frame.Payload.Length);
+            Assert.Equal(5, frame.ProtocolVersion);
+            Assert.Equal(140, frame.Payload.Length);
             return BinaryPrimitives.ReadInt32LittleEndian(frame.Payload.AsSpan(72));
         }
     }

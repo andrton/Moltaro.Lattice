@@ -30,6 +30,7 @@ public sealed class IdleRotationTests
         var receiving = new ControlledTime();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -47,6 +48,7 @@ public sealed class IdleRotationTests
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,

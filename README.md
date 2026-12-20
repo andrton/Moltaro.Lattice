@@ -44,6 +44,8 @@ Works today:
   position before the call succeeds.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
+- A required database name, the same on the master and its children: a child refuses a master
+  of another database, and a durable store keeps the name it was created with.
 - A durable master in PostgreSQL that survives a restart, saves its base in the background,
   removes the journal the base covers and the kept write outcomes once they expire, and
   local status and a memory budget on every instance.
@@ -56,7 +58,9 @@ Not yet:
 - The ASP.NET Core Identity stores are a contract only.
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
-> whole database and write to it. Make it reachable only from the database's own nodes.
+> whole database and write to it. Make it reachable only from the database's own nodes. The
+> database name keeps a child from loading another database through a wrong address; it is not
+> a secret.
 > See [master and children](docs/guide/replication.md#security-of-the-replication-port).
 
 ## Quick start
@@ -97,6 +101,7 @@ var schema = LatticeSchema.Compile("""
 
 await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
 {
+    DatabaseName = "settings",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = schema,
 });
@@ -115,6 +120,13 @@ foreach (var setting in settings.Index("BySection").Find(IndexKey.Equal("ui")))
 }
 ```
 
+Every instance names its database in `DatabaseName`. A name has one to 63 characters, each a
+lowercase ASCII letter, a digit, `-` or `_`, and starts with a letter, such as `orders` or
+`billing_eu-2`. There is no default. A master and its children use the same name, and a
+durable store keeps the name it was created with.
+[Naming the database](docs/guide/replication.md#naming-the-database) says what happens when
+they differ.
+
 ### Reopen a PostgreSQL database
 
 The default for a master is `Durable`, which needs a persistence provider. Reference
@@ -126,6 +138,7 @@ var provider = new LatticePostgreSqlProvider(connectionString, "inventory");
 LatticeWriteResult saved;
 await using (var first = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
 {
+    DatabaseName = "inventory",
     PersistenceProvider = provider,
     Schema = schema
 }))
@@ -141,6 +154,7 @@ await using (var first = await LatticeDatabase.OpenAsync(new LatticeDatabaseOpti
 
 await using var reopened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
 {
+    DatabaseName = "inventory",
     PersistenceProvider = provider
 });
 Console.WriteLine(reopened.Set("Setting").Get("ui.theme")!["Value"]);
@@ -148,8 +162,9 @@ Console.WriteLine(reopened.Position == saved.Position);
 ```
 
 This prints `dark` and `True`. The first open creates the dedicated PostgreSQL schema
-`inventory`; a reopen loads the saved Lattice schema and the data. Only one master can hold a
-store at a time. [Hosting a database](docs/guide/hosting.md#keeping-data-in-postgresql) says
+`inventory`; a reopen loads the saved Lattice schema and the data. The store keeps the
+`DatabaseName` it was created with, and an open under another name is refused. Only one master
+can hold a store at a time. [Hosting a database](docs/guide/hosting.md#keeping-data-in-postgresql) says
 what each open error means and what to do when storage fails.
 
 ## Schema
@@ -278,6 +293,7 @@ var address = new Uri("lattice://localhost:7400");
 
 await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
 {
+    DatabaseName = "settings",
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     Schema = schema,
     ListenUri = address,
@@ -286,16 +302,21 @@ await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOpti
 // The child loads the schema and the whole database from the master, then follows it.
 await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
 {
+    DatabaseName = "settings",
     Role = LatticeRoleEnum.Child,
     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
     MasterUri = address,
 });
 ```
 
+The master and the child name the same database. A child refuses a master of another name: its
+open fails at once with `InvalidConfiguration`, so a wrong address cannot fill it with another
+database.
+
 A child answers reads from what it has applied, which may lag behind the master. If it loses
 its master it keeps answering local reads; open a new child to resume.
-[Master and children](docs/guide/replication.md) covers delivery settings, local status and
-what to do when a child falls behind.
+[Master and children](docs/guide/replication.md) covers the database name, delivery settings,
+local status and what to do when a child falls behind.
 
 ## Reading your own writes
 

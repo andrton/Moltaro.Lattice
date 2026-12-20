@@ -17,7 +17,7 @@ internal static class ProviderFailures
         var first = Success(Admission(1));
         var second = Success(Admission(2));
         var third = Success(Admission(3));
-        var session = await provider.OpenAsync(new byte[] { 1 }, token);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
         try
         {
             // A definite rejection: the store rolled the transaction back, and the session still leads.
@@ -96,7 +96,7 @@ internal static class ProviderFailures
         {
             try
             {
-                var other = await provider.OpenAsync(null, token);
+                var other = await provider.OpenAsync(null, AnyCatalog.Accepted, token);
                 await other.CloseAsync(token);
                 return;
             }

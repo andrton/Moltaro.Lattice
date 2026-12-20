@@ -114,6 +114,7 @@ public sealed class MasterAndChildTests
         // machine is not what the test states, so the child waits for it a minute, not the default.
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
@@ -151,6 +152,7 @@ public sealed class MasterAndChildTests
         const int Mebibyte = 1024 * 1024;
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
             ListenUri = MasterAndChild.Loopback,

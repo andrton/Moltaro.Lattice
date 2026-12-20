@@ -81,6 +81,7 @@ public sealed class AppliedTogetherTests
         var attempts = 0;
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
             ListenUri = MasterAndChild.Loopback,

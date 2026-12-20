@@ -22,6 +22,7 @@ public sealed class DurableWriteTests
         var submittedId = default(LatticeOperationId);
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
@@ -30,6 +31,7 @@ public sealed class DurableWriteTests
         await master.OpenAsync();
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,

@@ -152,6 +152,7 @@ public sealed class ForwardedBatchHeadTests
     private static Task<EngineDatabase> OpenAsync(CountingNativeAllocator allocator, long limit, Action? before = null, Action? after = null) =>
         LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
             ListenUri = MasterAndChild.Loopback,

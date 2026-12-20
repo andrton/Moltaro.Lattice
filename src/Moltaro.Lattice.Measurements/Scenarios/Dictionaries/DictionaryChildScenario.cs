@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Remote;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
+using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 
@@ -90,6 +91,7 @@ internal static class DictionaryChildScenario
 
     private static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
+        DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,

@@ -76,6 +76,7 @@ public sealed class CompositeLayoutTests
         {
             await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
             {
+                DatabaseName = TestOptions.DatabaseName,
                 Schema = schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             });
@@ -99,6 +100,7 @@ public sealed class CompositeLayoutTests
     {
         await using var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
+            DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
         });

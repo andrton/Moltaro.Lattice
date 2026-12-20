@@ -23,6 +23,7 @@ internal static class MemoryLimitSample
 
         await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
+            DatabaseName = "users",
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             MemoryLimit = 256L * 1024 * 1024,

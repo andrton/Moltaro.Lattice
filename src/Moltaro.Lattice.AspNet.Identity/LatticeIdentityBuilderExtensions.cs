@@ -17,7 +17,7 @@ public static class LatticeIdentityBuilderExtensions
     /// <remarks>
     /// <para>
     /// The stores take <see cref="ILatticeDatabase"/> from the container: the default
-    /// database, or the one registered under <paramref name="databaseName"/>.
+    /// database, or the one registered under <paramref name="key"/>.
     /// </para>
     /// <para>
     /// The schema of that database belongs to the application. It has to contain the entity
@@ -37,13 +37,16 @@ public static class LatticeIdentityBuilderExtensions
     /// </para>
     /// </remarks>
     /// <param name="builder">The Identity builder.</param>
-    /// <param name="databaseName">
-    /// The name the database was registered under; <see langword="null"/> for the default database.
+    /// <param name="key">
+    /// The key the database was registered under in the application, as the keyed
+    /// <c>AddLattice</c> of the dependency injection package takes it; <see langword="null"/>
+    /// for the default database. It is often the <see cref="LatticeDatabaseOptions.DatabaseName"/>
+    /// of the database, but need not be.
     /// </param>
     /// <exception cref="InvalidOperationException">
     /// The user or the role class does not have a <see cref="string"/> key.
     /// </exception>
-    public static IdentityBuilder AddLatticeStores(this IdentityBuilder builder, string? databaseName = null)
+    public static IdentityBuilder AddLatticeStores(this IdentityBuilder builder, string? key = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
 
@@ -57,7 +60,7 @@ public static class LatticeIdentityBuilderExtensions
             provider => ActivatorUtilities.CreateInstance(
                 provider,
                 typeof(LatticeUserStore<,>).MakeGenericType(userType, roleType),
-                ResolveDatabase(provider, databaseName, userType, roleType)));
+                ResolveDatabase(provider, key, userType, roleType)));
 
         if (builder.RoleType is not null)
         {
@@ -66,7 +69,7 @@ public static class LatticeIdentityBuilderExtensions
                 provider => ActivatorUtilities.CreateInstance(
                     provider,
                     typeof(LatticeRoleStore<>).MakeGenericType(roleType),
-                    ResolveDatabase(provider, databaseName, userType, roleType)));
+                    ResolveDatabase(provider, key, userType, roleType)));
         }
 
         return builder;
@@ -74,11 +77,11 @@ public static class LatticeIdentityBuilderExtensions
 
     // The schema comes from the application, and on a child from its master, so it is
     // checked against the database a store is about to use, not at registration.
-    private static ILatticeDatabase ResolveDatabase(IServiceProvider provider, string? databaseName, Type userType, Type roleType)
+    private static ILatticeDatabase ResolveDatabase(IServiceProvider provider, string? key, Type userType, Type roleType)
     {
-        var database = databaseName is null
+        var database = key is null
             ? provider.GetRequiredService<ILatticeDatabase>()
-            : provider.GetRequiredKeyedService<ILatticeDatabase>(databaseName);
+            : provider.GetRequiredKeyedService<ILatticeDatabase>(key);
 
         LatticeIdentitySchema.Validate(database.Schema, userType, roleType);
         return database;
