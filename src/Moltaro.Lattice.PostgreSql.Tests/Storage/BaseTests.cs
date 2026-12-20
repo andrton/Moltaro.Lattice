@@ -140,11 +140,19 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
                 """, earlier);
             await open.ExecuteNonQueryAsync(token);
 
+            // The earlier save commits, on the server, as soon as the removal waits for it. The removal waits for a
+            // lock at most a second, which round trips of the test can exceed under load.
+            await using var commit = new NpgsqlCommand("""
+                DO $$ BEGIN
+                    WHILE NOT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) LOOP
+                        PERFORM pg_sleep(0.01);
+                    END LOOP;
+                END $$;
+                COMMIT
+                """, earlier);
+            var committed = commit.ExecuteNonQueryAsync(token);
             var removal = session.SaveBaseAsync(new long[] { 2 }, default, token).AsTask();
-            await BlockedOrDoneAsync(removal, earlier.ProcessID, token);
-            await using var commit = new NpgsqlCommand("COMMIT", earlier);
-            await commit.ExecuteNonQueryAsync(token);
-            await removal;
+            await Task.WhenAll(removal, committed);
 
             Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
         }, create: true);
