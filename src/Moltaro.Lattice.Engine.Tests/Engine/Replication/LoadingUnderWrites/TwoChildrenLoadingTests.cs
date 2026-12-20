@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 
@@ -11,12 +12,18 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 // writes again while the second is still held, and the second is let go and is Ready at the later
 // position, equal to the master there. The first, which follows the master after its readiness, is then
 // equal to it as well.
+//
+// The second load stays held through the load of the first and the writes, which can take longer on a busy
+// machine than the default SlowPeerTimeout of a master; the master of these tests waits beyond the bound
+// (HeldLoad.OpenMasterAsync). Its clock of delivery is moved by the bound while the second is held, and the
+// load of the second still completes.
 public sealed class TwoChildrenLoadingTests
 {
     [Fact]
     public async Task Two_children_that_load_at_the_same_time_under_writes_each_end_equal_to_the_master_at_their_own_readiness_position()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await HeldLoad.OpenMasterAsync(new EngineTestInputs { DeliveryTime = delivery });
         await HeldLoad.InsertAsync(master);
         await using var first = await HeldLoad.StartAsync(master);
         await using var second = await HeldLoad.StartAsync(master);
@@ -36,6 +43,8 @@ public sealed class TwoChildrenLoadingTests
         await pieces.InsertAsync(Pieces.Versioned(HeldLoad.Copied[1], version: 3, dataBytes: 100));
         await pieces.InsertAsync(Pieces.Versioned(2001, version: 1, dataBytes: 100));
 
+        delivery.Advance(Bound);
+        delivery.DeliverDueTimers();
         await second.ReleaseAsync();
 
         Assert.NotEqual(firstReadiness, second.Child.Position);

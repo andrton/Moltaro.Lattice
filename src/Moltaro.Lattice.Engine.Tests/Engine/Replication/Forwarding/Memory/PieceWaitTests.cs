@@ -151,7 +151,7 @@ public sealed class PieceWaitTests
         ExpectAtRest(nodes.Master, nodes.Allocator);
     }
 
-    // Both nodes allow 30 seconds. The second request leaves the child while the first pauses the reading of the
+    // Both nodes allow 30 seconds. The second request reaches the master while the first pauses the reading of the
     // connection, so its arrival counts from the start of that pause: when the first ends at half of its time left,
     // the time of the second is up too, and it ends Unavailable at once, not executed, instead of waiting until a
     // deadline that the child's own deadline for it precedes.
@@ -169,10 +169,10 @@ public sealed class PieceWaitTests
             await nodes.ExpectPieceAttemptsAsync(first, 1);
             await nodes.ExpectDeadlineArmedAsync(first, arms);
             await nodes.ExpectPieceWaitingAsync(first);
-            var sent = nodes.SentBytes;
+            var arrived = nodes.ArrivedBytes;
 
             var second = pieces.InsertAsync(PieceSchema.Of(Waiting + 1, 8)).AsTask();
-            await Eventually.HoldsAsync(() => nodes.SentBytes > sent, "The child did not send the second request.");
+            await Eventually.HoldsAsync(() => nodes.ArrivedBytes > arrived, "The second request did not reach the master.");
             await nodes.ExpectEndedAtTheDeadlineAsync(first, () => nodes.Master.Budget.HasWaiter, timeLeft / 2);
 
             await Eventually.HoldsAsync(() => second.IsCompleted,

@@ -26,7 +26,7 @@ public sealed class CaptureDuringABatchTests
     [Fact]
     public async Task Child_that_loads_while_a_batch_is_published_is_Ready_with_all_of_the_batch()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await HeldLoad.OpenMasterAsync();
         await HeldLoad.InsertAsync(master);
         await using var load = await HeldLoad.StartAsync(master);
         var s = PositionSequence.Of(master.Position) + 1;

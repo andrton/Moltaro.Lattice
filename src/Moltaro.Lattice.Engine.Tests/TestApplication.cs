@@ -8,15 +8,20 @@ namespace Moltaro.Lattice.Engine.Tests;
 // not have. The application runs from its own executable, or through the host of the runtime, as
 // `dotnet Moltaro.Lattice.Engine.Tests.dll`; then the path of the process is the host, which needs `exec`
 // and the test assembly before the arguments of the application. Standard output and error are redirected,
-// for the test to read; the caller adds its other arguments and its environment.
+// for the test to read.
 internal static class TestApplication
 {
-    // How long an explicit method run alone may take before its process is killed: the application finds the
+    // How long a method run alone may take by default before its process is killed: the application finds the
     // tests of this assembly and runs the method, in two to six seconds on a workstation (Windows x64, Release
     // and Debug).
     private static readonly TimeSpan AloneTimeout = TimeSpan.FromMinutes(2);
 
-    public static ProcessStartInfo ForMethod(string method)
+    // Runs the test method named, explicit or not, in a process of its own with the environment given beside the
+    // one of this process, asserts that its cases all ran and passed, and returns its output. Started without the
+    // switches of a server of the Microsoft Testing Platform, the application runs the console runner of xUnit,
+    // and these are its switches: explicit tests as well, what the method writes shown as it runs, and no colors,
+    // no logo and no reporter that the environment chooses, so that its summary reads the same on every platform.
+    public static Task<string> RunAloneAsync(string method, int cases, TimeSpan? bound = null, IReadOnlyDictionary<string, string>? environment = null)
     {
         var host = Environment.ProcessPath!;
         var start = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
@@ -29,30 +34,25 @@ internal static class TestApplication
 
         start.ArgumentList.Add("-method");
         start.ArgumentList.Add(method);
-
-        return start;
-    }
-
-    // Runs the explicit test method named in a process of its own and asserts that its cases all ran and passed.
-    // Started without the switches of a server of the Microsoft Testing Platform, the application runs the console
-    // runner of xUnit, and these are its switches: explicit tests only, and no colors, no logo and no reporter that
-    // the environment chooses, so that its summary reads the same on every platform.
-    public static async Task RunAloneAsync(string method, int cases)
-    {
-        var start = ForMethod(method);
         start.ArgumentList.Add("-explicit");
-        start.ArgumentList.Add("only");
+        start.ArgumentList.Add("on");
+        start.ArgumentList.Add("-showliveoutput");
         start.ArgumentList.Add("-noColor");
         start.ArgumentList.Add("-noLogo");
         start.ArgumentList.Add("-noAutoReporters");
 
-        await RunAsync(start, cases, AloneTimeout);
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[name] = value;
+        }
+
+        return RunAsync(start, cases, bound ?? AloneTimeout);
     }
 
     // Runs the process, asserts that it ended with the exit code 0 and that the runner reports the given number of
     // cases, every one passed, and returns its output, the standard output before the standard error. A process
     // that has not ended within the timeout is killed, and the test fails with its output.
-    public static async Task<string> RunAsync(ProcessStartInfo start, int cases, TimeSpan timeout)
+    private static async Task<string> RunAsync(ProcessStartInfo start, int cases, TimeSpan timeout)
     {
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();

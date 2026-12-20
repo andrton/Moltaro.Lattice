@@ -158,6 +158,7 @@ public sealed class DeliverySendTests
         using (held)
         {
             await held.EnteredAsync();
+            await ReplyReadAsync(child);
             Assert.Equal(1, master.Counters.ActiveCaptures);
             Assert.Equal(0, master.Counters.PendingDeliveryBytes);
             time.Advance(Second - Tick);
@@ -206,6 +207,7 @@ public sealed class DeliverySendTests
         using (held)
         {
             await held.EnteredAsync();
+            await ReplyReadAsync(child);
             await Eventually.HoldsAsync(() => link.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Blocks && !frame.EndsABody),
                 "The first frame of the root did not reach the relay.");
             Assert.Equal(0, master.Counters.PendingDeliveryBytes);
@@ -364,6 +366,11 @@ public sealed class DeliverySendTests
         Assert.Equal(master.Position, reopened.Position);
         Assert.NotNull(reopened.Set<PieceSchema.Piece>().Get(5L));
     }
+
+    // A child that has not read its master's reply yet takes a reset of a held load for a master not reached
+    // and connects again (Opening.ReplyResetTests), and its second load is not held. Loading: it has read the reply.
+    private static Task ReplyReadAsync(ILatticeDatabase child) =>
+        Eventually.HoldsAsync(() => child.State == LatticeDatabaseStateEnum.Loading, "The child did not read the reply of its master.");
 
     private static void Inspect(EngineDatabase master, int cursors, long writing = 0)
     {

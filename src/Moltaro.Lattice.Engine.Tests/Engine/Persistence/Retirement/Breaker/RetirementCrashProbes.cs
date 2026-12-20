@@ -20,20 +20,29 @@ public sealed class RetirementCrashProbes
 
     private const int ReceiptsPerRemoval = 1_000;
 
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    // The master starts a check of its leadership during the first removal, as it may at any time. The store is lost
+    // only where the process stops, at the second removal, so the check changes nothing whichever removal it follows.
     [Fact]
     public async Task A_crash_between_two_removals_leaves_only_expired_receipts_whose_IDs_execute_nothing_and_the_next_retirement_removes_them()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
+        var leadership = new ControlledTime();
         var guard = new RemovalGuard(provider);
         var (old, recent) = await WriteAndExpireAsync(provider, time, ManyWrites, async (master, _) =>
         {
-            guard.Then = (call, _) => call == 2 ? throw Stopped() : Task.CompletedTask;
-            provider.Confirming = _ => Task.FromResult(false);
+            guard.Then = (call, _) => call switch
+            {
+                1 => CheckLeadershipAfterAsync(leadership),
+                2 => throw StoppedAndLost(provider),
+                _ => Task.CompletedTask,
+            };
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
-        });
+        }, leadership);
 
         guard.Then = null;
         provider.Confirming = null;
@@ -48,6 +57,7 @@ public sealed class RetirementCrashProbes
         Assert.Empty(guard.Violations);
     }
 
+    // The store is lost only where the process stops, so that a check of the leadership before the mark finds it led.
     [Fact]
     public async Task A_crash_before_the_mark_commits_removes_no_receipt_and_the_reopened_master_retires_them()
     {
@@ -59,8 +69,7 @@ public sealed class RetirementCrashProbes
         {
             var commits = provider.StateCommits;
             state = provider.Head.AdmissionState.ToArray();
-            provider.Committing = _ => provider.StateCommits > commits ? throw Stopped() : Task.CompletedTask;
-            provider.Confirming = _ => Task.FromResult(false);
+            provider.Committing = _ => provider.StateCommits > commits ? throw StoppedAndLost(provider) : Task.CompletedTask;
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
@@ -79,7 +88,8 @@ public sealed class RetirementCrashProbes
     }
 
     // The mark commits and its reply is lost. With the store lost the master stops before it removes anything; with
-    // the store kept it settles the mark by sending it again and removes the receipts.
+    // the store kept it settles the mark by sending it again and removes the receipts. The store is lost with the
+    // reply, so that a check of the leadership before the mark finds it led.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -97,12 +107,16 @@ public sealed class RetirementCrashProbes
                 if (provider.StateCommits > commits)
                 {
                     provider.Committed = null;
+                    if (lost)
+                    {
+                        Lose(provider);
+                    }
+
                     throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The reply of the commit was lost.");
                 }
             };
             if (lost)
             {
-                provider.Confirming = _ => Task.FromResult(false);
                 Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
                 await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
                 Assert.Equal(0, guard.Calls);
@@ -202,13 +216,15 @@ public sealed class RetirementCrashProbes
 
     // Upserts piece 1 the count of times given, each with a name of its own length, then deletes it: the IDs of the
     // upserts and of the delete share the first generation. The clock then passes their expiry and one more insert
-    // rotates; the step given runs on that master with what was written, and the master is closed after it.
+    // rotates; the step given runs on that master with what was written, and the master is closed after it. The
+    // master checks its leadership on the clock given, or every Interval of the system clock.
     private static async Task<(List<LatticeOperationId> Old, LatticeWriteResult Recent)> WriteAndExpireAsync(
         ControlledProvider provider, ControlledTime time, int writes,
-        Func<EngineDatabase, (List<LatticeOperationId> Old, LatticeWriteResult Recent), Task> step)
+        Func<EngineDatabase, (List<LatticeOperationId> Old, LatticeWriteResult Recent), Task> step,
+        ControlledTime? leadership = null)
     {
         var old = new List<LatticeOperationId>();
-        await using var master = await OpenAsync(provider, time, retention: Retention);
+        await using var master = await OpenAsync(provider, time, retention: Retention, leadership: leadership, interval: Interval);
         var pieces = master.Set<PieceSchema.Piece>();
         for (var write = 0; write < writes; write++)
         {
@@ -231,6 +247,28 @@ public sealed class RetirementCrashProbes
         provider.Receipts.Keys.Count(id => id.Generation == generation);
 
     private static LatticeException Stopped() => new(LatticeErrorEnum.LeadershipLost, "The process stopped here.");
+
+    // The process stops here and its store is lost for good from now on.
+    private static LatticeException StoppedAndLost(ControlledProvider provider)
+    {
+        Lose(provider);
+        return Stopped();
+    }
+
+    // From now on every confirmation of the leadership finds the store lost.
+    private static void Lose(ControlledProvider provider) => provider.Confirming = _ => Task.FromResult(false);
+
+    // Starts the master's check of its leadership while a removal holds the turn of the store, and returns once the
+    // check has armed the deadline of its wait for that turn (DurableStore.CheckLeadershipAsync); whether it takes the
+    // turn before the next removal or after it is left open.
+    private static async Task CheckLeadershipAfterAsync(ControlledTime leadership)
+    {
+        await Eventually.HoldsAsync(() => leadership.ArmedTimers > 0, "The master does not wait for its next check of the leadership.");
+        var arms = leadership.ArmCount;
+        leadership.Advance(Interval);
+        leadership.DeliverDueTimers();
+        await Eventually.HoldsAsync(() => leadership.ArmCount > arms, "The master did not start a check of its leadership.");
+    }
 
     // A repeat of the upsert of the index given, with its own arguments: it fails as expired, nothing reaches the
     // journal, and piece 1, deleted after it, stays absent.

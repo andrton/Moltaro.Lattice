@@ -8,8 +8,14 @@ namespace Moltaro.Lattice.PostgreSql.Tests;
 public sealed class PostgreSqlDatabase : IAsyncLifetime
 {
     private readonly string _name = $"lattice_{Guid.NewGuid():N}";
-    private static string? Administration => Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES");
-    public static bool Enabled => !string.IsNullOrWhiteSpace(Administration);
+    private static string? Configured => Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES");
+    public static bool Enabled => !string.IsNullOrWhiteSpace(Configured);
+
+    // Opening a connection is a wait of a test like any other, bounded by TestWait.Bound rather than by the 15
+    // seconds Npgsql gives it: on a busy server a backend can take longer than that to start.
+    private static string Administration =>
+        new NpgsqlConnectionStringBuilder(Configured) { Timeout = (int)TestWait.Bound.TotalSeconds }.ConnectionString;
+
     public string ConnectionString { get; private set; } = null!;
 
     public LatticePostgreSqlProvider Provider(string schemaName) => new(ConnectionString, schemaName);

@@ -6,6 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes;
 // test allocates inside a measured window. The count is precise whether or not a garbage collection
 // falls inside the window, so they need no region without garbage collection; and they could not
 // have one: ManagedAllocationCollection gives its tests a budget of 64 MiB, which a value of 32 MiB
-// with the copy a record keeps of it already fills.
+// with the copy a record keeps of it already fills. A test that starts a measurement in a process of
+// its own and waits for it joins the collection only to run alone.
 [CollectionDefinition(DisableParallelization = true)]
 public sealed class WholeProcessAllocationCollection;

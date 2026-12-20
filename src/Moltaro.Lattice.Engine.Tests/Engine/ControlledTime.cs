@@ -62,6 +62,16 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
         }
     }
 
+    // Whether a timer is armed to fall due the time given from now: tells a wait of a known length from others.
+    public bool HasTimerDueIn(TimeSpan dueTime)
+    {
+        lock (_gate)
+        {
+            var dueAt = Volatile.Read(ref _timestamp) + dueTime.Ticks;
+            return _timers.Any(timer => timer.DueAt == dueAt);
+        }
+    }
+
     // Capture the scheduled notification separately from delivery. Once queued, an
     // old callback may run even after a subsequent Change or Dispose.
     public Action QueueNotification()
@@ -103,6 +113,8 @@ internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action?
         private TaskCompletionSource? _drained;
 
         public bool Armed => _dueAt != long.MaxValue;
+
+        public long DueAt => _dueAt;
 
         public void Notification() => Deliver(queued: true);
 

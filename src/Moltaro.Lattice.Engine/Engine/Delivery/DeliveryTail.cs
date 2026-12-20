@@ -11,9 +11,10 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // limit, remove every cursor tied there and trim to the next oldest position.
 //
 // Writes protects the chain, claims and history timer. It takes the cursor's
-// gate only to detach it or advance past a released block. Senders take only
-// their own gate, as taking Writes per frame can starve a healthy sender during
-// sustained publication. Wake and ResetRevoked run outside both locks.
+// gate only to detach it or advance past a released block. Senders take their
+// own gate, and Writes only when it is free (EnsureCanSend), as waiting for Writes
+// per frame can starve a healthy sender during sustained publication. Wake and
+// ResetRevoked run outside both locks.
 // With no cursors there are no blocks, metadata arrays or live timers.
 // See docs/design/milestone-1-engine-contract.md, "The tail of the children".
 internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) : IBufferWriter<byte>
@@ -262,19 +263,26 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return true;
     }
 
-    // Even bytes already copied into a frame need a live claim at the next
-    // socket call. Normally the sender can decide without contending with
-    // publication. Only a possibly expired head requires checking all claims.
+    // Even bytes already copied into a frame need a live claim at the next socket call. Only a
+    // possibly expired head requires checking all claims, and only while no write holds Writes:
+    // that write revokes them at its publication, or the timer after it, so no send waits for a
+    // write. The same hold takes what it revoked.
     public void EnsureCanSend(DeliveryCursor cursor)
     {
-        while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout)
+        while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout && Writes.TryEnter())
         {
-            lock (Writes)
+            DeliveryCursor? resets;
+            try
             {
                 Enforce(Time.GetTimestamp());
+                resets = TakeResets();
+            }
+            finally
+            {
+                Writes.Exit();
             }
 
-            ResetRevoked();
+            Reset(resets);
         }
 
         if (cursor.Block is null)
@@ -314,10 +322,23 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         DeliveryCursor? resets;
         lock (Writes)
         {
-            resets = _resets;
-            _resets = null;
+            resets = TakeResets();
         }
 
+        Reset(resets);
+    }
+
+    // Under Writes.
+    private DeliveryCursor? TakeResets()
+    {
+        var resets = _resets;
+        _resets = null;
+
+        return resets;
+    }
+
+    private static void Reset(DeliveryCursor? resets)
+    {
         while (resets is { } cursor)
         {
             resets = cursor.NextReset;

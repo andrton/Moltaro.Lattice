@@ -56,13 +56,12 @@ internal sealed class OperationReceipts
         AddPage();
     }
 
+    // The generation of a new operation ID; a write advances it when it is due.
     public long Generation
     {
         get
         {
-            // A sender checks before each transaction. It need not compete
-            // with publishers while the advertised interval is still current.
-            if (_time.GetUtcNow().UtcTicks - Volatile.Read(ref _generationStart) < WriteCoordinator.GenerationDuration.Ticks)
+            if (IsCurrent())
             {
                 return Volatile.Read(ref _generation);
             }
@@ -74,6 +73,43 @@ internal sealed class OperationReceipts
             }
         }
     }
+
+    // The generation a sender gives its child. It advances a due generation only when no write holds the lock
+    // of the writes, and gives the one advanced last otherwise, which the sender tries again soon (IsAdvertised), so
+    // that no send waits for a write (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    public long AdvertisedGeneration
+    {
+        get
+        {
+            if (IsCurrent() || !_writes.TryEnter())
+            {
+                return Volatile.Read(ref _generation);
+            }
+
+            try
+            {
+                AdvanceTime();
+                return _generation;
+            }
+            finally
+            {
+                _writes.Exit();
+            }
+        }
+    }
+
+    // Whether the generation a sender gave its child is the current one and not due. The start is read first: an
+    // advance writes the generation before the start, so the generation read after a new start is the new one.
+    public bool IsAdvertised(long generation)
+    {
+        var start = Volatile.Read(ref _generationStart);
+
+        return generation == Volatile.Read(ref _generation) && IsCurrent(start);
+    }
+
+    private bool IsCurrent() => IsCurrent(Volatile.Read(ref _generationStart));
+
+    private bool IsCurrent(long start) => _time.GetUtcNow().UtcTicks - start < WriteCoordinator.GenerationDuration.Ticks;
 
     public void ChangeRetention(TimeSpan retention)
     {

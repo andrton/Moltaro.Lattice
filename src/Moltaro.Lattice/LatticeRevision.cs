@@ -94,7 +94,13 @@ public readonly struct LatticeRevision : IEquatable<LatticeRevision>
     /// Returns the whole revision as 32 lowercase hexadecimal digits, which <see cref="Parse"/>
     /// reads back. A different revision never has the same text.
     /// </summary>
-    public override string ToString() => $"{_high:x16}{_low:x16}";
+    public override string ToString() => string.Create(TextLength, this, static (text, revision) =>
+    {
+        // Formatted directly, not interpolated: the handler of an interpolated string boxes each value
+        // in code the runtime has not optimized yet, which a read would pay.
+        revision._high.TryFormat(text, out _, "x16", CultureInfo.InvariantCulture);
+        revision._low.TryFormat(text[(TextLength / 2)..], out _, "x16", CultureInfo.InvariantCulture);
+    });
 
     /// <summary>Tests whether two tokens identify the same entity state.</summary>
     public static bool operator ==(LatticeRevision left, LatticeRevision right) => left.Equals(right);

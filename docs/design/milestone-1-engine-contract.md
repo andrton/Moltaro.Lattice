@@ -981,7 +981,10 @@ A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
 or a final Closed. Previously admitted bytes can still arrive. A sender
 reads the shared oldest timestamp and checks registration. Only possible
-expiry requires the writes lock to recheck age and revoke claims.
+expiry requires the writes lock to recheck age and revoke claims, and a
+sender takes it only when it is free: a write that holds it revokes
+expired claims at its publication, or the timer does after it, so no
+send waits for a write. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
@@ -1338,7 +1341,11 @@ decides under it against that call's own deadline. A timely refusal stands
 even if sending the remaining bytes stalls. The request remains charged
 while the sender owns it. Its deadline retires once both send and reply
 have settled. The caller can receive a terminal decision before a socket
-completion releases the buffers.
+completion releases the buffers. When the reply comes first, the sender
+releases the request when its send ends and before it sends anything
+else; otherwise the reply releases it. The master sends a write's reply
+before its transaction, so the child's `Applied` of that transaction
+always follows the release.
 
 **Loss, close and expiry.** For each unanswered call, proof the master could
 not execute it gives `Unavailable`. Otherwise the result is

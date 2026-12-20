@@ -13,7 +13,7 @@ internal sealed class CheckpointSchedule
     private const double CompletionTarget = 0.9;
 
     // How long one pause lasts before the schedule is read again, as the nap of CheckpointWriteDelay.
-    private static readonly TimeSpan Nap = TimeSpan.FromMilliseconds(100);
+    public static readonly TimeSpan Nap = TimeSpan.FromMilliseconds(100);
 
     private readonly UnsavedChanges _unsaved;
 

@@ -55,6 +55,9 @@ public sealed class ChildDeleteReserveProbes
             var results = await Task.WhenAll(first, second, third).WaitAsync(Bound);
             Assert.All(results, result => Assert.True(result.Changed));
 
+            // LoadRoom reads the child's charge at rest: the requests of the deletes are released when their sends
+            // end, which may come after their replies, and before the next Applied.
+            await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
             full = LoadRoom.Leave(nodes.Child, 0);
             nodes.AtNextChildAdmission(full.Dispose);
             Assert.True((await pieces.DeleteAsync(4L).AsTask().WaitAsync(Bound)).Changed);
@@ -185,17 +188,32 @@ public sealed class ChildDeleteReserveProbes
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await nodes.Child.WaitForPositionAsync(stored.Position, Bound);
 
+        // LoadRoom reads the child's charge at rest. The child's sender releases the request of a delete when its send
+        // ends, which may come after the reply, and sends the next Applied after that release.
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+
+        // The two long roots leave idle pieces in the child's buffer of transactions, which a write takes back before
+        // the reserve (MemoryBudget.TryReserveTakingIdle); given back first, they leave the delete only the reserve,
+        // whose bytes lent pass the limit.
+        nodes.Child.Follower!.Assembler.ReturnIdlePieces();
         var full = LoadRoom.Leave(nodes.Child, 0);
+        var lent = false;
         try
         {
-            nodes.AtNextChildAdmission(full.Dispose);
+            nodes.AtNextChildAdmission(() =>
+            {
+                lent = nodes.Child.Budget.Charged > nodes.Child.Counters.MemoryLimit;
+                full.Dispose();
+            });
             Assert.True((await records.DeleteAsync(KeyOf(length, 1)).AsTask().WaitAsync(Bound)).Changed);
+            Assert.True(lent, "The delete of one frame did not take the reserve.");
         }
         finally
         {
             full.Dispose();
         }
 
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
         var position = nodes.Master.Position;
         LatticeException over;
         using (LoadRoom.Leave(nodes.Child, 0))

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -236,7 +238,7 @@ public sealed class LoadReservationOwnershipProbes
                     throw new RetirementInvariantException();
                 }
             },
-        }, memoryLimit: Limit);
+        }, memoryLimit: Limit, listenUri: ReplicationNodes.SeparateLoopback());
         var address = master.ListenUri!;
         var pieces = master.Set<PieceSchema.Piece>();
         await Pieces.InsertBeyondALinkAsync(master);
@@ -284,6 +286,19 @@ public sealed class LoadReservationOwnershipProbes
             room?.Dispose();
             room = null;
             ConnectionProbe.ExpectCollected(weak);
+
+            // The port the close freed is free for every process, and the masters of other suites listen at
+            // 127.0.0.1 at ports the system chooses: one may take it while the collections above run. The rival
+            // stands for one, unless a real one has taken the port already. The master listens apart from
+            // 127.0.0.1 (ReplicationNodes.SeparateLoopback), so neither stands in the way of the second.
+            using var rival = new TcpListener(IPAddress.Loopback, address.Port);
+            try
+            {
+                rival.Start();
+            }
+            catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+            }
 
             await using var second = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, address);
             Assert.Equal(address, second.ListenUri);

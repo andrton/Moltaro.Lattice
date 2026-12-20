@@ -31,11 +31,11 @@ public sealed class HeadroomOnManyProcessorsTests
     [Fact]
     public async Task On_a_host_of_128_processors_the_headroom_covers_what_a_master_a_listener_and_a_child_retain()
     {
-        var start = TestApplication.ForMethod($"{typeof(HeadroomTests).FullName}.{nameof(HeadroomTests.Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain)}");
-        start.ArgumentList.Add("-showliveoutput");
-        start.Environment["DOTNET_PROCESSOR_COUNT"] = Processors.ToString(CultureInfo.InvariantCulture);
-
-        var report = await TestApplication.RunAsync(start, cases: 1, RunBound);
+        var report = await TestApplication.RunAloneAsync(
+            $"{typeof(HeadroomTests).FullName}.{nameof(HeadroomTests.Where_the_schema_has_no_text_table_the_headroom_covers_what_a_master_a_listener_and_a_child_retain)}",
+            cases: 1,
+            RunBound,
+            new Dictionary<string, string> { ["DOTNET_PROCESSOR_COUNT"] = Processors.ToString(CultureInfo.InvariantCulture) });
 
         var written = Regex.Match(report, MasterOfOneType);
         Assert.True(written.Success, $"The run with {Processors} processors wrote no headroom of a master of one entity type:{Environment.NewLine}{report}");
