@@ -15,10 +15,11 @@ public sealed class UpdateBitmapTests
 {
     // The large bitmap needs Protocol.MaxDataPayload * 8 + 1 commands, about 524,000, the fewest that take
     // more than one reply frame, and the master decodes and executes them all before it replies. Its
-    // commit took 4.3 to 5.8 s at rest; in a suite run beside three others, the process paused by the garbage
-    // collector most of the time, it took 45 s, and once more than the minute of TestWait.Bound. A commit
-    // that hangs still fails the test. The child's SlowPeerTimeout, the deadline of a write it forwards, is
-    // the same bound: at its default of 30 s a slow commit ended in IndeterminateOutcome before the bound.
+    // commit took 4.3 to 5.8 s at rest in a Release build on an x64 workstation; in a suite run beside three
+    // others, the process paused by the garbage collector most of the time, it took 45 s, and once more than
+    // the minute of TestWait.Bound. A commit that hangs still fails the test. The child's SlowPeerTimeout, the
+    // deadline of a write it forwards, is the same bound: at its default of 30 s a slow commit ended in
+    // IndeterminateOutcome before the bound.
     private static readonly TimeSpan LargeCommitBound = TimeSpan.FromMinutes(3);
 
     [Fact]
