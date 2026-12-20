@@ -981,7 +981,10 @@ A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
 or a final Closed. Previously admitted bytes can still arrive. A sender
 reads the shared oldest timestamp and checks registration. Only possible
-expiry requires the writes lock to recheck age and revoke claims.
+expiry requires the writes lock to recheck age and revoke claims, and a
+sender takes it only when it is free: a write that holds it revokes
+expired claims at its publication, or the timer does after it, so no
+send waits for a write. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended

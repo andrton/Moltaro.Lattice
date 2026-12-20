@@ -262,19 +262,26 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return true;
     }
 
-    // Even bytes already copied into a frame need a live claim at the next
-    // socket call. Normally the sender can decide without contending with
-    // publication. Only a possibly expired head requires checking all claims.
+    // Even bytes already copied into a frame need a live claim at the next socket call. Only a
+    // possibly expired head requires checking all claims, and only while no write holds Writes:
+    // that write revokes them at its publication, or the timer after it, so no send waits for a
+    // write. The same hold takes what it revoked.
     public void EnsureCanSend(DeliveryCursor cursor)
     {
-        while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout)
+        while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout && Writes.TryEnter())
         {
-            lock (Writes)
+            DeliveryCursor? resets;
+            try
             {
                 Enforce(Time.GetTimestamp());
+                resets = TakeResets();
+            }
+            finally
+            {
+                Writes.Exit();
             }
 
-            ResetRevoked();
+            Reset(resets);
         }
 
         if (cursor.Block is null)
@@ -314,10 +321,23 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         DeliveryCursor? resets;
         lock (Writes)
         {
-            resets = _resets;
-            _resets = null;
+            resets = TakeResets();
         }
 
+        Reset(resets);
+    }
+
+    // Under Writes.
+    private DeliveryCursor? TakeResets()
+    {
+        var resets = _resets;
+        _resets = null;
+
+        return resets;
+    }
+
+    private static void Reset(DeliveryCursor? resets)
+    {
         while (resets is { } cursor)
         {
             resets = cursor.NextReset;

@@ -210,6 +210,9 @@ internal sealed partial class WriteCoordinator
 
     public long Generation => _store?.Generation ?? _receipts!.Generation;
 
+    // The generation a sender gives its child: it waits neither for the store nor for a write.
+    public long AdvertisedGeneration => _store?.Generation ?? _receipts!.AdvertisedGeneration;
+
     public void MaintainReceipts() => _receipts?.Maintain();
 
     public void ChangeRetention(TimeSpan retention) => _receipts!.ChangeRetention(retention);

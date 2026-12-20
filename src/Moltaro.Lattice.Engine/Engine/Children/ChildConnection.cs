@@ -349,7 +349,7 @@ internal sealed class ChildConnection
         var readiness = _capture.End(start.Cursor);
 
         _turn!.Dispose();
-        _generation = _writes.Coordinator.Generation;
+        _generation = _writes.Coordinator.AdvertisedGeneration;
         AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
@@ -471,8 +471,8 @@ internal sealed class ChildConnection
                 transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
-            // The generation the master confirmed last, which its own work rotates: delivery never waits for the store.
-            var generation = _writes.Coordinator.Generation;
+            // The generation the master confirmed or advanced last: delivery waits neither for the store nor for a write.
+            var generation = _writes.Coordinator.AdvertisedGeneration;
             if (generation != _generation)
             {
                 await MakeRoomAsync(sizeof(long), cancellationToken).ConfigureAwait(false);

@@ -271,6 +271,9 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.R
   generation duration later. The delivery to a child and its load read only the
   generation confirmed last, so a store that is away or refuses the advance never holds
   up a heartbeat, and an idle child holds a generation the master still admits.
+  A MemoryOnly master has no store: its sender advances a due generation itself, under
+  the writes lock and only when no write holds it; otherwise it sends the generation
+  advanced last and tries again at its next wake, so a write never holds up a heartbeat.
 - Once a generation duration the retirement retires the generations below the first
   range. In the turn of the store it commits the admission state with the new retired
   boundary, a commit of its own, and only then removes their receipts with

@@ -56,13 +56,12 @@ internal sealed class OperationReceipts
         AddPage();
     }
 
+    // The generation of a new operation ID; a write advances it when it is due.
     public long Generation
     {
         get
         {
-            // A sender checks before each transaction. It need not compete
-            // with publishers while the advertised interval is still current.
-            if (_time.GetUtcNow().UtcTicks - Volatile.Read(ref _generationStart) < WriteCoordinator.GenerationDuration.Ticks)
+            if (IsCurrent())
             {
                 return Volatile.Read(ref _generation);
             }
@@ -74,6 +73,33 @@ internal sealed class OperationReceipts
             }
         }
     }
+
+    // The generation a sender gives its child. It advances a due generation only when no write holds the lock
+    // of the writes, and gives the one advanced last otherwise, so that no send waits for a write
+    // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    public long AdvertisedGeneration
+    {
+        get
+        {
+            if (IsCurrent() || !_writes.TryEnter())
+            {
+                return Volatile.Read(ref _generation);
+            }
+
+            try
+            {
+                AdvanceTime();
+                return _generation;
+            }
+            finally
+            {
+                _writes.Exit();
+            }
+        }
+    }
+
+    private bool IsCurrent() =>
+        _time.GetUtcNow().UtcTicks - Volatile.Read(ref _generationStart) < WriteCoordinator.GenerationDuration.Ticks;
 
     public void ChangeRetention(TimeSpan retention)
     {
