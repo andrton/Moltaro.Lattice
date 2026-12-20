@@ -13,7 +13,8 @@ public sealed class WithdrawnRequestTests
     private ChildSender? _sender;
 
     // The first timer of the forwarded writes is created after registration and body reservation; the open
-    // and the Applied sent before the write have made theirs on the same clock.
+    // and the Applied sent before the write have made theirs on the same clock. The link sees that Applied
+    // before the child's sender disarms the timer of its send, so the test waits for that first.
     // Failed admission must undo both before the connection itself ends.
     [Fact]
     public async Task Failure_to_create_the_first_timer_leaves_no_request_to_release_again_on_loss()
@@ -31,6 +32,7 @@ public sealed class WithdrawnRequestTests
             BeforeChildWriteAdmission = Watch,
         });
         await link.HoldOnceAcknowledgedAsync();
+        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The child did not end the send of its Applied.");
         time.OnNextTimer(() => throw injected);
         var idle = ExpectAtRest(child, allocator).Charged;
         using var token = new CancellationTokenSource();
