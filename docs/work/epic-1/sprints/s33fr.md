@@ -11,8 +11,7 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
 
 - **Order.** One commit each, so that every commit builds and passes: B7, B1, the counter,
   B10, the test wait. Comments never ride in a commit that moves code.
-- **B7.** `Journal`, `JournalBuffer`, `JournalEffect`, `TransactionEncoder`,
-  `RequestEncoding` and `StoreRecovery` move to `Writes/Journaling`, namespace
+- **B7.** `Journal`, `JournalBuffer` and `JournalEffect` move to `Writes/Journaling`, namespace
   `Moltaro.Lattice.Engine.Writes.Journaling` (a namespace `Journal` would hide the class
   `Journal` inside `Writes`); their users gain a `using`. Moves only. If a
   moved type needs a type of `Writes`, that edge is reported in the record; if the
@@ -66,3 +65,51 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
   identical and that no assertion changed.
 
 ## Record
+
+One coordinator. Implementer Opus 5.5 high; reviewer Opus 5.5 xhigh; the investigator of the
+load Opus 5.5 high. One round of review and the coordinator's check of its fixes.
+
+- **Change.** B7 `cb83faff`, narrowed by `09e8aff5`: `Writes/Journaling` holds the journal
+  alone. `TransactionEncoder` encodes what children receive, `RequestEncoding` a forwarded
+  request and its fingerprint, `StoreRecovery` the backoff of `DurableStore`; none is the
+  journal, and they stay in `Writes` (the reviewer's P3). The journal uses `PreparedWrite`
+  and `SparseChange` of `Writes`; what S36 and S37 read of it (`Journal.TryReadEffect`,
+  `JournalEffect`, `Journal.Digest`) uses no type of `Writes`. B1 `002329af`, with the
+  fields of the durable path moved to the main file in `09e8aff5`: the main file goes from
+  1,996 to 1,499 lines. The counter `332b3cb6`: `MemoryOnlyPersistence` gives the clock's
+  sequence plus one; `HeldPersistence` and `YieldingPersistence` keep theirs, since tests
+  assert the sequence they return. The test wait `94a6feca`, fixed in `bfac2c8c`: an
+  overload of `Eventually.HoldsAsync` with an asynchronous condition, polled every 10 ms as
+  the loops it replaced were, replaces them in six PostgreSQL test classes; the loops that
+  retry an open and return its result stay. Each wait now has its own bound and fails with
+  a message; in `LateBaseSaveProbes` the three waits had shared the bound of the test.
+- **B10, not a refactoring.** With every re-armed timer rounded up to the whole millisecond,
+  six engine tests failed, because they state exact deadlines under controlled time; no
+  test was edited. The planner moved B10 to [S34](s34.md) as a behavior item
+  ([backlog](../../refactoring.md#after-the-last-review-round-of-s33f)). The patch and its
+  test output are kept outside the repository, in the folder `s33fr-b10` of the
+  measurements.
+- **Measured.** JIT listings, Release: `WriteCoordinator.Commit` is the same after B1 and
+  after the counter; `MemoryOnlyPersistence.CommitAsync` goes from 78 to 37 bytes, an
+  interface call fewer; the two callers of the removed pass-throughs lose one indirection.
+  No line goes to the machine.
+- **Review.** No P1, no P2. A comparison of all 192 members of the write coordinator before
+  and after: 186 identical in body and comments, the rest the two removed pass-throughs
+  written at their callers and the two fields that replace them. The counter shown equal to
+  the old one on every reachable path. P3: the folder above; a stale name in
+  [operation-retry-protocol.md](../../../design/operation-retry-protocol.md). P4 taken:
+  unused usings, the poll interval and the comment of the wait. **Hardest to follow**
+  (reviewer): admission now runs through three files, with the scope of the close barrier
+  passed along them.
+- **Handed on.** The eight suites that stayed at one core under load in S33H were in a long
+  phase, not a hang: the last ten minutes of every suite are the three collections that run
+  one test at a time, and two dumps of each of two suites, minutes apart, showed the
+  `StillAsync` loop of `HeadroomTests` settling the heap, with no lock held. Run beside the
+  PostgreSQL probes, the load made tests of `main` fail; they go to
+  [S33FL](../README.md#status): `UpdateBitmapTests` 7 of 16 suites,
+  `RetirementCrashProbes` 4 of 16, `ChildDeleteReserveProbes` (65,532 where 8 to 15 was
+  expected) 1, `TwoChildrenLoadingTests` and `UnlistedDeleteReadTests` 1 each, the
+  PostgreSQL probes 34 of 2,328 runs (`LateCommitProbes` 18 times), and
+  `VersionReadAllocationTests` (48 bytes more), which failed in two full runs, at `main`
+  and at `94a6feca`, while builds of other worktrees ran. Outputs and dumps are kept outside
+  the repository, in the folder `s33fr-load` of the measurements.
