@@ -251,6 +251,7 @@ internal sealed class EngineTestInputs
     public Func<CancellationToken, Task>? BeforeCheckpointRemovals { get; init; }
 
     // The clock of the age that starts a checkpoint, of the pauses of its schedule and after a failed one, and of
-    // the deadline of each of its reads of the journal. Null uses system time.
+    // the deadline of each of its attempts on the store: a read of the journal, a save, the move of the base. Null
+    // uses system time.
     public TimeProvider? CheckpointTime { get; init; }
 }
