@@ -28,8 +28,9 @@ internal static class ReplicationNodes
 
     // A loopback address apart from 127.0.0.1, at a port the system chooses, for a test that listens again at
     // the port its master freed: a socket at another address, such as a master of another process at
-    // 127.0.0.1, does not stand in the way of that listen. Linux and Windows route all of 127.0.0.0/8 to the
-    // loopback interface, and 24 random bits keep two tests apart.
+    // 127.0.0.1, does not stand in the way of that listen, and 24 random bits keep two tests apart. It assumes
+    // that every address of 127.0.0.0/8 is local, as on Windows and Linux, the hosts of CI and of the ARM64
+    // runs; macOS configures only 127.0.0.1 by default.
     public static Uri SeparateLoopback() =>
         new($"lattice://127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}:0");
 

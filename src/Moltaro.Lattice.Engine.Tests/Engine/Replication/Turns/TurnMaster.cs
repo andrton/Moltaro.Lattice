@@ -15,10 +15,9 @@ internal static class TurnMaster
     // header, the body of a Hello and the check (Protocol). A Waiting and a Refuse are smaller.
     public const int HandshakeFrame = Protocol.HeaderSize + Protocol.HelloPayloadSize + Protocol.CheckSize;
 
-    public static async Task<EngineDatabase> OpenAsync(int limit, EngineTestInputs? inputs = null, TimeSpan? openTimeout = null,
-        long? memoryLimit = null, Uri? listenUri = null)
-    {
-        var options = new LatticeDatabaseOptions
+    public static Task<EngineDatabase> OpenAsync(int limit, EngineTestInputs? inputs = null, TimeSpan? openTimeout = null,
+        long? memoryLimit = null, Uri? listenUri = null) =>
+        ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
@@ -28,12 +27,7 @@ internal static class TurnMaster
             OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
             MemoryLimit = memoryLimit,
-        };
-        var master = EngineDatabase.Create(options, inputs ?? new EngineTestInputs());
-
-        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
-        return master;
-    }
+        }, inputs ?? new EngineTestInputs());
 
     // Waits until the master counts the connections given as waiting for a turn.
     public static Task WaitingAsync(EngineDatabase master, int count) =>
