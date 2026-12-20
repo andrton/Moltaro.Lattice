@@ -101,6 +101,15 @@ load Opus 5.5 high. One round of review and the coordinator's check of its fixes
   unused usings, the poll interval and the comment of the wait. **Hardest to follow**
   (reviewer): admission now runs through three files, with the scope of the close barrier
   passed along them.
+- **After S33FL.** `main` at `f8a0ba50` merged in `5f7ccdb8`: S33FL's comment on the advertised
+  generation went into `WriteCoordinator.Durable.cs`, and its new probe of `LateBaseSaveProbes`
+  waits with the shared `Eventually.HoldsAsync`. On ARM64, beside load, 1 of 16 engine suites
+  failed `TurnRaceProbes.A_waiter_whose_clock_moves_past_its_OpenTimeout_while_it_decides_its_wait_is_still_ended`,
+  a race of the probe older than this sprint: it marked the moved clock before the waiter armed
+  its timer, so its four steps could all run before that timer existed. A hold of one second at
+  that point made all four cases fail every time; the probe now goes on once the waiter's own
+  timer is armed (`2ecfb403`), with no assertion changed. The time left of a waiter is always
+  positive, so no engine change.
 - **Handed on.** The eight suites that stayed at one core under load in S33H were in a long
   phase, not a hang: the last ten minutes of every suite are the three collections that run
   one test at a time, and two dumps of each of two suites, minutes apart, showed the
