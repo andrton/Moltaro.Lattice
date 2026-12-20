@@ -272,7 +272,14 @@ public sealed class HeldWriteHeartbeatProbes
             {
                 nodes.Late = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
                 nodes._suspension = nodes.Late.SuspendApplying();
+                await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The late child's connection never went idle.");
+                var arms = sending.ArmCount;
                 nodes.LateWrite = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+
+                // A woken sender's old timer stays armed until its wake has run: only its next wait shows that its send
+                // of piece 2, whose deadline runs on the clock of delivery, is not in flight when a step moves that clock.
+                await Eventually.HoldsAsync(() => sending.ArmCount > arms && sending.ArmedTimers == 1,
+                    "The late child's connection did not wait idle again after sending piece 2.");
                 nodes.Relay = FrameRelay.Start(master.ListenUri!);
                 nodes.Idle = await ReplicationNodes.OpenChildAsync(nodes.Relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "The connections never went idle.");
