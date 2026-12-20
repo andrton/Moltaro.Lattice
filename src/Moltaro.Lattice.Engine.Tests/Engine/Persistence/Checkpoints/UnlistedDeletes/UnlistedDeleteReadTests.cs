@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
@@ -137,38 +136,40 @@ public sealed class UnlistedDeleteReadTests
         Assert.Equal(Keys(late + 1, Pieces), StoredKeys(reopened, Pieces));
     }
 
-    // The test store takes 0.6 of the attempt timeout to read a page of positions: a read of one page ends within
-    // its own deadline, and the span of three pages takes longer than one attempt timeout.
+    // The test store takes 0.6 of the attempt timeout of the checkpoint's clock to read a page of positions: a read of
+    // one page ends within its own deadline, and the span of three pages takes longer than one attempt timeout.
     [Fact]
     public async Task Each_read_has_its_own_deadline_so_a_span_whose_reads_each_end_within_the_attempt_timeout_and_together_take_longer_is_saved()
     {
         var attempt = TimeSpan.FromSeconds(2);
+        var time = new ControlledTime();
         var provider = new ControlledProvider();
-        await using var master = await OpenAsync(provider, stored: Pieces, attempt: attempt);
+        await using var master = await OpenAsync(provider, stored: Pieces, attempt: attempt, time: time);
         var (_, deleted) = await DeleteSpanAsync(master, provider, reads: 3);
         provider.Reading = cancellationToken =>
         {
             var (after, through) = provider.JournalReads[^1];
-            return Task.Delay(attempt * 0.6 * (through - after) / Page, cancellationToken);
+            return ElapseAsync(time, attempt * 0.6 * (through - after) / Page, cancellationToken);
         };
-        var elapsed = Stopwatch.StartNew();
+        var started = time.GetTimestamp();
 
         await master.CheckpointAsync().WaitAsync(Bound);
 
-        Assert.True(elapsed.Elapsed > attempt, "The span was read within one attempt timeout.");
+        Assert.True(time.GetElapsedTime(started) > attempt, "The span was read within one attempt timeout.");
         Assert.Null(master.UnlistedSince);
         Assert.Equal(0, RowsOf(provider, deleted));
         Assert.Equal(Pieces - deleted.Count, provider.Base.Count);
     }
 
-    // The test store yields each of the four entries of one read 0.4 of the attempt timeout after the one before:
-    // each comes within the timeout, and the read takes longer than it.
+    // The test store yields each of the four entries of one read 0.4 of the attempt timeout of the checkpoint's clock
+    // after the one before: each comes within the timeout, and the read takes longer than it.
     [Fact]
     public async Task Entries_of_one_read_that_each_come_within_the_attempt_timeout_and_together_take_longer_are_saved()
     {
         var attempt = TimeSpan.FromSeconds(2);
+        var time = new ControlledTime();
         var provider = new ControlledProvider();
-        await using var master = await OpenAsync(provider, attempt: attempt);
+        await using var master = await OpenAsync(provider, attempt: attempt, time: time);
         var deleted = new List<long>(await FillThePageAsync(master, provider));
         using (FillTheBudget(master))
         {
@@ -176,17 +177,48 @@ public sealed class UnlistedDeleteReadTests
         }
 
         Assert.NotNull(master.UnlistedSince);
-        provider.ReadingEntry = cancellationToken => Task.Delay(attempt * 0.4, cancellationToken);
+        provider.ReadingEntry = cancellationToken => ElapseAsync(time, attempt * 0.4, cancellationToken);
         var reads = provider.JournalReads.Count;
-        var elapsed = Stopwatch.StartNew();
+        var started = time.GetTimestamp();
 
         await master.CheckpointAsync().WaitAsync(Bound);
 
         Assert.Equal(1, provider.JournalReads.Count - reads);
-        Assert.True(elapsed.Elapsed > attempt, "The read took no longer than one attempt timeout.");
+        Assert.Equal(4, provider.JournalEntriesRead);
+        Assert.True(time.GetElapsedTime(started) > attempt, "The read took no longer than one attempt timeout.");
         Assert.Null(master.UnlistedSince);
         Assert.Equal(0, RowsOf(provider, deleted));
         Assert.Equal(Stored - deleted.Count, provider.Base.Count);
+    }
+
+    // The test store yields the second of the four entries of one read the attempt timeout of the checkpoint's clock
+    // after the first, and stops waiting for it when the read is cancelled.
+    [Fact]
+    public async Task An_entry_that_comes_the_attempt_timeout_after_the_one_before_cancels_the_read_and_the_checkpoint_leaves_the_base_UnlistedSince_and_the_rows_as_before()
+    {
+        var attempt = TimeSpan.FromSeconds(2);
+        var time = new ControlledTime();
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, attempt: attempt, time: time);
+        var deleted = new List<long>(await FillThePageAsync(master, provider));
+        using (FillTheBudget(master))
+        {
+            deleted.AddRange(await DeleteEachAsync(master, provider, Page + 1, Page + 4));
+        }
+
+        var since = master.UnlistedSince;
+        Assert.NotNull(since);
+        var based = provider.Head.BaseSequence;
+        var entries = 0;
+        provider.ReadingEntry = cancellationToken =>
+            ElapseAsync(time, ++entries == 2 ? attempt : TimeSpan.Zero, cancellationToken);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+        Assert.Equal(1, provider.JournalEntriesRead);
+        Assert.Equal(based, provider.Head.BaseSequence);
+        Assert.Equal(since, master.UnlistedSince);
+        Assert.Equal(deleted.Count, RowsOf(provider, deleted));
     }
 
     // The test store yields the journal and then, without end, entries above its head that open as the entry of the
@@ -318,6 +350,15 @@ public sealed class UnlistedDeleteReadTests
                 bytes.AsSpan(bytes.Length - SHA256.HashSizeInBytes));
             yield return template with { Sequence = sequence, Effects = new ReadOnlySequence<byte>(bytes) };
         }
+    }
+
+    // The test store waits the time given on the checkpoint's clock, and stops waiting when its read is cancelled
+    // meanwhile, as a store waiting for the journal does.
+    private static Task ElapseAsync(ControlledTime time, TimeSpan elapsed, CancellationToken cancellationToken)
+    {
+        time.Advance(elapsed);
+        time.DeliverDueTimers();
+        return cancellationToken.IsCancellationRequested ? Task.FromCanceled(cancellationToken) : Task.CompletedTask;
     }
 
     private static long[] Keys(long first, long last)

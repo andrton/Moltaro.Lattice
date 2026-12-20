@@ -45,9 +45,11 @@ internal static class DurableMaster
     }
 
     // A Durable master, not opened, of four segments and one MiB whose arena keeps no empty segment, so that a
-    // test can fill its budget; on the allocator given, and with the attempt timeout given or the default.
+    // test can fill its budget; on the allocator given, with the attempt timeout given or the default, and with its
+    // checkpoints on the clock given or the system clock.
     public static EngineDatabase WithFourSegments(ControlledProvider provider, LatticeSchema? schema,
-        Func<CancellationToken, Task>? beforeRemovals = null, NativeAllocator? allocator = null, TimeSpan? attempt = null) =>
+        Func<CancellationToken, Task>? beforeRemovals = null, NativeAllocator? allocator = null, TimeSpan? attempt = null,
+        ControlledTime? checkpointTime = null) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -61,6 +63,7 @@ internal static class DurableMaster
             Allocator = allocator ?? new NativeAllocator(),
             DisableBackgroundMaintenance = true,
             BeforeCheckpointRemovals = beforeRemovals,
+            CheckpointTime = checkpointTime,
         });
 
     // A master of WithFourSegments, opened; without a schema, as a restart opens the store.
