@@ -31,7 +31,9 @@ internal static class Pieces
     private const int LargeData = 1024 * 1024;
 
     // Inserts the given number of pieces with the identities from first, each with a Binary value of the
-    // given size. A follower, if given, is waited for after each insert, so that it never lags by more than one.
+    // given size. A follower, the one child of the master, if given, is waited for after each insert until the
+    // master has its Applied, so that it never lags by more than one in the tail of the master: the tail lets go
+    // of a transaction when the master receives the Applied, which may come after the child reached its position.
     public static async Task InsertAsync(EngineDatabase master, long first, int count, int dataBytes, EngineDatabase? follower = null)
     {
         var pieces = master.Set<PieceSchema.Piece>();
@@ -43,6 +45,7 @@ internal static class Pieces
             if (follower is not null)
             {
                 await follower.WaitForPositionAsync(inserted.Position, Bound);
+                await ReplicationNodes.WaitForAcknowledgementAsync(master);
             }
         }
     }
