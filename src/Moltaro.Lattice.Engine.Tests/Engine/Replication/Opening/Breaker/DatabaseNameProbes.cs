@@ -163,8 +163,8 @@ public sealed class DatabaseNameProbes
     [InlineData(false)]
     public async Task A_child_that_reaches_another_master_at_its_address_after_a_retry_is_refused_and_loads_nothing(bool waitedForATurn)
     {
-        var port = FreePort();
-        var address = new Uri($"lattice://127.0.0.1:{port}");
+        var host = ReplicationNodes.SeparateLoopback().Host;
+        var address = new Uri($"lattice://{host}:{FreePort(host)}");
         EngineDatabase? orders = null;
         HeldLink? link = null;
         EngineDatabase? holder = null;
@@ -268,9 +268,11 @@ public sealed class DatabaseNameProbes
         return (failure.Error, child.State);
     }
 
-    private static int FreePort()
+    // A port free at the host now, a loopback address apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback), so that a
+    // socket of another test at 127.0.0.1 does not take it between the close of one master and the listen of the next.
+    private static int FreePort(string host)
     {
-        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        using var probe = new TcpListener(IPAddress.Parse(host), 0);
         probe.Start();
         return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
