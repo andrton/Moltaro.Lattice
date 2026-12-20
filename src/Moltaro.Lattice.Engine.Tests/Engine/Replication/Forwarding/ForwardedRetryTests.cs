@@ -7,6 +7,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;

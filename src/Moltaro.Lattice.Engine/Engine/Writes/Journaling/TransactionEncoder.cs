@@ -5,7 +5,7 @@ using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Storage;
 
-namespace Moltaro.Lattice.Engine.Writes;
+namespace Moltaro.Lattice.Engine.Writes.Journaling;
 
 // Writes one committed transaction of a master into the tail it delivers to its children (DeliveryTail),
 // as the bytes that travel (Replication.Transactions.TransactionFormat), once, in the hold of the lock of

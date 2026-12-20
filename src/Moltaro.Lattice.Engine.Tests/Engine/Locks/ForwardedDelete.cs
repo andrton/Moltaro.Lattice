@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
 

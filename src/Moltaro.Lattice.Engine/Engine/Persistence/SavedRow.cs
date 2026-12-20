@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
@@ -35,7 +36,7 @@ internal static class SavedRow
         Span<byte> stored = stackalloc byte[DigestSize];
         Span<byte> actual = stackalloc byte[DigestSize];
         row.Slice(row.Length - DigestSize).CopyTo(stored);
-        Writes.Journal.Digest(row.Slice(0, row.Length - DigestSize), actual);
+        Journal.Digest(row.Slice(0, row.Length - DigestSize), actual);
         if (!stored.SequenceEqual(actual))
         {
             throw DurableRecovery.Damaged();

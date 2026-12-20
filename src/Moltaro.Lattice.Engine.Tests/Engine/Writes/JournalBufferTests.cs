@@ -1,5 +1,6 @@
 using System.Buffers;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Budgeting;
 

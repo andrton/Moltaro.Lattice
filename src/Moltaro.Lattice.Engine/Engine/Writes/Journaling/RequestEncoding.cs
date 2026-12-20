@@ -10,7 +10,7 @@ using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Roots;
 
-namespace Moltaro.Lattice.Engine.Writes;
+namespace Moltaro.Lattice.Engine.Writes.Journaling;
 
 // A direct write hashes the same bytes a child sends after the ID and
 // dependency. The master hashes a forwarded body itself, before preparation

@@ -8,7 +8,7 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 
-namespace Moltaro.Lattice.Engine.Writes;
+namespace Moltaro.Lattice.Engine.Writes.Journaling;
 
 // The journal format, written and read here: one versioned logical transaction, independent of arena layout
 // and provider fragmentation (milestone-1-engine-contract.md, "Independent base, journal and recovery").

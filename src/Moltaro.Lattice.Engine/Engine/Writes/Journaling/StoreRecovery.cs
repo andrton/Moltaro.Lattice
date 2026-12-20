@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Writes;
+namespace Moltaro.Lattice.Engine.Writes.Journaling;
 
 // The recovery of one call of DurableStore after the store failed: one deadline, the storage recovery wait,
 // counted from the first failure and not extended by a later one, and the pause before the next confirmation
