@@ -31,7 +31,9 @@ public sealed class DatabaseNameProbes
     [Fact]
     public async Task A_flood_of_children_of_another_name_leaves_nothing_on_a_master_whose_turn_is_held()
     {
-        await using var billing = await OpenMasterAsync(DatabaseNames.Other);
+        // Apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback): the last flood dials this address after billing has
+        // freed its port, where no listener of another test or process is.
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
         await Pieces.InsertBeyondALinkAsync(billing);
         var baseline = Held(billing);
         var link = HeldLink.Start(billing.ListenUri!);
