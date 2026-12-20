@@ -69,9 +69,11 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             await session.CommitAsync(0, 3, new byte[] { 1 }, Successes(admissions[..3]), token), create: true);
         await ExecuteAsync($"UPDATE overlap.control SET sequence = {Span - 3}");
 
-        // A move of the position waits inside its transaction while the observer holds this lock.
+        // A move of the position waits inside its transaction while the observer holds this lock. The wait is free of
+        // the lock timeout of the connection for the base, which would end the move after a second; only the observer
+        // ends it.
         await ExecuteAsync("""
-            CREATE FUNCTION overlap.pause() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE FUNCTION overlap.pause() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = 0 AS $$
             BEGIN
                 PERFORM pg_advisory_xact_lock(735012);
                 RETURN NEW;

@@ -19,7 +19,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
     {
         var ids = new List<LatticeOperationId>();
         await using var proxy = new StallingProxy(database.ConnectionString);
-        await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, "late_commit", ids)))
+        await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, "late_commit", ids, TimeSpan.FromSeconds(1))))
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
@@ -51,7 +51,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
         var ids = new List<LatticeOperationId>();
         await using var proxy = new OutageProxy(database.ConnectionString);
         await using var gate = await ConnectAsync();
-        await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, store, ids)))
+        await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, store, ids, TestWait.Bound)))
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
@@ -91,7 +91,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
     {
         var ids = new List<LatticeOperationId>();
         await using var admin = await ConnectAsync();
-        await using (var master = await LatticeDatabase.OpenAsync(Settings(database.ConnectionString, "refused_at_commit", ids)))
+        await using (var master = await LatticeDatabase.OpenAsync(Settings(database.ConnectionString, "refused_at_commit", ids, TestWait.Bound)))
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
@@ -117,12 +117,14 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
         Assert.Equal(0L, await CountAsync("SELECT count(*) FROM refused_at_commit.receipts WHERE operation_id = $1", ids[1]));
     }
 
-    private static LatticeDatabaseOptions Settings(string connectionString, string store, List<LatticeOperationId> ids) => new()
+    // The attempt timeout is how the master gives up on a commit. A probe that ends the commit otherwise gives it the bound
+    // of a test wait: a shorter one, under load, has the driver cancel the commit on the server before the probe acts.
+    private static LatticeDatabaseOptions Settings(string connectionString, string store, List<LatticeOperationId> ids, TimeSpan attempt) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
         Schema = DurableSchema.Compile(),
-        PersistenceAttemptTimeout = TimeSpan.FromSeconds(1),
+        PersistenceAttemptTimeout = attempt,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
         CheckpointAge = TimeSpan.FromDays(1),
         OperationSubmitting = ids.Add,
