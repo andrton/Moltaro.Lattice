@@ -234,7 +234,8 @@ public sealed class TurnRaceProbes
         var reads = new List<string>();
 
         // The first read of the clock inside LoadTurn.WaitAsync is the one that finds the waiter not expired; the
-        // clock moves right after it, before the read that computes what is left.
+        // clock moves right after it, before the read that computes what is left. The probe goes on only once the
+        // waiter has armed its own timer, so that the steps below find that timer.
         void MoveInsideTheDecision()
         {
             var trace = Environment.StackTrace;
@@ -248,11 +249,23 @@ public sealed class TurnRaceProbes
             if (frame.Contains("LoadTurn.WaitAsync(", StringComparison.Ordinal))
             {
                 time.Advance(openTimeout + TimeSpan.FromMilliseconds(beyondMilliseconds));
-                Volatile.Write(ref moved, 1);
+                time.OnNextTimer(ArmedByTheWaiter);
                 return;
             }
 
             time.OnNextTimestamp(MoveInsideTheDecision);
+        }
+
+        // ControlledTime calls it once a timer is added and armed.
+        void ArmedByTheWaiter()
+        {
+            if (Environment.StackTrace.Contains("LoadTurn.WaitAtMostAsync(", StringComparison.Ordinal))
+            {
+                Volatile.Write(ref moved, 1);
+                return;
+            }
+
+            time.OnNextTimer(ArmedByTheWaiter);
         }
 
         time.OnNextTimestamp(MoveInsideTheDecision);
