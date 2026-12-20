@@ -89,6 +89,44 @@ public sealed class DueGenerationRetryProbes
         await nodes.ExpectFreshWritesAdmittedAsync();
     }
 
+    // Three senders wake at the due time while a holder keeps the lock. The first of them to read its clock of the
+    // silence, which it does after reading the generation it gives and before deciding how long to wait, lets the holder
+    // go and advances the generation as a maintenance turn does (HeldGenerationTests). A sender may have given the old
+    // generation or the new one; either way its child holds the new one a second later, not a generation later.
+    [Fact]
+    public async Task Each_idle_child_holds_the_next_generation_a_second_after_the_due_time_when_it_advances_between_one_senders_reading_of_the_generation_and_its_wait()
+    {
+        await using var nodes = await IdleNodes.OpenAsync(durable: false, children: 3, RareHeartbeats);
+        var next = nodes.First.OperationId.Generation + 1;
+        HeldWrites? held = HeldWrites.Start(nodes.Writes);
+        try
+        {
+            nodes.Sending.OnNextTimestamp(() =>
+            {
+                Interlocked.Exchange(ref held, null)?.Dispose();
+                lock (nodes.Writes)
+                {
+                    nodes.Master.Parts!.Coordinator.MaintainReceipts();
+                }
+            });
+
+            await nodes.StepAsync(Generation, wakes: 3);
+            Assert.Null(held);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref held, null)?.Dispose();
+        }
+
+        Assert.True(await nodes.StepAsync(Retry, wakes: null) > 0, "No sender tried again a second after the due time.");
+        foreach (var link in nodes.Links)
+        {
+            await Eventually.HoldsAsync(() => link.Child.Parts!.Forwarder!.Generation == next,
+                "A child did not hold the next generation a second after the due time.");
+            Assert.Equal(1, link.Received(FrameKindEnum.Generation));
+        }
+    }
+
     // The store rotates the generation on its own clock, which the test delivers only once the holder lets go.
     [Fact]
     public async Task A_durable_masters_sender_keeps_its_idle_wait_while_a_holder_keeps_the_lock_past_the_due_time_and_gives_its_child_the_generation_the_store_rotated()
@@ -180,9 +218,9 @@ public sealed class DueGenerationRetryProbes
             }
         }
 
-        // Moves the clocks by the time given: no child's silence falls due, and exactly the senders given wake, each of
-        // which then waits idle again once.
-        public async Task StepAsync(TimeSpan elapsed, int wakes)
+        // Moves the clocks by the time given: no child's silence falls due, and exactly the senders given wake, or any
+        // number when none is given, each of which then waits idle again once. Returns how many woke.
+        public async Task<int> StepAsync(TimeSpan elapsed, int? wakes)
         {
             _receiveArms = [.. _links.Select(link => link.Receiving.ArmCount)];
             var arms = Sending.ArmCount;
@@ -196,9 +234,15 @@ public sealed class DueGenerationRetryProbes
             }
 
             // The senders run inside DeliverDueTimers: one that waits for the lock must not block the test thread.
-            Assert.Equal(wakes, await Task.Run(Sending.DeliverDueTimers).WaitAsync(Bound));
-            await Eventually.HoldsAsync(() => Sending.ArmCount == arms + wakes && Sending.ArmedTimers == _links.Count,
+            var woke = await Task.Run(Sending.DeliverDueTimers).WaitAsync(Bound);
+            if (wakes is { } expected)
+            {
+                Assert.Equal(expected, woke);
+            }
+
+            await Eventually.HoldsAsync(() => Sending.ArmCount == arms + woke && Sending.ArmedTimers == _links.Count,
                 $"The senders that woke at {Elapsed} did not each wait idle again once.");
+            return woke;
         }
 
         // For a MemoryOnly master whose holder has let go: its maintenance has advanced the generation. Another holder,
