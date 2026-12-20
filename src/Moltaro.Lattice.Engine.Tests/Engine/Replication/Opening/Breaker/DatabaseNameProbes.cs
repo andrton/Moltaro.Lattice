@@ -18,6 +18,10 @@ public sealed class DatabaseNameProbes
 
     private const int Rounds = 5;
 
+    // The name of the children of a flood, which no master of any test has: a child that dials billing's address after
+    // billing has freed its port is refused by any master another test opens there, as it is by billing.
+    private const string Strangers = "strangers";
+
     // Many children of another name connect at once, again and again, while the one turn of the master is held: each
     // is refused at once, and the master is left with the connections, the line and the captures it had. The child
     // that holds the turn then loads, a child of the master's name loads after it, and once both have gone the master
@@ -278,7 +282,7 @@ public sealed class DatabaseNameProbes
 
     private static async Task<(LatticeErrorEnum Error, LatticeDatabaseStateEnum State)> OpenChildAsync(Uri masterUri, TimeSpan openTimeout)
     {
-        await using var child = EngineDatabase.Create(ChildOptions(TestOptions.DatabaseName, masterUri, openTimeout), new EngineTestInputs());
+        await using var child = EngineDatabase.Create(ChildOptions(Strangers, masterUri, openTimeout), new EngineTestInputs());
         var failure = await Assert.ThrowsAsync<LatticeException>(() => BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of a child of another name"));
         return (failure.Error, child.State);
     }
