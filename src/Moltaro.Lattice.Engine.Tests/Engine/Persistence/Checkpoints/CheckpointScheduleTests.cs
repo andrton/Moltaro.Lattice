@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -109,7 +110,7 @@ public sealed class CheckpointScheduleTests
     }
 
     // Writes four roots, lets the change reach its age, and starts the checkpoint; the task ends once the
-    // checkpoint arms the timer of a pause.
+    // checkpoint arms the timer of a pause, the one timer due in a nap: the deadline of a save is due later.
     private static async Task<Task> StartOnAgeAsync(EngineDatabase master, ControlledTime time)
     {
         var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,11 +118,9 @@ public sealed class CheckpointScheduleTests
         await InsertFourAsync(master);
         await armed.Task.WaitAsync(Bound);
 
-        var napped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        time.OnNextTimer(napped.SetResult);
         time.Advance(Age);
         time.DeliverDueTimers();
-        return napped.Task;
+        return Eventually.HoldsAsync(() => time.HasTimerDueIn(CheckpointSchedule.Nap), "The checkpoint did not pause.");
     }
 
     private static Task Moved(ControlledProvider provider)

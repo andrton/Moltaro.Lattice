@@ -231,6 +231,29 @@ public sealed class UnlistedDeleteReadTests
         Assert.Equal(deleted.Count, RowsOf(provider, deleted));
     }
 
+    // The test store holds each save the attempt timeout of the checkpoint's clock, and stops waiting for it when the
+    // save is cancelled.
+    [Fact]
+    public async Task A_save_held_the_attempt_timeout_is_cancelled_and_the_checkpoint_leaves_the_base_UnlistedSince_and_the_rows_as_before()
+    {
+        var attempt = TimeSpan.FromSeconds(2);
+        var time = new ControlledTime();
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, attempt: attempt, time: time);
+        var deleted = await DeleteFourUnlistedAsync(master, provider);
+        var since = master.UnlistedSince;
+        var based = provider.Head.BaseSequence;
+        var saves = provider.Saves.Count;
+        provider.Saving = (_, cancellationToken) => ElapseAsync(time, attempt, cancellationToken);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+        Assert.Equal(saves, provider.Saves.Count);
+        Assert.Equal(based, provider.Head.BaseSequence);
+        Assert.Equal(since, master.UnlistedSince);
+        Assert.Equal(deleted.Count, RowsOf(provider, deleted));
+    }
+
     // The test store yields the journal and then, without end, entries above its head that open as the entry of the
     // unlisted delete does, so that only their positions are wrong. Each entry arms the deadline of the read again.
     [Fact]
