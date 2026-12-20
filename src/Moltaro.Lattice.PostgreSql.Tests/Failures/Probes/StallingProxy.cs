@@ -6,10 +6,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // A TCP proxy in front of the PostgreSQL server of the probes that can delay what a client sends, as a network
 // that holds segments and delivers them late does. Stall holds every byte a client of an open connection sends
-// from then on and closes each new connection at once. A client that gives up and closes its connection
-// meanwhile leaves the connection to the server open, with what it sent held. Restore lets new connections
-// through again and keeps holding the stalled ones; StallLast stalls only the connection opened last. Release delivers the held bytes to the server and then
-// ends each stalled connection whose client has left, as the late segments and the FIN of that client arrive.
+// from then on and closes each new connection at once; a client that gives up leaves its connection to the server
+// open, with what it sent held. Restore lets new connections through again and keeps holding the stalled ones.
+// Release delivers the held bytes and then ends each stalled connection whose client has left, as its FIN arrives.
 internal sealed class StallingProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -83,13 +82,15 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
-    // As Stall, for the connection opened last only.
+    // As Stall, for the connection opened last that the server has answered. A client of another test can reach the
+    // port after it, as a child does that dials the port its master freed; it speaks no PostgreSQL, and the server
+    // ends its connection without an answer.
     public void StallLast()
     {
         lock (_gate)
         {
             _refusing = true;
-            _pairs[^1].Held = true;
+            _pairs.Last(pair => pair.Answered).Held = true;
         }
     }
 
@@ -276,6 +277,11 @@ internal sealed class StallingProxy : IAsyncDisposable
                     break;
                 }
 
+                lock (_gate)
+                {
+                    pair.Answered = true;
+                }
+
                 try
                 {
                     await pair.Client.GetStream().WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
@@ -307,6 +313,7 @@ internal sealed class StallingProxy : IAsyncDisposable
         public TcpClient Server { get; } = server;
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
+        public bool Answered { get; set; }
         public bool ClientGone { get; set; }
     }
 }
