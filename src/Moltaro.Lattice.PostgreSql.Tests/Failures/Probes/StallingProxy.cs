@@ -47,6 +47,18 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // The connections the proxy forwards or holds.
+    public int Connections
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pairs.Count;
+            }
+        }
+    }
+
     // The bytes held for the server.
     public long HeldBytes
     {
