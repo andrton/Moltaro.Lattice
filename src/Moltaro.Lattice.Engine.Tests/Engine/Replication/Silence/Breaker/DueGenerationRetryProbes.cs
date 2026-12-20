@@ -44,6 +44,7 @@ public sealed class DueGenerationRetryProbes
             }
         }
 
+        await nodes.ExpectAdvancedAsync();
         await nodes.StepAsync(Retry, wakes: children);
         await nodes.ExpectEachReceivedAsync(FrameKindEnum.Generation, 1);
         await nodes.StepAsync(Retry, wakes: 0);
@@ -79,6 +80,7 @@ public sealed class DueGenerationRetryProbes
             }
         }
 
+        await nodes.ExpectAdvancedAsync();
         await nodes.StepAsync(Retry, wakes: 2);
         await nodes.ExpectEachReceivedAsync(FrameKindEnum.Generation, 1);
 
@@ -198,6 +200,13 @@ public sealed class DueGenerationRetryProbes
             await Eventually.HoldsAsync(() => Sending.ArmCount == arms + wakes && Sending.ArmedTimers == _links.Count,
                 $"The senders that woke at {Elapsed} did not each wait idle again once.");
         }
+
+        // For a MemoryOnly master whose holder has let go: its maintenance has advanced the generation. Another holder,
+        // such as the master's acknowledgement of a child's first Applied, can still keep a sender's wake from advancing
+        // it, and that sender tries again a second later; the next step's one wake needs the generation advanced.
+        public Task ExpectAdvancedAsync() => Eventually.HoldsAsync(
+            () => Master.Parts!.Coordinator.HasAdvertised(First.OperationId.Generation + 1),
+            "The master did not advance the generation once the holder let go.");
 
         // Every child has received exactly the frames of the kind given, and has read them: it waits for its next frame.
         public async Task ExpectEachReceivedAsync(FrameKindEnum kind, int count)

@@ -87,6 +87,12 @@ public sealed class HeldGenerationTests
             Interlocked.Exchange(ref held, null)?.Dispose();
         }
 
+        // Another holder, such as the master's acknowledgement of the child's first Applied, can still keep the
+        // sender's next wake from advancing the generation, and that sender tries again a second later: the test's
+        // one wake needs the generation the master's maintenance advances once the lock is free.
+        await Eventually.HoldsAsync(() => master.Parts!.Coordinator.HasAdvertised(first.OperationId.Generation + 1),
+            "The master did not advance the generation once the holder let go.");
+
         var received = receiving.ArmCount;
         operation.Advance(Half - Tick);
         sending.Advance(Half - Tick);
