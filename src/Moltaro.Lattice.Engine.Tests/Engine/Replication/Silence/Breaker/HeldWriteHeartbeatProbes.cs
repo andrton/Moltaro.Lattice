@@ -37,7 +37,7 @@ public sealed class HeldWriteHeartbeatProbes
         {
             for (var index = 0; index < children; index++)
             {
-                links.Add(await IdleLink.OpenAsync(master));
+                links.Add(await IdleLink.OpenAsync(master, DefaultTimeout));
             }
 
             using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
@@ -59,7 +59,7 @@ public sealed class HeldWriteHeartbeatProbes
                 Assert.Equal(master.Position, link.Child.Position);
                 Assert.Equal(3, Pieces(link.Child));
                 Assert.Equal(LatticeConnectionStateEnum.Connected, link.Child.GetLocalStatus().Connection);
-                Assert.True(Count(link.Relay, FrameKindEnum.Generation) > 0, "The child never received the generation advanced after the held write.");
+                Assert.True(link.Received(FrameKindEnum.Generation) > 0, "The child never received the generation advanced after the held write.");
             }
 
             Assert.True(write.Position.Sequence < next.Position.Sequence);
@@ -99,7 +99,7 @@ public sealed class HeldWriteHeartbeatProbes
             },
         });
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await using var idle = await IdleLink.OpenAsync(master);
+        await using var idle = await IdleLink.OpenAsync(master, DefaultTimeout);
 
         Volatile.Write(ref holdLoad, 1);
         // The open outlasts the bound: the load ends only once the write is let go, also when the probe fails first.
@@ -199,7 +199,7 @@ public sealed class HeldWriteHeartbeatProbes
         {
             await Eventually.HoldsAsync(() => sending.ArmedTimers == links.Count, "The connections did not wait idle while the write was held.");
             var arms = links.Select(link => link.Receiving.ArmCount).ToArray();
-            var beats = links.Select(link => Count(link.Relay, FrameKindEnum.Heartbeat)).ToArray();
+            var beats = links.Select(link => link.Received(FrameKindEnum.Heartbeat)).ToArray();
             sending.Advance(Interval);
             foreach (var link in links)
             {
@@ -213,14 +213,12 @@ public sealed class HeldWriteHeartbeatProbes
             for (var index = 0; index < links.Count; index++)
             {
                 await AwaitReceiveAsync(links[index].Receiving, arms[index]);
-                Assert.Equal(beats[index] + 1, Count(links[index].Relay, FrameKindEnum.Heartbeat));
+                Assert.Equal(beats[index] + 1, links[index].Received(FrameKindEnum.Heartbeat));
             }
 
             Assert.Equal(links.Count, await waking.WaitAsync(Bound));
         }
     }
-
-    private static int Count(FrameRelay relay, FrameKindEnum kind) => relay.ToChild.Count(frame => frame.Kind == kind);
 
     private static int Pieces(EngineDatabase node)
     {
@@ -349,46 +347,6 @@ public sealed class HeldWriteHeartbeatProbes
             }
 
             await Master.DisposeAsync();
-        }
-    }
-
-    // An idle child behind a relay, whose silence runs on a clock of the test, waiting for its next frame.
-    private sealed class IdleLink : IAsyncDisposable
-    {
-        private IdleLink(FrameRelay relay, EngineDatabase child, ControlledTime receiving)
-        {
-            Relay = relay;
-            Child = child;
-            Receiving = receiving;
-        }
-
-        public FrameRelay Relay { get; }
-
-        public EngineDatabase Child { get; }
-
-        public ControlledTime Receiving { get; }
-
-        public static async Task<IdleLink> OpenAsync(EngineDatabase master)
-        {
-            var receiving = new ControlledTime();
-            var relay = FrameRelay.Start(master.ListenUri!);
-            try
-            {
-                var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = receiving });
-                await AwaitReceiveAsync(receiving);
-                return new IdleLink(relay, child, receiving);
-            }
-            catch
-            {
-                await relay.DisposeAsync();
-                throw;
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await Child.DisposeAsync();
-            await Relay.DisposeAsync();
         }
     }
 }
