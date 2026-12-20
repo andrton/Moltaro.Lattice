@@ -250,7 +250,7 @@ internal sealed class EngineTestInputs
     // IDs of the roots deleted since: a test deletes there a root the copy has already taken.
     public Func<CancellationToken, Task>? BeforeCheckpointRemovals { get; init; }
 
-    // The clock of the age that starts a checkpoint, and of the pause after a failed one. Null uses
-    // system time.
+    // The clock of the age that starts a checkpoint, of the pauses of its schedule and after a failed one, and of
+    // the deadline of each of its reads of the journal. Null uses system time.
     public TimeProvider? CheckpointTime { get; init; }
 }

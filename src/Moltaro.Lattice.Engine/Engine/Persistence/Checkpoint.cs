@@ -317,7 +317,10 @@ internal sealed class Checkpoint
                 var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
                 var count = 0;
                 var next = after + 1;
-                using (var deadline = Deadline(cancellationToken))
+
+                // The deadline of the read runs on the checkpoint's clock (EngineTestInputs.CheckpointTime).
+                using (var timer = new CancellationTokenSource(_timeout, _store.Unsaved.Time))
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token))
                 {
                     await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
                     {
@@ -328,7 +331,7 @@ internal sealed class Checkpoint
 
                         AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
                         next++;
-                        deadline.CancelAfter(_timeout);
+                        timer.CancelAfter(_timeout);
                     }
                 }
 
