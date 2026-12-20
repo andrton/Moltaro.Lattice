@@ -57,6 +57,7 @@ public sealed class RetirementCrashProbes
         Assert.Empty(guard.Violations);
     }
 
+    // The store is lost only where the process stops, so that a check of the leadership before the mark finds it led.
     [Fact]
     public async Task A_crash_before_the_mark_commits_removes_no_receipt_and_the_reopened_master_retires_them()
     {
@@ -68,8 +69,7 @@ public sealed class RetirementCrashProbes
         {
             var commits = provider.StateCommits;
             state = provider.Head.AdmissionState.ToArray();
-            provider.Committing = _ => provider.StateCommits > commits ? throw Stopped() : Task.CompletedTask;
-            provider.Confirming = _ => Task.FromResult(false);
+            provider.Committing = _ => provider.StateCommits > commits ? throw StoppedAndLost(provider) : Task.CompletedTask;
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
@@ -88,7 +88,8 @@ public sealed class RetirementCrashProbes
     }
 
     // The mark commits and its reply is lost. With the store lost the master stops before it removes anything; with
-    // the store kept it settles the mark by sending it again and removes the receipts.
+    // the store kept it settles the mark by sending it again and removes the receipts. The store is lost with the
+    // reply, so that a check of the leadership before the mark finds it led.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -106,12 +107,16 @@ public sealed class RetirementCrashProbes
                 if (provider.StateCommits > commits)
                 {
                     provider.Committed = null;
+                    if (lost)
+                    {
+                        Lose(provider);
+                    }
+
                     throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The reply of the commit was lost.");
                 }
             };
             if (lost)
             {
-                provider.Confirming = _ => Task.FromResult(false);
                 Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
                 await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
                 Assert.Equal(0, guard.Calls);
@@ -246,9 +251,12 @@ public sealed class RetirementCrashProbes
     // The process stops here and its store is lost for good from now on.
     private static LatticeException StoppedAndLost(ControlledProvider provider)
     {
-        provider.Confirming = _ => Task.FromResult(false);
+        Lose(provider);
         return Stopped();
     }
+
+    // From now on every confirmation of the leadership finds the store lost.
+    private static void Lose(ControlledProvider provider) => provider.Confirming = _ => Task.FromResult(false);
 
     // Starts the master's check of its leadership while a removal holds the turn of the store: the check waits for
     // that turn, which it takes before the next removal (DurableStore.CheckLeadershipAsync).
