@@ -36,7 +36,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 var late = session.SaveBaseAsync(default, new[] { Root(2, 2, 20) }, attempt.Token).AsTask();
-                await HoldsAsync(() => proxy.HeldBytes > 0, token);
+                await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
                 await attempt.CancelAsync();
                 var failure = await Assert.ThrowsAnyAsync<Exception>(() => late);
                 Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(failure).Error);
@@ -89,7 +89,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 var late = master.CheckpointAsync(attempt.Token);
-                await HoldsAsync(() => proxy.HeldBytes > 0, token);
+                await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
                 await attempt.CancelAsync();
                 await Assert.ThrowsAnyAsync<Exception>(() => late);
             }
@@ -138,18 +138,8 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         await using var connection = await ConnectAsync(token);
         await using var alive = new NpgsqlCommand("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid = $1)", connection);
         alive.Parameters.AddWithValue(pid);
-        while (await alive.ExecuteScalarAsync(token) is true)
-        {
-            await Task.Delay(10, token);
-        }
-    }
-
-    private static async Task HoldsAsync(Func<bool> condition, CancellationToken token)
-    {
-        while (!condition())
-        {
-            await Task.Delay(10, token);
-        }
+        await Eventually.HoldsAsync(async limit => await alive.ExecuteScalarAsync(limit) is not true,
+            $"The backend {pid} of the connection for the base did not end.");
     }
 
     private async Task<NpgsqlConnection> ConnectAsync(CancellationToken token)

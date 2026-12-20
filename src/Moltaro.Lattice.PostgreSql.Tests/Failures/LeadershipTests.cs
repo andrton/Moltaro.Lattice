@@ -31,7 +31,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             interval: Interval));
         Assert.True(await database.EndLeadershipAsync("idle_taken_back"));
 
-        await HoldsAsync(() => database.StoreLockHeldAsync("idle_taken_back"), "The master did not take its store back.");
+        await Eventually.HoldsAsync(_ => database.StoreLockHeldAsync("idle_taken_back"), "The master did not take its store back.");
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
@@ -57,7 +57,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             await others.InsertAsync(Item(others, 2, 2));
             proxy.Restore();
 
-            await HoldsAsync(() => Task.FromResult(first.State == LatticeDatabaseStateEnum.Faulted),
+            await Eventually.HoldsAsync(() => first.State == LatticeDatabaseStateEnum.Faulted,
                 "The first master did not notice that another master took its store.");
             Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(() => items.Get(Key(1))).Error);
             var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 3, 3)).AsTask());
@@ -116,20 +116,6 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
             {
                 await Task.Delay(10, limit.Token);
             }
-        }
-    }
-
-    private static async Task HoldsAsync(Func<Task<bool>> condition, string failure)
-    {
-        using var limit = new CancellationTokenSource(TestWait.Bound);
-        while (!await condition())
-        {
-            if (limit.IsCancellationRequested)
-            {
-                Assert.Fail(failure);
-            }
-
-            await Task.Delay(10);
         }
     }
 }

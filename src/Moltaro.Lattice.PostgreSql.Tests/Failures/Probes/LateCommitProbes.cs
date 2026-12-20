@@ -27,7 +27,8 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
             // The group and its COMMIT are held in the network until the attempt has given up on them.
             proxy.Stall();
             var write = items.InsertAsync(Item(items, 2, 2)).AsTask();
-            await HoldsAsync(() => proxy.Abandoned > 0 && proxy.HeldBytes > 0);
+            await Eventually.HoldsAsync(() => proxy.Abandoned > 0 && proxy.HeldBytes > 0,
+                "The attempt did not give up on the group held in the network.");
             Assert.False(write.IsCompleted);
 
             await proxy.ReleaseAsync();
@@ -136,20 +137,8 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
         await using var waiting = new NpgsqlCommand($"""
             SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = {Gate} AND NOT granted)
             """, gate);
-        using var limit = new CancellationTokenSource(TestWait.Bound);
-        while (await waiting.ExecuteScalarAsync(limit.Token) is not true)
-        {
-            await Task.Delay(10, limit.Token);
-        }
-    }
-
-    private static async Task HoldsAsync(Func<bool> condition)
-    {
-        using var limit = new CancellationTokenSource(TestWait.Bound);
-        while (!condition())
-        {
-            await Task.Delay(10, limit.Token);
-        }
+        await Eventually.HoldsAsync(async limit => await waiting.ExecuteScalarAsync(limit) is true,
+            "The group of the master did not wait at its COMMIT.");
     }
 
     private async Task<long> CountAsync(string sql, LatticeOperationId id)

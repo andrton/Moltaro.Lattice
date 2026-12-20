@@ -258,14 +258,8 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     }
 
     // Until no session holds the lock of the store, within the bound of a test wait.
-    private async Task FreeAsync(string store)
-    {
-        using var limit = new CancellationTokenSource(TestWait.Bound);
-        while (await database.StoreLockHeldAsync(store))
-        {
-            await Task.Delay(10, limit.Token);
-        }
-    }
+    private Task FreeAsync(string store) =>
+        Eventually.HoldsAsync(async _ => !await database.StoreLockHeldAsync(store), $"A session still held the lock of the store {store}.");
 
     private Task<ILatticeDatabase> OpenAsync(string store, string databaseName, LatticeSchema? schema = null) =>
         LatticeDatabase.OpenAsync(new LatticeDatabaseOptions

@@ -26,6 +26,25 @@ internal static class Eventually
         }
     }
 
+    // The same wait for a condition asked asynchronously, as a query of a store is. The token it is given ends with
+    // the bound, so that a condition that does not answer fails the wait as well.
+    public static async Task HoldsAsync(Func<CancellationToken, Task<bool>> condition, string failure)
+    {
+        using var limit = new CancellationTokenSource(Bound);
+
+        try
+        {
+            while (!await condition(limit.Token))
+            {
+                await Task.Delay(1, limit.Token);
+            }
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested)
+        {
+            Assert.Fail(failure);
+        }
+    }
+
     // The child has applied the position: its own position is that one.
     public static Task AtAsync(ILatticeDatabase child, LatticePosition position) =>
         HoldsAsync(() => child.Position.Equals(position), $"The child did not reach the position {position} within the bound.");
