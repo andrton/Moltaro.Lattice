@@ -103,6 +103,22 @@ nothing in Git changed for it, and the ARM64 machine and CI keep the default.
   `971edfe1`. ARM64 at `main`: 4 of 400 namespace runs.
 - `PieceWaitTests`: the test counted the bytes the child had sent, while the master counts what has
   arrived. Reproduced with held bytes, 3 of 3; fixed in `400bf00f`.
+- `DatabaseNameProbes`, already on `main`: a flood's children carried the name every test's master
+  has. One of them opened on another test's master at the port its master had freed. Reproduced in
+  `77c69485`; fixed in `5bdf4e15` with a name no master has. ARM64: 1 of 300.
+- `LateBaseSaveProbes`: the same flood reached the probe's proxy, at a port that proxy had been
+  given, and the proxy's stall held a child of the flood in place of the save. Reproduced in
+  `fd9c6373`. Fixed in `85c8ded9`: the proxy stalls only a connection the server has answered.
+  ARM64: 1 of 2,280 probe runs.
+- Tests of this sprint, each reproduced with a held step:
+  - `HeldGenerationTests` and `DueGenerationRetryProbes` did not wait for the master to acknowledge
+    the child's first `Applied`. That acknowledgement took the lock at the test's one wake.
+    `9c8566de`. ARM64: 11 and 9 of 300.
+  - `HeldWriteHeartbeatProbes` opened before the late child had sent its piece, so the send
+    straddled the step that moves the clock. `19c6eab3`. ARM64: 1 of 300.
+  - In another case of `HeldWriteHeartbeatProbes`, the delivery of the tail's timer ran after the
+    holder let go. A pending acknowledgement then revoked the expired claim first, as it should,
+    and the timer was no longer due. `0ef57ea8`. ARM64: 2 of 300.
 
 **Review.**
 
@@ -131,4 +147,10 @@ time; that case was already on `main` and goes to S34 with
 `TextMetadataMigrationTests` failed its check of no allocation only in a harness that ran it
 outside its collection, so that failure is not one of the suite.
 
-**Final.** At the final commit: pending.
+**Final.** ARM64, at `66b3b2a6` and at the final commit `0ef57ea8`, which differ only in test code:
+- 24 of 24 loaded engine suites passed; the PostgreSQL probes failed 0 of 3,384 runs.
+- At `main` the same form failed in 95 of 2,104 probe runs.
+- The quiet suites passed: engine 4,781, PostgreSQL 171.
+- `DatabaseNameProbes` and `HeldWriteHeartbeatProbes` passed 300 of 300 each beside load.
+
+The workstation, with no load: one ordinary full run at `8c9b0bce`, 7,471 tests, none failed.

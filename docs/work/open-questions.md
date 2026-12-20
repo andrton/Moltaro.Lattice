@@ -172,7 +172,7 @@ in the meantime.
 | --- | --- |
 | **Found** | 20 December 2026, by an implementer of [S33FL](epic-1/sprints/s33fl.md). |
 | **Question** | Once in about 10,000 runs under load, `TextMetadataMigrationTests` found 400 B held on the master beyond its charge at rest. A raw connection that sends nothing to a test's master gives exactly that: the two buffers of a handshake, which are held and, by design, not charged. The test's own child does not open such a connection there, so the likely source is a foreign peer reaching a reused port. Should a reading at rest exclude connections in their handshake, or should tests listen where no foreign peer can reach them? |
-| **Until answered** | Nothing changes. If it appears in a loaded round of the final head of S33FL or in CI, it stops that merge. |
+| **Until answered** | Nothing changes. One such source is known and gone since S33FL: a flood in `DatabaseNameProbes` dialed ports at 127.0.0.1 that its master had freed, and reached another test's proxy. If it appears in a loaded round of the final head of S33FL or in CI, it stops that merge. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
 
 ### Q96. A child's status request waits for a write
