@@ -185,6 +185,9 @@ public sealed class ChildDeleteReserveProbes
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await nodes.Child.WaitForPositionAsync(stored.Position, Bound);
 
+        // LoadRoom reads the child's charge at rest. The child's sender releases the request of a delete when its send
+        // ends, which may come after the reply, and sends the next Applied after that release.
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
         var full = LoadRoom.Leave(nodes.Child, 0);
         try
         {
@@ -196,6 +199,7 @@ public sealed class ChildDeleteReserveProbes
             full.Dispose();
         }
 
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
         var position = nodes.Master.Position;
         LatticeException over;
         using (LoadRoom.Leave(nodes.Child, 0))
