@@ -55,6 +55,9 @@ public sealed class ChildDeleteReserveProbes
             var results = await Task.WhenAll(first, second, third).WaitAsync(Bound);
             Assert.All(results, result => Assert.True(result.Changed));
 
+            // LoadRoom reads the child's charge at rest: the requests of the deletes are released when their sends
+            // end, which may come after their replies, and before the next Applied.
+            await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
             full = LoadRoom.Leave(nodes.Child, 0);
             nodes.AtNextChildAdmission(full.Dispose);
             Assert.True((await pieces.DeleteAsync(4L).AsTask().WaitAsync(Bound)).Changed);
