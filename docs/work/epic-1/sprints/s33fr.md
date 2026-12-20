@@ -30,7 +30,7 @@ refactoring sprint has no breaker ([process](../../process.md#review)).
   comes from the clock, as the durable commit takes it; `IPersistence` is unchanged. The
   test doubles `HeldPersistence` and `YieldingPersistence` keep their counters: they have
   no clock, and tests assert the sequence they return.
-- **B10.** `PositionClock.TimerDelay` is the one form: zero for a remaining time at or below
+- **B10, left to S34.** Not a refactoring: see the record. As briefed, `PositionClock.TimerDelay` was to be the one form: zero for a remaining time at or below
   zero, otherwise rounded up to the whole millisecond. Every timer armed or re-armed with a
   remaining time goes through it — `PeerDeadline`, `PendingRequests`, `DeliveryTail`, the
   loop of `Checkpoint` and the present callers — and drops its own clamp at zero; the

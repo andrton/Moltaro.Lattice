@@ -47,8 +47,13 @@ From the independent review of `0730040f`, part "architecture, code health and t
 From the code review of [S33F](epic-1/sprints/s33f.md) step 2, 19 December 2026. Paths are
 in `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B10, taken (S33FR).** A wait on a `TimeProvider` drops what is below a millisecond,
-  so a timer armed with less ends at once. Three places round a remaining time up, each in
+- **B10, joined to [S34](epic-1/sprints/s34.md); not a refactoring.** Tried in S33FR:
+  rounding every re-armed timer up to the whole millisecond moves deadlines that six
+  engine tests state exactly under controlled time — `HeartbeatHandshakeTests` (three
+  cases) and `ReceiveDeadlineTests` at `PendingRequests.ArmReceive`, two
+  `DeliveryDeadlineTests` at `DeliveryTail.Schedule`. S34 rebuilds the timers of
+  `PendingRequests` and takes it as a behavior item. A wait on a `TimeProvider` drops what
+  is below a millisecond, so a timer armed with less ends at once. Three places round a remaining time up, each in
   its own way: `PositionClock.TimerDelay`, `PendingRequests.ArmReceive` with a floor of
   1 ms, and `LockWaiter.ShortestDelay`. Timers re-armed with a remaining time in
   `PeerDeadline`, `PendingRequests`, `DeliveryTail` and the loop of `Checkpoint` round
