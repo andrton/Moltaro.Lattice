@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.ReadAllocation;
 // first in unoptimized or instrumented code and replaces it later, when the method has been called often
 // enough, at a time no test controls. The reads of VersionReadAllocationTests run in a process of its own
 // with the precompiled code of the runtime's libraries turned off (DOTNET_ReadyToRun=0), so that every
-// method they reach, those of the libraries included, starts unoptimized and is not called often enough
-// to be replaced.
+// method they reach, those of the libraries included, starts unoptimized, and with the counting of calls
+// put off beyond the run (DOTNET_TC_CallCountingDelayMs), so that none is replaced while they run.
 public sealed class UnoptimizedVersionReadAllocationTests
 {
     private static readonly TimeSpan RunBound = TimeSpan.FromMinutes(2);
@@ -17,6 +17,7 @@ public sealed class UnoptimizedVersionReadAllocationTests
         start.ArgumentList.Add("-method");
         start.ArgumentList.Add($"{typeof(VersionReadAllocationTests).FullName}.{nameof(VersionReadAllocationTests.Read_by_key_by_name_allocates_the_returned_record_what_it_holds_and_the_filled_version)}");
         start.Environment["DOTNET_ReadyToRun"] = "0";
+        start.Environment["DOTNET_TC_CallCountingDelayMs"] = "600000";
 
         await TestApplication.RunAsync(start, cases: 4, RunBound);
     }
