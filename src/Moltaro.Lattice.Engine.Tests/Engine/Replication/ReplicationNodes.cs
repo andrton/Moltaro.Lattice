@@ -35,9 +35,12 @@ internal static class ReplicationNodes
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri) =>
         OpenMasterAsync(schema, listenUri, new EngineTestInputs());
 
-    public static async Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri, EngineTestInputs inputs)
+    public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri, EngineTestInputs inputs) =>
+        OpenMasterAsync(MasterOptions(schema, listenUri), inputs);
+
+    public static async Task<EngineDatabase> OpenMasterAsync(LatticeDatabaseOptions options, EngineTestInputs inputs)
     {
-        var master = EngineDatabase.Create(MasterOptions(schema, listenUri), inputs);
+        var master = EngineDatabase.Create(options, inputs);
 
         await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
         return master;

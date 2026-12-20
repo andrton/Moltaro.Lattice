@@ -22,7 +22,7 @@ public sealed class InterleavedWritesTests
     [Fact]
     public async Task Child_that_loads_while_the_master_inserts_replaces_deletes_and_recreates_ends_equal_to_the_master_at_its_readiness_position()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await HeldLoad.OpenMasterAsync();
         await HeldLoad.InsertAsync(master);
         await using var load = await HeldLoad.StartAsync(master);
         var pieces = master.Set<PieceSchema.Piece>();

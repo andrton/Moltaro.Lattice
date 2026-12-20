@@ -14,7 +14,7 @@ public sealed class NothingPinnedTests
     [Fact]
     public async Task Capture_that_waits_in_a_send_keeps_nothing_that_writes_retired_from_being_freed()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await HeldLoad.OpenMasterAsync();
         await HeldLoad.InsertAsync(master);
         await using var load = await HeldLoad.StartAsync(master);
         var pieces = master.Set<PieceSchema.Piece>();

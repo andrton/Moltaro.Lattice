@@ -14,15 +14,16 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 // equal to it as well.
 //
 // The second load stays held through the load of the first and the writes, which can take longer on a busy
-// machine than the default SlowPeerTimeout of a master. Its clock of delivery is moved by the bound of the
-// tests while the second is held, and the load of the second still completes.
+// machine than the default SlowPeerTimeout of a master; the master of these tests waits beyond the bound
+// (HeldLoad.OpenMasterAsync). Its clock of delivery is moved by the bound while the second is held, and the
+// load of the second still completes.
 public sealed class TwoChildrenLoadingTests
 {
     [Fact]
     public async Task Two_children_that_load_at_the_same_time_under_writes_each_end_equal_to_the_master_at_their_own_readiness_position()
     {
         var delivery = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
+        await using var master = await HeldLoad.OpenMasterAsync(new EngineTestInputs { DeliveryTime = delivery });
         await HeldLoad.InsertAsync(master);
         await using var first = await HeldLoad.StartAsync(master);
         await using var second = await HeldLoad.StartAsync(master);

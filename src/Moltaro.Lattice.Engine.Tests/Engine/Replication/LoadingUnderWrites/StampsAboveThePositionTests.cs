@@ -22,7 +22,7 @@ public sealed class StampsAboveThePositionTests
     [Fact]
     public async Task Child_whose_load_holds_roots_written_after_its_capture_start_serves_nothing_before_it_is_Ready_and_everything_at_once_after()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await HeldLoad.OpenMasterAsync();
         await HeldLoad.InsertAsync(master);
         await using var load = await HeldLoad.StartAsync(master);
         var pieces = master.Set<PieceSchema.Piece>();
