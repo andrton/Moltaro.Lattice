@@ -20,20 +20,29 @@ public sealed class RetirementCrashProbes
 
     private const int ReceiptsPerRemoval = 1_000;
 
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    // The master checks its leadership between the two removals, as it may at any time.
     [Fact]
     public async Task A_crash_between_two_removals_leaves_only_expired_receipts_whose_IDs_execute_nothing_and_the_next_retirement_removes_them()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
+        var leadership = new ControlledTime();
         var guard = new RemovalGuard(provider);
         var (old, recent) = await WriteAndExpireAsync(provider, time, ManyWrites, async (master, _) =>
         {
-            guard.Then = (call, _) => call == 2 ? throw Stopped() : Task.CompletedTask;
+            guard.Then = (call, _) => call switch
+            {
+                1 => CheckLeadershipAfterAsync(leadership),
+                2 => throw Stopped(),
+                _ => Task.CompletedTask,
+            };
             provider.Confirming = _ => Task.FromResult(false);
 
             Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
-        });
+        }, leadership);
 
         guard.Then = null;
         provider.Confirming = null;
@@ -202,13 +211,15 @@ public sealed class RetirementCrashProbes
 
     // Upserts piece 1 the count of times given, each with a name of its own length, then deletes it: the IDs of the
     // upserts and of the delete share the first generation. The clock then passes their expiry and one more insert
-    // rotates; the step given runs on that master with what was written, and the master is closed after it.
+    // rotates; the step given runs on that master with what was written, and the master is closed after it. The
+    // master checks its leadership on the clock given, or every Interval of the system clock.
     private static async Task<(List<LatticeOperationId> Old, LatticeWriteResult Recent)> WriteAndExpireAsync(
         ControlledProvider provider, ControlledTime time, int writes,
-        Func<EngineDatabase, (List<LatticeOperationId> Old, LatticeWriteResult Recent), Task> step)
+        Func<EngineDatabase, (List<LatticeOperationId> Old, LatticeWriteResult Recent), Task> step,
+        ControlledTime? leadership = null)
     {
         var old = new List<LatticeOperationId>();
-        await using var master = await OpenAsync(provider, time, retention: Retention);
+        await using var master = await OpenAsync(provider, time, retention: Retention, leadership: leadership, interval: Interval);
         var pieces = master.Set<PieceSchema.Piece>();
         for (var write = 0; write < writes; write++)
         {
@@ -231,6 +242,17 @@ public sealed class RetirementCrashProbes
         provider.Receipts.Keys.Count(id => id.Generation == generation);
 
     private static LatticeException Stopped() => new(LatticeErrorEnum.LeadershipLost, "The process stopped here.");
+
+    // Starts the master's check of its leadership while a removal holds the turn of the store: the check waits for
+    // that turn, which it takes before the next removal (DurableStore.CheckLeadershipAsync).
+    private static async Task CheckLeadershipAfterAsync(ControlledTime leadership)
+    {
+        await Eventually.HoldsAsync(() => leadership.ArmedTimers > 0, "The master does not wait for its next check of the leadership.");
+        var arms = leadership.ArmCount;
+        leadership.Advance(Interval);
+        leadership.DeliverDueTimers();
+        await Eventually.HoldsAsync(() => leadership.ArmCount > arms, "The master did not start a check of its leadership.");
+    }
 
     // A repeat of the upsert of the index given, with its own arguments: it fails as expired, nothing reaches the
     // journal, and piece 1, deleted after it, stays absent.
