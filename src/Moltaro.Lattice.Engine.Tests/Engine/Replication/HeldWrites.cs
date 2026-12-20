@@ -1,6 +1,6 @@
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
 // The lock of the writes of a master, held by a thread of its own from Start until Dispose, so that a test
 // can await while the engine waits for the lock.

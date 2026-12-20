@@ -8,23 +8,30 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.Breaker;
 // (DeliveryTail.EnsureCanSend); the write that holds it revokes an expired claim at its publication, or the tail's
 // timer after it, and an acknowledgement at or past the deadline cannot renew a claim
 // (docs/design/milestone-1-engine-contract.md, "Heartbeats"). Two cursors share a transaction: the idle one has
-// acknowledged it, the late one has not, and its claim reaches SlowPeerTimeout while another thread holds the lock.
+// acknowledged it, the late one has not, and its claim reaches SlowPeerTimeout while another thread holds the lock
+// (HeldWrites).
 public sealed class HeldLockClaimProbes
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    // The publication takes the lock again as soon as the holder lets it go, as the write that held it publishes.
     [Fact]
     public async Task An_expired_claim_found_while_a_write_holds_the_lock_is_revoked_once_by_its_publication_and_the_idle_cursor_keeps_the_write()
     {
         using var tail = new TwoCursors();
-        await using var holder = tail.Hold();
+        using (HeldWrites.Start(tail.Tail.Writes))
+        {
+            // The idle child's sender neither waits for the lock nor revokes the late claim.
+            await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
+            Assert.Equal(2, tail.Tail.CursorCount);
+            Assert.Equal(0, tail.LateResets);
+        }
 
-        // The idle child's sender neither waits for the lock nor revokes the late claim.
-        await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
-        Assert.Equal(2, tail.Tail.CursorCount);
-        Assert.Equal(0, tail.LateResets);
+        lock (tail.Tail.Writes)
+        {
+            Append(tail.Tail, 2, 1);
+        }
 
-        await holder.ReleaseAsync(() => Append(tail.Tail, 2, 1));
         tail.Tail.Wake();
 
         tail.ExpectLateRevokedOnce();
@@ -39,13 +46,15 @@ public sealed class HeldLockClaimProbes
     public async Task An_expired_claim_found_while_a_lock_holder_publishes_nothing_is_revoked_once_by_the_tails_timer_after_it()
     {
         using var tail = new TwoCursors();
-        await using var holder = tail.Hold();
-        var expiring = Task.Run(tail.Time.DeliverDueTimers);
+        Task<int> expiring;
+        using (HeldWrites.Start(tail.Tail.Writes))
+        {
+            expiring = Task.Run(tail.Time.DeliverDueTimers);
 
-        await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
-        Assert.Equal(0, tail.LateResets);
+            await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
+            Assert.Equal(0, tail.LateResets);
+        }
 
-        await holder.ReleaseAsync(() => { });
         Assert.Equal(1, await expiring.WaitAsync(Bound));
 
         tail.ExpectLateRevokedOnce();
@@ -57,21 +66,23 @@ public sealed class HeldLockClaimProbes
     public async Task An_acknowledgement_received_while_a_write_holds_the_lock_and_taken_at_the_deadline_cannot_renew_the_expired_claim()
     {
         using var tail = new TwoCursors();
-        await using var holder = tail.Hold();
-        var acknowledging = Task.Run(() =>
+        Task<bool> acknowledging;
+        using (HeldWrites.Start(tail.Tail.Writes))
         {
-            bool accepted;
-            lock (tail.Tail.Writes)
+            acknowledging = Task.Run(() =>
             {
-                accepted = tail.Tail.Acknowledge(tail.Late, 1);
-            }
+                bool accepted;
+                lock (tail.Tail.Writes)
+                {
+                    accepted = tail.Tail.Acknowledge(tail.Late, 1);
+                }
 
-            tail.Tail.ResetRevoked();
-            return accepted;
-        });
+                tail.Tail.ResetRevoked();
+                return accepted;
+            });
 
-        await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
-        await holder.ReleaseAsync(() => { });
+            await Task.Run(() => tail.Tail.EnsureCanSend(tail.Idle)).WaitAsync(Bound);
+        }
 
         Assert.False(await acknowledging.WaitAsync(Bound), "An acknowledgement at the deadline renewed an expired claim.");
         tail.ExpectLateRevokedOnce();
@@ -113,8 +124,6 @@ public sealed class HeldLockClaimProbes
         public DeliveryCursor Idle { get; }
 
         public int LateResets => Volatile.Read(ref _lateResets);
-
-        public LockHolder Hold() => new(Tail.Writes);
 
         // The late claim is gone and was reset once; its acknowledgement and its sender are refused; the idle one stays.
         public void ExpectLateRevokedOnce()

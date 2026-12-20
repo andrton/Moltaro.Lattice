@@ -1,7 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
@@ -13,52 +12,40 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // An idle child receives its heartbeat within its interval whatever a write on the master holds
 // (docs/design/milestone-1-engine-contract.md, "Heartbeats"): no send to a child waits for the lock of the writes.
 // The write that holds it revokes an expired claim at its publication, or the tail's timer after it; nothing is lost
-// or applied twice. The first probes run on the system clock, with a child that allows a silence of 600 ms, and hold
-// the write for four such silences.
+// or applied twice. The master's senders and the children's silence run on clocks of the test.
 public sealed class HeldWriteHeartbeatProbes
 {
-    private static readonly TimeSpan Silence = TimeSpan.FromMilliseconds(600);
-
-    private static readonly TimeSpan HoldFor = 4 * Silence;
+    private static readonly TimeSpan Interval = DefaultTimeout / 3;
 
     private static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(30);
 
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
-    public async Task Idle_children_stay_connected_and_receive_heartbeats_while_a_write_is_held_for_four_silences_across_a_generation_boundary(int children)
+    public async Task Idle_children_receive_a_heartbeat_in_each_of_four_intervals_while_a_write_is_held_across_a_generation_boundary_and_their_silence_never_comes_due(int children)
     {
         var operation = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = operation });
+        var sending = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            OperationTime = operation,
+            SilenceTime = sending,
+        });
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        var links = new List<(FrameRelay Relay, EngineDatabase Child)>();
+        var links = new List<IdleLink>();
         try
         {
             for (var index = 0; index < children; index++)
             {
-                var relay = FrameRelay.Start(master.ListenUri!);
-                links.Add((relay, await ReplicationNodes.OpenChildAsync(Quiet(relay.Address), new EngineTestInputs())));
+                links.Add(await IdleLink.OpenAsync(master));
             }
-
-            await Eventually.HoldsAsync(() => links.All(link => Count(link.Relay, FrameKindEnum.Heartbeat) > 0), "The children never went idle.");
-            var beats = links.Select(link => Count(link.Relay, FrameKindEnum.Heartbeat)).ToArray();
 
             using var held = HeldPublication.Arm(master, PublicationPointEnum.BeforePosition);
             var writing = OwnThread.Run(() => OwnThread.Wait(master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8))));
             await held.ReachedAsync();
             operation.Advance(WriteCoordinator.GenerationDuration);
 
-            // The silence of the children passes in real time: the subject of the probe.
-            await Task.Delay(HoldFor);
-
-            for (var index = 0; index < links.Count; index++)
-            {
-                var (relay, child) = links[index];
-                Assert.False(child.FollowingTask!.IsCompleted, $"Child {index} ended its link while the write was held: {child.GetLocalStatus().Reason}.");
-                Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
-                Assert.True(Count(relay, FrameKindEnum.Heartbeat) - beats[index] >= 4,
-                    $"Child {index} received {Count(relay, FrameKindEnum.Heartbeat) - beats[index]} heartbeats in four silences while the write was held.");
-            }
+            await ExpectHeartbeatsWhileHeldAsync(sending, links);
 
             Assert.False(held.HasContinued, "The write went on before the test let it.");
             held.Release();
@@ -66,39 +53,41 @@ public sealed class HeldWriteHeartbeatProbes
 
             var next = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
             Assert.True(next.OperationId.Generation > first.OperationId.Generation, "The generation did not advance once the write was let go.");
-            foreach (var (relay, child) in links)
+            foreach (var link in links)
             {
-                await Eventually.AtAsync(child, next.Position);
-                Assert.Equal(master.Position, child.Position);
-                Assert.Equal(3, Pieces(child));
-                Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
-                Assert.True(Count(relay, FrameKindEnum.Generation) > 0, "The child never received the generation advanced after the held write.");
+                await Eventually.AtAsync(link.Child, next.Position);
+                Assert.Equal(master.Position, link.Child.Position);
+                Assert.Equal(3, Pieces(link.Child));
+                Assert.Equal(LatticeConnectionStateEnum.Connected, link.Child.GetLocalStatus().Connection);
+                Assert.True(Count(link.Relay, FrameKindEnum.Generation) > 0, "The child never received the generation advanced after the held write.");
             }
 
             Assert.True(write.Position.Sequence < next.Position.Sequence);
         }
         finally
         {
-            foreach (var (relay, child) in links)
+            foreach (var link in links)
             {
-                await child.DisposeAsync();
-                await relay.DisposeAsync();
+                await link.DisposeAsync();
             }
         }
     }
 
     // The child's load holds at its first Blocks frame while the write takes the lock and the generation is due; then
-    // its capture ends under the lock, after the write.
+    // its capture ends under the lock, after the write. The master's next write advances the generation before it is
+    // published, so a child that has applied it has read that generation before it forwards its own write.
     [Fact]
-    public async Task A_child_whose_load_ends_while_a_write_is_held_across_a_generation_boundary_loads_the_write_once_and_takes_the_new_generation_while_an_idle_child_stays_connected()
+    public async Task A_child_whose_load_ends_while_a_write_is_held_across_a_generation_boundary_loads_the_write_once_and_takes_the_new_generation_while_an_idle_child_receives_its_heartbeats()
     {
         var operation = new ControlledTime();
+        var sending = new ControlledTime();
         var holdLoad = 0;
         var loadHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var letLoadGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
             OperationTime = operation,
+            SilenceTime = sending,
             BeforeMasterSend = async (bytes, _) =>
             {
                 if (WireFrame.TryTake(bytes.Span, out var frame) && frame.Kind == FrameKindEnum.Blocks &&
@@ -110,12 +99,12 @@ public sealed class HeldWriteHeartbeatProbes
             },
         });
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var idle = await ReplicationNodes.OpenChildAsync(Quiet(relay.Address), new EngineTestInputs());
-        await Eventually.HoldsAsync(() => Count(relay, FrameKindEnum.Heartbeat) > 0, "The idle child never went idle.");
+        await using var idle = await IdleLink.OpenAsync(master);
 
         Volatile.Write(ref holdLoad, 1);
-        var loading = ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        // The open outlasts the bound: the load ends only once the write is let go, also when the probe fails first.
+        var loading = ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound),
+            new EngineTestInputs { SilenceTime = new ControlledTime() }, ReplicationNodes.BeyondTheBound);
         EngineDatabase? loaded = null;
         try
         {
@@ -125,26 +114,27 @@ public sealed class HeldWriteHeartbeatProbes
             await held.ReachedAsync();
             operation.Advance(WriteCoordinator.GenerationDuration);
             letLoadGo.TrySetResult();
-            var beats = Count(relay, FrameKindEnum.Heartbeat);
 
-            await Task.Delay(HoldFor);
+            await ExpectHeartbeatsWhileHeldAsync(sending, [idle]);
 
-            Assert.False(idle.FollowingTask!.IsCompleted, $"The idle child ended its link while the write was held: {idle.GetLocalStatus().Reason}.");
-            Assert.True(Count(relay, FrameKindEnum.Heartbeat) - beats >= 4, "The idle child received too few heartbeats while the write was held.");
             Assert.False(held.HasContinued, "The write went on before the test let it.");
             held.Release();
             var write = await writing.WaitAsync(Bound);
             loaded = await loading.WaitAsync(Bound);
 
-            await Eventually.AtAsync(loaded, write.Position);
-            await Eventually.AtAsync(idle, write.Position);
-            Assert.Equal(2, Pieces(loaded));
-            Assert.Equal(2, Pieces(idle));
-            var forwarded = await loaded.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8)).AsTask().WaitAsync(Bound);
-            Assert.True(forwarded.OperationId.Generation > first.OperationId.Generation,
-                "The child that loaded across the generation boundary forwards its write in the generation before it.");
-            await Eventually.AtAsync(idle, forwarded.Position);
-            Assert.Equal(LatticeConnectionStateEnum.Connected, idle.GetLocalStatus().Connection);
+            var next = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
+            await Eventually.AtAsync(loaded, next.Position);
+            await Eventually.AtAsync(idle.Child, next.Position);
+            Assert.True(write.Position.Sequence < next.Position.Sequence);
+            Assert.True(next.OperationId.Generation > first.OperationId.Generation, "The generation did not advance once the write was let go.");
+            Assert.Equal(3, Pieces(loaded));
+            Assert.Equal(3, Pieces(idle.Child));
+
+            var forwarded = await loaded.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(4, 8)).AsTask().WaitAsync(Bound);
+            Assert.Equal(next.OperationId.Generation, forwarded.OperationId.Generation);
+            await Eventually.AtAsync(idle.Child, forwarded.Position);
+            Assert.Equal(4, Pieces(idle.Child));
+            Assert.Equal(LatticeConnectionStateEnum.Connected, idle.Child.GetLocalStatus().Connection);
             Assert.Equal(LatticeConnectionStateEnum.Connected, loaded.GetLocalStatus().Connection);
         }
         finally
@@ -185,16 +175,11 @@ public sealed class HeldWriteHeartbeatProbes
         await using var nodes = await LateAndIdle.OpenAsync();
         var tail = nodes.Master.Parts!.Delivery;
 
-        var holder = new LockHolder(tail.Writes);
         Task<int> expiring;
-        try
+        using (HeldWrites.Start(tail.Writes))
         {
             await nodes.ExpectHeartbeatWhileHeldAsync();
             expiring = Task.Run(nodes.Delivery.DeliverDueTimers);
-        }
-        finally
-        {
-            await holder.ReleaseAsync(() => { });
         }
 
         Assert.True(await expiring.WaitAsync(Bound) >= 1, "The tail's timer was not due.");
@@ -205,16 +190,35 @@ public sealed class HeldWriteHeartbeatProbes
         await nodes.ExpectLateEndedWithoutHarmAsync();
     }
 
-    // A child that allows a silence of Silence.
-    private static LatticeDatabaseOptions Quiet(Uri masterUri) => new()
+    // Four intervals of the idle children, each child's clock of silence moving with the master's, so that a child
+    // that missed a heartbeat would reach its silence timeout within them. In each the senders wake once, and every
+    // child receives one Heartbeat and begins its next wait for a frame; its silence is never due.
+    private static async Task ExpectHeartbeatsWhileHeldAsync(ControlledTime sending, IReadOnlyList<IdleLink> links)
     {
-        DatabaseName = TestOptions.DatabaseName,
-        Role = LatticeRoleEnum.Child,
-        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-        MasterUri = masterUri,
-        SynchronizationTimeout = Bound,
-        MasterSilenceTimeout = Silence,
-    };
+        for (var period = 1; period <= 4; period++)
+        {
+            await Eventually.HoldsAsync(() => sending.ArmedTimers == links.Count, "The connections did not wait idle while the write was held.");
+            var arms = links.Select(link => link.Receiving.ArmCount).ToArray();
+            var beats = links.Select(link => Count(link.Relay, FrameKindEnum.Heartbeat)).ToArray();
+            sending.Advance(Interval);
+            foreach (var link in links)
+            {
+                link.Receiving.Advance(Interval);
+                Assert.Equal(0, link.Receiving.DeliverDueTimers());
+            }
+
+            // The senders run inside DeliverDueTimers: one that waits for the lock must not block the test thread.
+            var waking = Task.Run(sending.DeliverDueTimers);
+
+            for (var index = 0; index < links.Count; index++)
+            {
+                await AwaitReceiveAsync(links[index].Receiving, arms[index]);
+                Assert.Equal(beats[index] + 1, Count(links[index].Relay, FrameKindEnum.Heartbeat));
+            }
+
+            Assert.Equal(links.Count, await waking.WaitAsync(Bound));
+        }
+    }
 
     private static int Count(FrameRelay relay, FrameKindEnum kind) => relay.ToChild.Count(frame => frame.Kind == kind);
 
@@ -222,7 +226,7 @@ public sealed class HeldWriteHeartbeatProbes
     {
         var pieces = node.Set<PieceSchema.Piece>();
         var count = 0;
-        for (var key = 1L; key <= 3; key++)
+        for (var key = 1L; key <= 4; key++)
         {
             count += pieces.Get(key) is null ? 0 : 1;
         }
@@ -345,6 +349,46 @@ public sealed class HeldWriteHeartbeatProbes
             }
 
             await Master.DisposeAsync();
+        }
+    }
+
+    // An idle child behind a relay, whose silence runs on a clock of the test, waiting for its next frame.
+    private sealed class IdleLink : IAsyncDisposable
+    {
+        private IdleLink(FrameRelay relay, EngineDatabase child, ControlledTime receiving)
+        {
+            Relay = relay;
+            Child = child;
+            Receiving = receiving;
+        }
+
+        public FrameRelay Relay { get; }
+
+        public EngineDatabase Child { get; }
+
+        public ControlledTime Receiving { get; }
+
+        public static async Task<IdleLink> OpenAsync(EngineDatabase master)
+        {
+            var receiving = new ControlledTime();
+            var relay = FrameRelay.Start(master.ListenUri!);
+            try
+            {
+                var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = receiving });
+                await AwaitReceiveAsync(receiving);
+                return new IdleLink(relay, child, receiving);
+            }
+            catch
+            {
+                await relay.DisposeAsync();
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Child.DisposeAsync();
+            await Relay.DisposeAsync();
         }
     }
 }
