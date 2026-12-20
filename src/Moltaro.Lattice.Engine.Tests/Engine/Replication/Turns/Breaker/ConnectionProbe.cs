@@ -7,9 +7,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 
-// Probes of the breaker: what the listener of a master runs (its connections), reached by reflection, and weak
-// references to a connection and to the arrays it holds, so that a probe can state that nothing keeps them
-// alive once the connection has ended. No strong reference leaves this class.
+// Probes of the breaker: what the listener of a master runs (its connections) and how far their streams have
+// arrived, reached by reflection, and weak references to a connection and to the arrays it holds, so that a probe
+// can state that nothing keeps them alive once the connection has ended. No strong reference leaves this class.
 internal static class ConnectionProbe
 {
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -38,7 +38,7 @@ internal static class ConnectionProbe
 
         foreach (var connection in Connections(master))
         {
-            var frames = (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
+            var frames = Frames(connection);
 
             weak.Add(new WeakReference(connection));
             weak.Add(new WeakReference(frames));
@@ -47,6 +47,11 @@ internal static class ConnectionProbe
 
         return weak;
     }
+
+    // How far the streams of the children have arrived at the master, in bytes, over every connection the listener
+    // runs: what a pause of the reading counts as arrived during it (FrameConnection.ArrivedBytes).
+    public static long Arrived(EngineDatabase master) =>
+        Connections(master).Sum(connection => Frames(connection).ArrivedBytes);
 
     // Whether some connection of the listener has ended (ChildConnection._ended).
     public static bool AnyEnded(EngineDatabase master) =>
@@ -68,6 +73,9 @@ internal static class ConnectionProbe
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
+
+    private static FrameConnection Frames(ChildConnection connection) =>
+        (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
 
     private static ChildConnection[] Connections(EngineDatabase master)
     {
