@@ -14,13 +14,11 @@ public sealed class UnoptimizedRevisionTextAllocationTests
     [Fact]
     public async Task The_text_of_a_revision_allocates_only_the_string_before_the_runtime_optimizes_its_code()
     {
-        var start = TestApplication.ForMethod($"{typeof(UnoptimizedRevisionTextAllocationTests).FullName}.{nameof(The_text_of_a_revision_allocates_only_the_string_measured_where_the_code_is_not_optimized)}");
-        start.ArgumentList.Add("-explicit");
-        start.ArgumentList.Add("only");
-        start.Environment["DOTNET_ReadyToRun"] = "0";
-        start.Environment["DOTNET_TC_CallCountingDelayMs"] = "600000";
-
-        await TestApplication.RunAsync(start, cases: 1, RunBound);
+        await TestApplication.RunAloneAsync(
+            $"{typeof(UnoptimizedRevisionTextAllocationTests).FullName}.{nameof(The_text_of_a_revision_allocates_only_the_string_measured_where_the_code_is_not_optimized)}",
+            cases: 1,
+            RunBound,
+            new Dictionary<string, string> { ["DOTNET_ReadyToRun"] = "0", ["DOTNET_TC_CallCountingDelayMs"] = "600000" });
     }
 
     // The measurement, which the test above runs in a process of its own and no ordinary run executes.
