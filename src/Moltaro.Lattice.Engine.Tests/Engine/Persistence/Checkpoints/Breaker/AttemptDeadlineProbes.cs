@@ -153,10 +153,11 @@ public sealed class AttemptDeadlineProbes
             await hold.Started.WaitAsync(Bound);
 
             await master.CloseAsync().AsTask().WaitAsync(Bound);
+            var closed = Stopwatch.GetElapsedTime(start);
 
             var cancelled = Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound));
             Assert.InRange(cancelled, Attempt - TimerTick, Bound);
-            Assert.InRange(Stopwatch.GetElapsedTime(start), cancelled, Bound);
+            Assert.InRange(closed, cancelled, Bound);
         }
         finally
         {
