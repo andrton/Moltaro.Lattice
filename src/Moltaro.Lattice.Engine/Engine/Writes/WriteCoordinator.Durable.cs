@@ -9,12 +9,6 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 internal sealed partial class WriteCoordinator
 {
-    // Attach once after replay and before listening. Writes protects the
-    // active attempts and the dispatch flag. Leave the session before
-    // notifying callers, including one with a custom dispatcher.
-    private DurableStore? _store;
-    private bool _running;
-
     public void Attach(DurableStore store) => _store = store;
 
     private ValueTask<LatticeWriteResult> AdmitDurableAsync(DurableStore store, in WriteSubmission submission,

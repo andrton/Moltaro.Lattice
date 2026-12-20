@@ -6,7 +6,6 @@ using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Load;

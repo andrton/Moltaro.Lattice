@@ -164,6 +164,12 @@ internal sealed partial class WriteCoordinator
     // The record for the next write (docs/design/write-path.md, "What a write allocates"); null when none is kept.
     private PendingWrite? _spare;
 
+    // Attach once after replay and before listening. Writes protects the
+    // active attempts and the dispatch flag. Leave the session before
+    // notifying callers, including one with a custom dispatcher.
+    private DurableStore? _store;
+    private bool _running;
+
     // The coordinator of a master. A child has one as well, which admits no write: its writes are
     // forwarded to its master (Child.Forwarding.Forwarder).
     public WriteCoordinator(

@@ -5,7 +5,6 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Updates;
 using Moltaro.Lattice.Schema;

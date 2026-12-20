@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Positions;
-using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
