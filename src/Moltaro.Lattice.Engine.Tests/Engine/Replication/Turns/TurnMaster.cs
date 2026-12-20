@@ -5,10 +5,10 @@ using Moltaro.Lattice.TestSupport.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
 // The master of the tests of the turns of loading children (LatticeDatabaseOptions.ConcurrentChildLoadLimit):
-// MemoryOnly, of PieceSchema, listening on loopback, with the limit, the inputs, the open timeout and the
-// memory limit a test gives. Its SlowPeerTimeout lies beyond the bound, so that no load a link holds ends
-// by it and a close that completes within the bound did not wait for its grace; so does its open timeout,
-// unless a test gives one.
+// MemoryOnly, of PieceSchema, listening on loopback, with the limit, the inputs, the open timeout, the
+// memory limit and the address a test gives. Its SlowPeerTimeout lies beyond the bound, so that no load a
+// link holds ends by it and a close that completes within the bound did not wait for its grace; so does its
+// open timeout, unless a test gives one.
 internal static class TurnMaster
 {
     // The largest array a connection that waits for its turn may hold: one frame of the handshake, its
@@ -16,14 +16,14 @@ internal static class TurnMaster
     public const int HandshakeFrame = Protocol.HeaderSize + Protocol.HelloPayloadSize + Protocol.CheckSize;
 
     public static async Task<EngineDatabase> OpenAsync(int limit, EngineTestInputs? inputs = null, TimeSpan? openTimeout = null,
-        long? memoryLimit = null)
+        long? memoryLimit = null, Uri? listenUri = null)
     {
         var options = new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = listenUri ?? MasterAndChild.Loopback,
             ConcurrentChildLoadLimit = limit,
             OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,

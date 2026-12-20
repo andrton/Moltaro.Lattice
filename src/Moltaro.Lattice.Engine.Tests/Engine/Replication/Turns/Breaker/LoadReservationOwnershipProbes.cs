@@ -238,7 +238,7 @@ public sealed class LoadReservationOwnershipProbes
                     throw new RetirementInvariantException();
                 }
             },
-        }, memoryLimit: Limit);
+        }, memoryLimit: Limit, listenUri: ReplicationNodes.SeparateLoopback());
         var address = master.ListenUri!;
         var pieces = master.Set<PieceSchema.Piece>();
         await Pieces.InsertBeyondALinkAsync(master);
@@ -289,7 +289,8 @@ public sealed class LoadReservationOwnershipProbes
 
             // The port the close freed is free for every process, and the masters of other suites listen at
             // 127.0.0.1 at ports the system chooses: one may take it while the collections above run. The rival
-            // stands for one, unless a real one has taken the port already.
+            // stands for one, unless a real one has taken the port already. The master listens apart from
+            // 127.0.0.1 (ReplicationNodes.SeparateLoopback), so neither stands in the way of the second.
             using var rival = new TcpListener(IPAddress.Loopback, address.Port);
             try
             {

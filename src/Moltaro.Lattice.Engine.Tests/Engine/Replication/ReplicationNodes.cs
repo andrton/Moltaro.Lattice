@@ -26,6 +26,13 @@ internal static class ReplicationNodes
     // second apart when the suite ran beside three other builds and suites.
     public static readonly TimeSpan ShortOpenTimeout = TimeSpan.FromSeconds(5);
 
+    // A loopback address apart from 127.0.0.1, at a port the system chooses, for a test that listens again at
+    // the port its master freed: a socket at another address, such as a master of another process at
+    // 127.0.0.1, does not stand in the way of that listen. Linux and Windows route all of 127.0.0.0/8 to the
+    // loopback interface, and 24 random bits keep two tests apart.
+    public static Uri SeparateLoopback() =>
+        new($"lattice://127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}:0");
+
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema) =>
         OpenMasterAsync(schema, MasterAndChild.Loopback, new EngineTestInputs());
 
