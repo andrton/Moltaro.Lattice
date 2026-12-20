@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
@@ -38,7 +39,8 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     }
 
     // A check that cancels the open it runs in: the open ends as cancelled, the number is unchanged and the store
-    // opens again. A cancelled open only drops its connection, so the lock may be held a moment after it returns.
+    // opens again. A cancelled open only drops its connection, so the lock may be held a moment after it returns: the
+    // store opens again once the lock is let go.
     [PostgreSqlFact]
     public async Task A_check_during_which_the_open_is_cancelled_leaves_the_number_and_the_store_opens_again()
     {
@@ -51,6 +53,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.OpenAsync(null, _ => cancelled.Cancel(), cancelled.Token).AsTask());
 
         Assert.Equal(number, await database.LeadershipNumberAsync(store));
+        await FreeAsync(store);
         await using var reopened = await OpenAsync(store, TestOptions.DatabaseName);
     }
 
@@ -125,8 +128,9 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     }
 
     // A running master whose leadership connection was ended takes its store back at a write while an open of another
-    // name, or of another schema, is refused at the same moment; round after round the number stays and the master
-    // writes on.
+    // name, or of another schema, is refused: the open is held inside the check, the store held, until the write
+    // begins, so that the refusal and the release of the store race the master's taking back. Round after round the
+    // number stays and the master writes on.
     [PostgreSqlTheory]
     [InlineData("racing_name", true)]
     [InlineData("racing_schema", false)]
@@ -142,44 +146,56 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         var items = billing.Set("Item");
         await items.InsertAsync(FailureMaster.Item(items, 1, 1));
         var number = await database.LeadershipNumberAsync(store);
+        var rounds = 0;
         var refusals = 0;
+        var racing = Stopwatch.StartNew();
 
-        for (var round = 0; round < Rounds; round++)
+        // An open finds the store held when the master's own work, which runs once a generation duration, took it back
+        // first; the rounds then go on until one reached the check, within the bound of a test wait.
+        while (rounds < Rounds || (refusals == 0 && racing.Elapsed < TestWait.Bound))
         {
             Assert.True(await database.EndLeadershipAsync(store));
 
-            using var start = new Barrier(2);
-            var write = Task.Run(async () =>
-            {
-                start.SignalAndWait(TestWait.Bound);
-                await items.InsertAsync(FailureMaster.Item(items, 2 + round, round));
-            });
+            var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var writing = new ManualResetEventSlim();
             var open = Task.Run(async () =>
             {
-                start.SignalAndWait(TestWait.Bound);
                 await using var opened = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
                 {
                     DatabaseName = otherName ? TestOptions.DatabaseName : DatabaseNames.Other,
-                    PersistenceProvider = database.Provider(store),
+                    PersistenceProvider = new HeldCheckProvider(database.Provider(store), () =>
+                    {
+                        checking.SetResult();
+                        writing.Wait(TestWait.Bound);
+                    }),
                     Schema = DurableSchema.Compile(quantity: otherName ? "Int32" : "Int64"),
                     OpenTimeout = TestWait.Bound,
                 });
             });
 
-            await write.WaitAsync(TestWait.Bound);
+            // The write begins once the open is inside the check, and the check goes on at the same moment.
+            await Task.WhenAny(checking.Task, open).WaitAsync(TestWait.Bound);
+            writing.Set();
+            await items.InsertAsync(FailureMaster.Item(items, 2 + rounds, rounds)).AsTask().WaitAsync(TestWait.Bound);
+
             var refusal = await Assert.ThrowsAsync<LatticeException>(() => open.WaitAsync(TestWait.Bound));
-            if (refusal.Error != LatticeErrorEnum.Unavailable)
+            if (checking.Task.IsCompleted)
             {
                 Assert.Equal(otherName ? LatticeErrorEnum.InvalidConfiguration : LatticeErrorEnum.InvalidSchema, refusal.Error);
                 refusals++;
             }
+            else
+            {
+                Assert.Equal(LatticeErrorEnum.Unavailable, refusal.Error);
+            }
 
             Assert.Equal(LatticeDatabaseStateEnum.Ready, billing.State);
             Assert.Equal(number, await database.LeadershipNumberAsync(store));
+            rounds++;
         }
 
-        Assert.Equal(1 + Rounds, items.Enumerate().Count());
-        Assert.True(refusals > 0, "No round reached the check: every open found the store held.");
+        Assert.Equal(1 + rounds, items.Enumerate().Count());
+        Assert.True(refusals > 0, "No round reached the check within the bound: every open found the store held.");
     }
 
     // The provider releases the store before it rethrows the refusal of the check: right after the refused open has
@@ -196,18 +212,28 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         await using var held = new NpgsqlCommand(PostgreSqlDatabase.StoreLockHeld, watcher);
         held.Parameters.AddWithValue(store);
         await held.PrepareAsync();
-        using var limit = new CancellationTokenSource(TestWait.Bound);
         var stillHeld = 0;
+        var round = 0;
 
-        for (var round = 0; round < Refusals; round++)
+        // Whatever else fails in a round, its failure names the round and the locks seen held before it.
+        try
         {
-            await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
-                _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), limit.Token).AsTask());
-
-            if ((bool)(await held.ExecuteScalarAsync())!)
+            for (; round < Refusals; round++)
             {
-                stillHeld++;
+                // A bound for each open: on a busy machine the opens together take longer than one bound.
+                using var limit = new CancellationTokenSource(TestWait.Bound);
+                await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
+                    _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), limit.Token).AsTask());
+
+                if ((bool)(await held.ExecuteScalarAsync())!)
+                {
+                    stillHeld++;
+                }
             }
+        }
+        catch (Exception failure)
+        {
+            Assert.Fail($"Round {round + 1} of {Refusals} failed after {stillHeld} rounds had found the lock of the store still held after the refused open had returned: {failure}");
         }
 
         Assert.True(stillHeld == 0, $"In {stillHeld} of {Refusals} rounds the lock of the store was still held after the refused open had returned.");
@@ -229,6 +255,16 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         }
 
         return master.Position;
+    }
+
+    // Until no session holds the lock of the store, within the bound of a test wait.
+    private async Task FreeAsync(string store)
+    {
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        while (await database.StoreLockHeldAsync(store))
+        {
+            await Task.Delay(10, limit.Token);
+        }
     }
 
     private Task<ILatticeDatabase> OpenAsync(string store, string databaseName, LatticeSchema? schema = null) =>
