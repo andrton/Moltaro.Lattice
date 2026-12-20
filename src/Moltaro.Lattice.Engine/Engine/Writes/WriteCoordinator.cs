@@ -194,7 +194,7 @@ internal sealed partial class WriteCoordinator
         _lifecycle = epochs.Lifecycle;
         _delivery = delivery;
         var durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
-        _persistence = persistence ?? (durable ? null : new MemoryOnlyPersistence());
+        _persistence = persistence ?? (durable ? null : new MemoryOnlyPersistence(clock));
         _admissionTimeout = options.OperationAdmissionTimeout;
         _barrier = barrier;
         _clock = clock;
