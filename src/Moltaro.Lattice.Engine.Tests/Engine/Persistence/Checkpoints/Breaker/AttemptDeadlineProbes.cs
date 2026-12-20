@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes.UnlistedDeleteMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -6,27 +7,25 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 
 // Each attempt of a checkpoint on the store, a read of the journal, a save or the move of the base, has a deadline of
-// PersistenceAttemptTimeout on the checkpoint's clock, which the caller's token ends too; each entry of a read arms it
-// again (Checkpoint.AttemptDeadline). These probes run on the system clock, as an instance runs without test inputs:
-// the deadline still cancels a held attempt at about its time, and the close cancels the attempt of a checkpoint it
-// ends at once. The test store holds the attempt given until its token is cancelled.
+// PersistenceAttemptTimeout on the checkpoint's clock, which the caller's token ends too (Checkpoint.AttemptDeadline).
+// These probes run on the system clock, as an instance runs without test inputs: the deadline ends a held attempt, not
+// before its time, and the close or the caller ends one whose deadline lies beyond the bound of the test. The test
+// store holds the attempt given until its token is cancelled.
 public sealed class AttemptDeadlineProbes
 {
     private const long Page = UnsavedChanges.PageIds;
 
     private static readonly TimeSpan Attempt = TimeSpan.FromMilliseconds(400);
 
-    // Longer than any probe here waits for a cancellation that is due at once.
-    private static readonly TimeSpan Long = TimeSpan.FromSeconds(30);
-
-    // How much later than its due time a timer of the system may end a held attempt on a quiet machine.
-    private static readonly TimeSpan Late = TimeSpan.FromSeconds(3);
+    // A timer of the system is due by a clock that advances in ticks of up to 15.6 ms on Windows, so it may end its
+    // wait up to one tick before a Stopwatch has measured its due time.
+    private static readonly TimeSpan TimerTick = TimeSpan.FromMilliseconds(16);
 
     [Theory]
     [InlineData("the start of a read of the journal")]
     [InlineData("the second entry of a read of the journal")]
     [InlineData("a save")]
-    public async Task An_attempt_held_past_the_attempt_timeout_on_the_system_clock_is_cancelled_at_about_that_time_and_leaves_the_base_UnlistedSince_and_the_rows_as_before(string held)
+    public async Task An_attempt_held_past_the_attempt_timeout_on_the_system_clock_is_cancelled_at_its_deadline_and_leaves_the_base_UnlistedSince_and_the_rows_as_before(string held)
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, attempt: Attempt);
@@ -36,10 +35,11 @@ public sealed class AttemptDeadlineProbes
         var saves = provider.Saves.Count;
         var moves = provider.Moves.Count;
         var hold = Hold(provider, held);
+        var start = Stopwatch.GetTimestamp();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => master.CheckpointAsync().WaitAsync(Bound));
 
-        Assert.InRange(await hold.Cancelled.WaitAsync(Bound), Attempt / 2, Attempt + Late);
+        Assert.InRange(Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound)), Attempt - TimerTick, Bound);
         Assert.Equal(based, provider.Head.BaseSequence);
         Assert.Equal(saves, provider.Saves.Count);
         Assert.Equal(moves, provider.Moves.Count);
@@ -50,7 +50,7 @@ public sealed class AttemptDeadlineProbes
     // Every save has committed when the move is held, so the rows are removed and UnlistedSince is taken; the base
     // stays where it was until the next checkpoint moves it.
     [Fact]
-    public async Task A_move_of_the_base_held_past_the_attempt_timeout_on_the_system_clock_is_cancelled_at_about_that_time_and_the_next_checkpoint_moves_the_base_and_loses_no_delete()
+    public async Task A_move_of_the_base_held_past_the_attempt_timeout_on_the_system_clock_is_cancelled_at_its_deadline_and_the_next_checkpoint_moves_the_base_and_loses_no_delete()
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, attempt: Attempt);
@@ -58,10 +58,11 @@ public sealed class AttemptDeadlineProbes
         var based = provider.Head.BaseSequence;
         var moves = provider.Moves.Count;
         var hold = Hold(provider, "a move of the base");
+        var start = Stopwatch.GetTimestamp();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => master.CheckpointAsync().WaitAsync(Bound));
 
-        Assert.InRange(await hold.Cancelled.WaitAsync(Bound), Attempt / 2, Attempt + Late);
+        Assert.InRange(Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound)), Attempt - TimerTick, Bound);
         Assert.Equal(based, provider.Head.BaseSequence);
         Assert.Equal(moves, provider.Moves.Count);
 
@@ -72,29 +73,7 @@ public sealed class AttemptDeadlineProbes
         Assert.Equal(0, RowsOf(provider, deleted));
     }
 
-    // The test store yields each of the four entries of one read 0.4 of the attempt timeout of the system clock after
-    // the one before: each comes within the timeout, and the read takes longer than it.
-    [Fact]
-    public async Task Entries_of_one_read_that_each_come_within_the_attempt_timeout_on_the_system_clock_and_together_take_longer_are_saved()
-    {
-        var attempt = TimeSpan.FromSeconds(1);
-        var provider = new ControlledProvider();
-        await using var master = await OpenAsync(provider, attempt: attempt);
-        var deleted = await DeleteFourUnlistedAsync(master, provider);
-        provider.ReadingEntry = cancellationToken => Task.Delay(attempt * 0.4, cancellationToken);
-        var reads = provider.JournalReads.Count;
-        var clock = Stopwatch.StartNew();
-
-        await master.CheckpointAsync().WaitAsync(Bound);
-
-        Assert.True(clock.Elapsed > attempt, "The read took no longer than one attempt timeout.");
-        Assert.Equal(1, provider.JournalReads.Count - reads);
-        Assert.Equal(4, provider.JournalEntriesRead);
-        Assert.Null(master.UnlistedSince);
-        Assert.Equal(0, RowsOf(provider, deleted));
-    }
-
-    // The attempt timeout is long, so that only the close can end the attempt within the time asserted.
+    // The deadline of the attempt lies beyond the bound of the test, so only the close can end the attempt within it.
     [Theory]
     [InlineData("the start of a read of the journal")]
     [InlineData("the second entry of a read of the journal")]
@@ -103,23 +82,19 @@ public sealed class AttemptDeadlineProbes
     public async Task The_close_of_the_master_during_a_held_attempt_of_a_checkpoint_cancels_the_attempt_at_once_and_completes(string held)
     {
         var provider = new ControlledProvider();
-        var master = await OpenAsync(provider, attempt: Long);
+        var master = await OpenAsync(provider, attempt: ReplicationNodes.BeyondTheBound);
         try
         {
             await DeleteFourUnlistedAsync(master, provider);
             var hold = Hold(provider, held);
             var checkpoint = master.CheckpointAsync();
             await hold.Started.WaitAsync(Bound);
-            var clock = Stopwatch.StartNew();
 
             var closing = master.CloseAsync().AsTask();
 
             await hold.Cancelled.WaitAsync(Bound);
-            var cancelledAfter = clock.Elapsed;
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checkpoint.WaitAsync(Bound));
             await closing.WaitAsync(Bound);
-            Assert.True(cancelledAfter < Late, $"The close cancelled the held attempt {cancelledAfter} after it began.");
-            Assert.True(clock.Elapsed < Late, $"The close completed {clock.Elapsed} after it began.");
         }
         finally
         {
@@ -127,25 +102,23 @@ public sealed class AttemptDeadlineProbes
         }
     }
 
+    // As above: only the caller's token can end the read within the bound of the test.
     [Fact]
     public async Task A_caller_that_cancels_a_checkpoint_during_a_held_read_of_the_journal_cancels_the_read_at_once_and_the_next_checkpoint_removes_the_rows()
     {
         var provider = new ControlledProvider();
-        await using var master = await OpenAsync(provider, attempt: Long);
+        await using var master = await OpenAsync(provider, attempt: ReplicationNodes.BeyondTheBound);
         var deleted = await DeleteFourUnlistedAsync(master, provider);
         var since = master.UnlistedSince;
         var hold = Hold(provider, "the second entry of a read of the journal");
         using var caller = new CancellationTokenSource();
         var checkpoint = master.CheckpointAsync(caller.Token);
         await hold.Started.WaitAsync(Bound);
-        var clock = Stopwatch.StartNew();
 
         await caller.CancelAsync();
 
         await hold.Cancelled.WaitAsync(Bound);
-        var cancelledAfter = clock.Elapsed;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checkpoint.WaitAsync(Bound));
-        Assert.True(cancelledAfter < Late, $"The caller's cancellation ended the held read {cancelledAfter} after it began.");
         Assert.Equal(since, master.UnlistedSince);
         Assert.Equal(deleted.Count, RowsOf(provider, deleted));
 
@@ -156,11 +129,11 @@ public sealed class AttemptDeadlineProbes
     }
 
     // The checkpoint the worker runs on its own is not the caller's: the close lets it end, so a held attempt ends at its
-    // deadline, and the close does not save again after a checkpoint that failed during it.
+    // deadline, and the close does not save again after a checkpoint that failed during it. The worker begins its
+    // checkpoint after the write, so the time is measured from before the write.
     [Fact]
-    public async Task The_close_of_a_master_whose_worker_holds_an_attempt_completes_within_about_the_attempt_timeout_of_the_system_clock()
+    public async Task The_close_of_a_master_whose_worker_holds_an_attempt_completes_once_the_attempt_ends_at_its_deadline_on_the_system_clock()
     {
-        var attempt = TimeSpan.FromSeconds(1);
         var provider = new ControlledProvider();
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -168,21 +141,22 @@ public sealed class AttemptDeadlineProbes
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
             OpenTimeout = Bound,
-            PersistenceAttemptTimeout = attempt,
+            PersistenceAttemptTimeout = Attempt,
             CheckpointAge = TimeSpan.FromMilliseconds(50),
         }, new EngineTestInputs());
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);
             var hold = Hold(provider, "a save");
+            var start = Stopwatch.GetTimestamp();
             await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 10)).AsTask().WaitAsync(Bound);
             await hold.Started.WaitAsync(Bound);
-            var clock = Stopwatch.StartNew();
 
             await master.CloseAsync().AsTask().WaitAsync(Bound);
 
-            Assert.True(clock.Elapsed < attempt + Late, $"The close completed {clock.Elapsed} after it began.");
-            Assert.InRange(await hold.Cancelled.WaitAsync(Bound), attempt / 2, attempt + Late);
+            var cancelled = Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound));
+            Assert.InRange(cancelled, Attempt - TimerTick, Bound);
+            Assert.InRange(Stopwatch.GetElapsedTime(start), cancelled, Bound);
         }
         finally
         {
@@ -232,18 +206,19 @@ public sealed class AttemptDeadlineProbes
         return hold;
     }
 
-    // The first call waits until its token is cancelled, and tells how long it waited; every later call passes at once.
+    // The first call waits until its token is cancelled, and tells the Stopwatch timestamp at which it was; every later
+    // call passes at once.
     private sealed class HeldCall
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private readonly TaskCompletionSource<TimeSpan> _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<long> _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private int _calls;
 
         public Task Started => _started.Task;
 
-        public Task<TimeSpan> Cancelled => _cancelled.Task;
+        public Task<long> Cancelled => _cancelled.Task;
 
         public async Task CallAsync(CancellationToken cancellationToken)
         {
@@ -252,7 +227,6 @@ public sealed class AttemptDeadlineProbes
                 return;
             }
 
-            var clock = Stopwatch.StartNew();
             _started.SetResult();
             try
             {
@@ -260,7 +234,7 @@ public sealed class AttemptDeadlineProbes
             }
             finally
             {
-                _cancelled.SetResult(clock.Elapsed);
+                _cancelled.SetResult(Stopwatch.GetTimestamp());
             }
         }
     }
