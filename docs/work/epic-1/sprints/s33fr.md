@@ -106,7 +106,7 @@ load Opus 5.5 high. One round of review and the coordinator's check of its fixes
   one test at a time, and two dumps of each of two suites, minutes apart, showed the
   `StillAsync` loop of `HeadroomTests` settling the heap, with no lock held. Run beside the
   PostgreSQL probes, the load made tests of `main` fail; they go to
-  [S33FL](../README.md#status): `UpdateBitmapTests` 7 of 16 suites,
+  [S33FL](s33fl.md#record): `UpdateBitmapTests` 7 of 16 suites,
   `RetirementCrashProbes` 4 of 16, `ChildDeleteReserveProbes` (65,532 where 8 to 15 was
   expected) 1, `TwoChildrenLoadingTests` and `UnlistedDeleteReadTests` 1 each, the
   PostgreSQL probes 34 of 2,328 runs (`LateCommitProbes` 18 times), and

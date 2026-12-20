@@ -26,6 +26,14 @@ internal static class ReplicationNodes
     // second apart when the suite ran beside three other builds and suites.
     public static readonly TimeSpan ShortOpenTimeout = TimeSpan.FromSeconds(5);
 
+    // A loopback address apart from 127.0.0.1, at a port the system chooses, for a test that listens again at
+    // the port its master freed: a socket at another address, such as a master of another process at
+    // 127.0.0.1, does not stand in the way of that listen, and 24 random bits keep two tests apart. It assumes
+    // that every address of 127.0.0.0/8 is local, as on Windows and Linux, the hosts of CI and of the ARM64
+    // runs; macOS configures only 127.0.0.1 by default.
+    public static Uri SeparateLoopback() =>
+        new($"lattice://127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}:0");
+
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema) =>
         OpenMasterAsync(schema, MasterAndChild.Loopback, new EngineTestInputs());
 
@@ -35,9 +43,12 @@ internal static class ReplicationNodes
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri) =>
         OpenMasterAsync(schema, listenUri, new EngineTestInputs());
 
-    public static async Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri, EngineTestInputs inputs)
+    public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri, EngineTestInputs inputs) =>
+        OpenMasterAsync(MasterOptions(schema, listenUri), inputs);
+
+    public static async Task<EngineDatabase> OpenMasterAsync(LatticeDatabaseOptions options, EngineTestInputs inputs)
     {
-        var master = EngineDatabase.Create(MasterOptions(schema, listenUri), inputs);
+        var master = EngineDatabase.Create(options, inputs);
 
         await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
         return master;

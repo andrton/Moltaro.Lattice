@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
@@ -44,8 +43,6 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
     private Action? _atLoadReservation;
 
-    private long _sentBytes;
-
     private FrameRelay? _relay;
 
     private ForwardingNodes()
@@ -74,8 +71,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // The child's clock of delivery, which moves only when a test moves it.
     public ControlledTime ChildTime { get; } = new();
 
-    // The bytes the child has sent its master, counted once its socket has taken them.
-    public long SentBytes => Interlocked.Read(ref _sentBytes);
+    // How far the stream of the child has arrived at the master, read or not (ConnectionProbe.Arrived). A frame
+    // the child's socket has taken arrives later, at the pace of the system.
+    public long ArrivedBytes => ConnectionProbe.Arrived(Master);
 
     // The operation ID the child gave its last write.
     public LatticeOperationId LastOperation => _operations.Last();
@@ -126,7 +124,6 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 DeliveryTime = nodes.ChildTime,
                 DisableBackgroundMaintenance = true,
                 BeforeChildWriteAdmission = (_, _) => Interlocked.Exchange(ref nodes._atChildAdmission, null)?.Invoke(),
-                ChildSocketSend = nodes.SendAsync,
             });
             return nodes;
         }
@@ -330,13 +327,6 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         {
             await Master.DisposeAsync();
         }
-    }
-
-    private async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
-    {
-        var sent = await socket.SendAsync(bytes, SocketFlags.None, token);
-        Interlocked.Add(ref _sentBytes, sent);
-        return sent;
     }
 
     private EngineTestInputs Inputs(IPersistence? persistence, ControlledTime? delivery, Func<LockReply, ValueTask>? lockReply) => new()

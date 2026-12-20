@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
@@ -14,16 +15,19 @@ public sealed class UpdateBitmapTests
 {
     // The large bitmap needs Protocol.MaxDataPayload * 8 + 1 commands, about 524,000, the fewest that take
     // more than one reply frame, and the master decodes and executes them all before it replies. Its
-    // commit takes 0.65 s at rest; in a suite run beside three others, the process paused by the garbage
-    // collector most of the time, it took 45 s, and once more than the minute of TestWait.Bound. A commit
-    // that hangs still fails the test. The child's SlowPeerTimeout, the deadline of a write it forwards, is
-    // the same bound: at its default of 30 s a slow commit ended in IndeterminateOutcome before the bound.
+    // commit took 4.3 to 5.8 s at rest in a Release build on an x64 workstation; in a suite run beside three
+    // others, the process paused by the garbage collector most of the time, it took 45 s, and once more than
+    // the minute of TestWait.Bound. A commit that hangs still fails the test. The child's SlowPeerTimeout, the
+    // deadline of a write it forwards, is the same bound: at its default of 30 s a slow commit ended in
+    // IndeterminateOutcome before the bound.
     private static readonly TimeSpan LargeCommitBound = TimeSpan.FromMinutes(3);
 
     [Fact]
     public async Task A_large_bitmap_uses_multiple_reply_frames_and_keeps_every_bit_in_request_order()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema);
+        // The operation clock of the master stands still: a new operation ID is admitted only in its generation
+        // or the next (docs/design/operation-retry-protocol.md), which a commit as slow as above can outlast.
+        await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema, new EngineTestInputs { OperationTime = new ControlledTime() });
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions

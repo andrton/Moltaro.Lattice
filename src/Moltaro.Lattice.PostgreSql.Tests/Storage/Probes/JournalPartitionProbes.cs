@@ -97,13 +97,20 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             """);
 
         var move = predecessor.MoveBaseAsync((ulong)Span - 1, new byte[] { 9 }, token).AsTask();
-        while (await QueryAsync(observer, "SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 735012 AND NOT granted)") is not true)
+        // pg_locks and pg_stat_activity show every database of the server: only waiters of this database count.
+        while (await QueryAsync(observer, """
+            SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 735012 AND NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+            """) is not true)
         {
             Assert.False(move.IsCompleted);
         }
 
         var opening = provider.OpenAsync(null, AnyCatalog.Accepted, token).AsTask();
-        while (await QueryAsync(observer, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%advanced AS%')") is not true)
+        while (await QueryAsync(observer, """
+            SELECT EXISTS(SELECT FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%advanced AS%')
+            """) is not true)
         {
             Assert.False(opening.IsCompleted);
         }

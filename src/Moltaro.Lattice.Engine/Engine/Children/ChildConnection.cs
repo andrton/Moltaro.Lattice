@@ -20,6 +20,10 @@ namespace Moltaro.Lattice.Engine.Children;
 // lock of the writes; no lock and no slot of the epoch table is held while bytes are sent.
 internal sealed class ChildConnection
 {
+    // How soon an idle sender that found the lock of the writes held tries again to give its child the current
+    // generation; maintenance and writes advance a due one too whenever the lock is free.
+    private static readonly TimeSpan DueGenerationRetry = TimeSpan.FromSeconds(1);
+
     // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
     // full frame buffers, the scratch of its receiver of requests with the starts of the most descriptors of the
     // schema, the payload of the framer and the first piece of the copy buffer with its list. Its turn reserves
@@ -349,7 +353,7 @@ internal sealed class ChildConnection
         var readiness = _capture.End(start.Cursor);
 
         _turn!.Dispose();
-        _generation = _writes.Coordinator.Generation;
+        _generation = _writes.Coordinator.AdvertisedGeneration;
         AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
@@ -471,8 +475,8 @@ internal sealed class ChildConnection
                 transaction = _capture.Tail.HasTransaction(cursor) ? reader.Transaction() : null;
             }
 
-            // The generation the master confirmed last, which its own work rotates: delivery never waits for the store.
-            var generation = _writes.Coordinator.Generation;
+            // The generation the master confirmed or advanced last: delivery waits neither for the store nor for a write.
+            var generation = _writes.Coordinator.AdvertisedGeneration;
             if (generation != _generation)
             {
                 await MakeRoomAsync(sizeof(long), cancellationToken).ConfigureAwait(false);
@@ -692,11 +696,13 @@ internal sealed class ChildConnection
     {
         try
         {
-            // An idle link still needs the next generation before this one closes.
+            // An idle link still needs the next generation before this one closes. A sender whose child holds another
+            // generation than the current one, or a due one, tries again a second later.
             var delay = PositionClock.TimerDelay(remaining);
-            if (delay > WriteCoordinator.GenerationDuration)
+            var bound = _writes.Coordinator.HasAdvertised(_generation) ? WriteCoordinator.GenerationDuration : DueGenerationRetry;
+            if (delay > bound)
             {
-                delay = WriteCoordinator.GenerationDuration;
+                delay = bound;
             }
 
             await _capture.Tail.WhenMore(cursor, _replies).WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);

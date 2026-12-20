@@ -18,6 +18,10 @@ public sealed class DatabaseNameProbes
 
     private const int Rounds = 5;
 
+    // The name of the children of a flood, which no master of any test has: a child that dials billing's address after
+    // billing has freed its port is refused by any master another test opens there, as it is by billing.
+    private const string Strangers = "strangers";
+
     // Many children of another name connect at once, again and again, while the one turn of the master is held: each
     // is refused at once, and the master is left with the connections, the line and the captures it had. The child
     // that holds the turn then loads, a child of the master's name loads after it, and once both have gone the master
@@ -27,7 +31,9 @@ public sealed class DatabaseNameProbes
     [Fact]
     public async Task A_flood_of_children_of_another_name_leaves_nothing_on_a_master_whose_turn_is_held()
     {
-        await using var billing = await OpenMasterAsync(DatabaseNames.Other);
+        // Apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback): the last flood dials this address after billing has
+        // freed its port, where no listener of another test or process is.
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
         await Pieces.InsertBeyondALinkAsync(billing);
         var baseline = Held(billing);
         var link = HeldLink.Start(billing.ListenUri!);
@@ -68,6 +74,21 @@ public sealed class DatabaseNameProbes
         Assert.All(ended, outcome => Assert.True(
             outcome.Error is LatticeErrorEnum.InvalidConfiguration or LatticeErrorEnum.Unavailable && outcome.State == LatticeDatabaseStateEnum.Closed,
             outcome.ToString()));
+    }
+
+    // A child of a flood dials billing's address until its open timeout ends, also after billing has closed and freed
+    // its port; a master that another test opens there under the name tests give their masters refuses it as billing
+    // does.
+    [Fact]
+    public async Task A_child_of_a_flood_that_reaches_a_master_of_another_test_at_the_freed_port_is_refused()
+    {
+        var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
+        var address = billing.ListenUri!;
+        await billing.DisposeAsync();
+
+        await using var other = await OpenMasterAsync(TestOptions.DatabaseName, address);
+
+        Assert.Equal((LatticeErrorEnum.InvalidConfiguration, LatticeDatabaseStateEnum.Closed), await OpenChildAsync(address, OneDay));
     }
 
     // A peer that sends more frames right behind its Hello of another name: the master ends the connection and holds
@@ -163,8 +184,8 @@ public sealed class DatabaseNameProbes
     [InlineData(false)]
     public async Task A_child_that_reaches_another_master_at_its_address_after_a_retry_is_refused_and_loads_nothing(bool waitedForATurn)
     {
-        var port = FreePort();
-        var address = new Uri($"lattice://127.0.0.1:{port}");
+        var host = ReplicationNodes.SeparateLoopback().Host;
+        var address = new Uri($"lattice://{host}:{FreePort(host)}");
         EngineDatabase? orders = null;
         HeldLink? link = null;
         EngineDatabase? holder = null;
@@ -263,14 +284,16 @@ public sealed class DatabaseNameProbes
 
     private static async Task<(LatticeErrorEnum Error, LatticeDatabaseStateEnum State)> OpenChildAsync(Uri masterUri, TimeSpan openTimeout)
     {
-        await using var child = EngineDatabase.Create(ChildOptions(TestOptions.DatabaseName, masterUri, openTimeout), new EngineTestInputs());
+        await using var child = EngineDatabase.Create(ChildOptions(Strangers, masterUri, openTimeout), new EngineTestInputs());
         var failure = await Assert.ThrowsAsync<LatticeException>(() => BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of a child of another name"));
         return (failure.Error, child.State);
     }
 
-    private static int FreePort()
+    // A port free at the host now, a loopback address apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback), so that a
+    // socket of another test at 127.0.0.1 does not take it between the close of one master and the listen of the next.
+    private static int FreePort(string host)
     {
-        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        using var probe = new TcpListener(IPAddress.Parse(host), 0);
         probe.Start();
         return ((IPEndPoint)probe.LocalEndpoint).Port;
     }

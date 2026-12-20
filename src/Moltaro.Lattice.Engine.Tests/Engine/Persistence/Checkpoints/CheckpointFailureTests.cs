@@ -31,25 +31,26 @@ public sealed class CheckpointFailureTests
         Assert.Equal(0, master.GetLocalStatus().CheckpointFailures);
         var pieces = master.Set<PieceSchema.Piece>();
 
-        var arms = time.ArmCount;
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
         await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 1,
             "The failed checkpoint did not show in the status.");
 
-        // The pause before the next attempt is armed; a write meanwhile commits as usual.
-        await Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
-        arms = time.ArmCount;
+        // The pause before the next attempt is armed; a write meanwhile commits as usual. The pause doubles from
+        // 100 ms; the deadline of an attempt, five seconds by default, is due later.
+        var pause = TimeSpan.FromMilliseconds(100);
+        await Eventually.HoldsAsync(() => time.HasTimerDueIn(pause), "The checkpoint did not pause before its next attempt.");
         Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
-        time.Advance(TimeSpan.FromMilliseconds(100));
+        time.Advance(pause);
         time.DeliverDueTimers();
         await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 2,
             "The second failed checkpoint did not show in the status.");
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Empty(provider.Moves);
 
-        await Eventually.HoldsAsync(() => time.ArmCount > arms, "The checkpoint did not pause before its next attempt.");
+        pause *= 2;
+        await Eventually.HoldsAsync(() => time.HasTimerDueIn(pause), "The checkpoint did not pause before its next attempt.");
         Volatile.Write(ref failing, false);
-        time.Advance(TimeSpan.FromMilliseconds(200));
+        time.Advance(pause);
         time.DeliverDueTimers();
         await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 0,
             "A checkpoint that succeeded did not clear the count.");

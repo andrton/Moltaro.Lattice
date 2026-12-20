@@ -131,11 +131,13 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
         OperationSubmitting = ids.Add,
     };
 
-    // Until the group of the master waits at its COMMIT for the advisory lock the probe holds.
+    // Until the group of the master waits at its COMMIT for the advisory lock the probe holds. pg_locks shows every
+    // database of the server: only a waiter that the gate's own session blocks is this probe's.
     private static async Task WaitingAtCommitAsync(NpgsqlConnection gate)
     {
         await using var waiting = new NpgsqlCommand($"""
-            SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = {Gate} AND NOT granted)
+            SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = {Gate} AND NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
             """, gate);
         await Eventually.HoldsAsync(async limit => await waiting.ExecuteScalarAsync(limit) is true,
             "The group of the master did not wait at its COMMIT.");

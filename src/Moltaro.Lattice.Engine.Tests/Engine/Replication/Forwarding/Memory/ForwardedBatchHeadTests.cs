@@ -35,7 +35,7 @@ public sealed class ForwardedBatchHeadTests
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(allocator, Limit);
-        using var peer = await LoadedPeer.ConnectAsync(master);
+        using var peer = await ConnectAsync(master);
         var count = Within + 1;
         Assert.True(BatchInputCharge.UnitBytes(Within) <= Limit && BatchInputCharge.UnitBytes(count) > Limit);
         var frames = peer.RequestFrames(1, DeletesOfAbsent(count));
@@ -70,7 +70,7 @@ public sealed class ForwardedBatchHeadTests
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(allocator, Near);
-        using var peer = await LoadedPeer.ConnectAsync(master);
+        using var peer = await ConnectAsync(master);
         var count = MostThatFit(peer, Near - AtRest(master, allocator));
 
         await peer.SendRequestAsync(1, DeletesEndingWithCode(count));
@@ -87,7 +87,7 @@ public sealed class ForwardedBatchHeadTests
     {
         var allocator = new CountingNativeAllocator();
         await using var master = await OpenAsync(allocator, Near);
-        using var peer = await LoadedPeer.ConnectAsync(master);
+        using var peer = await ConnectAsync(master);
         var count = MostThatFit(peer, Near - AtRest(master, allocator)) + 1;
         var frames = peer.RequestFrames(1, DeletesEndingWithCode(count));
         Assert.Single(frames);
@@ -129,7 +129,7 @@ public sealed class ForwardedBatchHeadTests
             before: () => atRegistration = node!.Budget.Charged,
             after: () => afterRegistration = node!.Budget.Charged);
         node = master;
-        using var peer = await LoadedPeer.ConnectAsync(master);
+        using var peer = await ConnectAsync(master);
         var frames = peer.RequestFrames(1, DeletesOfAbsent(Count));
         ExpectAtRest(master, allocator);
         var charged = master.Budget.Charged;
@@ -164,6 +164,12 @@ public sealed class ForwardedBatchHeadTests
             BeforeForwardedRegistration = before is null ? null : _ => before(),
             AfterForwardedRegistration = after is null ? null : (_, _) => after(),
         });
+
+    // A peer that has loaded the master, connected once the master holds nothing more for the child whose Hello it
+    // sends: the master lets go of that child's connection only once it sees the child go, and a charge read before
+    // is not the charge at rest.
+    private static async Task<LoadedPeer> ConnectAsync(EngineDatabase master) =>
+        await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
 
     // The charge of the master at rest, nothing else in flight.
     private static long AtRest(EngineDatabase master, CountingNativeAllocator allocator)

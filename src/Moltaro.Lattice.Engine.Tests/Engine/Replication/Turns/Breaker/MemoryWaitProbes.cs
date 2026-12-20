@@ -274,7 +274,7 @@ public sealed class MemoryWaitProbes
                     goOn.Task.Wait(Bound);
                 }
             },
-        }, OpenTimeout, Limit);
+        }, OpenTimeout, Limit, ReplicationNodes.SeparateLoopback());
         var address = master.ListenUri!;
         TurnChild? child = null;
         LoadRoom? room = null;

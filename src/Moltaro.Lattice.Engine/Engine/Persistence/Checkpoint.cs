@@ -329,7 +329,7 @@ internal sealed class Checkpoint
 
                         AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
                         next++;
-                        deadline.CancelAfter(_timeout);
+                        deadline.Restart();
                     }
                 }
 
@@ -500,10 +500,34 @@ internal sealed class Checkpoint
         return true;
     }
 
-    private CancellationTokenSource Deadline(CancellationToken cancellationToken)
+    private AttemptDeadline Deadline(CancellationToken cancellationToken) =>
+        new(_timeout, _store.Unsaved.Time, cancellationToken);
+
+    // The deadline of one attempt on the store, on the checkpoint's clock (EngineTestInputs.CheckpointTime), which
+    // the caller's token ends too. Restart arms it again for the whole timeout.
+    private sealed class AttemptDeadline : IDisposable
     {
-        var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(_timeout);
-        return deadline;
+        private readonly TimeSpan _timeout;
+
+        private readonly CancellationTokenSource _timer;
+
+        private readonly CancellationTokenSource _either;
+
+        public AttemptDeadline(TimeSpan timeout, TimeProvider time, CancellationToken cancellationToken)
+        {
+            _timeout = timeout;
+            _timer = new CancellationTokenSource(timeout, time);
+            _either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _timer.Token);
+        }
+
+        public CancellationToken Token => _either.Token;
+
+        public void Restart() => _timer.CancelAfter(_timeout);
+
+        public void Dispose()
+        {
+            _either.Dispose();
+            _timer.Dispose();
+        }
     }
 }

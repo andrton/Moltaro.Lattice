@@ -514,7 +514,7 @@ internal sealed partial class WriteCoordinator
     private const int ReceiptsPerRemoval = 1_000;
 
     // The local observer and a write see only confirmed generations, and rotate a due one before an ID is issued;
-    // the child stream reads Generation, which the master's own work rotates (RotateGenerationsAsync).
+    // the child stream reads AdvertisedGeneration, which the master's own work rotates (RotateGenerationsAsync).
     public ValueTask<long> GenerationAsync(CancellationToken cancellationToken) =>
         _store is { RotationDue: true } store
             ? ConfirmTimeAsync(store, store.Now, cancellationToken)

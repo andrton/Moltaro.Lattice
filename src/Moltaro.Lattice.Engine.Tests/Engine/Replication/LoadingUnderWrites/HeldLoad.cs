@@ -44,6 +44,18 @@ internal sealed class HeldLoad : IAsyncDisposable
     // The child, Loading while the link holds, and Ready once ReleaseAsync has returned.
     public EngineDatabase Child { get; }
 
+    // The master of these tests, with the inputs given. Its SlowPeerTimeout lies beyond the bound, so that no
+    // load a link holds ends by it while a test writes in the gap, however busy the machine.
+    public static Task<EngineDatabase> OpenMasterAsync(EngineTestInputs? inputs = null) =>
+        ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = PieceSchema.Schema,
+            ListenUri = MasterAndChild.Loopback,
+            SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
+        }, inputs ?? new EngineTestInputs());
+
     // Inserts the database of these tests on an empty master.
     public static async Task InsertAsync(EngineDatabase master)
     {

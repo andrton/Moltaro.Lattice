@@ -20,12 +20,14 @@ internal static class UnlistedDeleteMaster
     public const long Room = 6 * 1024;
 
     // Pieces 1 to the count given, Stored unless given, saved in the base by a checkpoint. They are inserted by write
-    // batches of at most 4096 pieces, which the budget holds.
+    // batches of at most 4096 pieces, which the budget holds. The checkpoints run on the clock given, or the system's.
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
-        Func<CancellationToken, Task>? beforeRemovals = null, int stored = Stored, TimeSpan? attempt = null)
+        Func<CancellationToken, Task>? beforeRemovals = null, int stored = Stored, TimeSpan? attempt = null,
+        ControlledTime? time = null)
     {
         const int PerBatch = 4096;
-        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals, attempt: attempt);
+        var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals, attempt: attempt,
+            checkpointTime: time);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);

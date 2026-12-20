@@ -1,5 +1,3 @@
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
-
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
 // The entities most tests of replication store: pieces of PieceSchema, inserted on the master before a
@@ -31,18 +29,20 @@ internal static class Pieces
     private const int LargeData = 1024 * 1024;
 
     // Inserts the given number of pieces with the identities from first, each with a Binary value of the
-    // given size. A follower, if given, is waited for after each insert, so that it never lags by more than one.
+    // given size. A follower, the one child of the master, if given, is waited for after each insert until the
+    // master has its Applied, which the child sends once it has applied the insert. It so never lags by more than
+    // one in the tail of the master, which lets go of a transaction only when it receives the Applied.
     public static async Task InsertAsync(EngineDatabase master, long first, int count, int dataBytes, EngineDatabase? follower = null)
     {
         var pieces = master.Set<PieceSchema.Piece>();
 
         for (var id = first; id < first + count; id++)
         {
-            var inserted = await pieces.InsertAsync(PieceSchema.Of(id, name: 8, data: dataBytes));
+            await pieces.InsertAsync(PieceSchema.Of(id, name: 8, data: dataBytes));
 
             if (follower is not null)
             {
-                await follower.WaitForPositionAsync(inserted.Position, Bound);
+                await ReplicationNodes.WaitForAcknowledgementAsync(master);
             }
         }
     }

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
@@ -66,14 +67,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         await using var proxy = new StallingProxy(addressed);
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
-        var master = EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            DatabaseName = TestOptions.DatabaseName,
-            PersistenceProvider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_checkpoint"),
-            Schema = DurableSchema.Compile(),
-            PersistenceAttemptTimeout = TestWait.Bound,
-            LeadershipCheckInterval = TimeSpan.FromDays(1),
-        }, new EngineTestInputs { DisableBackgroundMaintenance = true });
+        var master = Master(proxy, "late_checkpoint");
         await using (master)
         {
             await master.OpenAsync();
@@ -108,6 +102,51 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await FailureMaster.StoredAsync(database.ConnectionString, "late_checkpoint"));
     }
+
+    // A client of another test can reach the port of the proxy after the connection for the base, as a child does that
+    // dials the port its master freed, and send its first bytes once the stall is set. The stall still holds the save of
+    // the checkpoint, so the checkpoint gives up when it is cancelled.
+    [PostgreSqlFact]
+    public async Task The_stall_holds_the_save_of_a_checkpoint_also_when_a_stranger_reached_the_proxy_after_the_connection_for_the_base()
+    {
+        var addressed = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = Application }.ConnectionString;
+        await using var proxy = new StallingProxy(addressed);
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        var token = limit.Token;
+        await using var master = Master(proxy, "late_checkpoint_stranger");
+        await master.OpenAsync();
+        var items = master.Set("Item");
+        await items.InsertAsync(FailureMaster.Item(items, 1, 1));
+        await master.CheckpointAsync(token);
+        await items.InsertAsync(FailureMaster.Item(items, 2, 2));
+
+        var proxied = new NpgsqlConnectionStringBuilder(proxy.ConnectionString);
+        var connections = proxy.Connections;
+        using var stranger = new TcpClient();
+        await stranger.ConnectAsync(proxied.Host!, proxied.Port, token);
+        await Eventually.HoldsAsync(() => proxy.Connections > connections, "The stranger did not reach the proxy.");
+
+        proxy.StallLast();
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var late = master.CheckpointAsync(attempt.Token);
+        await Eventually.HoldsAsync(() => late.IsCompleted || proxy.HeldBytes > 0, "The checkpoint neither ended nor sent a request the proxy held.");
+
+        // The magic that begins every frame of the replication transport, as the Hello of a child.
+        await stranger.GetStream().WriteAsync("LATT"u8.ToArray(), token);
+        await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
+        await attempt.CancelAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => late);
+    }
+
+    private static EngineDatabase Master(StallingProxy proxy, string schemaName) =>
+        EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            PersistenceProvider = new LatticePostgreSqlProvider(proxy.ConnectionString, schemaName),
+            Schema = DurableSchema.Compile(),
+            PersistenceAttemptTimeout = TestWait.Bound,
+            LeadershipCheckInterval = TimeSpan.FromDays(1),
+        }, new EngineTestInputs { DisableBackgroundMaintenance = true });
 
     private static LatticeSavedRoot Root(byte key, long rootId, byte image) =>
         new(1, new[] { key }, rootId, new ReadOnlySequence<byte>(new[] { image }));
