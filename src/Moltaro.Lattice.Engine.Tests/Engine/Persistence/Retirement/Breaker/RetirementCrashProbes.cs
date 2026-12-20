@@ -22,8 +22,8 @@ public sealed class RetirementCrashProbes
 
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
-    // The master checks its leadership between the two removals, as it may at any time; the store is lost only where
-    // the process stops, so that check finds it led.
+    // The master starts a check of its leadership during the first removal, as it may at any time. The store is lost
+    // only where the process stops, at the second removal, so the check changes nothing whichever removal it follows.
     [Fact]
     public async Task A_crash_between_two_removals_leaves_only_expired_receipts_whose_IDs_execute_nothing_and_the_next_retirement_removes_them()
     {
@@ -258,8 +258,9 @@ public sealed class RetirementCrashProbes
     // From now on every confirmation of the leadership finds the store lost.
     private static void Lose(ControlledProvider provider) => provider.Confirming = _ => Task.FromResult(false);
 
-    // Starts the master's check of its leadership while a removal holds the turn of the store: the check waits for
-    // that turn, which it takes before the next removal (DurableStore.CheckLeadershipAsync).
+    // Starts the master's check of its leadership while a removal holds the turn of the store, and returns once the
+    // check has armed the deadline of its wait for that turn (DurableStore.CheckLeadershipAsync); whether it takes the
+    // turn before the next removal or after it is left open.
     private static async Task CheckLeadershipAfterAsync(ControlledTime leadership)
     {
         await Eventually.HoldsAsync(() => leadership.ArmedTimers > 0, "The master does not wait for its next check of the leadership.");
