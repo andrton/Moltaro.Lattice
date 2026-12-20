@@ -11,9 +11,10 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // limit, remove every cursor tied there and trim to the next oldest position.
 //
 // Writes protects the chain, claims and history timer. It takes the cursor's
-// gate only to detach it or advance past a released block. Senders take only
-// their own gate, as taking Writes per frame can starve a healthy sender during
-// sustained publication. Wake and ResetRevoked run outside both locks.
+// gate only to detach it or advance past a released block. Senders take their
+// own gate, and Writes only when it is free (EnsureCanSend), as waiting for Writes
+// per frame can starve a healthy sender during sustained publication. Wake and
+// ResetRevoked run outside both locks.
 // With no cursors there are no blocks, metadata arrays or live timers.
 // See docs/design/milestone-1-engine-contract.md, "The tail of the children".
 internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) : IBufferWriter<byte>

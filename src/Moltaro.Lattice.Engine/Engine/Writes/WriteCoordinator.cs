@@ -213,6 +213,10 @@ internal sealed partial class WriteCoordinator
     // The generation a sender gives its child: it waits neither for the store nor for a write.
     public long AdvertisedGeneration => _store?.Generation ?? _receipts!.AdvertisedGeneration;
 
+    // Whether a sender of a MemoryOnly master gives a due generation that a write kept it from advancing; a store
+    // rotates its own.
+    public bool AdvertisedGenerationDue => _store is null && _receipts!.Due;
+
     public void MaintainReceipts() => _receipts?.Maintain();
 
     public void ChangeRetention(TimeSpan retention) => _receipts!.ChangeRetention(retention);

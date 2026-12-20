@@ -20,6 +20,10 @@ namespace Moltaro.Lattice.Engine.Children;
 // lock of the writes; no lock and no slot of the epoch table is held while bytes are sent.
 internal sealed class ChildConnection
 {
+    // How soon an idle sender tries again to advance a due generation that a write kept it from advancing: well
+    // inside the generation duration that is left, from the due time, before the generation its child holds closes.
+    private static readonly TimeSpan DueGenerationRetry = TimeSpan.FromSeconds(1);
+
     // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
     // full frame buffers, the scratch of its receiver of requests with the starts of the most descriptors of the
     // schema, the payload of the framer and the first piece of the copy buffer with its list. Its turn reserves
@@ -692,11 +696,13 @@ internal sealed class ChildConnection
     {
         try
         {
-            // An idle link still needs the next generation before this one closes.
+            // An idle link still needs the next generation before this one closes: a due one that a write kept this
+            // sender from advancing is tried again well inside the generation.
             var delay = PositionClock.TimerDelay(remaining);
-            if (delay > WriteCoordinator.GenerationDuration)
+            var bound = _writes.Coordinator.AdvertisedGenerationDue ? DueGenerationRetry : WriteCoordinator.GenerationDuration;
+            if (delay > bound)
             {
-                delay = WriteCoordinator.GenerationDuration;
+                delay = bound;
             }
 
             await _capture.Tail.WhenMore(cursor, _replies).WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);
