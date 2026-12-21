@@ -28,7 +28,7 @@ public sealed class OffsetUnderWritesTests
         { false, (2 * EntityTable.EntriesPerRound) + 1 },
     };
 
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [MemberData(nameof(Searches))]
     public async Task Find_whose_Offset_lies_past_its_last_match_ends_while_another_entity_type_is_written_without_pause(bool fullKey, int matches)
     {

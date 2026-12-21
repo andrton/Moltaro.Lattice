@@ -718,10 +718,8 @@ between two steps only the key and the identity of the last entity it returned:
    built outside it, and only then does the search move past its identity, so that an
    entity whose build fails is read again by the next step.
 
-A step that ends without an entity takes the sequence of the database read when it began
-as the position of its end when it is unchanged after the walk, as a read of an absent
-key does, and walks again otherwise, in a round like any other ("How a range is walked",
-below). An entity deleted and created again while a search
+A step whose walk finds no entry left ends there, without an entity, whatever the database
+published during its round ("How a range is walked", 7, below). An entity deleted and created again while a search
 runs has a new root entry, so a new identity, which can lie after the one the search
 returned before; the search passes it over by the keys it remembers, as every walk does
 ("How a range is walked", below).
@@ -850,6 +848,43 @@ protection.
    `WalkProgress`, room for a key or for an entry, is counted against `ReadMemoryLimit` and
    made outside the protection, and the step reads its entry anew; a round that cannot write
    where it stands goes on from where the search stood, and what it remembered stays.
+   **The end.** The round whose walk finds no entry left ends the search, whatever the
+   database published during it; it does not wait for a round in which nothing is
+   published, which a writer that never pauses would never give. Nothing reads the sequence
+   of an end without an entity.
+
+   *No match present throughout is missed.* Call an entry present throughout an interval
+   when it is in the tree, under the same key and identity, from the interval's start to its
+   end. The argument has three steps.
+
+   1. *A round meets every entry present throughout it that lies between where it starts and
+      where it ends.* A write never changes the entries of a node a round can reach: it
+      copies the leaf it changes, and every node it splits or merges, and writes at most one
+      child address of a branch in place, which a descent reads either before or after the
+      write, each a subtree of the same keys ("Writes", above). A node is retired only after
+      every round that entered before its retirement has left (the protection of reads). A
+      round descends once per leaf (2, above), to the leaf and its fence, and finds the next
+      leaf by a new descent at that fence. Each leaf the round reads holds, up to its fence,
+      every entry present at the moment of its descent, and the fence of one descent is where
+      the next starts, so the leaves of one round cover the walked part of the range without a
+      gap. An entry present throughout the round is present at the descent of the leaf that
+      covers its place, so the round meets it.
+   2. *Where a search stands moves only over entries it met.* A round stands at the entry it
+      stopped before (`EntriesPerRound`, or missing room it then makes), or after the entity
+      it returned; a round that cannot write its place goes on from where the search stood.
+      So every entry between where the search started and where it stands was met by some
+      round, or lies behind a place that was itself met.
+   3. *The search.* Take a match present throughout the search. By 2, until a round meets it,
+      it lies at or after where the search stands. The round that ends the search starts
+      there and walks to the end of the range; the match is present throughout that round,
+      so by 1 the round meets it. A match met is returned, or counted by Offset and remembered
+      (5, above): it is never missed, and never counted twice.
+
+   An entry not present throughout, one inserted, deleted or moved by a write during the
+   search, carries no such promise: it may be met or not, as a separate read may find it or
+   not. The same argument holds for any walk that stands only on entries it met and ends at a
+   round that walks to the end; an enumeration, and a view's confirmation of a miss, still
+   end at a round in which nothing is published ([Q102](../work/open-questions.md)).
 8. **A take that waited.** A take that waited for the position of a publication finds its
    entity in the state the publication left, and the step goes on from there. The entries
    it passed before were seen before the position, a member of the same publication among

@@ -30,7 +30,7 @@ public sealed class RoundsOfAStepTests
     // they move and below them after.
     private const long Last = 500;
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task Step_leaves_the_protection_after_EntriesPerRound_entries_and_ends_at_the_round_that_finds_no_entry_left_though_the_database_published()
     {
         // Entities that the walk returns and that then move ahead of it, more than a round walks, at the
