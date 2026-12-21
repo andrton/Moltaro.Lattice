@@ -14,9 +14,9 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
     // Operations below the large size, at one value above it, and above it.
     public static TheoryData<string, int, int> Groups => new()
     {
-        { "below", 8, Transfer.LargeGroupBytes - Transfer.Margin },
-        { "above", 8, Transfer.LargeGroupBytes + Transfer.Margin },
-        { "one_value", 1, Transfer.LargeGroupBytes + Transfer.Margin },
+        { "below", 8, PostgreSqlSession.GroupBytes - Transfer.Margin },
+        { "above", 8, PostgreSqlSession.GroupBytes + Transfer.Margin },
+        { "one_value", 1, PostgreSqlSession.GroupBytes + Transfer.Margin },
     };
 
     [PostgreSqlTheory]
@@ -72,7 +72,7 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
     public async Task A_receipt_that_already_exists_in_the_middle_of_a_large_group_reports_Unavailable_and_stores_nothing_of_the_group()
     {
         var existing = Decision(100, 1);
-        var group = Group(1, 8, Transfer.LargeGroupBytes / 4);
+        var group = Group(1, 8, PostgreSqlSession.GroupBytes / 4);
         group[4] = existing;
 
         await ProviderWrites.InSessionAsync(database.Provider("large_refused"), async (session, token) =>
@@ -103,7 +103,7 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
         var token = TestContext.Current.CancellationToken;
         var session = await new LatticePostgreSqlProvider(proxy.ConnectionString, "large_dropped")
             .OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
-        var group = Group(1, 24, Transfer.LargeGroupBytes / 8);
+        var group = Group(1, 24, PostgreSqlSession.GroupBytes / 8);
 
         // From the first progress on, the proxy drops what the server says: the reply to COMMIT never arrives.
         var progressed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

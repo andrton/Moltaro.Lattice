@@ -24,7 +24,7 @@ internal sealed partial class PostgreSqlSession(
     // limit. Additional statements still belong to the same transaction.
     private const int RowsPerStatement = 32;
     private const int FragmentBytes = 64 * 1024;
-    private const int GroupBytes = RowsPerStatement * FragmentBytes;
+    internal const int GroupBytes = RowsPerStatement * FragmentBytes;
 
     // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
     // the number of commits, which every commit advances, also one that changes only the admission state. Used, as
