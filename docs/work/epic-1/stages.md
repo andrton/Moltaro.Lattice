@@ -30,10 +30,11 @@ Both sprints work in the contract assembly and need no engine.
 ## Stage 4. Indexes and batches
 
 **The stage, S13 to S17, was approved by the owner on 18 November 2026, as the planner
-relays.** Its contract is the public contract that stands today: `StringStorage`,
+relays.** Its contract was the public contract that stood then: `StringStorage`,
 `set.Index(name)`, `Find` and `FindAsync`, `IndexKey`, `IndexBound`, unique indexes and
-`ILatticeWriteBatch` have been in it, with documentation, samples and skipped tests,
-since the plan was approved. The internal types and members of each sprint are written
+`ILatticeWriteBatch` were in it, with documentation, samples and skipped tests, from the
+approval of the plan. `FindAsync` was removed in [S33F part 5](sprints/s33f.md), when a search
+became synchronous. The internal types and members of each sprint are written
 in its contract step, after its study, and reviewed in the sprint, as in S10 to S12.
 What changes something the owner approved comes back to him inside the stage: the
 structure of secondary indexes with the fate of `Arc.Collections`, and the form of
