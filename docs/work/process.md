@@ -661,6 +661,10 @@ replaces a check.
 
 ## When to stop and ask the owner
 
+A message to the owner asks one question. It starts from what an application sees, with a
+small example, and ends with the recommended answer. The next question waits for his
+answer (the owner, 23 November 2026).
+
 - The contract has to change in a guarantee written in a decision record, or after the
   first release.
 - The Acceptance of a brief has to change.
