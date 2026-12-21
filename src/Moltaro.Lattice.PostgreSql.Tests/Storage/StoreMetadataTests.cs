@@ -83,9 +83,10 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     [PostgreSqlFact]
     public async Task Quoted_names_select_exactly_one_schema_even_with_a_different_search_path_and_ambient_transaction()
     {
+        // The path is a default of the database, which the provider overrides: it refuses one in the connection string.
+        await SetSearchPathAsync("SET search_path = inventory, public");
         var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString)
         {
-            SearchPath = "inventory, public",
             Pooling = true,
             Multiplexing = true,
             Enlist = true,
@@ -112,7 +113,16 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         finally
         {
             await leader.CloseAsync(default);
+            await SetSearchPathAsync("RESET search_path");
         }
+    }
+
+    // For the sessions of the database of this class that begin after it.
+    private async Task SetSearchPathAsync(string change)
+    {
+        await using var connection = await ConnectAsync();
+        await using var command = new NpgsqlCommand($"ALTER DATABASE \"{connection.Database}\" {change}", connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     [PostgreSqlTheory]
