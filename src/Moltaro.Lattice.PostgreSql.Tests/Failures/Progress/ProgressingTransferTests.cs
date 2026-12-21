@@ -24,7 +24,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
     {
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "slow_batch")));
         var blobs = master.Set("Blob");
         var batch = master.CreateWriteBatch();
@@ -42,7 +42,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_single_value_whose_transfer_takes_three_attempt_timeouts_commits()
     {
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "slow_value")));
         var blobs = master.Set("Blob");
 
@@ -55,7 +55,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_base_image_whose_transfer_takes_three_attempt_timeouts_is_saved()
     {
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "slow_base")));
         var blobs = master.Set("Blob");
         await blobs.InsertAsync(Blob(blobs, 1, Transfer.ThreeTimeouts));
@@ -78,7 +78,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task An_attempt_ends_within_the_attempt_timeout_of_its_last_progress_once_the_store_stops_receiving()
     {
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, "stopped_store"), Transfer.LargeGroupBytes);
         await using var master = await LatticeDatabase.OpenAsync(Options(watched));
         var blobs = master.Set("Blob");
@@ -121,7 +121,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_write_batch_commits_while_its_transfer_takes_longer_than_the_Command_Timeout_of_the_connection()
     {
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { CommandTimeout = Transfer.AttemptSeconds }.ConnectionString;
         await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(connection, "command_timeout"),
             attempt: TimeSpan.FromSeconds(10 * Transfer.AttemptSeconds)));

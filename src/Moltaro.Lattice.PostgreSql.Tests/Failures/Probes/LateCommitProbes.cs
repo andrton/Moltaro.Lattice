@@ -18,7 +18,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
     public async Task A_commit_the_server_receives_after_the_master_gave_up_on_it_is_published_once_and_never_sent_again()
     {
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new StallingProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, "late_commit", ids, TimeSpan.FromSeconds(1))))
         {
             var items = master.Set("Item");
@@ -50,7 +50,7 @@ public sealed class LateCommitProbes(PostgreSqlDatabase database) : IClassFixtur
     {
         var store = terminated ? "held_terminated" : "held_completed";
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var gate = await ConnectAsync();
         await using (var master = await LatticeDatabase.OpenAsync(Settings(proxy.ConnectionString, store, ids, TestWait.Bound)))
         {

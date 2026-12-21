@@ -41,7 +41,7 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
     public async Task With_nobody_writing_a_master_faults_once_another_master_took_its_store_and_commits_nothing_after()
     {
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var first = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "taken",
             interval: Interval, capture: ids.Add));
         var items = first.Set("Item");

@@ -5,12 +5,10 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// A TCP proxy in front of the PostgreSQL server of the tests that can slow, hold, drop or end what passes, as a network
-// does. BytesPerSecond takes from each client at most that rate. StopReceiving takes nothing more from the clients
-// and holds new connections without an answer, as a silent network does. Stall holds what a client sends and closes
-// new connections; DropReplies drops what the server sends; Cut ends every connection. Restore lets new connections
-// through and takes from the clients again; Release delivers what Stall held and ends what the client left.
-internal sealed class StallingProxy : IAsyncDisposable
+// A TCP proxy in front of the PostgreSQL server of the tests that slows, holds, drops, refuses or ends what passes, as
+// a network does, without touching the server. ConnectionString is the given one with the address of the proxy. The
+// gate protects the connections and what the proxy does with them; the sockets are read and written outside it.
+internal sealed class NetworkProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly string _host;
@@ -26,7 +24,7 @@ internal sealed class StallingProxy : IAsyncDisposable
     private long? _bytesPerSecond;
     private long _forwarded;
 
-    public StallingProxy(string connectionString)
+    public NetworkProxy(string connectionString)
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         _host = settings.Host!;
@@ -106,6 +104,7 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Takes nothing more from the clients and holds new connections without an answer, as a silent network does.
     public void StopReceiving()
     {
         lock (_gate)
@@ -114,6 +113,7 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Drops what the server sends.
     public void DropReplies()
     {
         lock (_gate)
@@ -122,6 +122,16 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Closes each new connection at once and leaves those that are open.
+    public void Refuse()
+    {
+        lock (_gate)
+        {
+            _refusing = true;
+        }
+    }
+
+    // Holds what the clients send, until Release, and closes new connections.
     public void Stall()
     {
         lock (_gate)
@@ -164,11 +174,13 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Ends every connection and closes each new one at once until Restore: the server is out of reach.
     public void Cut()
     {
         List<Pair> pairs;
         lock (_gate)
         {
+            _refusing = true;
             pairs = [.. _pairs];
         }
 
@@ -179,6 +191,7 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Delivers what Stall held, and ends the connections whose client has left.
     public async Task ReleaseAsync()
     {
         List<Pair> held;
@@ -281,10 +294,23 @@ internal sealed class StallingProxy : IAsyncDisposable
             return;
         }
 
+        // A connection that a cut or a stall meets while the proxy dials the server is new, and closed.
         var pair = new Pair(client, server);
+        bool refused;
         lock (_gate)
         {
-            _pairs.Add(pair);
+            refused = _refusing;
+            if (!refused)
+            {
+                _pairs.Add(pair);
+            }
+        }
+
+        if (refused)
+        {
+            client.Dispose();
+            server.Dispose();
+            return;
         }
 
         var toServer = ToServerAsync(pair);

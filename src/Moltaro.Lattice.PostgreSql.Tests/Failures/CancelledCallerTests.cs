@@ -18,7 +18,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     public async Task A_status_request_cancelled_in_flight_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_status", capture: ids.Add, attempt: Patience));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
@@ -49,7 +49,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     public async Task A_repeat_cancelled_while_it_reads_its_receipt_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_repeat", capture: ids.Add, attempt: Patience));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
