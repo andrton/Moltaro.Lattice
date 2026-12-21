@@ -29,7 +29,7 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
         Assert.Equal("BEGIN", proxy.Spoiled);
         await Record.ExceptionAsync(() => session.CloseAsync(CancellationToken.None).AsTask());
         Assert.Equal(before, await StoredAsync(store));
-        Assert.IsType<LatticeException>(failure);
+        Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(failure).Error);
     }
 
     [PostgreSqlTheory]
@@ -48,14 +48,15 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
         Assert.Equal("BEGIN", proxy.Spoiled);
         await Record.ExceptionAsync(() => session.CloseAsync(CancellationToken.None).AsTask());
         Assert.Equal(before, await StoredAsync(store));
-        Assert.IsType<LatticeException>(failure);
+        Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(failure).Error);
     }
 
-    // Each statement after BEGIN in turn, COMMIT the last, until the call has no statement left to refuse and succeeds.
+    // Each statement in turn, BEGIN the first and COMMIT the last, until the call has no statement left to refuse and
+    // succeeds.
     [PostgreSqlTheory]
-    [InlineData("later_commit", false)]
-    [InlineData("later_save", true)]
-    public async Task A_large_call_with_any_later_statement_refused_stores_nothing_reports_Unavailable_and_succeeds_when_it_is_sent_again(
+    [InlineData("any_commit", false)]
+    [InlineData("any_save", true)]
+    public async Task A_large_call_with_any_statement_refused_stores_nothing_reports_Unavailable_and_succeeds_when_it_is_sent_again(
         string store, bool save)
     {
         await using var proxy = new SpoilingProxy(database.ConnectionString);
@@ -66,7 +67,7 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
 
         while (true)
         {
-            proxy.Arm(refused.Count + 2);
+            proxy.Arm(refused.Count + 1);
             var failure = await Record.ExceptionAsync(() => save ? SaveAsync(session, 8) : CommitAsync(session, 8));
             if (proxy.Spoiled is not { } statement)
             {
@@ -77,13 +78,10 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
             refused.Add(statement);
             Assert.Equal(before, await StoredAsync(store));
             var error = Assert.IsType<LatticeException>(failure).Error;
-
-            // The check of the leadership, first after BEGIN, is the provider's one evidence that another master leads.
-            Assert.True(error == LatticeErrorEnum.Unavailable || (save && refused.Count == 1 && error == LatticeErrorEnum.LeadershipLost),
-                $"With its statement {refused.Count + 1}, {statement}, refused the call reported {error}.");
+            Assert.True(error == LatticeErrorEnum.Unavailable, $"With its statement {refused.Count}, {statement}, refused the call reported {error}.");
         }
 
-        Assert.True(refused.Count >= 4 && refused[^1] == "COMMIT", $"The statements refused were {string.Join(", ", refused)}.");
+        Assert.True(refused.Count >= 5 && refused[0] == "BEGIN" && refused[^1] == "COMMIT", $"The statements refused were {string.Join(", ", refused)}.");
         Assert.NotEqual(before, await StoredAsync(store));
         await session.CloseAsync(CancellationToken.None);
     }

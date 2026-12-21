@@ -539,7 +539,9 @@ internal sealed partial class PostgreSqlSession
             await DropMaintenanceAsync().ConfigureAwait(false);
             if (Rejection(error) is { } rejected)
             {
-                throw ReferenceEquals(rejected.BatchCommand, leader) ? LeadershipLost(error) : Unavailable(failure, error);
+                // The failed cast is how the check says that another master leads; any other error says nothing of it.
+                var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
+                throw lost ? LeadershipLost(error) : Unavailable(failure, error);
             }
 
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);

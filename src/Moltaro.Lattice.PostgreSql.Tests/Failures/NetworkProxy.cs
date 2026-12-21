@@ -21,7 +21,6 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private bool _refusing;
     private bool _receiving = true;
     private bool _droppingReplies;
-    private bool _spoilingBegin;
     private long? _bytesPerSecond;
     private long _forwarded;
 
@@ -122,18 +121,6 @@ internal sealed class NetworkProxy : IAsyncDisposable
             _droppingReplies = true;
         }
     }
-
-    // Spoils the next BEGIN a client sends, so that the server refuses that statement alone. BeginSpoiled tells that it
-    // has.
-    public void SpoilBegin()
-    {
-        lock (_gate)
-        {
-            _spoilingBegin = true;
-        }
-    }
-
-    public bool BeginSpoiled { get; private set; }
 
     // Closes each new connection at once and leaves those that are open.
     public void Refuse()
@@ -357,7 +344,6 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 {
                     pair.Taken += read;
                     _forwarded += read;
-                    Spoil(buffer.AsSpan(0, read));
                     held = pair.Held;
                     if (held)
                     {
@@ -393,18 +379,6 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 // Already ended.
             }
-        }
-    }
-
-    // Under the gate: a BEGIN opens the message of its batch, so it lies whole in what one read took.
-    private void Spoil(Span<byte> taken)
-    {
-        var begin = _spoilingBegin ? taken.IndexOf("BEGIN\0"u8) : -1;
-        if (begin >= 0)
-        {
-            "BEGIM"u8.CopyTo(taken[begin..]);
-            _spoilingBegin = false;
-            BeginSpoiled = true;
         }
     }
 

@@ -48,7 +48,9 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
     [MemberData(nameof(Groups))]
     public async Task Base_images_beside_the_large_size_are_saved_as_written(string store, int images, int bytes)
     {
-        var roots = Images(images, bytes);
+        var roots = Enumerable.Range(1, images)
+            .Select(n => new LatticeSavedRoot(1, new[] { (byte)n }, n, new ReadOnlySequence<byte>(Enumerable.Repeat((byte)n, bytes / images).ToArray())))
+            .ToArray();
 
         await ProviderWrites.InSessionAsync(database.Provider($"large_base_{store}"), async (session, token) =>
         {
@@ -63,59 +65,6 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
             Assert.Equal(
                 roots.Select(root => root.Image.ToArray()).OrderBy(image => image[0]),
                 saved.OrderBy(image => image[0]));
-        }, create: true);
-    }
-
-    // PostgreSQL can refuse BEGIN itself, as it does when the statement is cancelled. What was sent behind it must not
-    // commit statement by statement.
-    [PostgreSqlTheory]
-    [MemberData(nameof(Groups))]
-    public async Task A_group_whose_BEGIN_the_store_refuses_reports_Unavailable_and_stores_nothing_and_the_next_commit_succeeds(
-        string size, int operations, int bytes)
-    {
-        await using var proxy = new NetworkProxy(database.ConnectionString);
-        var store = $"no_begin_{size}";
-        var group = Group(1, operations, bytes / operations);
-
-        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
-        {
-            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token);
-            var before = await StoredAsync(store, token);
-
-            proxy.SpoilBegin();
-            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.CommitAsync(0, operations, new byte[] { 2 }, group, ProgressReports.Ignored, token).AsTask());
-            Assert.True(proxy.BeginSpoiled);
-            Assert.Equal(before, await StoredAsync(store, token));
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
-
-            Assert.Equal((ulong)operations, await session.CommitAsync(0, operations, new byte[] { 2 }, group, ProgressReports.Ignored, token));
-        }, create: true);
-    }
-
-    [PostgreSqlTheory]
-    [MemberData(nameof(Groups))]
-    public async Task A_save_of_the_base_whose_BEGIN_the_store_refuses_reports_Unavailable_and_stores_nothing_and_the_next_save_succeeds(
-        string size, int images, int bytes)
-    {
-        await using var proxy = new NetworkProxy(database.ConnectionString);
-        var store = $"no_begin_base_{size}";
-        var roots = Images(images, bytes);
-
-        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
-        {
-            var replaced = new LatticeSavedRoot(1, new byte[] { 255 }, 1_000, new ReadOnlySequence<byte>([1]));
-            await session.SaveBaseAsync(default, new[] { replaced }, ProgressReports.Ignored, token);
-            var before = await StoredAsync(store, token);
-
-            proxy.SpoilBegin();
-            var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.SaveBaseAsync(new[] { replaced.RootId }, roots, ProgressReports.Ignored, token).AsTask());
-            Assert.True(proxy.BeginSpoiled);
-            Assert.Equal(before, await StoredAsync(store, token));
-            Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
-
-            await session.SaveBaseAsync(new[] { replaced.RootId }, roots, ProgressReports.Ignored, token);
         }, create: true);
     }
 
@@ -183,26 +132,6 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
 
     private static LatticePersistenceDecision Decision(byte n, int bytes) =>
         new(ProviderWrites.Admission(n), new byte[] { n }, new ReadOnlySequence<byte>(Enumerable.Repeat(n, bytes).ToArray()));
-
-    // The roots 1 to count, which carry the bytes given in all.
-    private static LatticeSavedRoot[] Images(int count, int bytes) =>
-        [.. Enumerable.Range(1, count).Select(n => new LatticeSavedRoot(1, new[] { (byte)n }, n,
-            new ReadOnlySequence<byte>(Enumerable.Repeat((byte)n, bytes / count).ToArray())))];
-
-    // What a commit or a save of the base changes in the store: the control row, and what the receipts, the journal and
-    // the base hold.
-    private async Task<string> StoredAsync(string store, CancellationToken cancellationToken)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand($"""
-            SELECT concat_ws('; ', (SELECT c::text FROM {store}.control c),
-                (SELECT count(*) FROM {store}.receipts) || ' receipts',
-                (SELECT count(*) FROM {store}.journal) || ' rows of the journal',
-                'base roots ' || (SELECT string_agg(root_id::text, ',' ORDER BY root_id) FROM {store}.base))
-            """, connection);
-        return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
-    }
 
     private async Task<long> ReceiptsAsync(string store, CancellationToken cancellationToken)
     {

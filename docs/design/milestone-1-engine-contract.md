@@ -2064,7 +2064,8 @@ update of its control row, and a failure of that statement is read again after t
 ROLLBACK: when the number is no longer its own, or the counters are not those it last
 committed, the session no longer leads, and only otherwise did the check refuse the
 request itself. A transaction for the base checks the leadership in a statement of its
-own, which the driver names in the error. A connection known to have ended sends nothing
+own, which the driver names in the error; that statement says that another master leads by a
+failed cast, and any other error of it is a definite rejection. A connection known to have ended sends nothing
 and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
 administrator ending the session, a cancellation after sending — is an unknown outcome,
 and the connection is discarded. The provider takes the leadership back on a new
