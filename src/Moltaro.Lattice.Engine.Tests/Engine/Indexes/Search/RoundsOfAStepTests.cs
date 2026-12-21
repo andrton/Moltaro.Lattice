@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Enumeration;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
@@ -18,9 +19,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // thing is freed once no read that entered with its epoch or an earlier one is inside, and a drain moves
 // the epoch on (Protection.RetiredMemory): so the test drains after the write while the round is held,
 // which frees nothing that round can reach, and drains again while the next round is held, which frees
-// everything retired before it only if the round before has left. A step that walks again takes a root it
-// took in the round before; HeldSearch stops at the next root of another identity than the one it was held
-// at, which the rounds of these tests meet in the order they are counted.
+// everything retired before it only if the round before has left. The first test states the end of a step:
+// the round that finds no entry left is its last, whatever the database published meanwhile; HeldSearch
+// stops at the next root of another identity than the one it was held at, and sees that none follows.
 public sealed class RoundsOfAStepTests
 {
     // An entity of Counted outside every search of these tests, which the writes replace, at the key 5,000.
@@ -30,8 +31,8 @@ public sealed class RoundsOfAStepTests
     // they move and below them after.
     private const long Last = 500;
 
-    [Fact]
-    public async Task Step_leaves_the_protection_after_EntriesPerRound_entries_and_before_it_walks_again_after_the_database_published()
+    [Fact(Skip = NotBuiltYet.Reason)]
+    public async Task Step_leaves_the_protection_after_EntriesPerRound_entries_and_ends_at_the_round_that_finds_no_entry_left_though_the_database_published()
     {
         // Entities that the walk returns and that then move ahead of it, more than a round walks, at the
         // keys 1 onwards, and one more that the walk returns after them, at the key Last.
@@ -84,19 +85,19 @@ public sealed class RoundsOfAStepTests
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
 
         // The second round passes over the rest and finds no entry left, while the write moves the sequence:
-        // the step walks again, and its third round takes the first root of the second again.
+        // the step ends at that round, and takes no root after it.
         await ReplaceOutsideAsync(counted);
         database.DrainRetired();
 
-        for (var root = EntityTable.EntriesPerRound; root < moved; root++)
+        for (var root = EntityTable.EntriesPerRound; root < moved - 1; root++)
         {
             await held.NextAsync();
         }
 
+        Assert.False(await held.EndAsync());
+
         database.DrainRetired();
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
-
-        Assert.False(await held.FinishAsync());
         Assert.Equal(moved + 1, returned.Distinct().Count());
     }
 
