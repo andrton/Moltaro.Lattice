@@ -1059,7 +1059,10 @@ refusal of a request the receiver itself refuses for memory or gives up. The rep
 delete is owed from its admission, long before it is recorded. While an uncharged reply is
 owed, the receiver executes no further request (see a pause of the reading), so a connection
 owes at most two: the reply of one request in execution, and the refusal of one given up behind
-it. A reply recorded once the connection sends no more is dropped with its charge. A request
+it. A request whose answer the master holds in memory takes that slot of the refusal with its
+answer: on a MemoryOnly master a status request, or a repeat of an operation whose receipt holds
+its outcome; a Durable master keeps its receipts in its store and has no such request. A reply
+recorded once the connection sends no more is dropped with its charge. A request
 received whole is a submitted write: it runs although the connection ends, and its reply is
 dropped then; an incomplete request is dropped.
 
@@ -1128,8 +1131,10 @@ of the store. A commit that ends within the bound costs the request nothing. Onc
 passes, the request is given up as one whose piece did not come: Unavailable and not executed,
 a status request too, which its child reports as Unknown. The reading then goes on to what the
 child sent behind it, its Applied among it, and each further request is given up without
-another wait while the pause lasts. An uncharged reply that is recorded is waited for until the
-sender has taken it, which depends on how fast the child reads.
+another wait while the pause lasts. A request whose answer the master holds in memory, a status
+request or a repeat whose receipt holds its outcome on a MemoryOnly master, does not wait for
+the bound: it takes the slot of the refusal and is answered. An uncharged reply that is recorded
+is waited for until the sender has taken it, which depends on how fast the child reads.
 
 A send that makes progress has a new deadline, so a child that sends requests and reads a
 trickle would keep a pause, and the memory of its replies, without end. Therefore the master

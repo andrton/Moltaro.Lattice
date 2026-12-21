@@ -246,7 +246,9 @@ also stops at a request that comes behind a delete it is still executing, and wa
 delete, which can take long while PostgreSQL is away. In both cases the master gives the request
 up after half of its own `SlowPeerTimeout` at most, so this request, and any held behind it, may
 fail with `Unavailable` sooner than half of its own time. It was not executed: send it again once
-memory is free. A lookup given up this way returns `Unknown`.
+memory is free. A lookup given up this way returns `Unknown`. A master that keeps its data only in
+memory does not stop at a lookup, or at a write sent again with the operation id of one it has
+already answered: it answers them at once.
 
 The master also stops reading from a child while it has no memory for a reply that child has
 not taken yet. In any of these pauses it disconnects the child when:

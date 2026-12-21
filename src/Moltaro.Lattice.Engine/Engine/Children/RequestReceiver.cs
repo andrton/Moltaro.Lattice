@@ -186,13 +186,14 @@ internal sealed class RequestReceiver : IDisposable
 
     // The master owes a reply the budget holds nothing for. The request of this first frame waits within its bound until
     // the one that is still executed without a charge for its reply has its outcome, so that what the child sent behind
-    // it, an Applied among it, is read in time; false when it gives the request up. An uncharged reply already recorded
-    // is waited for in any case, until the sender has taken it or the connection ends (ending), which the pause itself
-    // can do (Replication.ReadingPause). So at most two are owed: one of a request in execution, one of a refusal.
+    // it, an Applied among it, is read in time, unless the master holds its answer in memory; false when it gives the
+    // request up. An uncharged reply already recorded is waited for in any case, until the sender has taken it or the
+    // connection ends (ending), which the pause itself can do (Replication.ReadingPause). So at most two are owed: one
+    // of a request in execution, one of a refusal or of an answer from memory.
     private async Task<bool> WaitForUnchargedRepliesAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
         var answered = _replies.WhenAnswered();
-        var inTime = answered.IsCompleted ||
+        var inTime = answered.IsCompleted || AnsweredFromMemory(BodyIn(frame)) ||
             await WaitWithinBoundAsync((_, token) => answered.WaitAsync(token), TimeLeftIn(BodyIn(frame)), ending, finishing).ConfigureAwait(false);
 
         var sent = _replies.WhenSent();
@@ -204,6 +205,23 @@ internal sealed class RequestReceiver : IDisposable
         }
 
         return inTime;
+    }
+
+    // Whether the master answers the request from memory, without a wait (Writes.WriteCoordinator.AnswersFromMemory);
+    // the head is in the first frame, as a child sends it. The answer comes later, on the ordinary path. A receipt that
+    // holds an outcome ends only as expired, which is answered at once too; a request admitted after all is any
+    // forwarded write, which waits for memory off this task, within its deadline (Writes.ForwardedDeadline).
+    private bool AnsweredFromMemory(ReadOnlySequence<byte> received)
+    {
+        if (received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength)
+        {
+            return false;
+        }
+
+        var reader = new SequenceReader<byte>(received);
+        var (id, _, status) = ForwardEncoding.ReadRequestHead(ref reader);
+
+        return _writes.Coordinator.AnswersFromMemory(id, status);
     }
 
     // The part of the body of a request in its first frame, after the length the frame announces.

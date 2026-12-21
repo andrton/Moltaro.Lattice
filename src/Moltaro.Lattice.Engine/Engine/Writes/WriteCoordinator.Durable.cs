@@ -703,6 +703,12 @@ internal sealed partial class WriteCoordinator
         return await result.ConfigureAwait(false);
     }
 
+    // For the receiver of a child, behind an uncharged reply: whether a forwarded request of the id is answered from
+    // memory, without a wait. Only a MemoryOnly master holds its receipts there: a status request, and a write whose
+    // receipt holds its outcome.
+    public bool AnswersFromMemory(LatticeOperationId id, bool status) =>
+        _store is null && (status || _receipts!.HoldsAnswer(id));
+
     public ValueTask<LatticeOperationStatus> StatusAsync(LatticeOperationId id, CancellationToken cancellationToken)
     {
         if (_store is null)
