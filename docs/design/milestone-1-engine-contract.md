@@ -1137,9 +1137,11 @@ counts how long both hold at once: its reading pauses, and one of its sends wait
 (Replication.ReadingPause, on the operation clock). At any other time the count falls at the
 same rate, to zero at the least; neither a new pause nor a send that goes on starts it again.
 When it reaches SlowPeerTimeout, the master ends the connection. A child that reads as fast as
-the master sends is not ended by it, a loading child included, and short pauses of a child on a
-link the stream just fills do not add up. The cost: a child for which both hold less than half
-of the time is never ended by this bound, and only the budget limits what it holds.
+the master sends is not ended by it, a loading child included. Short pauses of a child on a link
+the stream just fills add up only once both hold for more than half of the time: the count then
+rises from one pause to the next and ends that child too. The cost: a child for which both hold
+less than half of the time is never ended by this bound, and only the budget limits what it
+holds.
 
 The tail of the children still applies:
 the Applied frames of the child are not read during the pause, and once the transactions that
