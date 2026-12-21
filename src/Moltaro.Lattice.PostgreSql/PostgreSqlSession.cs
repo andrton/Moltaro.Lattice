@@ -356,11 +356,11 @@ internal sealed partial class PostgreSqlSession(
         }
     }
 
-    // Sends a batch in one round trip. With reportProgress each statement is followed by an error barrier, so that the
-    // server answers it once it completed; the reader stops at each statement that returns rows, as every statement that
-    // carries data does, and reports progress. Inside BEGIN a barrier commits nothing: after a statement that failed
-    // the others fail as an aborted transaction, whose COMMIT rolls it back (Rejection).
-    private static async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
+    // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
+    // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
+    // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
+    // fail as an aborted transaction, which the caller ends (Rejection).
+    private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         if (reportProgress is null)
         {
@@ -368,7 +368,15 @@ internal sealed partial class PostgreSqlSession(
             return;
         }
 
+        // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Behind each barrier
+        // the guard stands first.
         batch.EnableErrorBarriers = true;
+        batch.BatchCommands[0].AppendErrorBarrier = false;
+        for (var statement = 2; statement < batch.BatchCommands.Count; statement += 2)
+        {
+            batch.BatchCommands.Insert(statement, Guard());
+        }
+
         await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
         do
         {
@@ -376,6 +384,13 @@ internal sealed partial class PostgreSqlSession(
         }
         while (await reader.NextResultAsync(token).ConfigureAwait(false));
     }
+
+    // Without it a statement behind a barrier would commit alone when BEGIN had failed: PostgreSQL refuses LOCK TABLE
+    // outside a transaction block, and the server then skips the statement up to its barrier. It has to be the first
+    // statement behind the barrier: PostgreSQL 18 takes a later one of a pipeline as inside a block, 14 does not. The
+    // lock is the one that the check of the leadership already holds on the table.
+    private NpgsqlBatchCommand Guard() =>
+        new($"LOCK TABLE ONLY {schema}.leadership IN ROW SHARE MODE") { AppendErrorBarrier = false };
 
     // The error PostgreSQL reported for a statement, which aborted the transaction: thrown alone, or, behind error
     // barriers, first of the errors that Npgsql gathers from the statements after it.

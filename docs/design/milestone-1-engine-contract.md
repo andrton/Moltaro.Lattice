@@ -2077,7 +2077,13 @@ the send of a group that gets no reply before its end; the token of the engine b
 call instead. A group or a save of more than 2 MiB, the payload of one statement, places an
 error barrier after each statement, so that PostgreSQL answers each as it completes and the
 provider reports progress; inside the transaction a barrier commits nothing, and a statement
-that fails makes the ones after it fail and the COMMIT roll back. A single value of more than
+that fails makes the ones after it fail, until the ROLLBACK of the provider. When BEGIN itself
+fails there is no transaction, and a statement behind a barrier would commit alone. So BEGIN
+shares its barrier with the check of the leadership, and behind each barrier a `LOCK TABLE`
+comes first, which PostgreSQL refuses outside a transaction block and which makes it skip the
+statement up to the next barrier. The lock is the one the check already holds on the
+leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
+is refused on both; as the second it passes on 18. A single value of more than
 2 MiB goes as a stream that reports progress as the driver sends it. An ordinary group is
 sent as before, with one synchronization at its end.
 
