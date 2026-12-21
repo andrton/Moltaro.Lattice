@@ -59,7 +59,7 @@ public sealed class AnswerFromMemoryBehindAnUnchargedDeleteTests
             nodes.Advance(ReplyNodes.SlowPeerTimeout / 2);
             drain.Release();
 
-            Assert.Null((await nodes.Peer.ReceiveReplyAsync(2)).Refusal);
+            Assert.Equal(StatusReply, (await ReplyBodyAsync(nodes, 2))[0]);
             Assert.Equal(LatticeErrorEnum.Unavailable, (await nodes.Peer.ReceiveReplyAsync(3)).Refusal?.Error);
             Assert.True(marked.TryGet("code", out _, out _), "The delete before them was executed.");
         }
@@ -102,6 +102,16 @@ public sealed class AnswerFromMemoryBehindAnUnchargedDeleteTests
         }
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => local.WaitAsync(Bound));
+    }
+
+    // The first byte of the reply to a status request (Replication.Forwarding.ForwardEncoding.WriteStatus), which a
+    // refusal does not have.
+    private const byte StatusReply = 3;
+
+    private static async Task<byte[]> ReplyBodyAsync(ReplyNodes nodes, ulong id)
+    {
+        var frames = await nodes.Peer.Peer.ReceiveUntilAsync(frame => ReplyNodes.EndsTheReply(frame, id));
+        return ForwardPayload.BodyOf([.. frames.Where(frame => frame.Kind == ForwardPayload.WriteReply && frame.CorrelationId == id)]);
     }
 
     private static byte[] DeleteOf(string key) =>
