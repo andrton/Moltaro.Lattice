@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
@@ -8,8 +9,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 
 // A master of MarkedRoot holding the record "code", on an operation clock and a delivery clock of its own, and a
-// peer made by hand (LoadedPeer) that has loaded it. It counts the request frames the master takes and sends status
-// requests, each a whole request in one frame whose body ends after its kind (ForwardPayload.Status).
+// peer made by hand (LoadedPeer) that has loaded it. It counts the request frames the master takes and the replies
+// that have left the master, and sends status requests, each a whole request in one frame whose body ends after its
+// kind (ForwardPayload.Status).
 internal sealed class ReplyNodes : IAsyncDisposable
 {
     public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
@@ -18,13 +20,17 @@ internal sealed class ReplyNodes : IAsyncDisposable
 
     private readonly StrongBox<int> _accepted;
 
-    private ReplyNodes(EngineDatabase master, LoadedPeer peer, ControlledTime operations, ControlledTime delivery, StrongBox<int> accepted)
+    private readonly SentReplies _sent;
+
+    private ReplyNodes(EngineDatabase master, LoadedPeer peer, ControlledTime operations, ControlledTime delivery, StrongBox<int> accepted,
+        SentReplies sent)
     {
         Master = master;
         Peer = peer;
         Operations = operations;
         Delivery = delivery;
         _accepted = accepted;
+        _sent = sent;
     }
 
     public EngineDatabase Master { get; }
@@ -38,6 +44,17 @@ internal sealed class ReplyNodes : IAsyncDisposable
     // The request frames the master has taken.
     public int Accepted => Volatile.Read(ref _accepted.Value);
 
+    // The replies of the requests the master has taken that have not certainly left it: read in that order, it is
+    // never more than the master held at the first read.
+    public long Held
+    {
+        get
+        {
+            var accepted = Accepted;
+            return accepted - _sent.Count;
+        }
+    }
+
     // The reading of the master pauses: a timer due in SlowPeerTimeout on the operation clock, which the tests do not
     // move while they wait for it, as the pause for a piece arms one (RequestReceiver.WaitForPieceAsync).
     public bool Paused => Operations.HasTimerDueIn(SlowPeerTimeout);
@@ -47,6 +64,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         var operations = new ControlledTime();
         var delivery = new ControlledTime();
         var accepted = new StrongBox<int>();
+        var sent = new SentReplies();
         var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -63,9 +81,10 @@ internal sealed class ReplyNodes : IAsyncDisposable
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref accepted.Value),
             BeforeMasterReplyDrain = beforeReplyDrain,
-            BeforeMasterSend = beforeSend is null ? null : (_, _) =>
+            BeforeMasterSend = (unsent, _) =>
             {
-                beforeSend();
+                sent.BeforeSend(unsent);
+                beforeSend?.Invoke();
                 return ValueTask.CompletedTask;
             },
         });
@@ -74,7 +93,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         {
             var handshake = await Handshake.RecordSettledAsync(master);
             var peer = await LoadedPeer.ConnectAsync(master, handshake);
-            return new ReplyNodes(master, peer, operations, delivery, accepted);
+            return new ReplyNodes(master, peer, operations, delivery, accepted, sent);
         }
         catch
         {
@@ -126,12 +145,12 @@ internal sealed class ReplyNodes : IAsyncDisposable
         }
     }
 
-    // The bytes of the frames of the reply to the status request of the id, which the peer sends and reads.
-    public async Task<int> ReplySizeAsync(ulong id)
+    // The bytes of the body of the reply to the status request of the id, which the peer sends and reads.
+    public async Task<int> ReplyBodyAsync(ulong id)
     {
         await SendStatusRequestsAsync(id, 1);
         var frames = await Peer.Peer.ReceiveUntilAsync(frame => EndsTheReply(frame, id));
-        return frames.Where(frame => frame.Kind == ForwardPayload.WriteReply).Sum(frame => frame.Bytes.Length);
+        return ForwardPayload.BodyOf([.. frames.Where(frame => frame.Kind == ForwardPayload.WriteReply && frame.CorrelationId == id)]).Length;
     }
 
     public static bool EndsTheReply(WireFrame frame, ulong id) =>
@@ -155,5 +174,29 @@ internal sealed class ReplyNodes : IAsyncDisposable
         }
 
         return [.. bytes];
+    }
+
+    // The replies in the sends of the master that a later send followed, which have left it. A send begins at the
+    // start of the buffer of frames to send (FrameConnection.SendAsync), whose frames are whole; a socket send that
+    // continues a send the socket took in part begins inside it.
+    private sealed class SentReplies
+    {
+        private long _count;
+
+        // Written by the sending task alone.
+        private long _inLastSend;
+
+        public long Count => Interlocked.Read(ref _count);
+
+        public void BeforeSend(ReadOnlyMemory<byte> unsent)
+        {
+            if (!MemoryMarshal.TryGetArray(unsent, out var bytes) || bytes.Offset != 0)
+            {
+                return;
+            }
+
+            Interlocked.Add(ref _count, _inLastSend);
+            _inLastSend = WireFrame.TakeAll(unsent.Span).Count(frame => frame.Kind == ForwardPayload.WriteReply && frame.EndsABody);
+        }
     }
 }

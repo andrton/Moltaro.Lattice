@@ -5,15 +5,15 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 
-// A peer floods status requests and reads nothing, then a trickle. The replies the master owes it stay within what
-// its budget holds, beside what the two sockets take, and the connection ends at SlowPeerTimeout from the start of
-// the pause of the reading, though the trickle lets each send of the master go on. No share of the budget is kept
-// per connection (Q101): the peer holds it until it is ended, and the charge of what it was owed goes with it.
+// A peer floods status requests and reads nothing, then a trickle. The replies the master holds are those its budget
+// charges, those in its buffer of frames to send and one it cannot charge, and the connection ends at SlowPeerTimeout
+// from the start of the pause of the reading, though the trickle lets each send of the master go on. No share of the
+// budget is kept per connection (Q101): the peer holds it until it is ended, and the charge of what it was owed goes.
 public sealed class StatusFloodTests
 {
-    // What the sockets of the connection take of the replies while the peer reads nothing: the peer's receive buffer
-    // and the master's send buffer, which grows up to 4 MiB on Linux (LoopbackLink.ReceiveBuffer).
-    private const long SocketsHold = LoopbackLink.ReceiveBuffer + (4L << 20);
+    // More requests than the master and the sockets together take while the peer reads nothing, so that a master
+    // that holds every reply it owes holds more than its bound; the flood ends with the connection.
+    private const long Flood = 1L << 20;
 
     // A room of 64 KiB charges the replies; a room of none answers each in place, uncharged.
     [Theory(Skip = NotBuiltYet.Reason)]
@@ -22,28 +22,26 @@ public sealed class StatusFloodTests
     public async Task A_peer_that_floods_status_requests_and_reads_a_trickle_holds_the_master_to_its_budget_and_is_ended_at_SlowPeerTimeout_from_the_start_of_the_pause(int room)
     {
         await using var nodes = await OpenAsync();
-        var replySize = await nodes.ReplySizeAsync(1);
-        var taken = nodes.Accepted;
+        // The charge of a reply is at least its body.
+        var replyBody = await nodes.ReplyBodyAsync(1);
         using var left = LoadRoom.Leave(nodes.Master, room);
         var full = nodes.Master.Budget.Charged;
-        var owed = (room + nodes.Master.Budget.Headroom + SocketsHold + Protocol.AppliedAndMaxFrame) / replySize + 2;
+        var bound = ((room + Protocol.AppliedAndMaxFrame) / replyBody) + 1;
 
-        var flood = nodes.FloodAsync(2, 2 * owed);
-        await Eventually.HoldsAsync(() => nodes.Accepted - taken > owed || nodes.Paused,
-            "The master neither paused its reading nor took more status requests than its budget and the sockets hold replies.");
-        Assert.True(nodes.Accepted - taken <= owed,
-            $"The master took {nodes.Accepted - taken} status requests from a peer that reads nothing; its budget and the sockets hold {owed} replies.");
+        var flood = nodes.FloodAsync(2, Flood);
+        await Eventually.HoldsAsync(() => nodes.Held > bound || nodes.Paused,
+            "The master neither paused its reading nor held more replies than its budget, its buffer of frames and one more.");
+        Assert.True(nodes.Held <= bound,
+            $"The master held {nodes.Held} replies of a peer that reads nothing; its budget, its buffer of frames and one more hold {bound}.");
 
         // The trickle: a receive buffer of the peer at each quarter of SlowPeerTimeout.
-        var read = 0L;
         for (var quarter = 1; quarter < 4; quarter++)
         {
             nodes.Advance(SlowPeerTimeout / 4);
             var bytes = 0L;
             await nodes.Peer.Peer.ReceiveUntilAsync(frame => (bytes += frame.Bytes.Length) >= LoopbackLink.ReceiveBuffer);
-            read += bytes;
-            Assert.True(nodes.Accepted - taken <= owed + (read / replySize),
-                $"The master took {nodes.Accepted - taken} status requests; its budget and the sockets hold {owed} replies, and the peer read {read / replySize}.");
+            Assert.True(nodes.Held <= bound,
+                $"The master held {nodes.Held} replies of a peer that reads a trickle; its budget, its buffer of frames and one more hold {bound}.");
         }
 
         nodes.Advance(SlowPeerTimeout / 4);

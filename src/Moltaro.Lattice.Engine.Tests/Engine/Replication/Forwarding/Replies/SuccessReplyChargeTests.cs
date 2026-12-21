@@ -11,13 +11,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 
 // The success reply of an update carries an outcome for each of its commands, so it grows with their count. The master
 // reserves it when it admits the request and keeps it until the reply is sent: while the sender is held, after the
-// request's own charge has gone, the master holds beside its structures at least the bytes of that reply.
+// request's own charge has gone, the master holds beside its structures at least the bytes of that reply. Two counts
+// of commands, each reply at least a bit for each command, pin that growth.
 public sealed class SuccessReplyChargeTests
 {
-    private const int Commands = 4096;
-
-    [Fact(Skip = NotBuiltYet.Reason)]
-    public async Task A_forwarded_update_keeps_a_charge_of_at_least_the_size_of_its_reply_until_the_reply_is_sent()
+    [Theory(Skip = NotBuiltYet.Reason)]
+    [InlineData(4096)]
+    [InlineData(8192)]
+    public async Task A_forwarded_update_keeps_a_charge_of_at_least_the_size_of_its_reply_until_the_reply_is_sent(int commands)
     {
         using var drain = new HeldEngineCallback();
         var holding = 0;
@@ -37,7 +38,7 @@ public sealed class SuccessReplyChargeTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
         var update = child.Set("Holder").CreateUpdate(1L);
-        for (var command = 0; command < Commands; command++)
+        for (var command = 0; command < commands; command++)
         {
             update.MapSet("Lines", $"line {command}", "text");
         }
@@ -49,7 +50,7 @@ public sealed class SuccessReplyChargeTests
         {
             await drain.ReachedAsync(commit);
             // The decoded commands alone are charged far more than the reply; their charge goes when the write settles.
-            await Eventually.HoldsAsync(() => BesideStructures(master) < (long)Commands * Unsafe.SizeOf<UpdateCommand>(),
+            await Eventually.HoldsAsync(() => BesideStructures(master) < (long)commands * Unsafe.SizeOf<UpdateCommand>(),
                 "The master kept the charge of the request after its write settled.");
             held = BesideStructures(master);
         }
@@ -60,7 +61,8 @@ public sealed class SuccessReplyChargeTests
 
         await commit.WaitAsync(Bound);
         var reply = ForwardPayload.BodyOf([.. relay.FromMaster.Where(frame => frame.Kind == ForwardPayload.WriteReply)]).Length;
-        Assert.True(held >= reply, $"While the reply of an update of {Commands} commands waited, the master held {held} bytes beside its structures; the reply has {reply}.");
+        Assert.True(reply >= commands / 8, $"The reply of an update of {commands} commands has {reply} bytes, less than a bit for each command.");
+        Assert.True(held >= reply, $"While the reply of an update of {commands} commands waited, the master held {held} bytes beside its structures; the reply has {reply}.");
         await Eventually.HoldsAsync(() => BesideStructures(master) == 0, "The master kept the charge of the reply once it was sent.");
     }
 
