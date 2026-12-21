@@ -16,9 +16,6 @@ internal sealed partial class PostgreSqlSession(
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
     internal const int LockNamespace = 0x4C415454;
 
-    // What every statement on a connection of a session assumes.
-    internal const string Settings = "SET search_path = pg_catalog; SET synchronous_commit = on";
-
     // The engine groups up to 32 operations. One statement handles that ordinary
     // group and at most 2 MiB of journal payload, well below PostgreSQL's array
     // limit. Additional statements still belong to the same transaction.
@@ -504,7 +501,7 @@ internal sealed partial class PostgreSqlSession(
         NpgsqlConnection fresh;
         try
         {
-            fresh = await ConnectAsync(connectionString, Settings, cancellationToken).ConfigureAwait(false);
+            fresh = await ConnectAsync(connectionString, "", cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -585,8 +582,8 @@ internal sealed partial class PostgreSqlSession(
         return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3));
     }
 
-    // A connection whose first command, setup, holds Settings, followed by SessionSettings, in one round trip; a
-    // pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
+    // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
+    // a pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
     // for an encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
     // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
     internal static async ValueTask<NpgsqlConnection> ConnectAsync(string connectionString, string setup,
@@ -599,7 +596,7 @@ internal sealed partial class PostgreSqlSession(
             negotiation = opened.OpenAsync(cancellationToken);
             await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
             negotiation = null;
-            await using var command = new NpgsqlCommand($"{setup}; {SessionSettings.Apply}", opened);
+            await using var command = new NpgsqlCommand($"{setup} {SessionSettings.Apply}", opened);
             await using (var conflicts = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false))

@@ -17,6 +17,8 @@ internal static class SeenSettings
         ["idle_in_transaction_session_timeout"] = "0",
         ["statement_timeout"] = "0",
         ["transaction_timeout"] = "0",
+        ["synchronous_commit"] = "on",
+        ["search_path"] = "pg_catalog",
     };
 
     public static readonly IReadOnlyDictionary<string, string> TcpDefaults = new Dictionary<string, string>

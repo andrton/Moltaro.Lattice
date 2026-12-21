@@ -483,8 +483,8 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync(connectionString, $"{Settings}; SET lock_timeout = '{MaintenanceLockTimeout}'",
-                cancellationToken).ConfigureAwait(false);
+            opened = await ConnectAsync(connectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception error)
         {

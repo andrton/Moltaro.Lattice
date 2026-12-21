@@ -89,6 +89,29 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         Assert.Equal(LatticeErrorEnum.InvalidConfiguration, refusal.Error);
     }
 
+    // Npgsql has a keyword of its own for the search path, which is the same setting of the server.
+    [PostgreSqlTheory]
+    [InlineData("public", false)]
+    [InlineData("pg_catalog", true)]
+    public async Task The_Search_Path_of_the_connection_string_is_accepted_at_the_pinned_value_and_refused_by_name_at_any_other(
+        string value, bool accepted)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(database.ConnectionString) { SearchPath = value }.ConnectionString;
+
+        var refusal = await Record.ExceptionAsync(async () =>
+            await (await LatticeDatabase.OpenAsync(Options(connection, $"path_{value}"))).DisposeAsync());
+
+        if (accepted)
+        {
+            Assert.Null(refusal);
+            return;
+        }
+
+        var failure = Assert.IsType<LatticeException>(refusal);
+        Assert.Equal(LatticeErrorEnum.InvalidConfiguration, failure.Error);
+        Assert.Contains("search_path", failure.Message, StringComparison.Ordinal);
+    }
+
     // Each pinned setting at its pinned value, a space escaped as the server reads the options.
     public static TheoryData<string, string> Agreements => new()
     {
@@ -98,6 +121,8 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         { "idle_in_transaction_session_timeout", "0" },
         { "statement_timeout", "0" },
         { "transaction_timeout", "0" },
+        { "synchronous_commit", "on" },
+        { "search_path", "pg_catalog" },
     };
 
     [PostgreSqlTheory]
@@ -131,6 +156,8 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
             ALTER ROLE {role} SET idle_session_timeout = '1s';
             ALTER ROLE {role} SET idle_in_transaction_session_timeout = '1s';
             ALTER ROLE {role} SET statement_timeout = '1s';
+            ALTER ROLE {role} SET synchronous_commit = off;
+            ALTER ROLE {role} SET search_path = public;
             {(transactionTimeout ? $"ALTER ROLE {role} SET transaction_timeout = '1s';" : "")}
             """);
         server.Username = role;

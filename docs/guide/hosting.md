@@ -80,6 +80,7 @@ store back. A PostgreSQL server that runs on Windows has no `tcp_user_timeout` a
 probes; there the session ends after the probes Windows itself sends.
 
 The provider also sets what its own reasoning assumes, whatever a role or a database sets:
+`search_path` to `pg_catalog`, `synchronous_commit` to `on`,
 `default_transaction_isolation` to `read committed`, `default_transaction_read_only` to `off`,
 and `idle_session_timeout`, `idle_in_transaction_session_timeout`, `statement_timeout` and,
 on PostgreSQL 17 and later, `transaction_timeout` to `0`. The master bounds its own calls by

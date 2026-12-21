@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Connections.Breaker;
 // database sets by default changes nothing.
 public sealed class GivenSettingProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    // The settings the provider makes in PostgreSqlSession.Settings. The value is kept or the open is refused.
+    // The value is kept or the open is refused.
     [PostgreSqlTheory]
     [InlineData("synchronous_commit", "remote_apply")]
     [InlineData("synchronous_commit", "off")]
