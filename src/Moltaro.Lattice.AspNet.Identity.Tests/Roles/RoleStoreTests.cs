@@ -74,6 +74,53 @@ public sealed class RoleStoreTests
         Assert.Equal(0, CountClaims(app, roleId));
     }
 
+    // The object holds the current version at the save, and its change was made at an older one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Claim_kept_at_another_version_of_the_role_is_refused_and_never_stored(bool throughAnotherStore)
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var roleId = await app.AddRoleAsync("Auditor");
+        await using var scope = app.NewScope();
+        await using var other = app.NewScope();
+        var role = (await scope.Roles.FindByIdAsync(roleId))!;
+        await ((IRoleClaimStore<AppRole>)scope.RoleStore).AddClaimAsync(role, Permission, CancellationToken.None);
+
+        if (throughAnotherStore)
+        {
+            Assert.True((await other.Roles.UpdateAsync(role)).Succeeded);
+        }
+        else
+        {
+            var otherCopy = (await other.Roles.FindByIdAsync(roleId))!;
+            Assert.True((await other.Roles.UpdateAsync(otherCopy)).Succeeded);
+            role.ConcurrencyStamp = otherCopy.ConcurrencyStamp;
+        }
+
+        var result = await scope.Roles.UpdateAsync(role);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.True((await scope.Roles.UpdateAsync(role)).Succeeded);
+        Assert.Equal(0, CountClaims(app, roleId));
+    }
+
+    [Fact]
+    public async Task Claim_kept_for_a_new_role_is_stored_when_the_role_is_created_and_the_role_can_be_changed_again()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await using var scope = app.NewScope();
+        var role = new AppRole("Auditor");
+        await ((IRoleClaimStore<AppRole>)scope.RoleStore).AddClaimAsync(role, Permission, CancellationToken.None);
+
+        Assert.True((await scope.Roles.CreateAsync(role)).Succeeded);
+        Assert.Equal(1, CountClaims(app, role.Id));
+
+        Assert.True((await scope.Roles.AddClaimAsync(role, new Claim("level", "3"))).Succeeded);
+        Assert.True((await scope.Roles.RemoveClaimAsync(role, Permission)).Succeeded);
+        Assert.Equal(1, CountClaims(app, role.Id));
+    }
+
     // RoleManager looks for the name before it calls the store. The store is called directly here, as
     // if the name had been taken after that look.
     [Fact]
