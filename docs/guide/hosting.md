@@ -282,6 +282,7 @@ using Moltaro.Lattice.AspNet.Identity;
 
 ```csharp
 var schema = LatticeSchema.Compile(LatticeIdentitySchema.CreateDescriptor<IdentityUser, IdentityRole>());
+LatticeIdentitySchema.Validate<IdentityUser, IdentityRole>(schema);
 
 builder.Services.AddLattice(new LatticeDatabaseOptions
 {
@@ -300,8 +301,8 @@ builder.Services
     .AddIdentityCookies();
 ```
 
-An application that only manages users can leave out `AddSignInManager` and the cookies. For a
-database registered under a key, pass the key: `AddLatticeStores("identity")`.
+An application that only manages users can leave out `AddSignInManager`, `AddDefaultTokenProviders`
+and the cookies. For a database registered under a key, pass the key: `AddLatticeStores("identity")`.
 
 The database opens when the application starts. To create the first roles, start the
 application, create them, and then wait for its end in place of `app.Run()`:
