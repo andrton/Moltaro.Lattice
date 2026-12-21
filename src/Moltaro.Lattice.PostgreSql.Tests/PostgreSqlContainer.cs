@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Net;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
@@ -7,16 +8,24 @@ namespace Moltaro.Lattice.PostgreSql.Tests;
 
 // Only tests that need control of the whole server use this isolated Docker instance.
 // Its data stays in the same container across restart. Docker may choose a new host port.
+// On a network of its own it is reached at its address there, which only a Linux Docker host routes to, and that
+// network can be cut and restored.
 internal sealed class PostgreSqlContainer : IAsyncDisposable
 {
     private readonly string _name = $"lattice_{Guid.NewGuid():N}";
     private readonly string _password = Guid.NewGuid().ToString("N");
+    private readonly bool _ownNetwork;
+
+    private PostgreSqlContainer(bool ownNetwork)
+    {
+        _ownNetwork = ownNetwork;
+    }
 
     public string ConnectionString { get; private set; } = null!;
 
-    public static async Task<PostgreSqlContainer> StartAsync()
+    public static async Task<PostgreSqlContainer> StartAsync(bool ownNetwork = false)
     {
-        var server = new PostgreSqlContainer();
+        var server = new PostgreSqlContainer(ownNetwork);
         try
         {
             // The engine version confirms reachability without the host inventory that can time out under load.
@@ -27,9 +36,15 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
             Assert.Skip($"Docker is not available for the isolated PostgreSQL server. {error.Message}");
         }
 
-        await server.DockerAsync("run", "--detach", "--name", server._name,
-            "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD", "--env", $"POSTGRES_DB={server._name}",
-            "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres", "--health-interval", "1s", "postgres:18");
+        if (ownNetwork)
+        {
+            await server.DockerAsync("network", "create", server._name);
+        }
+
+        string[] place = ownNetwork ? ["--network", server._name] : ["--publish", "127.0.0.1::5432"];
+        await server.DockerAsync(["run", "--detach", "--name", server._name, .. place,
+            "--env", "POSTGRES_PASSWORD", "--env", $"POSTGRES_DB={server._name}",
+            "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres", "--health-interval", "1s", "postgres:18"]);
         try
         {
             await server.WaitForServerAsync();
@@ -48,7 +63,27 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
         await WaitForServerAsync();
     }
 
-    public async ValueTask DisposeAsync() => await DockerAsync("rm", "--force", "--volumes", _name);
+    // The server loses its network without a word to either side, as a dropped path does.
+    public Task CutNetworkAsync() => DockerAsync("network", "disconnect", _name, _name);
+
+    public async Task RestoreNetworkAsync()
+    {
+        await DockerAsync("network", "connect", _name, _name);
+        await WaitForServerAsync();
+    }
+
+    // Runs one statement in the container, which reaches the server without its network, and returns its result.
+    public Task<string> QueryAsync(string sql) =>
+        DockerAsync("exec", _name, "psql", "-U", "postgres", "-d", _name, "-At", "-c", sql);
+
+    public async ValueTask DisposeAsync()
+    {
+        await DockerAsync("rm", "--force", "--volumes", _name);
+        if (_ownNetwork)
+        {
+            await DockerAsync("network", "rm", _name);
+        }
+    }
 
     private async Task WaitForServerAsync()
     {
@@ -58,8 +93,10 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
             await Task.Delay(200, limit.Token);
         }
 
-        var address = await DockerAsync("port", _name, "5432/tcp");
-        var endpoint = System.Net.IPEndPoint.Parse(address);
+        var endpoint = _ownNetwork
+            ? new IPEndPoint(IPAddress.Parse(await DockerAsync(
+                "inspect", "--format", $"{{{{(index .NetworkSettings.Networks \"{_name}\").IPAddress}}}}", _name)), 5432)
+            : IPEndPoint.Parse(await DockerAsync("port", _name, "5432/tcp"));
         ConnectionString = new NpgsqlConnectionStringBuilder
         {
             Host = endpoint.Address.ToString(),

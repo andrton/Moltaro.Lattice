@@ -54,6 +54,9 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     // True while a session holds the lock of the store whose schema $1 names.
     public const string StoreLockHeld = $"SELECT EXISTS (SELECT FROM {StoreLock})";
 
+    // The same question with the schema written into it, for a client that sends no parameters.
+    public static string StoreLockHeldOf(string schemaName) => StoreLockHeld.Replace("$1", $"'{schemaName}'", StringComparison.Ordinal);
+
     // Ends the session that holds the leadership of the store, as an administrator or a dropped network ends it
     // while the master lives, and waits until it has ended. True when there was such a session.
     public async Task<bool> EndLeadershipAsync(string schemaName)
