@@ -6,6 +6,8 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
@@ -17,6 +19,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 internal sealed class ReplyNodes : IAsyncDisposable
 {
     public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
+
+    // The shortest frame of a reply to a status request: the header, then the kind, the operation ID and the state
+    // (ForwardEncoding.WriteStatus), then the check.
+    public const int ShortestStatusReplyFrame = WireFrame.HeaderSize + 1 + ForwardEncoding.IdLength + 1 + Protocol.CheckSize;
 
     private static readonly byte[] StatusBody = [ForwardPayload.Status];
 

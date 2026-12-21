@@ -12,7 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 // budget charges the replies, holds one uncharged, or deletes wait for the room of their result.
 public sealed class CloseWithRepliesProbes
 {
-    private const int Requests = 64 * 1024;
+    // Status requests whose replies go beyond what the sockets take, so that with room in the budget the replies it
+    // charges wait for the peer.
+    private static readonly int Requests = LoopbackLink.FramesBeyondTheBuffers(ShortestStatusReplyFrame, 64 * 1024);
 
     [Theory]
     [InlineData(64 * 1024, false)]
