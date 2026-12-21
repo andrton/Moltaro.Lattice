@@ -19,8 +19,9 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // a write it admitted is recorded, and the sender sends them before the frame Closed
 // (Children.ChildConnection).
 //
-// Any thread can record a reply, including the publishing thread under the lock of the writes.
-// Only the sender of this connection takes replies from the queue, which its own lock protects.
+// Any thread can record a reply, including the publishing thread under the lock of the writes. The sender of
+// this connection takes them to send; the thread that ends the connection takes those left and drops them
+// (End). The lock of the queue is the last one taken (EngineDatabase, "The order of the locks").
 internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 {
     // Two places of the queue, which doubles as it grows.

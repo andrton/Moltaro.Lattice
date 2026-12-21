@@ -68,6 +68,41 @@ public sealed class StoreTurnTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 
+    // The write waits for the lookup of its receipt, which the turn covers, and not yet for its commit.
+    [Fact]
+    public async Task A_repeat_that_waits_for_its_lookup_is_refused_just_after_TurnBound_and_a_later_one_returns_the_original_result()
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        var leadership = new ControlledTime();
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+
+        var release = await HoldTurnAsync(provider, leadership);
+        try
+        {
+            var begun = waits.Begun;
+            var repeat = pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
+            await waits.BegunAsync(begun, "The repeat did not wait for the turn.");
+
+            time.Advance(TurnBound);
+            time.DeliverDueTimers();
+            await FailureAsync(repeat, LatticeErrorEnum.Unavailable, original.OperationId);
+            Assert.Empty(provider.Lookups);
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Assert.Equal(original, await pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask().WaitAsync(Bound));
+        Assert.Single(provider.Journal);
+    }
+
     // A write refused before its bound would have left the queue of the turn by the time its holder leaves.
     [Theory]
     [InlineData(false)]

@@ -146,11 +146,11 @@ in the same way before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
-Faulted. Close it and reopen the same store once the server is back. A faulted master lets its
-store go as soon as the call to PostgreSQL in progress ends, without waiting to be closed, so
-that a replacement can open the store at once. Look the operation ID of
+Faulted. Close it and reopen the same store once the server is back. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+You need not close a faulted master first for another one to open the store: it releases the
+store once its calls to PostgreSQL in progress, a background save of the base among them, end.
 
 **Leadership is checked.** Every `LeadershipCheckInterval`, five seconds by default, the master
 checks that it still holds its store, even when nobody writes. If its PostgreSQL session was

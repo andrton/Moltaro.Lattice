@@ -68,7 +68,10 @@ namespace Moltaro.Lattice.Engine;
 // placed and a transaction applied on a child, and under which a maintenance step runs. It is held
 // for synchronous work in memory only. The lock of the state is taken alone. No thread that holds a
 // lock takes the other one. The master listener's connection lock and the child follower's
-// suspension lock are each taken alone. One lock protects the child's queue and pending requests.
+// suspension lock are each taken alone, and so is the lock of the turn of the store (Writes.StoreTurn).
+// The lock of the replies owed to one child (Delivery.RecordedReplies) is the last one taken: inside the
+// lock of the writes by the publishing thread, inside the gate of the child's cursor by its sender, or
+// alone. One lock protects the child's queue and pending requests.
 // Returning a request body under that lock may take the budget's notification lock.
 // No lock is held while bytes are sent or received.
 // A read takes none: it enters the protection of reads, which is no lock and never waits for the publishing
