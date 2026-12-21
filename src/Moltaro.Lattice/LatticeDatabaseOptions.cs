@@ -140,8 +140,8 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a Durable master allows one provider attempt after opening. The default
-    /// is five seconds. Increase it if storage regularly takes longer to confirm a commit.
+    /// How long one provider attempt of an open Durable master may go without progress. The
+    /// default is five seconds. Increase it if storage regularly takes longer to confirm a commit.
     /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
     /// </summary>
     /// <remarks>
