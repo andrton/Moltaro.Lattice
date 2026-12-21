@@ -211,4 +211,13 @@ in the meantime.
 | **Taken** | No share per connection, as the brief designs it. The exposure lasts at most `SlowPeerTimeout`, and the replication port requires a trusted network. |
 | **Decides** | The owner, when he reads the record of S33S. |
 
+### Q102. Does an enumeration or a view end under writes that never pause?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the implementer of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | An enumeration ends only after a round at an unchanged sequence (`EntityTable`, the end of the table; [arena protocol](../design/arena-protocol.md), "An enumeration"), and a view confirms a miss only by a sample of the clock unchanged since it looked. Under a writer that never pauses, to any entity type, either may wait without end, as a search with an Offset did before S33S. Does each need its quiet round for correctness, and if so, how does it end within a bound? |
+| **Until answered** | Nothing changes. Neither has failed in a test. |
+| **Decides** | The planner, who places it in a sprint. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).
