@@ -1,3 +1,5 @@
+using System.Security.Claims;
+
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 
 // Another unit of work saves the user between the read and the save of this one. Nothing of the
@@ -38,6 +40,26 @@ public sealed class LostRaceTests
         user.ConcurrencyStamp = app.StoredStamp(userId);
         Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
         Assert.Equal(before, UserParts.Count(app, userId, part));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Claim_replaced_for_an_outdated_user_keeps_its_stored_value()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var userId = await app.AddUserAsync("ada");
+        await UserParts.StoreAsync(app, userId, UserPartEnum.Claim);
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await app.ChangeUserAsync(userId);
+
+        var result = await scope.Users.ReplaceClaimAsync(user, UserParts.Claim, new Claim("level", "4"));
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal(["level=3"], await UserParts.StoredClaimsAsync(app, userId));
+
+        user.ConcurrencyStamp = app.StoredStamp(userId);
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal(["level=3"], await UserParts.StoredClaimsAsync(app, userId));
     }
 
     [Fact(Skip = SkipReason.StoresNotImplemented)]

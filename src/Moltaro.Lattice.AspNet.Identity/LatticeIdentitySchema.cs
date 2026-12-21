@@ -42,10 +42,11 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// names of their entity types. Fields for the properties a class adds: a settable property
 /// without a field is refused by the database, unless it is marked
 /// <see cref="Access.LatticeNotStoredAttribute"/>. More indexes, an index made unique, and entity
-/// types of its own next to these. The string storage of a field and the identities. A field added
-/// to one of the five entity types without a class has to be nullable, because the stores do not
-/// know it and leave it empty. Anything else that differs from the default declaration is
-/// refused by <see cref="Validate{TUser, TRole}"/>.
+/// types of its own next to these. The string encoding of the schema, the string storage of a
+/// field and the identities. A field added to an entity type other than the user and the role has
+/// to be nullable, because the stores do not know it and leave it empty. Such an entity type may
+/// also name a class, or an added field as its version.
+/// <see cref="Validate{TUser, TRole}"/> says what has to stay as the default declares it.
 /// </para>
 /// </remarks>
 public static class LatticeIdentitySchema

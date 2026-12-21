@@ -175,7 +175,7 @@ public sealed class ContractTests
         Assert.True(scope.Roles.SupportsRoleClaims);
         Assert.True(scope.Roles.SupportsQueryableRoles);
 
-        // Passkeys are not part of the first version.
+        // Passkeys are not supported yet.
         Assert.False(users.SupportsUserPasskey);
     }
 

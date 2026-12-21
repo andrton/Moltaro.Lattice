@@ -8,7 +8,8 @@ internal static class UserParts
 {
     public const string Role = "Auditor";
 
-    private static readonly Claim Claim = new("level", "3");
+    public static readonly Claim Claim = new("level", "3");
+
     private static readonly UserLoginInfo Login = new("github", "42", "GitHub");
 
     // Every part, added and removed.
@@ -42,4 +43,12 @@ internal static class UserParts
 
     public static int Count(IdentityApp app, string userId, UserPartEnum part) =>
         app.Count($"IdentityUser{part}", "ByUser", userId);
+
+    // The claims another unit of work reads, as type=value.
+    public static async Task<IEnumerable<string>> StoredClaimsAsync(IdentityApp app, string userId)
+    {
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        return (await scope.Users.GetClaimsAsync(user)).Select(claim => $"{claim.Type}={claim.Value}");
+    }
 }

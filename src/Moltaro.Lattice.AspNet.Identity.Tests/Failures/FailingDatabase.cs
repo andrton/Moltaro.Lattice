@@ -6,12 +6,12 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Failures;
 // never reports a lost answer or a child that lags, so the test puts this one between it and the stores.
 internal sealed class FailingDatabase(ILatticeDatabase database) : ILatticeDatabase
 {
-    private LatticeException? _nextFailure;
+    private Exception? _nextFailure;
 
     // The next batch that is committed is not executed and ends so. The ones after it commit as usual.
-    public void FailNextCommit(LatticeException failure) => _nextFailure = failure;
+    public void FailNextCommit(Exception failure) => _nextFailure = failure;
 
-    internal LatticeException? TakeFailure() => Interlocked.Exchange(ref _nextFailure, null);
+    internal Exception? TakeFailure() => Interlocked.Exchange(ref _nextFailure, null);
 
     public ILatticeWriteBatch CreateWriteBatch() => new FailingBatch(this, database.CreateWriteBatch());
 

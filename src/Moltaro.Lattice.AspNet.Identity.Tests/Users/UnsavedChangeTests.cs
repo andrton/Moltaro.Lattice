@@ -1,3 +1,5 @@
+using System.Security.Claims;
+
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 
 // UserManager tells the store of a change and then saves the user. When it reports a failure in
@@ -52,6 +54,42 @@ public sealed class UnsavedChangeTests
 
         Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
         Assert.Equal([NotHeld, Held], await StoredRolesAsync(app, userId));
+    }
+
+    // A role has two ways to stay unsaved, and a test of its own below.
+    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [InlineData(UserPartEnum.Claim)]
+    [InlineData(UserPartEnum.Login)]
+    [InlineData(UserPartEnum.Token)]
+    public async Task Change_added_without_a_save_and_then_removed_is_not_stored(UserPartEnum part)
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await validator.RefuseAsync(() => UserParts.AddAsync(scope.Users, user, part));
+
+        Assert.True((await UserParts.RemoveAsync(scope.Users, user, part)).Succeeded);
+        Assert.Equal(0, UserParts.Count(app, userId, part));
+
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal(0, UserParts.Count(app, userId, part));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Claim_added_without_a_save_and_then_replaced_is_stored_with_its_new_value_only()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await validator.RefuseAsync(() => scope.Users.AddClaimAsync(user, UserParts.Claim));
+
+        Assert.True((await scope.Users.ReplaceClaimAsync(user, UserParts.Claim, new Claim("level", "4"))).Succeeded);
+
+        Assert.Equal(["level=4"], await UserParts.StoredClaimsAsync(app, userId));
     }
 
     [Theory(Skip = SkipReason.StoresNotImplemented)]

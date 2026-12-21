@@ -36,6 +36,41 @@ public sealed class EndedOperationTests
         Assert.Equal(0, app.Count("IdentityRoleClaim", "ByRole", role.Id));
     }
 
+    // The token is cancelled before the call, or while the database commits.
+    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancelled_save_drops_the_changes(bool beforeTheCall)
+    {
+        FailingDatabase? failing = null;
+        await using var app = await IdentityApp.StartAsync(decorate: database => failing = new FailingDatabase(database));
+        await app.AddRoleAsync("Auditor");
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        var role = (await scope.Roles.FindByNameAsync("Auditor"))!;
+        await ((IUserRoleStore<AppUser>)scope.UserStore).AddToRoleAsync(user, "AUDITOR", CancellationToken.None);
+        await ((IRoleClaimStore<AppRole>)scope.RoleStore).AddClaimAsync(role, new Claim("permission", "read"), CancellationToken.None);
+
+        await CancelAsync(token => scope.UserStore.UpdateAsync(user, token));
+        await CancelAsync(token => scope.RoleStore.UpdateAsync(role, token));
+
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.True((await scope.Roles.UpdateAsync(role)).Succeeded);
+        Assert.Equal(0, app.Count("IdentityUserRole", "ByUser", userId));
+        Assert.Equal(0, app.Count("IdentityRoleClaim", "ByRole", role.Id));
+
+        async Task CancelAsync(Func<CancellationToken, Task<IdentityResult>> save)
+        {
+            if (!beforeTheCall)
+            {
+                failing!.FailNextCommit(new OperationCanceledException());
+            }
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => save(new CancellationToken(canceled: beforeTheCall)));
+        }
+    }
+
     [Fact(Skip = SkipReason.StoresNotImplemented)]
     public async Task Disposed_store_refuses_every_operation_and_nothing_is_written()
     {

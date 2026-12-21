@@ -38,6 +38,25 @@ public sealed class RoleStoreTests
         Assert.Equal(before, CountClaims(app, roleId));
     }
 
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Saving_one_copy_of_a_role_does_not_write_what_was_changed_for_another_copy()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var roleId = await app.AddRoleAsync("Auditor");
+        await using var scope = app.NewScope();
+        var first = (await scope.Roles.FindByIdAsync(roleId))!;
+        var second = (await scope.Roles.FindByIdAsync(roleId))!;
+        await ((IRoleClaimStore<AppRole>)scope.RoleStore).AddClaimAsync(first, Permission, CancellationToken.None);
+
+        Assert.True((await scope.Roles.UpdateAsync(second)).Succeeded);
+        Assert.Equal(0, CountClaims(app, roleId));
+
+        // The first copy is outdated now, and its change is refused with it.
+        var result = await scope.Roles.UpdateAsync(first);
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal(0, CountClaims(app, roleId));
+    }
+
     // RoleManager looks for the name before it calls the store. The store is called directly here, as
     // if the name had been taken after that look.
     [Fact(Skip = SkipReason.StoresNotImplemented)]
