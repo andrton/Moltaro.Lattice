@@ -213,4 +213,24 @@ in the meantime.
 | **Until when** | Before [S35](epic-1/sprints/s35.md), which verifies batches across a cluster. The planner of Epic 1 brings it to the owner no later than the contract of [S25Q](epic-1/sprints/s25q.md); a condition the owner accepts gets a sprint of its own between the two. Placed on 21 December 2026. |
 | **Decides** | The owner, with the planner of Epic 1. |
 
+### Q104. Does a change of a user see the changes kept before it?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the independent reviewer of [S01 of Epic 2](epic-2/sprints/s01.md). |
+| **Question** | A validator refuses a user after an external login was added to it, so the login stays kept and is not stored. The application then removes that login from the same object. The brief lets only the lookups of a token and of a membership see what is kept. A store that follows it literally finds no login in the database to remove, reports success, and the same save stores the login: whoever holds that account can sign in. A claim behaves the same way. |
+| **Until answered** | Taken by the coordinator of S01: a change is applied to the state that the changes kept before it for the same object left. A login or a claim that was added and never saved is removed or replaced like a stored one, and one whose removal is kept is absent. Lists and searches still read the database only. |
+| **Answers** | What was taken. Or do as the relational stores do, whose removal of a login or a claim reads the database only. |
+| **Decides** | The planner of Epic 2. |
+
+### Q105. May an application put the current version into an outdated user that has a kept change?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the implementer of [S01 of Epic 2](epic-2/sprints/s01.md). |
+| **Question** | A recovery code is redeemed with one copy of a user, a validator refuses the save, and the shorter list of codes stays kept. Another request redeems a second code. If the application then copies the current `ConcurrencyStamp` into its old copy before it saves, the save passes, and the kept list makes the second code valid again. The store could remember the version a kept change was made at and refuse the save. |
+| **Until answered** | Taken by the coordinator of S01: the store does not check it. The version in the object is what the database compares. An application that replaces it asks for its old copy to win, and that covers every field, the password hash included, not only the kept changes. No part of Identity does it. After a failed save the changes are dropped, so a retry with a new version writes the user alone. |
+| **Answers** | What was taken. Or remember the version with the first kept change and report a concurrency failure when it differs, which protects the kept changes and not the fields of the object. |
+| **Decides** | The planner of Epic 2. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

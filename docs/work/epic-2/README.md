@@ -136,7 +136,9 @@ wins as a whole, and one recovery code cannot be redeemed twice.
 - **The user or the role is the first operation of the batch.** A lost race is then reported as such,
   whatever else the batch holds.
 - **A failed save drops the changes:** Identity reported the failure, so a later save does not write
-  them. The same holds when the outcome is unknown.
+  them. The same holds when the outcome is unknown or the save is cancelled.
+- **A change sees the changes kept before it** for the same object: a login that was added and never
+  saved can be removed again ([Q104](../open-questions.md)).
 - **A change can stay kept.** `UserManager` may report a failure without calling `UpdateAsync`: a user
   validator refused, or `AddToRolesAsync` met a role the user already has. The store cannot see that,
   and the next successful save of the same object writes the change. The relational stores do the same.
