@@ -11,12 +11,15 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // backend (PostgreSqlDatabase.LeadershipBackendAsync).
 public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
+    // Far above the time a read is held, so that only the caller's token can end its wait before the release.
+    private static readonly TimeSpan Patience = TimeSpan.FromHours(1);
+
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_status_request_cancelled_in_flight_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var ids = new List<LatticeOperationId>();
         await using var proxy = new OutageProxy(database.ConnectionString);
-        await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_status", capture: ids.Add));
+        await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_status", capture: ids.Add, attempt: Patience));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
         var leader = await database.LeadershipBackendAsync("cancelled_status");
@@ -47,7 +50,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     {
         var ids = new List<LatticeOperationId>();
         await using var proxy = new OutageProxy(database.ConnectionString);
-        await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_repeat", capture: ids.Add));
+        await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "cancelled_repeat", capture: ids.Add, attempt: Patience));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
         var leader = await database.LeadershipBackendAsync("cancelled_repeat");

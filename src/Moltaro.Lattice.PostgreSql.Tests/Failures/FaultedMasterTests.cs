@@ -14,13 +14,11 @@ public sealed class FaultedMasterTests(PostgreSqlDatabase database) : IClassFixt
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_faulted_master_releases_its_store_before_it_is_closed_and_another_master_opens_it()
     {
-        var options = Options(database.ConnectionString, "faulted");
-        var master = EngineDatabase.Create(new LatticeDatabaseOptions
-        {
-            DatabaseName = TestOptions.DatabaseName,
-            PersistenceProvider = options.PersistenceProvider,
-            Schema = options.Schema,
-        }, new EngineTestInputs());
+        // Far above the bound of the wait for the release, so that no recovery and no attempt ends within it; the
+        // leadership is checked once a day.
+        var patience = TimeSpan.FromHours(1);
+        var master = EngineDatabase.Create(
+            Options(database.ConnectionString, "faulted", recovery: patience, attempt: patience), new EngineTestInputs());
         await using (master)
         {
             await master.OpenAsync();
