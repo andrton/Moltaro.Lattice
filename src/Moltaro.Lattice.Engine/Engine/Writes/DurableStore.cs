@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // after the close barrier and the child senders.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
-    CancellationToken closing, long lastRootId, UnsavedChanges unsaved)
+    CancellationToken closing, long lastRootId, UnsavedChanges unsaved, Action? waitingForTurn)
 {
     // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn, and
     // paces the rotation and the retirement of the generations; leadershipTime times the recovery wait, its
@@ -73,7 +73,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         _state = initial;
     }
 
-    public Task EnterAsync(CancellationToken cancellationToken) => _turn.WaitAsync(cancellationToken);
+    public Task EnterAsync(CancellationToken cancellationToken)
+    {
+        waitingForTurn?.Invoke();
+        return _turn.WaitAsync(cancellationToken);
+    }
+
     public void Leave() => _turn.Release();
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;

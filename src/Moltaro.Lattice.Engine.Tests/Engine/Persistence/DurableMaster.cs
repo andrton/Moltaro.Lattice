@@ -13,7 +13,7 @@ internal static class DurableMaster
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         ControlledTime? time = null, Action<LatticeOperationId>? capture = null, TimeSpan? retention = null,
         TimeSpan? attempt = null, ControlledTime? leadership = null, TimeSpan? recovery = null, TimeSpan? interval = null,
-        long? limit = null)
+        long? limit = null, Action? waitingForTurn = null)
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -32,6 +32,7 @@ internal static class DurableMaster
             DeliveryTime = time,
             PositionWaitTime = time,
             LeadershipTime = leadership,
+            WaitingForTurn = waitingForTurn,
             DisableBackgroundMaintenance = true,
         });
 

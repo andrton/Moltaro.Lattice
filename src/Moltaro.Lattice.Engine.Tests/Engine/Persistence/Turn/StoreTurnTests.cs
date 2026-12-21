@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
@@ -5,11 +6,11 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Turn;
 
-// A write waits for the store's turn while its holder makes progress, and TurnBound (DurableStore) counts from that
-// progress. A write whose holder makes none is refused with Unavailable just after TurnBound, whichever way it waits;
-// a status request reports Unknown at its own deadline; a check of the leadership tries again at its next interval.
-// The master stays Ready: it faults only when the store has ended. The turn and the attempts run on the operation
-// clock, the recoveries and the check of the leadership on the clock of the leadership.
+// A waiter for the store's turn is bounded by TurnBound (DurableStore) from the latest of its join, the handover of the
+// turn and the holder's last progress. A write whose holder makes no progress is refused with Unavailable just after
+// that point, whichever way it waits; a status request reports Unknown at its own deadline; a check of the leadership
+// tries again at its next interval. The master stays Ready: it faults only when the store has ended. The tests state
+// the outcome on either side of the point, not how a wait is timed: they know a wait has begun (WaitingForTurn).
 public sealed class StoreTurnTests
 {
     private static readonly TimeSpan Attempt = TimeSpan.FromSeconds(10);
@@ -25,18 +26,21 @@ public sealed class StoreTurnTests
     [Theory]
     [InlineData(false, Skip = NotBuiltYet.Reason)]
     [InlineData(true)]
-    public async Task A_write_whose_holder_of_the_turn_makes_no_progress_is_refused_just_after_TurnBound_and_not_before_and_the_master_stays_Ready(
+    public async Task A_write_whose_holder_of_the_turn_makes_no_progress_is_refused_just_after_TurnBound_and_the_master_stays_Ready(
         bool rotationDue)
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var leadership = new ControlledTime();
-        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
 
         // A due generation sends a write without an ID to the turn before its admission; otherwise the publishing
-        // thread waits for the turn with it. The master's own rotation does not run: its timer is not delivered.
+        // thread waits for the turn with it. The master's own rotation does not run before the write waits: its timer
+        // is not delivered.
         if (rotationDue)
         {
             time.Advance(2 * WriteCoordinator.GenerationDuration);
@@ -45,16 +49,11 @@ public sealed class StoreTurnTests
         var release = await HoldTurnAsync(provider, leadership);
         try
         {
-            var turns = time.ArmCount;
+            var begun = waits.Begun;
             var write = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
-            await WaitingForTurnAsync(time, turns);
+            await waits.BegunAsync(begun, "The write did not wait for the turn.");
 
-            time.Advance(TurnBound - TimeSpan.FromTicks(1));
-            time.DeliverDueTimers();
-            Assert.True(time.HasTimerDueIn(TimeSpan.FromTicks(1)), "The wait for the turn ended before TurnBound.");
-            Assert.False(write.IsCompleted);
-
-            time.Advance(TimeSpan.FromTicks(1));
+            time.Advance(TurnBound);
             time.DeliverDueTimers();
             var refused = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound));
             Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
@@ -69,18 +68,60 @@ public sealed class StoreTurnTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 
+    // A write refused before its bound would have left the queue of the turn by the time its holder leaves.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_write_whose_holder_of_the_turn_makes_no_progress_is_not_refused_before_TurnBound_and_commits_once_the_holder_leaves(
+        bool rotationDue)
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        var leadership = new ControlledTime();
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        if (rotationDue)
+        {
+            time.Advance(2 * WriteCoordinator.GenerationDuration);
+        }
+
+        var release = await HoldTurnAsync(provider, leadership);
+        Task<LatticeWriteResult> write;
+        try
+        {
+            var begun = waits.Begun;
+            write = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
+            await waits.BegunAsync(begun, "The write did not wait for the turn.");
+
+            time.Advance(TurnBound - TimeSpan.FromTicks(1));
+            time.DeliverDueTimers();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Assert.True((await write.WaitAsync(Bound)).Changed);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
     [Fact(Skip = NotBuiltYet.Reason)]
     public async Task A_write_waiting_for_the_turn_behind_a_batch_whose_transfer_takes_three_TurnBounds_commits()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
+        var waits = new TurnWaits();
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: new ControlledTime(),
-            recovery: Recovery, interval: TimeSpan.FromDays(1));
+            recovery: Recovery, interval: TimeSpan.FromDays(1), waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
 
         // The store keeps taking the batch, a step at a time, until the generation is due and the write waits for the
-        // turn; then for three TurnBounds more.
+        // turn; then for three TurnBounds more. No timer is delivered before the write waits, so that nothing else
+        // begins to wait for the turn first.
         var due = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var commits = provider.Commits.Count;
@@ -91,10 +132,10 @@ public sealed class StoreTurnTests
                 return;
             }
 
-            Transfer(provider, time, WriteCoordinator.GenerationDuration);
+            Transfer(provider, time, WriteCoordinator.GenerationDuration, deliver: false);
             due.SetResult();
             await waiting.Task.WaitAsync(Bound);
-            Transfer(provider, time, 3 * TurnBound);
+            Transfer(provider, time, 3 * TurnBound, deliver: true);
         };
 
         var batch = master.CreateWriteBatch();
@@ -102,9 +143,9 @@ public sealed class StoreTurnTests
         batch.Insert(PieceSchema.Of(3, 4));
         var committing = batch.CommitAsync().AsTask();
         await due.Task.WaitAsync(Bound);
-        var turns = time.ArmCount;
+        var begun = waits.Begun;
         var write = pieces.InsertAsync(PieceSchema.Of(4, 4)).AsTask();
-        await WaitingForTurnAsync(time, turns);
+        await waits.BegunAsync(begun, "The write did not wait for the turn.");
         waiting.SetResult();
 
         Assert.True((await committing.WaitAsync(Bound)).Changed);
@@ -112,13 +153,16 @@ public sealed class StoreTurnTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 
+    // The handover of the turn restarts the bound of the write that waits behind both holders.
     [Fact(Skip = NotBuiltYet.Reason)]
     public async Task Two_recoveries_in_a_row_that_together_outlast_TurnBound_leave_the_master_Ready_and_the_write_waiting_behind_them_commits()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var leadership = new ControlledTime();
-        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
         time.Advance(2 * WriteCoordinator.GenerationDuration);
@@ -145,12 +189,13 @@ public sealed class StoreTurnTests
         // The second holder waits next: the check of the leadership. Then the write, which waits behind both. The count
         // of arms is taken before every pause that the steps below deliver.
         var arms = leadership.ArmCount;
+        var begun = waits.Begun;
         leadership.Advance(Interval);
         leadership.DeliverDueTimers();
-        await WaitingForTurnAsync(leadership, arms);
-        var turns = time.ArmCount;
+        await waits.BegunAsync(begun, "The check of the leadership did not wait for the turn.");
+        begun = waits.Begun;
         var write = pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask();
-        await WaitingForTurnAsync(time, turns);
+        await waits.BegunAsync(begun, "The write did not wait for the turn.");
         time.Advance(TurnBound - Step);
         time.DeliverDueTimers();
 
@@ -176,15 +221,17 @@ public sealed class StoreTurnTests
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var leadership = new ControlledTime();
-        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
 
         var release = await HoldTurnAsync(provider, leadership);
         try
         {
-            var arms = time.ArmCount;
+            var begun = waits.Begun;
             var status = master.GetOperationStatusAsync(written.OperationId).AsTask();
-            await Eventually.HoldsAsync(() => time.ArmCount > arms && time.HasTimerDueIn(Attempt), "The status request did not wait.");
+            await waits.BegunAsync(begun, "The status request did not wait for the turn.");
 
             time.Advance(Attempt);
             time.DeliverDueTimers();
@@ -205,7 +252,9 @@ public sealed class StoreTurnTests
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var leadership = new ControlledTime();
-        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var waits = new TurnWaits();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
+            interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
 
@@ -217,15 +266,12 @@ public sealed class StoreTurnTests
         try
         {
             await Eventually.HoldsAsync(() => leadership.ArmedTimers > 0, "The check of the leadership did not wait for its interval.");
-            var turns = time.ArmCount;
-            var checks = leadership.ArmCount;
+            var begun = waits.Begun;
             leadership.Advance(Interval);
             leadership.DeliverDueTimers();
-            await Eventually.HoldsAsync(
-                () => (time.ArmCount > turns && time.HasTimerDueIn(TurnBound)) || (leadership.ArmCount > checks && leadership.HasTimerDueIn(TurnBound)),
-                "The check of the leadership did not wait for the turn.");
+            await waits.BegunAsync(begun, "The check of the leadership did not wait for the turn.");
 
-            checks = leadership.ArmCount;
+            var checks = leadership.ArmCount;
             time.Advance(TurnBound);
             leadership.Advance(TurnBound);
             time.DeliverDueTimers();
@@ -265,18 +311,18 @@ public sealed class StoreTurnTests
         return release;
     }
 
-    // Waits until a wait for the turn, armed on the clock after the count of arms given, falls due in TurnBound.
-    private static Task WaitingForTurnAsync(ControlledTime clock, int arms) =>
-        Eventually.HoldsAsync(() => clock.ArmCount > arms && clock.HasTimerDueIn(TurnBound), "Nothing waited for the turn.");
-
-    // Under the commit's hook: the store takes the commit for the time given, reporting progress at every step.
-    private static void Transfer(ControlledProvider provider, ControlledTime time, TimeSpan duration)
+    // Under the commit's hook: the store takes the commit for the time given, reporting progress at every step, and with
+    // deliver the timers that fall due are delivered at every step.
+    private static void Transfer(ControlledProvider provider, ControlledTime time, TimeSpan duration, bool deliver)
     {
         for (var moved = TimeSpan.Zero; moved < duration; moved += Step)
         {
             provider.CommitProgress!();
             time.Advance(Step);
-            time.DeliverDueTimers();
+            if (deliver)
+            {
+                time.DeliverDueTimers();
+            }
         }
     }
 
@@ -296,6 +342,19 @@ public sealed class StoreTurnTests
             leadership.Advance(TimeSpan.FromSeconds(1));
             leadership.DeliverDueTimers();
         }
+    }
+
+    // The waits for the turn that have begun (EngineTestInputs.WaitingForTurn), whoever the caller.
+    private sealed class TurnWaits
+    {
+        private int _begun;
+
+        public int Begun => Volatile.Read(ref _begun);
+
+        public void Begin() => Interlocked.Increment(ref _begun);
+
+        // Until a wait has begun beyond the count given.
+        public Task BegunAsync(int count, string failure) => Eventually.HoldsAsync(() => Begun > count, failure);
     }
 
     // A store whose confirmations of the leadership fail until it is let through, once or for good.
